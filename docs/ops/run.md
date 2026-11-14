@@ -60,12 +60,18 @@ bunx expo run:android                    # builds + installs + launches on your 
 
 First build compiles the whole native project (several minutes — Gradle + native model libraries); later builds are fast. If `expo run:android` can't find a device, run `adb devices` first. Metro (the JS bundler) stays running in this terminal and hot-reloads on save.
 
-### Phone sync — Tailscale prerequisite (optional, for syncing away from home)
+### Phone sync over iroh (v0.32 test builds)
 
-The app **does not and cannot install Tailscale for you** — that needs your own Tailscale login (browser auth) and an admin install, so it's a manual, one-time step. Tesseract only *detects* an already-running Tailscale (ADR-0009).
+The phone pairs to the desktop's key and sends sync traffic through iroh. Direct LAN and
+tailnet paths are address hints inside iroh. The n0 relay helps test builds connect when a
+direct path is unavailable. A release carrying v0.32 waits for our own relay (ADR-0055).
 
-- **Install Tailscale on both the laptop and the phone, signed into the SAME account** (one tailnet) — https://tailscale.com/download. Then desktop Settings → Phone sync shows the laptop's `100.x` address and the phone can sync from any network. The in-app Phone-sync pane has a step-by-step walkthrough that mirrors this.
-- **Skip it if you only sync at home:** when phone and laptop are on the same WiFi, sync falls back to the local network automatically — but Windows Firewall must allow inbound on the sync port (7414 by default); allow the prompt the first time you enable Phone sync.
+- **Tailscale is optional.** If both devices already use the same tailnet, its address gives
+  iroh another direct path. The app does not install or configure Tailscale.
+- **Pairing asks nothing about Windows Firewall.** The installer adds no inbound rule. On the
+  tested network, iroh reached a direct path through desktop outbound hole punching without
+  one. Settings → Phone sync → Direct connections offers optional **Allow** for a faster first
+  sync after the phone app opens. It adds a program-scoped, private-network UDP rule after UAC.
 
 ---
 
@@ -131,23 +137,18 @@ cargo test --lib v0_7_        # only v0.7's Rust tests
 
 **Never run bare `bun test`, `cargo test`, or `jest`** — they skip the `docs/records/Errors_Test.md` failure log. Always use `bun run test` (or the `test:*` variants above, which do call the right underlying tool). A failed run appends the test name/phase/error excerpt to `docs/records/Errors_Test.md`; a clean run only updates its one-line status header.
 
-### API smoke test (desktop's local HTTP surface, no phone needed)
+### API smoke test (iroh test desktop, no phone needed)
 
 ```powershell
-# v0.21 (ADR-0032): there is no shared token in config.json any more. The script pairs
-# itself like a phone would — Settings > Phone sync > "Show pairing code", then:
-pwsh scripts/api-smoke.ps1 -Code <the code printed under the QR>
-# ...and click Approve on the desktop within 90s. It leaves a device row named
-# "api-smoke" (revoke it in Settings; it counts against maxDevices).
-
-# To reuse a token from a previous run instead, skipping the pairing steps:
-$env:TESSERACT_TOKEN = "<token printed by an earlier run>"
-pwsh scripts/api-smoke.ps1
+# Show a fresh Pairing Code on the test desktop, then pass its key, code and address.
+pwsh -ExecutionPolicy Bypass -File scripts/api-smoke.ps1 -EndpointId <desktop-key> -Code <pairing-code> -Addr <ip:port>
+# Compare short codes and approve the api-smoke Device on the desktop.
 ```
 
-This script is **the only automated exercise the axum layer ever gets** — the HTTP surface
-is outside the unit suite by policy — so it is worth running when anything under
-`src-tauri/src/server/` changes. Since v0.27 it also covers `POST /devices/me/sync-report`
+The script uses `examples/iroh_smoke.rs` and disconnects its Device when it finishes.
+See `docs/ops/paired-test-runs.md` for `-KeepDevice -KeyFile <path>` and later `-Token <token>`
+runs. It exercises the axum layer over iroh. Since v0.27 it also covers
+`POST /devices/me/sync-report`
 and `GET /devices/me/commands`, and the long-poll step asserts the request actually *parks*
 for 20s or more rather than answering fast: a quick empty answer would mean it is not
 parking, which turns the presence signal into a lie.
@@ -195,5 +196,5 @@ bun run dev   # vault picker returns
 | First `cargo build`/`cargo check` is slow or fails to fetch something | The `ort` crate's build script downloads a prebuilt ONNX Runtime (+ DirectML) binary from Microsoft on first build — needs network access once, then it's cached. Check for a proxy/firewall blocking it if it fails outright. |
 | Dragging files onto the desktop Inbox shows a 🚫 cursor, nothing happens | You're running from an **Administrator** terminal — Windows UIPI blocks drag-drop from non-elevated Explorer into an elevated process. Run `bun run dev` from a normal terminal; nothing here needs admin. |
 | `expo run:android` can't find a device | `adb devices` first — must show `device` (accept the USB debugging prompt on the phone) not `unauthorized`/empty. |
-| Mobile QR scan says "couldn't reach the desktop" | Desktop's Settings → Phone sync must be enabled; see the **Phone sync — Tailscale prerequisite** note in §2. Same-WiFi = allow inbound port 7414 in Windows Firewall; away from home = Tailscale must be installed + signed into the same account on both devices. |
-| Phone sync pane shows Tailscale "Not detected" | Expected if Tailscale isn't installed/running — the app can't set it up (needs your login). Follow the in-pane walkthrough (or §2). Sync still works on the same WiFi via the LAN fallback without it. |
+| Mobile QR scan says "couldn't reach the desktop" | Confirm Phone sync is enabled and the QR is fresh. Check the desktop's bound UDP port and the relay URL in Settings. On the same Wi-Fi, the QR's direct-address hint can work without the relay while that address remains valid; v0.32.3 adds offline discovery after an IP change. |
+| Phone sync pane shows Tailscale "Not detected" | Tailscale is optional in v0.32. Pair and sync through iroh without it. |

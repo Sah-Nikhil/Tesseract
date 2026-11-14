@@ -1,0 +1,25 @@
+profiles	6
+switches	1	1	0	0
+switches	2	1	0	0
+switches	4	1	0	0
+mergePolicy	1	-
+mergePolicy	2	-
+mergePolicy	4	-
+rule	1	1	17	6	*		D:\cargo-target-v032test\release\desktop.exe	TesseractTest	*	*	*	0	All
+rule	1	1	6	6	*		D:\cargo-target-v032test\release\desktop.exe	TesseractTest	*	*	*	0	All
+rule	1	1	6	2147483647	53	sharedaccess	C:\WINDOWS\system32\svchost.exe	HNS Container Networking - ICS DNS (TCP-In) - 790E58B4-7939-4434-9358-89AE7DDBE87F - 0	*	*	*	0	All
+rule	1	1	17	6	*		D:\cargo-target-v031test\release\desktop.exe	TesseractTest	*	*	*	0	All
+rule	1	1	6	6	*		D:\cargo-target-v031test\release\desktop.exe	TesseractTest	*	*	*	0	All
+rule	1	1	256	2147483647			C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe	EA app (EADesktop)	*	*		0	All
+rule	1	1	17	2	*		C:\programming\self\01monorepos\tesseract\apps\desktop\src-tauri\target\debug\desktop.exe	Tesseract	*	*	*	0	All
+rule	1	1	6	2	*		C:\programming\self\01monorepos\tesseract\apps\desktop\src-tauri\target\debug\desktop.exe	Tesseract	*	*	*	0	All
+rule	1	1	17	6	*		D:\tesseract\desktop.exe	Tesseract	*	*	*	0	All
+rule	1	1	6	6	*		D:\tesseract\desktop.exe	Tesseract	*	*	*	0	All
+rule	1	0	6	2	*		C:\program files\windowsapps\pythonsoftwarefoundation.python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\python3.12.exe	Python	*	*	*	0	All
+rule	1	0	17	2	*		C:\program files\windowsapps\pythonsoftwarefoundation.python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\python3.12.exe	Python	*	*	*	0	All
+rule	1	1	17	4	*		C:\program files\windowsapps\pythonsoftwarefoundation.python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\python3.12.exe	Python	*	*	*	0	All
+rule	1	1	6	4	*		C:\program files\windowsapps\pythonsoftwarefoundation.python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\python3.12.exe	Python	*	*	*	0	All
+rule	1	0	17	4	*		C:\programming\self\01monorepos\tesseract\apps\desktop\src-tauri\target\debug\desktop.exe	Tesseract	*	*	*	0	All
+rule	1	0	6	4	*		C:\programming\self\01monorepos\tesseract\apps\desktop\src-tauri\target\debug\desktop.exe	Tesseract	*	*	*	0	All
+rule	1	1	256	2147483647			C:\Program Files\PowerToys\PowerToys.MouseWithoutBorders.exe	PowerToys.MouseWithoutBorders	LocalSubnet	*		0	All
+rule	1	1	17	2147483647	5353		C:\WINDOWS\system32\Microsoft-Edge-WebView\msedgewebview2.exe	Microsoft Edge WebView2 mDNS [UDP]	LocalSubnet	*	*	0	All

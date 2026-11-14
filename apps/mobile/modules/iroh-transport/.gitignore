@@ -1,0 +1,6 @@
+# Built by build-rust.sh; never committed (a stale library must not ship by accident,
+# and the Gradle guard in android/build.gradle refuses one older than the Rust source).
+rust/target/
+android/src/iroh/jniLibs/
+android/src/iroh/java/uniffi/
+build-report/

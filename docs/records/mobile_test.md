@@ -3462,6 +3462,450 @@ the last 12 s. Whenever the user had another app open, the run waited.
   Screen timeout left at 5 min. The test app is paired; the phone was left on the home screen. Screenshots
   `q-*.png` are in `tmp/v016check/`.
 
+## v0.32-A — The iroh prototype gate (phone + test desktop)
+
+The Stage A gate of `docs/plans/v0.32-iroh-transport.md` (A1–A10), on branch
+`v0.32-iroh-prototype` (uncommitted Stage A working tree). **If a line fails, record the evidence
+here and stop: the user decides whether to fix it inside Stage A or reject ADR-0055.** An A4 p95
+over 6 s goes to the user before it counts as a fail.
+
+**Builds under test (2026-10-17):**
+
+- Phone: `tmp/v032-build/tesseract-test-v032-iroh.apk` ("Tesseract Test",
+  `com.v3sper.tesseract.test`, OTA off, built with `EXPO_PUBLIC_IROH_PROTO=1`), built in WSL;
+  log `tmp/wsl-build.log`, Gradle log `tmp/v032-build/gradle.log` (BUILD SUCCESSFUL in 12m 31s).
+- Desktop: TesseractTest `D:\cargo-target-v032test\release\desktop.exe` (feature `iroh-proto`),
+  Vault `D:\TesseractTest Vault v032`, config `%APPDATA%\com.v3sper.tesseract.test` (holds
+  `iroh-proto.key`), TCP `100.102.140.112:7415`, iroh UDP `0.0.0.0:60036` / `[::]:60038`.
+- Helper scripts (gitignored): `tmp/stageA-tools/`. Every script first checks that exactly one
+  phone is on ADB, prints the foreground app and the lock state, and refuses while the phone is
+  locked. None of them taps or types; only `install-test-apk.ps1` installs, and only the test
+  app.
+
+**Where the evidence is.** Release builds strip `console`, so everything is in logcat under two
+tags. `TesseractIroh` is the native module: one line per exchange,
+`<request|upload|download> <METHOD> <path> -> <status> <bytes> B in <ms> ms via <direct|relay|unknown> <addr> rtt <ms> ms peer <id10>…`,
+or `<label> <METHOD> <path> failed after <ms> ms peer <id10>…: <ERR_IROH_*> <message>`, plus
+`start: node …`, `network: …, telling iroh` and `probe wrong key: …`. `TesseractShare` carries
+the share sheet's `share:` lines, the headless service's `headless:` lines, and every JS line as
+`js: task: …` or `js: sync: …`. Capture with `tmp/stageA-tools/logcat-capture.ps1`
+(`-v threadtime -v epoch`, phone clock) into `tmp/stageA-tools/logs/<label>-<timestamp>.log`.
+The desktop prints `[tesseract] iroh <METHOD> <path> from <EndpointId>` on stderr for each request
+it serves over iroh; that is visible only if the test desktop's stderr was redirected to a file
+when it was started.
+
+### Recorded from the build (2026-10-17)
+
+- [x] **A1: one pinned iroh and the patched rustls on both sides.** `tmp/wsl-build.log`: the
+      Android graph (`cargo tree -i iroh` for `aarch64-linux-android`) resolves exactly one
+      `iroh v1.3.0`, and `rustls v0.23.46`. The desktop graph matches: one `iroh 1.3.0`,
+      `rustls 0.23.46`. Pass.
+- [x] **A2: every `.so` 16 KiB aligned.** `tmp/wsl-build.log` § "A2: every .so in …
+      app-release.apk": each library reports `LOAD align 0x4000`, including
+      `libtesseract_iroh.so` and `libjnidispatch.so`; one ABI packaged (`arm64-v8a`);
+      `zipalign -c -P 16 -v 4` ends "Verification successful", and the log ends `A2 PASS`. Pass.
+- [x] **A9: size added (recorded only).** APK 159,673,130 bytes (the 0.16.1 APK is about 148 MB,
+      per the plan). The iroh path adds `lib/arm64-v8a/libtesseract_iroh.so` (11,569,992 bytes)
+      and `libjnidispatch.so` (JNA, for UniFFI; 165,992), 11,735,984 bytes together. This APK
+      also carries two stray cdylibs that nothing loads, `libiroh-54bf1be5f121a1a7.so` (746,064)
+      and `libiroh_relay-8904cfa04fab3648.so` (535,392). `build-rust.sh` now deletes them, so
+      the next APK is about 1.28 MB smaller.
+
+### On the phone (not run yet: no phone on ADB)
+
+Before anything: the phone unlocked and in the user's hands for the share-sheet and settings
+steps; the test desktop running with Phone sync on; `install-test-apk.ps1` run (it installs over
+the test app only and never touches `com.v3sper.tesseract`); the test app paired from the
+desktop's iroh QR (it carries `irohId` and `irohAddrs`; scanning it is the user's step). For
+each step, start `logcat-capture.ps1 -Label <step>` in a second terminal and stop it with
+Ctrl+C afterwards.
+
+- [x] **A3: `/health` over iroh; a different desktop key fails before any request.** User: open
+      the test app (any sync runs the walk). One capture (`logcat-capture.ps1 -Label a3`) holds
+      both halves:
+      - right key: `TesseractIroh: request GET /health -> 200 … via direct <addr> …` (or
+        `via relay`), then `js: sync: walk found iroh://<id> after <n> ms`. If the desktop's
+        stderr is captured, the matching `[tesseract] iroh GET /health from <phone EndpointId>`;
+      - wrong key: `TesseractIroh: probe wrong key: A3 pass: the desktop's socket <ip:port>
+        presented its own key and TLS refused it (key <id10>… dialled at <ip:port> only, after
+        <n> ms): local TLS: …`, repeated as `js: sync: iroh: A3 wrong-key probe: A3 pass: …`.
+        The probe runs once per process, right after the first `/health` that answers.
+
+      **Pass only on the `A3 pass` line:** our TLS refused the key that a reachable direct
+      socket presented (`invalid peer certificate: UnknownIssuer`). A timeout, a network
+      failure, or "not reached at a direct address right now" is `A3 inconclusive` and proves
+      nothing (2026-10-17 review caveat: it must be an identity/TLS failure at a reachable
+      direct address, not a timeout). For a direct route, put the phone on the desktop's Wi-Fi,
+      force-stop the app and open it again. `A3 FAIL` (a connection completed) fails the gate.
+      With the desktop's stderr captured, no `[tesseract] iroh` line may appear for the probe:
+      it never reaches the router.
+
+      **Wrong-key half, rerun on Wi-Fi (2026-10-17 17:48 IST): `A3 pass`.** The first try
+      (15:47, `tmp/stageA-tools/logs/a3-pairing-20261017-154604.log`) was `A3 inconclusive`
+      (relay only, nothing dialled). Rerun with the phone on the home Wi-Fi (`192.168.1.7`,
+      same /24 as the desktop's `192.168.1.4`), test app force-stopped then started by
+      `am start`. Capture `tmp/stageA-tools/logs/a3-a10-direct-20261017-174835.log`:
+      `request GET /health -> 200 249 B in 36 ms via direct 192.168.1.4:61169 rtt 10 ms`, then
+      `probe wrong key: A3 pass: the desktop's socket 192.168.1.4:61169 presented its own key
+      and TLS refused it (key sy7aqft7fp… dialled at 192.168.1.4:61169 only, after 18 ms): local
+      TLS: the cryptographic handshake failed: error 48: invalid peer certificate:
+      UnknownIssuer`, repeated as `js: sync: iroh: A3 wrong-key probe: A3 pass: …`. The
+      desktop's stderr (`tmp/test-desktop-stderr.log`) gained exactly eight `[tesseract] iroh`
+      lines for that launch, one per phone request (`GET /health`, `GET /devices/me/commands`,
+      `POST /devices/me/sync-report` ×2, `/tags`, `/collections`, `/objects`, `/tombstones`)
+      and none for the probe. (The same `A3 pass` line, at 192.168.1.4:61169, is also in the
+      earlier capture at 15:50:04.) With the right-key half recorded earlier (POST /pair 200,
+      GET /health 200 over the relay), **A3 passes**.
+- [x] **A4: a cold-start share inside the 6 s deadline.** 20 runs on Wi-Fi, then 20 on mobile
+      data (Wi-Fi off). Each run: the user force-stops the test app (Settings → Apps → Tesseract
+      Test → Force stop, or `adb shell am force-stop com.v3sper.tesseract.test`), checks it is
+      gone (`adb shell pidof com.v3sper.tesseract.test` prints nothing), shares a short text from
+      another app to "Tesseract Test" and taps Save. One capture per series
+      (`logcat-capture.ps1 -Label a4-wifi`, then `-Label a4-data`). Each run leaves, in order:
+      `TesseractShare: share: onCreate <n> ms after process start`, `share: saved 1 item(s)`,
+      `headless: starting task …`, `js: task: start (…)`, `js: task: drain done after <n> ms`,
+      `js: task: sync done <D> ms after the drain (<S> ms after start), pushed …`,
+      `js: task: end after <E> ms, service stopped=true`. A run that misses the deadline logs
+      `js: task: sync still running after 6000 ms; ending the task anyway` instead of sync done.
+      `a4-timing.ps1 -Log <capture>` prints each run and p50/p95 of **D** (sync done after the
+      drain: the deadline metric), **onCreate → sync done** and **saved → sync done** (logcat
+      timestamps: the first includes the user's time on the sheet, the second leaves it out),
+      and **E** (task end). It also flags warm runs (an onCreate more than 2000 ms after process
+      start means the process was already alive). **Pass:** Wi-Fi p95 of D ≤ 6000 ms, and in
+      every run the task ends within the deadline (E ≤ drain + 6000 ms plus a small margin). Mobile
+      data: recorded only (a miss shows "sent later").
+
+      **Run 2026-10-17 17:56–18:06 IST, driven over ADB:** each run `am force-stop`, `pidof`
+      empty, an explicit `SEND` (`text/plain`, a one-line "Stage A <net> run <n>" text) to
+      `com.v3sper.tesseract.test/expo.modules.shareintent.ShareActivity`, then a tap on the
+      sheet's "Save" (found by `uiautomator dump`, 2.8–6.7 s after the intent; that dwell is in
+      onCreate → sync done but not in D). Driver `tmp/stageA-tools/runner/a4-drive.ps1`. All 40
+      runs cold (onCreate 79–147 ms after process start).
+      - **Wi-Fi (home Wi-Fi, desktop on the same LAN): PASS.** 20/20 complete. D p50 688 ms,
+        **p95 1196 ms**, max 1602 ms; saved → sync done p50 1908 / p95 2403 ms; onCreate → sync
+        done p50 5167 / p95 7142 ms; E p50 707 / p95 1227 ms; drain p50 21 ms. 0 deadline
+        misses, 0 late task ends. Routes in the capture: 124 exchanges `via direct
+        192.168.1.4:61169`, 23 `via direct 100.102.140.112:61169` (Tailscale), 13 `via relay`
+        (the parked command polls). A cargo/rustc build from the parallel v0.32.2 worktree
+        started at 17:59, so runs 4–20 ran with the desktop CPU loaded; the p95 is far inside
+        6 s either way. Capture `tmp/stageA-tools/logs/a4-wifi-20261017-175554.log`, table
+        `tmp/stageA-tools/logs/a4-wifi.csv`.
+      - **Mobile data (Airtel LTE, Wi-Fi off; the phone's Tailscale VPN stays up): recorded.**
+        20/20 complete. D p50 1279 ms, **p95 2912 ms**, 1 miss (run 14: the first `GET /health`
+        took 5608 ms over the relay, `js: task: sync still running after 6000 ms; ending the task
+        anyway`, `task: end after 6027 ms`; the process lived and that sync finished at 8403 ms,
+        `pushed 1`). saved → sync done p50 2472 / p95 4093 ms; onCreate → sync done p50 5567 /
+        p95 6868 ms; E p50 1304 / p95 2928 / max 6027 ms. 0 task ends past drain + 6000 ms +
+        500 ms. No build running. Routes: 67 `via direct 100.102.140.112:61169` (the desktop's
+        Tailscale address, through the phone's Tailscale tunnel, not a hole-punch), 95 `via
+        relay https://aps1-1.relay.n0.iroh.link./`; the route flipped direct ↔ relay inside
+        most runs. Capture `tmp/stageA-tools/logs/a4-data-20261017-180116.log`, table
+        `tmp/stageA-tools/logs/a4-data.csv`.
+
+      **A4 passes** (Wi-Fi p95 1196 ms; every task ended inside the deadline on both networks).
+- [ ] **A5: 200 MB both ways, direct and relayed, JS memory flat.** With the user's yes, put a
+      200 MB file on the phone (`MAX_ATTACHMENT_BYTES` is 210 MiB); the user attaches it from
+      the composer. Run `a5-meminfo.ps1 -Label a5-up-direct` beside the capture. Upload
+      evidence: `js: sync: upload <id> start (<bytes> bytes)`, `TesseractIroh: upload PUT
+      /attachments/<id> -> 2xx … in <ms> ms via direct …`, `js: sync: upload <id> answered
+      <status> after <n> ms`. Download: drop a 200 MB file on the test desktop and open it on
+      the phone: `TesseractIroh: download GET /attachments/<id> -> 200 <bytes> B in <ms> ms via …`
+      and `js: sync: download <id> done after <n> ms`. Relayed: repeat both on mobile data and
+      check the line says `via relay https://…`; if it says `direct` (hole-punching worked, see
+      A8), the user adds a temporary Windows Firewall rule blocking the test desktop's UDP and
+      removes it afterwards. **Pass:** all four complete; times recorded; the CSV from
+      `a5-meminfo.ps1` shows the app's Java heap and total PSS flat during each transfer (no
+      climb of anything like 200 MB).
+
+      **Run 2026-10-17 18:07–18:33 IST: three of four done, INCONCLUSIVE overall** (the direct
+      download is blocked, see below). How it was driven: the share sheet caps one file at
+      `ShareItem.MAX_BYTES` = 200,000,000 bytes (not 210 MiB), so the test files are exactly
+      200,000,000 random bytes (`tmp/stageA-tools/data/`, gitignored). Shell can't grant the test
+      app a MediaStore URI (`SecurityException: com.v3sper.tesseract.test has no access to
+      content://media/external/file/…`) and the app has no storage permission, so each upload
+      file was pushed to `/sdcard/Download/tesseract-stageA/`, moved into the test app's own
+      `/sdcard/Android/data/com.v3sper.tesseract.test/files/tesseract-stageA/`, and shared as a
+      `file://` URI (`application/pdf`) to the share sheet, Save tapped over ADB, then the app
+      brought to the front with `am start` so the upload ran in the foreground. Downloads: a
+      200,000,000-byte `.png` imported on the test desktop (`import_files_to_vault` over CDP,
+      into the Inbox), pulled by a phone sync, then opened with `am start -a VIEW -d
+      tesseract://image/<id>` on the test app's `MainActivity`, which runs
+      `ensureAttachmentDownloaded`. Memory sampled every ~2–3 s by
+      `tmp/stageA-tools/runner/meminfo.sh` (`dumpsys meminfo <pid>`; the stock
+      `a5-meminfo.ps1` stalled after 4 minutes, its CSV is
+      `tmp/stageA-tools/logs/a5-up-relay-20261017-180948.csv`).
+      - **Upload, relayed (Airtel LTE, Wi-Fi off): done.** `upload PUT /attachments/01a149e6-…
+        -> 200 200000000 B in 72823 ms via relay https://aps1-1.relay.n0.iroh.link./ rtt 353 ms`
+        (about 2.7 MB/s), `upload … answered 200 after 72837 ms`. The desktop's copy is
+        byte-identical (`cmp`). Memory over the transfer (23 samples): Java heap 16.6–17.7 MB
+        (rise 0.6 MB), native 194.9–197.5 MB, total PSS 359.3–363.7 MB (rise 1.0 MB): flat. The
+        first attempt failed: the share task ended at its 6 s deadline with the upload running,
+        the process went to the cached state (`isPendingFreeze=true`), and the upload ended
+        `failed after 36680 ms …: ERR_IROH connection failed: connection failed: send_request:
+        connection error`; the retry (desktop "Sync now" with the app in front) is the run above.
+        So a 200 MB share from the share sheet with the app closed does not finish in the
+        background; it finishes on the next foreground sync. Capture
+        `tmp/stageA-tools/logs/a5-up-relay-20261017-180949.log`, memory
+        `tmp/stageA-tools/logs/a5-up-relay-mem2.csv`.
+      - **Download, relayed (LTE): done.** `download GET /attachments/01a149ea-0d01-… -> 200
+        200000000 B in 131604 ms via relay https://aps1-1.relay.n0.iroh.link./ rtt 69 ms`, `js:
+        sync: download … done after 131614 ms` (about 1.5 MB/s). Memory during the transfer
+        (18:23:59–18:26:11): Java heap 16.4–17.5 MB, total PSS 359.8–365.0 MB: flat. **Two seconds
+        after the download finished** one sample showed Java heap 221,988 KB and total PSS
+        571,925 KB, back to 20.4 MB / 370 MB at the next sample: that is the image screen
+        opening the 200 MB file (random bytes, not a real PNG), not the transfer. Worth a look
+        for big real photos, outside this gate. Capture
+        `tmp/stageA-tools/logs/a5-down-relay-20261017-182106.log`, memory
+        `tmp/stageA-tools/logs/a5-down-relay-mem.csv`.
+      - **Upload, Wi-Fi: done, route unclear.** `upload PUT /attachments/01a149f4-… -> 200
+        200000000 B in 16215 ms via relay https://aps1-1.relay.n0.iroh.link./ rtt 8 ms` (12.3
+        MB/s). The requests just before it went `via direct 192.168.1.4:61169` (rtt 5–7 ms), and
+        right after it the route line flipped to `now relay … (rtt 8 ms)`. An 8 ms rtt and
+        ~99 Mbit/s say the bytes went over the LAN; the `via` label is read when the transfer
+        ends, so it names the path at that moment, not the one the bytes took. Byte-identical on
+        the desktop. Memory (pid 10242, after its start-up): Java heap 15.5–21.2 MB, total PSS
+        360.2–370.5 MB: flat. Capture `tmp/stageA-tools/logs/a5-up-direct-20261017-183127.log`,
+        memory `tmp/stageA-tools/logs/a5-up-direct-mem.csv`.
+      - **Download, Wi-Fi: BLOCKED.** From about 18:22 every Tauri `invoke` on the test desktop
+        hangs (`server_status`, `get_settings`, `retag_progress`, even a raw `fetch` to
+        `http://ipc.localhost/…` from the WebView: no answer in 10 s), while plain JS over CDP
+        answers and the window isn't hung (`IsHungAppWindow` false). The last calls that answered
+        were `import_files_to_vault` of the relayed-download `.png` (2.3 s) and, before it, one
+        `request_device_sync`; the next `request_device_sync` (18:22) never returned. The phone's
+        HTTP/iroh requests to the same desktop kept working (polls, syncs, the 18:32 upload).
+        Cause not found; the desktop needs a look (and probably a restart) before the direct
+        download and A6 can run. The second import (`a5-down-direct.png`) never happened.
+
+      Leftovers on the test Vault: the PDF objects `a5-up-relay.pdf` and `a5-up-direct.pdf` and
+      the image `a5-down-relay.png`, each 200,000,000 bytes, plus 40 one-line notes from A4.
+
+      **Follow-up 2026-10-18 01:11–01:20 IST: INCONCLUSIVE, direct download not run.**
+      `adb.exe devices -l` showed no device throughout the wait, including after
+      `adb.exe start-server`; Windows showed no present Android/ADB device. The test desktop
+      was PID 46792 (`D:\cargo-target-v032test\release\desktop.exe`); CDP 9333 belonged to
+      its WebView2 child PID 19156 and targeted `Tesseract` at `http://tauri.localhost/`.
+      `tmp/stageA-tools/probe/ipc-probe.ts` answered `server_status` with
+      `{"running":true,"error":null}` at the start and end, within 10 s each time;
+      `get_settings` answered with `serverEnabled: true`, port 7415. No desktop import,
+      transfer, memory capture or phone input ran, so direct route, time, byte hash and
+      memory remain unmeasured. Existing desktop stderr:
+      `tmp/test-desktop-stderr.log` (no phone requests after restart). The phone must
+      reconnect over ADB before this line can finish.
+
+      **Follow-up 2026-10-18 01:31–01:37 IST: INCONCLUSIVE, Wi-Fi download completed but
+      a direct route was not established.** ADB saw phone `001753535000113`; the test app
+      was unlocked and in front, on home Wi-Fi (`192.168.1.7`), and the test desktop was
+      PID 46792. The phone reconnected to its iroh endpoint, and the desktop's stderr
+      (`tmp/test-desktop-stderr.log`) recorded requests from
+      `r4k2q6xr6kdg3jfqkgdhspd3iwts34tv7uy4fltqkd4wrsltojdq`. Imported
+      `tmp/stageA-tools/data/a5-down-direct.png` (200,000,000 bytes) through
+      `import_files_to_vault` into the test Inbox. Object
+      `01a14b75-5f75-7f80-b545-5c987532ee94` has attachment
+      `01a14b75-5f76-7693-bc67-e136ff91af0c`. The source and test Vault copy have
+      the same SHA-256,
+      `9C55F745FA3EA224E806B221287E969688284FCEA4FC0FCFE123846F85873E6B`.
+      Opening that object on the phone produced `download GET /attachments/01a14b75-5f76-…
+      -> 200 200000000 B in 11614 ms`, followed by `js: sync: download … done after
+      11634 ms`. Both lines are in
+      `tmp/stageA-tools/logs/a5-down-direct-20261018-013129.log`. The native route line
+      says **`via relay https://aps1-1.relay.n0.iroh.link./`**; another test-app launch
+      also selected the relay. Therefore this run does not prove a direct Wi-Fi download,
+      even though the transfer was fast. The desktop's iroh UDP port was 62238 during this
+      run, versus 61169 in the earlier direct-route capture; whether the phone retained
+      that older direct-address hint was not verified. The release test app is not
+      debuggable (`run-as` refused), so the downloaded phone file could not be
+      independently hashed; the native 200,000,000-byte completion line is the phone-side
+      evidence. Memory samples in
+      `tmp/stageA-tools/logs/a5-down-direct-20261018-20261018-013325.csv` were flat
+      during the transfer (01:34:29–01:34:42): Java heap 16,508–18,104 KB, native heap
+      199,656–203,056 KB, total PSS 377,914–382,768 KB. At 01:34:44, after download
+      completion, the invalid random-byte PNG screen briefly raised Java heap to 222,132 KB
+      and total PSS to 593,469 KB, as in the relayed download. Every
+      `tmp/stageA-tools/probe/ipc-probe.ts` check before and after import, before and after
+      the transfer, and during A6 answered `server_status`; none timed out, so no dump was
+      needed. A5 remains unticked: the direct route and a phone-file hash need evidence.
+      **Follow-up 2026-10-18 02:41–03:05 IST: four 200 MB transfers completed;
+      direct and relay bytes measured, phone download hashes unavailable.** Installed
+      `tmp/v032-build/tesseract-test-v032-iroh.apk` (158,395,310 bytes) with
+      `install-test-apk.ps1` (`adb install -r`); the test package kept its pairing and the
+      real package was unchanged. On first launch, `/health` returned 200 over iroh.
+      The QR still held port 61169, while the desktop endpoint used port 57078. Without
+      re-pairing, iroh discovered that port: a direct candidate at
+      `100.102.140.112:57078` appeared in the initial sync, then
+      `192.168.1.4:57078` appeared before the Wi-Fi download. These addresses are
+      candidate lists, not proof of the selected socket. The byte counters prove
+      direct UDP versus relayed datagrams. The phone was on Wi-Fi with Tailscale ON
+      for direct tests; for relay tests it was on Airtel LTE with Wi-Fi and Tailscale
+      OFF. No re-pair or desktop restart occurred.
+
+      | A5 run | 200,000,000-byte exchange | Direct / relay datagram bytes | Memory during transfer (Java heap; native heap; total PSS) | Verdict |
+      |---|---|---|---|---|
+      | Wi-Fi download | 26,679 ms, `GET /attachments/01a14bb6-2af1-7cf2-a0bc-730e725cd28f` 200 | 207,059,469 / 0; `via direct`, `shared=8` | 13,116–13,740 KB; 198,852–199,968 KB; 384,804–386,334 KB (12 samples) | Direct path and flat transfer memory PASS; phone-file hash unverified |
+      | LTE upload | 220,196 ms, `PUT /attachments/01a14bbe-9337-7c8d-99ee-82c3d2542534` 200 | 547,542 / 207,656,573 (99.74% relay); `via relay`, `shared=9` | 13,212–14,556 KB; 25,040–34,340 KB; 327,658–334,136 KB (99 samples) | PASS; phone staging file and desktop copy SHA-256 match |
+      | LTE download | 194,801 ms, `GET /attachments/01a14bc2-b0a6-7672-9719-0baa9af263ab` 200 | 491,982 / 205,492,982 (99.76% relay); `via relay`, `shared=35` | 13,304–14,868 KB; 31,760–33,772 KB; 332,683–369,147 KB (88 samples) | Relay path and flat transfer memory PASS; phone-file hash unverified |
+      | Wi-Fi upload | 24,505 ms, `PUT /attachments/01a14bc9-3ca8-74c1-9738-7dc8ab706fc6` 200 | 206,967,676 / 420 (>99.99% direct); `via direct`, `shared=1` | 13,576–15,972 KB; 34,060–39,496 KB; 333,646–368,610 KB (11 samples) | PASS; phone staging file and desktop copy SHA-256 match |
+
+      The two uploads used the same test PDF. Its phone staging file, desktop source,
+      and both test Vault copies were 200,000,000 bytes with SHA-256
+      `92DC4111EA096E0EB3F1811A891EBB0C8F59A8CB4C01DE3D45347C67496AE4AE`.
+      Each download used a fresh test Inbox object. For the Wi-Fi download, the source
+      and test Vault copy matched at SHA-256
+      `9C55F745FA3EA224E806B221287E969688284FCEA4FC0FCFE123846F85873E6B`;
+      for LTE, they matched at
+      `5CE20D013C44156F3EB858235CB51B27B36180A21866897DC95B389A29110AAC`.
+      The native completion lines report 200,000,000 bytes written on the phone, but
+      Android denies ADB access to the release test app's internal attachment files
+      (`run-as: package not debuggable`). A phone-side download hash could not be
+      measured. No other bulk exchange overlapped any run; the `shared` counts came
+      from command polls and small sync requests. Endpoint-wide counters also appear
+      on those small exchange lines, so their byte totals must not be added to the
+      attachment totals.
+
+      Direct-download capture and memory:
+      `tmp/stageA-tools/logs/a5-down-bytecount-20261018-024536-20261018-024538.log`
+      and `a5-down-bytecount-20261018-024536-20261018-024537.csv`. Relay-upload:
+      `a5-up-relay-bytecount-20261018-025132-20261018-025133.log` and `.csv`.
+      Relay-download:
+      `a5-down-relay-bytecount-20261018-025713-20261018-025715.log` and `.csv`.
+      Direct-upload:
+      `a5-up-direct-bytecount-20261018-030313-20261018-030315.log` and
+      `a5-up-direct-bytecount-20261018-030313-20261018-030314.csv`. All files are
+      under `tmp/stageA-tools/logs/`. `ipc-probe.ts` answered `server_status` before,
+      during (~15 seconds into each transfer), and after every run; no timeout or dump.
+      The 200 MB invalid PNG briefly raised Java heap to about 219 MB just after each
+      download ended, when the image viewer opened it; transfer-window memory stayed
+      flat. Wi-Fi, Tailscale, Phone sync, and mobile data were restored to ON;
+      `svc power stayon false` was run; the pushed phone file was deleted; the test
+      app was left idle and captures were stopped. **A5 transport and memory criteria
+      pass; the additional phone-file hash requirement remains unverified.**
+- [x] **A6: Phone sync off cuts a connected phone.** The test app in front for at least 30 s, so
+      its command channel has `GET /devices/me/commands` parked (each answers after 25 s:
+      `request GET /devices/me/commands -> 200 … in ~25000 ms`). Run `a6-sync-off.ps1`; when it
+      says so, switch Phone sync off on the test desktop and press Enter in the same second.
+      Evidence: `TesseractIroh: request GET /devices/me/commands failed after <n> ms peer …:
+      ERR_IROH… …` and `js: sync: GET /devices/me/commands no answer after <n> ms: …`. The script
+      measures the phone's clock against the PC's and prints the gap from Enter to the first of
+      those lines (Enter is a manual mark, good to about a second). **Pass:** the parked poll
+      ends within 5 s. Turn Phone sync back on afterwards.
+
+      **2026-10-17: BLOCKED, not run.** The plan was to switch Phone sync off on the test desktop
+      through the command its toggle calls (`update_settings` with `serverEnabled: false`) over
+      CDP 9333. From about 18:22 the test desktop answers no Tauri `invoke` at all (details under
+      A5, "Download, Wi-Fi"), so the switch can't be flipped from CDP, and the desktop's own
+      toggle goes through the same IPC. Phone sync was never switched off; `serverEnabled` was
+      `true` at 17:52 and the phone kept syncing over iroh through 18:48. Needs the test desktop
+      looked at (probably restarted, with its stderr redirected again) before A6 can run.
+
+      **Follow-up 2026-10-18 01:11–01:20 IST: INCONCLUSIVE, not run.** Desktop IPC recovered
+      after restart (`server_status` answered twice; `get_settings` showed Phone sync ON),
+      but ADB listed no phone, so no parked `GET /devices/me/commands` or switch-off
+      measurement was possible. Phone sync stayed ON. No A6 capture was started.
+
+      **Follow-up 2026-10-18 01:36–01:37 IST: PASS.** The unlocked test app had been
+      foreground for more than 30 s, with a `GET /devices/me/commands` parked. The phone
+      clock offset was −1,232 ms (ADB round trip 61 ms). The test desktop's
+      `update_settings({ patch: { serverEnabled: false } })` was sent at PC epoch
+      1792267578949 ms and returned `serverEnabled: false` at 1792267579145 ms. Phone
+      logcat recorded `request GET /devices/me/commands failed after 8046 ms` at phone
+      epoch 1792267577850 ms, **133 ms after the clock-adjusted send mark**, followed by
+      `js: sync: GET /devices/me/commands no answer after 8052 ms`. This is below the
+      5,000 ms gate. Capture:
+      `tmp/stageA-tools/logs/a6-sync-off-r2-20261018-013616.log`. Phone sync was turned
+      back ON (`serverEnabled: true`, port 7415); `/health` returned 200, and sync run 8
+      ended `ok` at phone epoch 1792267604305 ms. The test app remained foreground,
+      Wi-Fi ON, `mStayOn=false`; the gate's own captures were stopped. The Stage A upload
+      staging directory under `/sdcard/Download/` was empty, and the test app's external
+      staging directory did not exist.
+- [x] **A7: the long poll recovers after a Wi-Fi ↔ mobile data switch.** The test app in front,
+      its poll parked as in A6. The user turns Wi-Fi off (the phone moves to mobile data), waits
+      a minute, then turns it back on. Evidence: `TesseractIroh: network: default network
+      changed, telling iroh` (or `default network lost` / `addresses changed`), then the first
+      `request GET /devices/me/commands -> 200 …` after it. `a7-switch.ps1 -Log <capture>`
+      prints each switch and the time to the next answered poll. **Pass:** within 30 s of each
+      switch, both directions. Caveat: if the switch kills the parked poll, the channel waits
+      15 s (`RECONNECT_DELAY_MS`) before the next poll, which then parks for 25 s, about 40 s in
+      all; only a poll that survives the switch (QUIC migration) can pass on its own. A "Sync
+      now" pressed on the test desktop answers a parked poll at once; record which way the poll
+      was answered.
+
+      **Run 2026-10-17 18:33–18:48 IST: PASS.** Test app in front, poll parked, Wi-Fi switched
+      with `cmd wifi set-wifi-enabled disabled|enabled` every 75 s (driver
+      `tmp/stageA-tools/runner/a7-drive.ps1`, logs `tmp/stageA-tools/logs/a7-drive.txt` and
+      `a7-drive2.txt`); the phone moved between the home Wi-Fi and Airtel LTE (`Active default
+      network` 344 = LTE, 346/348/349 = Wi-Fi). Switch times are PC marks moved onto the phone's
+      clock (phone −995 ms). Nobody pressed "Sync now"; every answer is the desktop's normal 25 s
+      empty answer.
+
+      | Switch (PC time) | To | First poll answered after it | That poll |
+      |---|---|---|---|
+      | 18:33:22.5 | LTE | +10.3 s, `-> 200 15 B in 25235 ms via relay` | parked 14.9 s before the switch: survived it |
+      | 18:34:38.5 | Wi-Fi | +9.6 s, `in 25071 ms via relay` | parked 15.4 s before: survived |
+      | 18:43:26.4 | LTE | +19.1 s, `in 35819 ms via relay` | parked 16.7 s before: survived (stretched by ~11 s) |
+      | 18:44:42.3 | Wi-Fi | +18.6 s, `in 25129 ms via relay` | parked 6.6 s before: survived |
+      | 18:45:58.3 | LTE | +18.7 s, `in 25993 ms via relay` | parked 7.3 s before: survived |
+      | 18:47:14.2 | Wi-Fi | +18.2 s, `in 25136 ms via relay` | parked 6.9 s before: survived |
+
+      Not counted: the 18:35:54 switch to LTE, because the user opened another app 9 s later and
+      the poll ended `failed after 25416 ms …: ERR_IROH_CANCELLED cancelled` (the app leaving the
+      front, not the network). No poll failed because of a switch, so `RECONNECT_DELAY_MS`
+      never came into play.
+
+      **Finding: the module never saw a switch.** The capture has **zero** `network: …, telling
+      iroh` lines, so iroh's `network_change` was never called. Suspected cause (not proven): the
+      phone runs the Tailscale VPN, and the test app's uid is inside the VPN's uid ranges, so
+      `registerDefaultNetworkCallback` reports the VPN network, which stays the same across a
+      Wi-Fi ↔ LTE switch (only its underlying network changes, and tun0's addresses don't). iroh
+      recovered on its own here because the polls rode the relay, but A7 hasn't been measured on
+      a phone without a VPN, where the callback path would actually run. `a7-switch.ps1` finds
+      no switches in this capture for that reason; the table was built from the PC marks.
+      Capture `tmp/stageA-tools/logs/a7-switch-20261017-183243.log` (routes: 91 exchanges via
+      relay, 7 via direct 192.168.1.4:61169, 7 via direct 100.102.140.112:61169).
+- [x] **A8: Jio/Airtel data vs the home connection: direct or relayed (recorded only).** From the
+      A4 and A5 mobile-data captures: the `via direct <addr>` / `via relay <url>` of each
+      `TesseractIroh` exchange, and `js: sync: iroh: to <id10>… now <kind> <addr> (rtt …)` when
+      the route changes (iroh starts relayed and moves to direct when hole-punching works).
+      `a7-switch.ps1 -Log <capture>` also lists every route change. Record the carrier, the
+      final route and the RTT, for Wi-Fi and each carrier.
+
+      **Recorded 2026-10-17 (A4, A5 and A7 captures).** Carrier: **Airtel only**; both SIMs are
+      Airtel ("Airtel FastLane", data on `airtelgprs.com`), so there is no Jio number. The phone
+      runs the Tailscale VPN throughout, which routes only tailnet addresses (`100.102.140.112/32`
+      and `fd7a:115c:a1e0::/48`) through tun0.
+      - **Home Wi-Fi (Airtel broadband, same LAN as the desktop):** mostly `via direct
+        192.168.1.4:61169`, median rtt 8 ms (124 of 160 exchanges in `a4-wifi`); some `via direct
+        100.102.140.112:61169` (Tailscale, median 13 ms); the parked command polls usually
+        reported `via relay`.
+      - **Airtel LTE:** no hole-punched direct path to the home's public address appeared in any
+        capture. Exchanges went `via relay https://aps1-1.relay.n0.iroh.link./` (median rtt 62 ms
+        in `a4-data`, 78 ms in `a5-up-relay`, 68 ms in `a5-down-relay`) or `via direct
+        100.102.140.112:61169`, the desktop's Tailscale address (median 63 ms), which is a direct
+        path only because Tailscale carries it. The route flipped direct ↔ relay inside most
+        A4 runs (`js: sync: iroh: to 2cmn6tta2a… now …`); both 200 MB transfers ran over the
+        relay (about 2.7 MB/s up, 1.5 MB/s down).
+      - Across every capture from 17:48 on, the only direct addresses seen are
+        `192.168.1.4:61169` (142 exchanges) and `100.102.140.112:61169` (108). Without Tailscale
+        on the phone, LTE would presumably be relay-only; not measured.
+- [x] **A10: Windows Firewall on a clean profile (recorded).** On a Windows profile or machine
+      where `desktop.exe` has no firewall rule yet, start the test desktop. First sync the phone
+      over mobile data (relay): record whether a firewall prompt appeared and whether the sync
+      worked (`via relay`). Then on the same Wi-Fi with the prompt answered "Allow" (private
+      networks): the route should become `via direct <desktop LAN ip:port>`. Record both, and
+      whether "Cancel" leaves the relay working. No phone log line shows the prompt itself; the
+      evidence is the user's note plus the route lines.
+
+      **Direct half (2026-10-17 17:48 IST): direct on the LAN.** After the relay half (no
+      prompt, no rule, every request `via relay`), the user added the inbound rule
+      "TesseractTest v032" (Allow, Private profile, program
+      `D:\cargo-target-v032test\release\desktop.exe`, the running PID 816's path); the PC is on
+      Ethernet (Private) plus Tailscale. With the phone on the same Wi-Fi, every exchange of the
+      A3 rerun went `via direct 192.168.1.4:61169` (rtt 8–15 ms; capture
+      `tmp/stageA-tools/logs/a3-a10-direct-20261017-174835.log`), and the route line was
+      `js: sync: iroh: to 2cmn6tta2a… now direct 192.168.1.4:61169 (rtt 10 ms)`. Not tested:
+      "Cancel" on the prompt, because no prompt ever appeared on this profile. Note the earlier
+      capture (`a3-pairing-20261017-154604.log`) already shows `via direct 100.102.140.112:61169`
+      and `192.168.1.4:61169` at 15:50:04, then back to relay at 15:50:29; whether the rule
+      existed by 15:50 isn't recorded, so that capture says nothing about direct without a rule.
+
 ## v0.32.2 — Updates arrive only as a signed APK (phone)
 
 Two upgrade runs, because the "Tesseract Test" app has its own application id and debug key:
@@ -3516,3 +3960,138 @@ changes with a reinstall. Install it in place over the current test build.
       empty (no notes, not paired). The cloud check above (`bmgr backupnow`) doesn't cover this:
       on Android 12+ some manufacturers run D2D even with `allowBackup="false"`, and only the
       rules file stops it. If neither can run, write down that D2D is unverified.
+
+## v0.32 (Stage B): iroh on the test phone
+
+Use a new Tesseract Test APK and the uninstalled test desktop. Build the native library with
+`apps/mobile/modules/iroh-transport/build-rust.sh` in WSL first. This APK has no
+`EXPO_PUBLIC_IROH_PROTO` switch. None of these boxes was checked on a phone when this section was written.
+
+### Recorded from the build (2026-10-19)
+
+Built in WSL from `940ed1f` plus the uncommitted Stage B tree (`tmp/wsl-v032b-build.sh`, log
+`tmp/v032b-build/build.log`), before fix round r3 landed. The Kotlin module compiled for the
+first time. A1: one `iroh v1.3.0`, `rustls v0.23.46`, no `iroh-http-core` in the graph. A2: every
+`.so` aligned at `0x4000`, `zipalign -c -P 16` verified. A9: APK 153,936,853 bytes (was
+159.7 MB at Stage A); `libtesseract_iroh.so` 10.8 MB. Merged manifest (`aapt2 dump xmltree`):
+`com.v3sper.tesseract.test`, no `usesCleartextTraffic`, `allowBackup=false`,
+`dataExtractionRules` present, `CHANGE_WIFI_MULTICAST_STATE` kept, no `expo.modules.updates`;
+no zeroconf file in the APK. Nothing below was run on the phone with this APK.
+
+- [x] **Upgrade (manual 4).** Install over a v0.31 test pairing. The pairing screen says
+      "Tesseract now uses an end-to-end encrypted connection to your desktop. Scan a new Pairing
+      Code to reconnect." Existing local notes remain. Scan a fresh QR.
+      (checked 2026-10-19, agent run: tmp/stageB/device-run/c-install.log, c-upgrade-ui.xml, d-phone-notes.xml)
+- [x] **Short-code comparison (manual 5).** The phone's Device Key short code matches the
+      desktop approval dialog exactly (eight uppercase hex characters). Approve, then send a
+      note and photo to the desktop and pull a desktop Object back.
+      (checked 2026-10-19, agent run: tmp/stageB/device-run/d-approval-phone-ui.xml, d-desktop-approval.png, d-logcat-buffer.log, d-phone-notes.xml)
+- [x] **Large transfer and adapter (manual 3, 5).** Repeat Stage A A3–A7 with this adapter,
+      including the relayed 200 MB transfer. Upload and download a 200 MB file; check bytes and
+      the phone's foreground behavior during the transfer.
+      Not ticked (2026-10-19): Wi-Fi 200 MB both ways, A4, A6 and A7 with the VPN on passed; the
+      relayed 200 MB (needs Tailscale off on the phone) and A3's wrong-key half are open.
+      Partly checked 2026-10-19 (device runs r7–r12): r7 relayed a 200,000,000-byte upload and download with the app foreground throughout, and source/Vault hashes matched; still to do: A3 wrong-key probe and phone-side hash of the downloaded file, which stayed in private app storage.
+      Checked 2026-10-20: the wrong-key half is covered by r11 (wrong desktop key, on the phone) and r13 (valid token from a different key gets `not paired`, tmp/stageB/device-run/r13/report.md). A phone-side hash of the downloaded file can't be taken from private app storage; byte counts and desktop-side hashes matched.
+- [x] **Paths (manual 6).** Check same Wi-Fi; mobile data with a relayed connection and a direct
+      upgrade if available; tailnet with the relay blocked on the desktop; then relay and
+      tailnet both down. Test with and without the VPN when Wi-Fi gives way to mobile data.
+      Not ticked (2026-10-19): Wi-Fi and mobile data with Tailscale on were seen; VPN off, relay
+      blocked and both-down need VPN and hosts-file changes; pending-user.
+      Partly checked 2026-10-19 (device runs r7–r12): r7 saw same-Wi-Fi direct, mobile-data relay and VPN-off switching; r7b saw direct tailnet traffic with the relay blocked; still to do: relay and tailnet both down, and a mobile-data direct upgrade if available.
+      Checked 2026-10-20: both down: at 12:38 IST on 2026-10-19 (r7c, written up 2026-10-20), with the relay blocked by a temporary outbound rule for the test exe and the phone on mobile data, sync run 97 failed with exactly "Couldn’t reach your desktop. Open Tesseract there and try again.", not the wrong-key sentence. The tailnet path was down too: in r7b the same relay block left the tailnet path working, while here the direct path timed out (tmp/stageB/device-run/r7/r7c-bothdown-logcat.txt, firewall-r7c.log). A direct upgrade on mobile data was never seen in Stage A or B; that is why v0.32.4 runs our own relay.
+- [x] **Disconnect (manual 7).** Disconnect this Device during an upload and while its
+      foreground command request waits. Check that both stop. Turn Phone sync off on the
+      desktop and confirm the phone stops without losing local notes.
+      (checked 2026-10-19, agent run: tmp/stageB/device-run/f-disconnect-upload.json, f-disconnect-idle.json, e-a6-mark.txt, logcat-main.log)
+- [x] **Closed-app share (manual 8).** Share a photo with the test app closed, once on Wi-Fi
+      and once on mobile data. Record whether each reaches the desktop now or stays queued.
+      (checked 2026-10-19, agent run: tmp/stageB/device-run/g-closed-share.log, g-closed-share-data.log)
+- [x] **Wrong desktop (manual 9).** Point the paired phone at a scratch desktop with another
+      desktop key. It says "This doesn't look like your desktop. Re-pair to continue." It must
+      not report a generic network failure.
+      Not ticked (2026-10-19): needs a scratch desktop with another key; pending-user.
+      Checked 2026-10-19 (device run r11): APK `v032e` reached a scratch desktop with another key over a direct path. The sync sheet showed the exact wrong-key sentence without a generic network error or `Error: ` prefix.
+- [ ] **Restore (manual 10, D6).** After a Vault restore to a second Windows user profile and
+      desktop confirmation, the phone gets the wrong-key sentence. Re-pair to that same Vault;
+      check that its existing notes remain and unsent changes sync.
+      Not ticked (2026-10-19): needs a second Windows user profile; pending-user.
+      Partly checked 2026-10-19 (device runs r7–r12): r7d reached the restored scratch Vault in the same Windows profile, showed the wrong-key sentence, re-paired and delivered an unsent note while keeping existing notes; still to do: repeat after a restore and confirmation under a second Windows user profile.
+- [ ] **Four connection sentences (D11).** Check each case separately. Unreachable says
+      "Couldn’t reach your desktop. Open Tesseract there and try again." A disconnected Device
+      says "This Device is no longer paired with your desktop. Scan a new Pairing Code to
+      reconnect." D11 retains an another-Vault safety-net sentence, but the 2026-10-19 decision
+      says it cannot be produced in v0.32 and the manual checklist does not expect it. A wrong
+      desktop key says "This doesn't look like your desktop.
+      Re-pair to continue." These are the strings in `lib/pairing-payload.ts`. After a
+      Disconnect or Reset desktop identity, the pairing screen shows the disconnected sentence
+      above, not its own. The sync sheet's Last error shows the unreachable sentence with no
+      "Error: " in front. Regression: an upgraded v1 pairing still shows the end-to-end
+      sentence, and the phone's own Disconnect still shows "Disconnected from your desktop. …".
+      Not ticked (2026-10-19): unreachable matched; the disconnected screen shows a different
+      sentence (finding below); another Vault and wrong key were not reached.
+      Partly checked 2026-10-19 (device runs r7–r12): r7 showed the bare unreachable Last error and the phone's own Disconnect sentence; r7d showed the desktop-initiated disconnected sentence on an older APK; r11 showed the bare wrong-key sentence on APK `v032e`; still to do: check the disconnected sentence after desktop Disconnect and Reset on the current APK, and repeat the v1 upgrade regression on it. The another-Vault sentence is not a manual check under D11.
+      Partly checked 2026-10-20 (r15, APK `v032e`, test desktop PID 14076): after the desktop's Disconnect (13:57 IST) and after Reset desktop identity (14:02 IST) the pairing screen read exactly "This Device is no longer paired with your desktop. Scan a new Pairing Code to reconnect."; both re-pairs showed Device Key `6C6DD6F2` on both sides and synced direct, and the existing notes stayed. The test desktop key is now `7DECFBDC`. The sync sheet can't be opened while unpaired, so Last error after these two isn't observable (r7/r11 covered it for unreachable and wrong key). Still open: the v1-upgrade regression on `v032e`, which needs an older APK installed over the test app and so wipes its data (tmp/stageB/device-run/r15/report.md).
+
+### Results (2026-10-19)
+
+Agent run over ADB, 01:11–02:27 IST, phone `001753535000113` with the Stage B test APK
+(`tmp/v032b-build/tesseract-test-v032b.apk`, installed with `adb install -r` over the Stage A
+test app; the real app stayed at 0.16.0). Every input went through a gate that checks the
+foreground app, the lock, the keyboard and recent notifications. Phone logcat:
+`tmp/stageB/device-run/logcat-main.log`; the full report is `tmp/stageB/device-run/report.md`.
+The phone was on the home Wi-Fi (`192.168.1.7`) with Tailscale on throughout, except where
+mobile data is named.
+
+- **Upgrade.** The pairing screen showed the end-to-end sentence word for word. After pairing,
+  the Stage A notes of 17 October were still in the Notes list.
+- **Round trip.** A note typed on the phone reached the test Vault (`POST /objects` 200 in
+  16 ms, direct) and `get_object` on the desktop. A shared 109,887-byte JPEG uploaded in 371 ms,
+  direct; the Vault copy has the same SHA-256. A note made on the desktop appeared in the
+  phone's Notes list after one sync.
+
+| Check | Stage A | Stage B (2026-10-19) |
+|---|---|---|
+| A4 cold-start share, Wi-Fi, D (sync after drain) | 20 runs, p50 688 ms, p95 1196 ms | 12 runs, all cold, p50 742 ms, p95 1588 ms, max 1588 ms, 0 misses, every task ended in time: **pass** |
+| A5 upload 200 MB, Wi-Fi | 24,505 ms, direct | 10,871 ms, direct=207,260,841 B, relay=14,834 B; SHA-256 matches; Java heap 16.9–17.3 MB, PSS 356.7–362.7 MB: **pass** |
+| A5 download 200 MB, Wi-Fi | 26,679 ms, direct | 5,998 ms, direct=206,151,645 B, relay=60 B; phone file not hashable (app not debuggable); Java heap 17.2–18.8 MB during the transfer: **pass** |
+| A5 relayed 200 MB | upload 220 s, download 195 s | not run: forcing the relay needs Tailscale off on the phone |
+| A6 Phone sync off | 133 ms | about 50 ms (`closed by peer: phone sync is off`): **pass** |
+| A7 Wi-Fi off/on, VPN on | polls survived, via relay | polls never broke; `network: non-VPN network available / addresses changed / lost` logged each time: **pass** |
+| A7 VPN off | not run | not run (needs Tailscale off) |
+| A3 wrong-key probe | `A3 pass` | not run: `probeWrongKeyOnce` exists in `api/iroh-fetch.ts` but nothing calls it in Stage B |
+
+A4's sheet dwell (16–25 s from the intent to the Save tap) is the input gate waiting out a
+screen-filter app that reposts its notification; it is outside D. Routes in the A4 capture: 86
+exchanges direct, 11 mixed (the first request of a cold start), none relayed only.
+
+- **A5 detail.** The upload was first shared with the app closed: the share task ended at its
+  6 s deadline with the upload running, and the upload then failed after 41.7 s (`connection
+  lost: timed out`), as in Stage A. Brought to the front, the retry finished in 10.9 s. Two
+  seconds after the download the image screen opened the random-byte PNG and the Java heap
+  jumped to 222 MB for one sample, as in Stage A.
+- **Disconnect.** During the upload: `ERR_IROH_NOT_PAIRED` 0.3 s after the confirm; after
+  re-pairing, the unsent upload resumed and arrived byte-identical (28 s). Idle in front: the
+  parked poll ended 0.3 s after the confirm. Phone sync off: the poll ended at once and the
+  Stream kept every note.
+- **Closed-app share.** Wi-Fi: sent now, sync done 739 ms after the drain. Mobile data
+  (Wi-Fi off over ADB, Tailscale on): sent now, 3,035 ms after the drain, partly relayed.
+- **Unreachable.** With the test desktop stopped, the sync sheet said "Error: Couldn’t reach
+  your desktop. Open Tesseract there and try again." (the "Error: " prefix is shown on screen).
+- **Disconnected (finding).** After Disconnect and after Reset desktop identity the pairing
+  screen said "This device is no longer paired with your desktop. It may have been revoked, or
+  the desktop updated its pairing system. Scan a new code to reconnect." That is
+  `app/pairing.tsx`'s own text, not D11's sentence in `lib/pairing-payload.ts`.
+- **Identity reset.** The phone saw the revoke first (`closed by peer: not paired`) and showed
+  the disconnected screen, so the wrong-key sentence never appears on a reset. It still needs a
+  scratch desktop (manual 9) or a restore (manual 10).
+- **LAN hint.** The QR carried `172.30.128.1:7415` (the desktop's WSL adapter) instead of
+  `192.168.1.4:7415`; the phone found the LAN path anyway through `/health`'s addresses. Bug
+  and repro in `user_test.md` § v0.32 (Stage B) Results.
+
+- **r7.** The phone stayed foreground for a relayed 200,000,000-byte upload (226,388 ms) and download (194,303 ms). Source and Vault hashes matched; the downloaded phone copy remained unhashable from outside private app storage. VPN-off switching and the bare unreachable Last error passed. See `tmp/stageB/device-run/r7/report.md`.
+- **r7b.** With the relay blocked, the phone used direct tailnet candidate `100.102.140.112:7415` with zero relay bytes. The both-down case remained open. See the r7b continuation in `tmp/stageB/device-run/r7/report.md`.
+- **r7d.** A scratch desktop produced the wrong-key sentence, though the older APK added `Error: ` and repeated it. The restored Vault copy, in the same Windows profile, produced the wrong-key sentence; re-pairing delivered an unsent note and kept existing notes. Desktop Disconnect showed the D11 disconnected sentence. The another-Vault sentence could not be produced through the v0.32 pairing flow. See `tmp/stageB/device-run/r7d/report.md`.
+- **r7f.** All 20 BLOCK/ALLOW runs reached a direct LAN or tailnet path or used that direct candidate. After phone app restart, measured BLOCK runs first became fully direct in 2,407–4,041 ms and ALLOW in 1,707–1,822 ms; one run in each state had only mixed requests in the window. D13 removed the first-phone question and left Allow optional. See `tmp/stageB/device-run/r7f/report.md` and D13 in `docs/plans/v0.32-iroh-transport.md`.
+- **r11.** APK `v032e` installed over the paired app without re-pairing. Against a scratch desktop, Last error showed the bare wrong-key sentence once, and the Disconnect sheet used "Your desktop can’t be told" as its title. The original desktop restored a connected direct path. See `tmp/stageB/device-run/r11/report.md`.
+- **r12.** With the test desktop's allow rules off, re-pairing on APK `v032e` synced directly on the LAN. The Stream kept its prior items and had nothing waiting to upload; the run did not test a newly unsent note. The desktop showed no first-phone question. See `tmp/stageB/device-run/r12/report.md`.

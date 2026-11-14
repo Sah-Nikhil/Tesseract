@@ -1,49 +1,78 @@
-// v0.30.2: the ordering the gray-screen fix rests on. SecureStore is the system boundary
-// and the only thing mocked; the store's own logic runs for real.
-// `mock`-prefixed: jest hoists the factory above this line and only lets it reach
-// variables named that way.
+import endpointFixture from '../../../../packages/shared/src/fixtures/iroh-endpoint.json';
 const mockMemory = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
-  getItemAsync: jest.fn((k: string) => Promise.resolve(mockMemory.get(k) ?? null)),
-  setItemAsync: jest.fn((k: string, v: string) => Promise.resolve(void mockMemory.set(k, v))),
-  deleteItemAsync: jest.fn((k: string) => Promise.resolve(void mockMemory.delete(k))),
+  getItemAsync: jest.fn((key: string) => Promise.resolve(mockMemory.get(key) ?? null)),
+  setItemAsync: jest.fn((key: string, value: string) => Promise.resolve(void mockMemory.set(key, value))),
+  deleteItemAsync: jest.fn((key: string) => Promise.resolve(void mockMemory.delete(key))),
 }));
 
-const info = {
-  tsAddr: '100.64.0.1',
-  lanAddr: null,
-  port: 7414,
-  vaultId: 'vault-a',
-  token: 'tok',
-  deviceId: 'dev-1',
-  desktopName: null,
-};
+const ID_A = endpointFixture.endpointId;
+const ID_B = 'b'.repeat(64);
+const info = { desktopEndpointId: ID_A, relayUrl: null, addrs: ['192.168.1.9:7414'],
+  vaultId: 'vault-a', token: 'tok', deviceId: 'dev-1', desktopName: null };
 
-// The store is module state, so each test gets its own copy of the module.
-// (`import()` needs --experimental-vm-modules in this jest setup, so jest's own loader.)
-function freshStore(): Promise<typeof import('./pairing-store')> {
+function freshStore(): typeof import('./pairing-store') {
   mockMemory.clear();
+  const secure = jest.requireMock('expo-secure-store') as { setItemAsync: jest.Mock };
+  secure.setItemAsync.mockClear();
   let store: typeof import('./pairing-store') | undefined;
-  jest.isolateModules(() => {
-    store = jest.requireActual<typeof import('./pairing-store')>('./pairing-store');
-  });
-  return Promise.resolve(store!);
+  jest.isolateModules(() => { store = jest.requireActual<typeof import('./pairing-store')>('./pairing-store'); });
+  return store!;
 }
 
-describe('v0_30_2 pairing-store publishes synchronously', () => {
-  it('is paired the moment savePairing resolves, with no second read', async () => {
-    const store = await freshStore();
-    await store.loadPairing(); // first read: nothing stored
-    expect(store.getPairingSnapshot()).toEqual({ paired: false, wasPaired: false, reason: null });
-
+describe('v0_32 pairing store', () => {
+  it('v0_32 publishes a pair and a disconnect synchronously', async () => {
+    const store = freshStore();
+    await store.loadPairing();
     await store.savePairing(info);
-    // pairing.tsx navigates to the tabs right after this await. The gate must already
-    // see "paired" here, or it redirects back and unmounts the navigator.
     expect(store.getPairingSnapshot().paired).toBe(true);
+    await store.clearPairing('disconnected');
+    expect(store.getPairingSnapshot()).toEqual({ paired: false, wasPaired: true, reason: 'disconnected' });
   });
 
+  it('v0_32 routes a v1 stored blob to the upgraded explanation', async () => {
+    const store = freshStore();
+    mockMemory.set('tesseract.pairing', JSON.stringify({ ...info, desktopEndpointId: undefined,
+      tsAddr: '100.64.0.1', port: 7414 }));
+    expect(await store.loadPairing()).toBeNull();
+    expect(store.getPairingSnapshot()).toEqual({ paired: false, wasPaired: true, reason: 'upgraded' });
+  });
+
+  it('v0_32 rewrites new address hints once and never changes the desktop key', async () => {
+    const store = freshStore();
+    await store.savePairing(info);
+    const generation = store.getPairingIdentityRevision();
+    const secure = jest.requireMock('expo-secure-store') as { setItemAsync: jest.Mock };
+    secure.setItemAsync.mockClear();
+    await store.updateAddressHints(['10.0.0.9:4444'], 'https://relay.example/', generation);
+    expect(secure.setItemAsync).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockMemory.get('tesseract.pairing') ?? '{}')).toMatchObject({
+      desktopEndpointId: ID_A, addrs: ['10.0.0.9:4444'], relayUrl: 'https://relay.example/' });
+    await store.updateAddressHints(['10.0.0.9:4444'], 'https://relay.example/', generation);
+    expect(secure.setItemAsync).toHaveBeenCalledTimes(1);
+    expect(store.getPairingIdentityRevision()).toBe(generation);
+  });
+
+  it('v0_32 drops a pre-re-pair health reply without writing any hints', async () => {
+    const store = freshStore();
+    await store.savePairing(info);
+    const oldGeneration = store.getPairingIdentityRevision();
+    await store.savePairing({ ...info, desktopEndpointId: ID_B, token: 'tok-b', deviceId: 'dev-b' });
+    const secure = jest.requireMock('expo-secure-store') as { setItemAsync: jest.Mock };
+    secure.setItemAsync.mockClear();
+    await store.updateAddressHints(['old-desktop:7414'], 'https://old.example/', oldGeneration);
+    expect(secure.setItemAsync).not.toHaveBeenCalled();
+    expect(JSON.parse(mockMemory.get('tesseract.pairing') ?? '{}').desktopEndpointId).toBe(ID_B);
+  });
+  it('is paired the moment savePairing resolves, with no second read', async () => {
+    const store = freshStore();
+    await store.loadPairing();
+    expect(store.getPairingSnapshot()).toEqual({ paired: false, wasPaired: false, reason: null });
+    await store.savePairing(info);
+    expect(store.getPairingSnapshot().paired).toBe(true);
+  });
   it('listeners observe the new state, not the old one', async () => {
-    const store = await freshStore();
+    const store = freshStore();
     await store.loadPairing();
     const seen: (boolean | null)[] = [];
     store.subscribePairing(() => seen.push(store.getPairingSnapshot().paired));
@@ -51,25 +80,15 @@ describe('v0_30_2 pairing-store publishes synchronously', () => {
     await store.clearPairing();
     expect(seen).toEqual([true, false]);
   });
-
-  it('a clear after a pair reads as revoked, so the screen can say why', async () => {
-    const store = await freshStore();
-    await store.savePairing(info);
-    await store.clearPairing();
-    expect(store.getPairingSnapshot()).toEqual({ paired: false, wasPaired: true, reason: 'revoked' });
-  });
-
-  it('an unreadable keystore resolves as not paired instead of spinning forever', async () => {
-    const store = await freshStore();
+  it('an unreadable keystore resolves as not paired instead of spinning forever', () => {
+    const store = freshStore();
     store.markPairingUnreadable();
     expect(store.getPairingSnapshot()).toEqual({ paired: false, wasPaired: false, reason: null });
   });
-
-  it("the phone's own Disconnect is recorded as such, not as a revoke (v0.30.3)", async () => {
-    const store = await freshStore();
+  it('a clear after a pair reads as revoked, so the screen can say why', async () => {
+    const store = freshStore();
     await store.savePairing(info);
-    await store.clearPairing('disconnected');
-    expect(store.getPairingSnapshot()).toEqual({ paired: false, wasPaired: true, reason: 'disconnected' });
-    expect(mockMemory.size).toBe(0);
+    await store.clearPairing();
+    expect(store.getPairingSnapshot()).toEqual({ paired: false, wasPaired: true, reason: 'revoked' });
   });
 });

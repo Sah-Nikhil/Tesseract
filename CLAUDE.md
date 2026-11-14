@@ -26,8 +26,10 @@ of truth.
   local model servers). The desktop is also the Vault's server for the phone.
 - Mobile: Expo / React Native, Android only (`apps/mobile`), NativeWind, op-sqlite,
   whisper.rn and llama.rn on device. iOS is parked (`docs/plans/ios-eas-lane.md`).
-- No cloud backend, no accounts: the phone talks only to the paired desktop (Tailscale, then
-  local Wi-Fi). Releases: GitHub Actions (`release.yml`) builds the Windows installer, the
+- No cloud backend, no accounts: the phone talks to the paired desktop over iroh QUIC/TLS 1.3,
+  authenticated to the paired keys. Tailscale is a secondary path inside iroh. Test builds use
+  n0's relay until v0.32.4 provides our own; no release carries v0.32 before then. Releases:
+  GitHub Actions (`release.yml`) builds the Windows installer, the
   APK and the Mac `.dmg`.
 
 ## Commands
@@ -66,16 +68,18 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-10-20:** newest phase **v0.33** (desktop import copies without the database
-  lock; test desktop checks pending; merged ahead of the unmerged v0.32 iroh branch, whose docs
-  will conflict, see `docs/plans/v0.33-import-without-db-lock.md`), after v0.32.1 (Android
-  backup and device transfer off; APK and phone checks pending) and v0.32.2 (OTA removed; APK and phone checks pending;
-  v0.31.36–37 not yet checked on the test desktop); newest release **0.16.1** (published locally
-  2026-10-15; carries v0.21.5 and every
-  phase through v0.31.37; no Mac build). Checked before release on the
-  test desktop and a test APK; what is still unticked is in `user_test.md` / `mobile_test.md`
-  (v0.31.32's recording strip in dark, v0.31.33's short memo and mid-run Cancel, v0.31.34's
-  paste box). Update this line when a phase lands or a release ships.
+- **Snapshot, 2026-10-27:** newest phases **v0.32 Stage B** (iroh transport and paired-key
+  checks built; fixes checked with test APK `v032e` and test desktop `5ead5bc` in device run r11;
+  approving a phone without a firewall question checked on test desktop `5e31a34` in r12; wire,
+  large-transfer and path checks ticked after r13–r15; draft PR #46, not merged before v0.32.4)
+  and **v0.33** (desktop import copies without the database lock; merged to `main` 2026-10-20;
+  test desktop checks pending). Still open for v0.32: second-profile restore, the v1-upgrade
+  regression on `v032e` and the Mac Keychain check; the installer check moved to v0.32.4's first
+  release candidate. Every `ci.yml` job passed locally on 2026-10-20 (GitHub Actions
+  unavailable). v0.32.1 and v0.32.2 still need their APK and phone checks. Newest release
+  **0.16.1** (published locally 2026-10-15; carries v0.21.5 and every phase through v0.31.37;
+  no Mac build). See `user_test.md` / `mobile_test.md` for unticked checks. Update this line when
+  a phase lands or a release ships.
 
 **Two version numbers — don't mix them up.**
 
@@ -121,18 +125,23 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 | `docs/records/` | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | add to them; don't rewrite history |
 | `docs/ops/` | build, run, release and test guides; models; security findings; screenshots | how-to |
 | `docs/digest/` | short summaries of everything above | not the source; the source wins |
-| `docs/research/` | six dated research notes (`JEV_*.md`, `LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`, `WHISPER_WINDOW_RESEARCH.md`) | decide nothing; an ADR wins |
+| `docs/research/` | dated research notes (`JEV_*.md`, `LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`, `EMBEDDED_CONNECTIVITY_RESEARCH.md`, `REMOTE_CONNECTIVITY_RESEARCH.md`, `E2E_ENCRYPTION_RESEARCH.md`, `WHISPER_WINDOW_RESEARCH.md`, `RELAY_RESEARCH.md`) | decide nothing; an ADR wins |
 
 - `CONTEXT.md` defines the domain words (Object, Canvas, Inbox, Collection, Pinning, Filing,
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 51 written (0001–0054); one-line summaries and amendments in
+- ADRs: 52 written (0001–0055); one-line summaries and amendments in
   `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
-  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0055.**
+  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0056.**
 
 ## Rules for working here
 
+- **Privacy and security never at the cost of friction** (user, 2026-10-19). Onboarding and
+  daily use should ask as little of the user as possible. For each privacy or security change,
+  list every new step, prompt, warning or failure the user meets, and prefer the option that
+  asks nothing when the security cost is small. A state that still works (sync through the
+  relay instead of direct) gets a calm hint, not a warning. Put real tradeoffs to the user.
 - Don't re-decide what `CONTEXT.md` or an ADR already settles. If the docs have a real gap,
   ask instead of guessing.
 - Any schema or API change goes into `IMPLEMENTATION_PLAN.md` in the same session.
@@ -142,10 +151,10 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 - **Never** create worktrees without explicit instructions or permissions. A worktree branch
   gets a readable name (`v0.31.30-phone-tag-browse`, not `worktree-agent-…`) and reaches
   `main` through a PR, in phase order when two branches touch migrations.
-- **Phone pairing (ADR-0032):** tokens are stored hashed, which protects the database file,
-  not the network. The local-Wi-Fi fallback is unencrypted while `allowLanFallback`
-  (`VaultConfig::allow_lan_fallback`, off by default since v0.24.11) is on; v0.22 fixes that.
-  **Every token lookup must filter `revoked_at IS NULL`**, or revoked phones get back in.
+- **Phone pairing (ADR-0032, ADR-0055):** tokens are stored hashed. Every authenticated request
+  requires the token hash, `devices.endpoint_id` equal to the connection's authenticated Device
+  Key, and `revoked_at IS NULL`. A missing connection key fails closed. `allowLanFallback` is
+  retired: old configs can read it, but the server ignores it and serves no plain HTTP.
 
 ## Colours, fonts and icons (ADR-0017, ADR-0040)
 
@@ -228,3 +237,21 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 Apply this project orchestration policy throughout the session. Send delegation
 prompts in Homonid ultra. Every subagent invokes Homonid max, using the embedded
 rules when the Homonid skill is unavailable.
+
+**Standing permission to delegate (user, 2026-10-17).** You don't need to be asked to use
+subagents. Whenever `orchestration.md` routes work to a child, spawn it. **Always spawn
+through T3 (`delegate_task`), for Claude and Codex children alike, never the native Agent
+tool.** Set the provider instance, model and effort explicitly from `orchestrator_capabilities`,
+and track each child by its `taskId`. This overrides `orchestration.md`'s "prefer native
+subagents for same-provider work" and any harness default of "spawn agents only when the user
+asks". Typical cases:
+
+- independent review of a consequential change (Sol high);
+- research and source checks (Sol high/medium);
+- literal searches, inventories, and repeated test/build runs (Luna or Haiku);
+- separate components with distinct file ownership.
+
+The rule doesn't apply where delegation adds nothing: small edits, or work you already have the
+context for. It never extends permissions. Commits, pushes, worktrees, deletions, installers and
+phone input still need the user's say-so, exactly as above. Tell the user in one line when you
+start a child and what it is doing.

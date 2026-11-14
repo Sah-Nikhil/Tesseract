@@ -116,10 +116,17 @@ export default function PairingApprovalDialog() {
             <dd className="m-0 font-medium">{request.deviceName}</dd>
             <dt className="text-muted-foreground">Platform</dt>
             <dd className="m-0">{request.platform}</dd>
-            <dt className="text-muted-foreground">From</dt>
-            <dd className="m-0 font-mono text-xs">{request.remoteAddr}</dd>
+            {/* v0.32 (D5): the phone's Device Key, where the IP used to be. An address
+                proves nothing about which phone is asking; the key is what this
+                desktop will trust from now on. */}
+            <dt className="text-muted-foreground">Device Key</dt>
+            <dd className="m-0 font-mono text-[13px] font-medium tracking-[0.08em]">{request.keyShort}</dd>
           </dl>
         )}
+
+        <p className="m-0 text-[12.5px] leading-[1.55] text-muted-foreground">
+          Compare this code with the one on the phone&apos;s screen. Approve only if they match.
+        </p>
 
         <p className="m-0 text-[12.5px] leading-[1.55] text-muted-foreground">
           If you weren&apos;t expecting this, decline. Whoever sent it can see your pairing

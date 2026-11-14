@@ -1,5 +1,8 @@
 # Embedded connectivity for Tesseract
 
+Follow-up 2026-10-15: [remote connectivity research](REMOTE_CONNECTIVITY_RESEARCH.md) covers how
+T3 Code does remote access, iroh's new Android AAR and HTTP crates, relay hosting, and fallbacks.
+
 Researched 2026-10-02 against repository commit `104a527` and current primary sources.
 Research only. No transport implementation, device test, or architecture decision was made.
 ADR-0009 remains accepted; v0.22 remains unbuilt. Recommendations below are engineering

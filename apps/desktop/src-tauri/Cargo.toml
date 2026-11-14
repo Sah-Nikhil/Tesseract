@@ -76,8 +76,6 @@ axum = "0.7"
 # Streamed attachment downloads (GET /attachments/:id) — wraps a tokio::fs::File in
 # an axum response body without buffering the whole file in memory.
 tokio-util = { version = "0.7", features = ["io"] }
-# D5: LAN-discovery fallback advertisement.
-mdns-sd = "0.11"
 # D3: pairing-screen QR (renders to SVG, no extra feature needed).
 qrcode = "0.14"
 # D4: interface enumeration for the Tailscale-CGNAT and LAN-address fallbacks.
@@ -106,6 +104,19 @@ tauri-plugin-single-instance = "2"
 # rendered inside the app is invisible by construction.
 tauri-plugin-notification = "2"
 
+# v0.32 (ADR-0055): phone traffic rides iroh's QUIC, end to end encrypted to the paired
+# keys. The only transport the server has. Exact pin because gate A1 checks that one iroh
+# copy resolves, and the phone's library pins the same version.
+iroh = "=1.3.0"
+# v0.32 D1: our own HTTP-over-iroh adapter. hyper's HTTP/1.1 server runs on each QUIC
+# stream (and its client in the in-process tests and `examples/iroh_smoke.rs`); all three
+# were already in the lock through axum and reqwest. `tower`'s `oneshot` hands each
+# request to the axum router.
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
 
 [target.'cfg(windows)'.dependencies]
 # v0.24.12 (the brand pass): the tray glyph ships in two polarities and `tray.rs`
@@ -118,14 +129,46 @@ tauri-plugin-notification = "2"
 # drive. That needs the Storage, IO, Ioctl and Security (for `CreateFileW`'s
 # signature) features.
 #
+# v0.32 (D13, review r5): `server/firewall.rs` reads Windows Firewall through its own
+# COM object (`INetFwPolicy2`) instead of a hidden PowerShell, which security software
+# scores as a malware pattern. That needs WindowsFirewall plus Com, Ole (the rules'
+# `IEnumVARIANT`) and Variant. `server::detect_lan_addr` tells a real LAN adapter from
+# a VPN or a virtual switch by its interface type and default gateway
+# (`GetAdaptersAddresses`), which needs IpHelper, Ndis (its struct's types) and WinSock
+# (the addresses).
+#
+# v0.32 (review r7, M2): Allow elevates Windows' own `cmd.exe` and `netsh.exe` from the
+# folder `GetSystemDirectoryW` reports, not from `%SystemRoot%`, which whatever launched
+# the desktop can set. That needs SystemInformation.
+#
+# v0.32 (device run r7d, D13): the firewall row judges only the network types of the
+# connected networks that have a connection profile, read from the Network List Manager
+# (`INetworkListManager::GetNetworks`), because `CurrentProfileTypes` also counts WSL's
+# profile-less Hyper-V adapter as Public. That needs Networking_NetworkListManager.
+#
 # Pinned to the same major Tauri already depends on (0.61 is in Cargo.lock via
 # tauri's own tree) so the two share one compiled copy rather than each building
 # their own.
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_Networking_NetworkListManager",
+    "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    "Win32_System_Ole",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"

@@ -2828,3 +2828,105 @@ Still open: whether the second pass on long memos ever reaches 90%. 2026-10-12 (
 on the 28:30 memo (63%, twice, after a clean timestamps-off transcript), so long desktop memos
 keep no timings. Not a transcript regression; a possible follow-up
 is a looser threshold or chunked alignment, which would need the user's decision.
+
+## 2026-10-17 v0.32 Stage A run: the test desktop's UI stopped answering (WebView2 IPC)
+
+Found on the TesseractTest desktop (`D:\cargo-target-v032test\release\desktop.exe`, release,
+feature `iroh-proto`) during the Stage A phone gates. At about 18:22 IST the machine was out of
+RAM and CPU: parallel cargo builds on Windows and a Gradle `assembleRelease` in WSL. Just before,
+the desktop had imported a 200 MB `.png` (18:20:37), and one phone "Sync now" had answered. The
+next "Sync now" never returned, and from then on every Tauri call hung, `server_status` included,
+and so did a raw request to `ipc.localhost`. It stayed that way for about four hours, at idle too
+(re-checked at 22:03 with the CPU at 5% and 6.9 GB free). Throughout, the phone kept syncing over
+iroh, Windows reported the window as responding, and CDP `Runtime.evaluate` worked.
+
+**Not in the app's code.** A code reading found no lock or await that both `server_status` and the
+hung path share; `server_status` touches only `AppState.server_handle`
+(`tmp/research/v032-ipc-hang-diagnosis.md`). A full dump of `desktop.exe` read with cdb and
+the build's PDBs showed every thread idle: the UI thread in `GetMessageW`, Tokio and Rayon
+workers parked, no thread inside a Tauri command or Wry's `WebResourceRequested`, no lock held
+or waited on (`tmp/research/v032-ipc-hang-dump.md`; the dump is
+`tmp/stageA-tools/dumps/desktop-816-hung-20261017-2205.dmp`). So the reply was lost on the
+WebView2 side, in one of its helper processes or as a custom-protocol deferral never completed.
+The dump covers only `desktop.exe`, so which of the two is unknown. The Stage A iroh code is on no
+stack.
+
+**Recovery:** restart the desktop. After the restart (PID 46792) every call answered again,
+including after the 200 MB image's failed jobs re-ran. Next time, dump `desktop.exe` **and**
+every `msedgewebview2.exe` child before restarting. The stderr log of the hung session was
+lost: the restart redirected stderr onto the same file. Rename the old log only after the
+process has exited.
+
+The same pressure seems to have hit other apps: the user's Zen browser rebuilt its cookie
+database at 18:23:20 (restored from its own `cookies.sqlite.bak` on 2026-10-18).
+
+**Found alongside, separate:** `import_files_to_vault` holds the database lock for the whole
+file copy, which stalls the phone's requests during a large import (`WHATS_LEFT.md`, own phase).
+
+## 2026-10-19 v0.32 Stage B device run: the QR's LAN hint was the WSL adapter (fixed)
+
+On a Windows machine with WSL, the pairing QR's first address was `172.30.128.1:7415`, the
+`vEthernet (WSL (Hyper-V firewall))` adapter, instead of the Ethernet `192.168.1.4`.
+`detect_lan_addr` took the first private IPv4 in the order Windows lists adapters, and WSL's
+lists first. It cost nothing in this run: the phone still went direct, because `/health`
+carries iroh's own address list (which includes both real LAN addresses) and iroh tries them
+all. It would have hurt the first connection after pairing with no relay, and v0.32.3's
+offline sync. Fixed on the branch: `server::pick_lan_addr` takes the default route's source
+address on a physical adapter and never a virtual one (4 tests, each proven red). Not yet
+checked on a rebuilt test desktop.
+
+## 2026-10-19 v0.32 Stage B device run: the firewall row said Blocked while sync ran direct (fixed)
+
+Settings → Phone sync → Direct connections said "Blocked by Windows Firewall" on the test
+desktop while every sync of the run went direct. `server/firewall.rs` looked only for the rule
+named "Tesseract direct phone connections", and Windows' own prompt had created a rule named
+`TesseractTest` for the same program (Private and Public, Allow). Fixed on the branch: the row
+reads every inbound program rule and the active network types through `HNetCfg.FwPolicy2`
+(numbers, so a localized Windows reads the same) and counts any enabled allow rule for this
+program; a block rule wins, as in Windows. A Public network with no rule now gets a hint to set
+the Wi-Fi to Private, and every state except Allowed is a calm hint, since sync still works
+through the relay. Not yet checked on a rebuilt test desktop.
+
+## 2026-10-19 v0.32 Stage B: virtual switches made the firewall row say Public (fixed)
+
+Device run r7d: on a PC with WSL, Windows' `CurrentProfileTypes` reports Public as well as
+Private, because WSL's `vEthernet (WSL (Hyper-V firewall))` is up with no connection profile.
+After Allow the row gave the "set this network to Private" hint although every real network
+was already Private. Fixed on the branch: the row reads the connected networks from Network
+List Manager instead. Review r9 then found the same symptom for virtual switches that do get a
+profile: Hyper-V's Default Switch, VMware VMnet1/8 and VirtualBox Host-Only show up as a Public
+"Unidentified network". Their networks are now skipped by adapter GUID. Review r10 narrowed
+the rule: only those known switch identities (plus WSL's and the NAT switches), and only
+without a gateway. Any other `vEthernet` counts even without a gateway, because a Hyper-V
+external switch on a LAN with no gateway carries the real LAN, and skipping it read "Phones
+connect directly" while Windows blocked the route. Only connections that are up decide whether
+a network is host-only. A switch someone named that really is internal now counts, and at most
+shows the calm Private-network hint. Still counted: a corporate VPN or other tunnel with a Public profile (by
+design, since Tailscale is a phone path), and any network whose adapter can't be looked up
+(logged once). Not yet checked on a rebuilt test desktop.
+
+## 2026-10-19 v0.32 Stage B: a firewall rule is optional for direct sync
+
+Device run r7f reached a direct LAN or tailnet path in all 20 fresh BLOCK and ALLOW runs.
+With Windows' block rules, the first fully direct sync after opening the phone app took
+2,407–4,041 ms in the measured runs; with the D13 allow rule it took 1,707–1,822 ms.
+Windows writes `Query User` block rules when its firewall pop-up first appears, so dismissing
+the pop-up cannot produce a fresh executable with no rule. Device run r12 disabled the test
+executable's three allow rules, then checked that approval asked nothing and the phone synced
+directly. D13 now leaves Allow in Settings as an optional first-sync speed improvement.
+The earlier notes above that say the fixes were untested or imply relay-only sync describe
+the state before r11 and r12. Public Wi-Fi, block-all and Domain-only paths remain unchecked.
+
+## 2026-10-20 v0.32 Stage B: repeated API smoke run reuses a tag
+
+`scripts/api-smoke.ps1` failed on its third run against the same test Vault at the tag step:
+`expected one new tag, 98 -> 98`. Earlier runs left that tag in the Vault. This is an open,
+low-priority script limitation, not an app failure. The first and second runs completed their
+checks, and r13's valid-token/different-key rejection is unaffected. See
+`tmp/stageB/device-run/r13/report.md`.
+
+The Public Wi-Fi, block-all and Private firewall-off decisions remain untested live. Unit
+tests `v0_32_firewall_profile_switches_decide_before_rules`,
+`v0_32_firewall_block_on_public_leaves_private_allowed` and
+`v0_32_firewall_domain_only_network_is_never_judged_as_private` cover their logic. This PC
+is not on a domain.

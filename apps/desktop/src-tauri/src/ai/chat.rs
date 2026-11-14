@@ -287,8 +287,8 @@ mod tests {
         let sync = include_str!("../sync/mod.rs");
         for (src, name) in [
             (jobs, "async fn drain_title_summary("),
-            (sync, "async fn name_new_clusters("),
-            (sync, "async fn suggest_tags_pass_scoped("),
+            (sync, "async fn name_new_clusters<"),
+            (sync, "async fn suggest_tags_pass_scoped<"),
         ] {
             let b = body(src, name);
             let at = b.find("generative_stream(").unwrap_or_else(|| panic!("{name} uses generative_stream"));

@@ -39,8 +39,6 @@ pub struct AppState {
     pub server_error: Mutex<Option<String>>,
     /// v0.30.2: a `server::keep_trying` loop is running. At most one at a time.
     pub server_retrying: std::sync::atomic::AtomicBool,
-    /// v0.10 D5: the mDNS advertisement handle, torn down alongside the server.
-    pub mdns_daemon: Mutex<Option<mdns_sd::ServiceDaemon>>,
     /// v0.10 D10: removable-drive mount points seen on the last poll — diffed each
     /// tick so `backup::poll_removable_drives` only fires the banner event on a
     /// genuinely *new* connection, not every 5s while one stays plugged in.
@@ -60,6 +58,10 @@ pub struct AppState {
     /// at most one at a time — a second concurrent pairing attempt is refused rather
     /// than queued (single-user Vault, ADR-0009).
     pub pending_pair: Mutex<Option<crate::pairing::PendingPairing>>,
+    /// v0.32 (D4): orders a phone's writes outside the database against every revoke.
+    /// First in the lock order, never taken while holding another lock
+    /// (`server::RevokeGate`).
+    pub revoke_gate: crate::server::RevokeGate,
 }
 
 impl AppState {
@@ -78,11 +80,11 @@ impl AppState {
             server_handle: Mutex::new(None),
             server_error: Mutex::new(None),
             server_retrying: std::sync::atomic::AtomicBool::new(false),
-            mdns_daemon: Mutex::new(None),
             known_removable: Mutex::new(std::collections::HashSet::new()),
             cancel_downloads: Mutex::new(std::collections::HashSet::new()),
             pairing_code: Mutex::new(None),
             pending_pair: Mutex::new(None),
+            revoke_gate: crate::server::RevokeGate::default(),
         }
     }
 }
@@ -109,6 +111,10 @@ pub struct VaultConfig {
     #[serde(default)]
     pub server_enabled: bool,
     /// D1: fixed default, Settings-editable — QR payload stability.
+    ///
+    /// v0.32 (D7): the **UDP** port the iroh endpoint binds on every interface. When it
+    /// is taken the endpoint binds a free one instead and Settings says so
+    /// (`server_status().portFallback`).
     #[serde(default = "default_server_port")]
     pub server_port: u16,
     /// v0.21 D11 (ADR-0032): how many phones may hold a live credential at once.
@@ -117,34 +123,21 @@ pub struct VaultConfig {
     /// `backup_retention`; a cap of 0 would be a Vault no phone can ever reach.
     #[serde(default = "default_max_devices")]
     pub max_devices: u32,
-    /// v0.21 D14: may a phone reach this Vault over the local network when Tailscale
-    /// isn't available?
+    /// v0.21 D14 – v0.31: the cleartext local-network fallback switch. **Retired in v0.32**
+    /// (ADR-0055): every phone request rides iroh, encrypted to the paired keys, and there
+    /// is no plain listener left for it to open.
     ///
-    /// **Defaults off since v0.24.11.** The fallback is unencrypted (plain HTTP —
-    /// Android needs `usesCleartextTraffic` to permit it at all), so while it is on,
-    /// anyone able to intercept traffic on that network reads the sync *and* lifts a
-    /// bearer token that never expires. Tailscale's path is WireGuard and unaffected.
-    ///
-    /// v0.21 defaulted it **on** because "defaulting it off would break every working
-    /// setup on upgrade". That reasoning was wrong on its own terms and is now
-    /// retired: `write_config` serialises every field, so an existing `config.json`
-    /// already carries an explicit `allowLanFallback`, and `#[serde(default)]` fires
-    /// only for a *missing* one. No upgrade is affected. What the old default did buy
-    /// was silence — a fresh Vault put the cleartext port on the Wi-Fi without anyone
-    /// choosing it. Turning it on is now a decision with a warning attached.
-    ///
-    /// Off ⇒ `server::start` binds the Tailscale address alone and skips the mDNS
-    /// advertisement, so the port is not present on the LAN at all — refusing
-    /// strangers at an open door is strictly worse than having no door. ADR-0033
-    /// (v0.22) encrypts the path and makes this an ordinary convenience switch; until
-    /// then, off is the only configuration in which a token cannot be sniffed.
-    ///
-    /// Deferred with it: **token expiry**. `devices` has no expiry column, so a
-    /// captured token is valid until manually revoked. Bounding that needs a
-    /// migration plus renewal on the phone — see ADR-0032 § Consequences for the two
-    /// failure modes to design around before building it.
-    #[serde(default = "default_allow_lan_fallback")]
+    /// Still read so a `config.json` that spells it out keeps loading (a failed read of
+    /// this file sends the app to FirstRun), but nothing acts on it, and it is never
+    /// written back.
+    #[serde(default, skip_serializing)]
+    #[allow(dead_code)] // read by serde only, on purpose
     pub allow_lan_fallback: bool,
+    /// v0.32 (D8): the relay the iroh endpoint uses. `None` is iroh's default relays
+    /// (n0's); a URL is the one relay to use instead (v0.32.4 points this at our own).
+    /// Not a secret: the phone gets the same URL in the pairing QR.
+    #[serde(default)]
+    pub relay_url: Option<String>,
     /// D9: user-configurable snapshot retention count, default 3, min 1.
     #[serde(default = "default_backup_retention")]
     pub backup_retention: u32,
@@ -166,7 +159,7 @@ pub struct VaultConfig {
     /// machine or this network — loopback, RFC1918, unique-local, link-local, or the
     /// CGNAT range Tailscale uses?
     ///
-    /// Defaults **off**, and unlike `allow_lan_fallback` that costs almost nothing:
+    /// Defaults **off**, and that costs almost nothing:
     /// every public URL is unaffected, because a public URL does not resolve to a
     /// private address. What it refuses is the case that made this a finding — a
     /// bookmark whose URL the *desktop* can reach and whoever wrote it cannot, with
@@ -411,14 +404,29 @@ pub fn set_transcription_mode(
     // v0.31.19: through `mutate_config`, so this one field cannot be written on top of a
     // Settings save that landed in the same moment — this call arrives on the server's
     // runtime while the Settings screen writes from the Tauri command thread.
-    let (cfg, changed) = mutate_config(app, |cfg| {
-        if !mode_change_wins((cfg.transcription_mode, cfg.transcription_mode_changed_at), (mode, changed_at)) {
-            return Ok(Mutation::Keep(false));
-        }
-        cfg.transcription_mode = mode;
-        cfg.transcription_mode_changed_at = changed_at;
-        Ok(Mutation::Write(true))
-    })?;
+    set_transcription_mode_at(&config_path(app)?, mode, changed_at, |cfg| remember_vault(app, cfg))
+}
+
+/// `set_transcription_mode` over an explicit path, as `mutate_config_at` is, so a test
+/// can run the phone's write without an `AppHandle` (v0.32).
+pub(crate) fn set_transcription_mode_at(
+    path: &Path,
+    mode: TranscriptionMode,
+    changed_at: u64,
+    mirror: impl FnOnce(&VaultConfig),
+) -> Result<StoredMode, String> {
+    let (cfg, changed) = mutate_config_at(
+        path,
+        |cfg| {
+            if !mode_change_wins((cfg.transcription_mode, cfg.transcription_mode_changed_at), (mode, changed_at)) {
+                return Ok(Mutation::Keep(false));
+            }
+            cfg.transcription_mode = mode;
+            cfg.transcription_mode_changed_at = changed_at;
+            Ok(Mutation::Write(true))
+        },
+        mirror,
+    )?;
     Ok(StoredMode {
         mode: cfg.transcription_mode,
         changed_at: cfg.transcription_mode_changed_at,
@@ -462,13 +470,6 @@ fn default_backup_retention() -> u32 {
 /// noticed, high enough that the common case never meets the cap.
 fn default_max_devices() -> u32 {
     2
-}
-
-/// v0.24.11: **off**. See `VaultConfig::allow_lan_fallback` — an existing config
-/// spells the field out, so this fires only for a Vault that has never chosen, and a
-/// Vault that has never chosen should not be serving a cleartext port to the Wi-Fi.
-fn default_allow_lan_fallback() -> bool {
-    false
 }
 
 fn default_theme() -> String {
@@ -778,10 +779,6 @@ pub struct SettingsPatch {
     /// explicit act with a name attached to it.
     #[serde(default)]
     pub max_devices: Option<u32>,
-    /// v0.21 D14: the local-network fallback switch. Changing it rebinds the server,
-    /// because the value decides which address it listens on.
-    #[serde(default)]
-    pub allow_lan_fallback: Option<bool>,
     #[serde(default)]
     pub backup_retention: Option<u32>,
     #[serde(default)]
@@ -848,7 +845,7 @@ fn apply_transcription_mode(cfg: &mut VaultConfig, raw: &str) -> Result<(), Stri
 pub struct SettingsEffects {
     /// Phone sync as it stood before this patch.
     was_enabled: bool,
-    /// Either of the two fields that decide which address `server::start` binds.
+    /// The port changed, so a running endpoint must bind again.
     rebind_requested: bool,
 }
 
@@ -861,7 +858,7 @@ fn apply_settings_patch(
 ) -> Result<SettingsEffects, String> {
     let effects = SettingsEffects {
         was_enabled: cfg.server_enabled,
-        rebind_requested: patch.server_port.is_some() || patch.allow_lan_fallback.is_some(),
+        rebind_requested: patch.server_port.is_some(),
     };
     if let Some(v) = patch.server_enabled {
         cfg.server_enabled = v;
@@ -871,9 +868,6 @@ fn apply_settings_patch(
     }
     if let Some(v) = patch.max_devices {
         cfg.max_devices = v.max(1); // v0.21 D11: a cap of 0 locks every phone out
-    }
-    if let Some(v) = patch.allow_lan_fallback {
-        cfg.allow_lan_fallback = v;
     }
     if let Some(v) = patch.backup_retention {
         cfg.backup_retention = v.max(1); // D9: min 1
@@ -949,9 +943,6 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
         mutate_config(&app, |cfg| apply_settings_patch(cfg, patch).map(Mutation::Write))?;
 
     // D1: toggling (or port-changing while on) drives the server lifecycle.
-    // v0.21 D14: `allow_lan_fallback` joins that list, because it decides which
-    // address `server::start` binds — changing it without a rebind would leave the
-    // switch describing a listener that isn't there.
     if cfg.server_enabled && (!effects.was_enabled || effects.rebind_requested) {
         crate::server::stop(&app).await;
         // v0.30.2: the error still reaches the switch that caused it, and the retry
@@ -1089,9 +1080,11 @@ pub fn choose_vault(
     // and returned before reaching its own start. Found by running the installed
     // build: the switch read "on", nothing listened, and the paired phone's token
     // could not reach a Vault that still honoured it.
-    if cfg.server_enabled {
-        crate::server::keep_trying(&app);
-    }
+    //
+    // v0.32 (D3, D6): a server already running belongs to the Vault that was open
+    // before — its desktop key and its set of paired keys are that Vault's — so it is
+    // restarted rather than left serving.
+    crate::server::vault_switched(&app, cfg.server_enabled);
 
     Ok(dir.to_string_lossy().to_string())
 }
@@ -1122,7 +1115,8 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         server_enabled: false,
         server_port: default_server_port(),
         max_devices: default_max_devices(),
-        allow_lan_fallback: default_allow_lan_fallback(),
+        allow_lan_fallback: false,
+        relay_url: None,
         backup_retention: default_backup_retention(),
         theme: default_theme(),
         fetch_link_previews: default_fetch_link_previews(),
@@ -1470,6 +1464,23 @@ mod tests {
         assert!(!cfg.close_to_tray, "declining must not turn the behaviour on");
     }
 
+    /// v0.32 D13: the first-phone question's flag, `directConnectionsPromptShown`, is gone
+    /// (decided 2026-10-19, user, after device run r7f: no question). Test desktops wrote
+    /// it, so a config carrying it must still load (a failed read sends the app to
+    /// FirstRun), a patch naming it must still apply, and it is never written back.
+    #[test]
+    fn v0_32_the_retired_direct_connections_prompt_flag_reads_and_is_never_written() {
+        let written_on = r#"{"vaultPath":"C:/vault","directConnectionsPromptShown":true}"#;
+        let mut cfg: VaultConfig = serde_json::from_str(written_on).expect("an old config still loads");
+        let patch: SettingsPatch =
+            serde_json::from_str(r#"{"directConnectionsPromptShown":true,"theme":"dark"}"#)
+                .expect("an old patch still parses");
+        apply_settings_patch(&mut cfg, patch).unwrap();
+        assert_eq!(cfg.theme, "dark");
+        let out = serde_json::to_string(&cfg).unwrap();
+        assert!(!out.contains("directConnectionsPromptShown"), "the field is not written back: {out}");
+    }
+
     /// v0.19.7: both switches round-trip through `SettingsPatch`, and an absent
     /// field stays `None` so a patch for one never silently resets the other.
     #[test]
@@ -1545,9 +1556,6 @@ mod tests {
 
     /// v0.21 D11: the device cap has to survive an upgrade from a config written
     /// before it existed, and land somewhere a working setup keeps working.
-    ///
-    /// v0.24.11 splits the LAN fallback out of this test, because the two fields no
-    /// longer want the same answer — see the test below.
     #[test]
     fn v0_21_device_cap_defaults_on_old_config() {
         let old = r#"{"vaultPath":"C:/vault","serverEnabled":true,"serverPort":7414}"#;
@@ -1555,28 +1563,28 @@ mod tests {
         assert_eq!(cfg.max_devices, 2);
     }
 
-    /// v0.24.11: the cleartext LAN fallback is opt-in, and **an existing choice
-    /// outranks the default**. Both halves are the test: flipping the default would
-    /// be a breaking change if a written `false`/`true` did not survive the read, and
-    /// it is precisely because it does survive that flipping it costs no upgrade.
+    /// v0.32: the retired LAN fallback still reads (an old config must not send the app
+    /// to FirstRun) and is never written back, so no file carries it as if it meant
+    /// something.
     #[test]
-    fn v0_24_11_lan_fallback_is_off_by_default_but_a_written_value_wins() {
-        let unset = r#"{"vaultPath":"C:/vault","serverEnabled":true,"serverPort":7414}"#;
-        let cfg: VaultConfig = serde_json::from_str(unset).unwrap();
-        assert!(
-            !cfg.allow_lan_fallback,
-            "a Vault that never chose must not serve a cleartext port to the Wi-Fi"
-        );
-
-        // The upgrade path: every config `write_config` has ever produced spells the
-        // field out, so nobody's working setup is narrowed by the line above.
+    fn v0_32_an_old_lan_fallback_setting_reads_and_is_never_written() {
         let written_on = r#"{"vaultPath":"C:/vault","allowLanFallback":true}"#;
-        let cfg: VaultConfig = serde_json::from_str(written_on).unwrap();
-        assert!(cfg.allow_lan_fallback, "an explicit opt-in must survive the new default");
+        let cfg: VaultConfig = serde_json::from_str(written_on).expect("an old config still loads");
+        let out = serde_json::to_string(&cfg).unwrap();
+        assert!(!out.contains("allowLanFallback"), "the field is not written back: {out}");
+    }
 
-        let written_off = r#"{"vaultPath":"C:/vault","allowLanFallback":false}"#;
-        let cfg: VaultConfig = serde_json::from_str(written_off).unwrap();
-        assert!(!cfg.allow_lan_fallback);
+    /// v0.32 (D8): `relayUrl` is camelCase in the file, absent means iroh's default relays,
+    /// and a set value survives a round trip.
+    #[test]
+    fn v0_32_relay_url_reads_writes_and_defaults_to_none() {
+        let unset: VaultConfig = serde_json::from_str(r#"{"vaultPath":"C:/vault"}"#).unwrap();
+        assert_eq!(unset.relay_url, None);
+        let set: VaultConfig =
+            serde_json::from_str(r#"{"vaultPath":"C:/vault","relayUrl":"https://relay.example/"}"#).unwrap();
+        assert_eq!(set.relay_url.as_deref(), Some("https://relay.example/"));
+        let out = serde_json::to_value(&set).unwrap();
+        assert_eq!(out["relayUrl"], "https://relay.example/");
     }
 
     /// D11: a cap of 0 is a Vault no phone can ever reach again, and the Settings

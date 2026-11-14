@@ -27,6 +27,13 @@ mod trash;
 mod tray;
 mod vault;
 
+/// v0.32 (ADR-0055): the phone transport's client half and its constants, the only part
+/// of the server this crate exports. `examples/iroh_smoke.rs` pairs and talks to a
+/// running test desktop with them, the way the phone does.
+pub mod iroh_smoke_support {
+    pub use crate::server::iroh_transport::{client, short_code, ALPN, NOT_PAIRED_CODE};
+}
+
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tauri::Manager;
@@ -342,6 +349,12 @@ pub fn run() {
             pairing::pairing_info,
             server::server_status,
             server::tailscale_addr,
+            // v0.32 (ADR-0055): the "Direct connections" firewall row (D13) and the two
+            // ways to mint a new desktop key (D6).
+            server::firewall_state,
+            server::firewall_allow,
+            server::reset_desktop_identity,
+            server::confirm_repair_after_restore,
             // v0.21 (ADR-0032): `rotate_token` is gone. Its two jobs split — "invite a
             // phone" is `pairing_info` minting a fresh code, "cut a phone off" is
             // `revoke_device`, and the two are no longer the same button.

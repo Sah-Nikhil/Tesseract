@@ -10,8 +10,9 @@
 ; The second is Task Manager's: "disabled" there is a value whose last eight bytes are
 ; not all zero, and `auto-launch`'s `is_enabled()` ANDs it against the first.
 ;
-; The keys and the name are defines so `scripts/nsis-hook-harness/` can compile these
-; exact macros against a scratch key. Nothing else overrides them. The name must stay
+; The keys, the names and the firewall runner are overridable so
+; `scripts/nsis-hook-harness/` can compile these exact macros against a scratch key and
+; record the uninstaller's firewall command instead of running it. Nothing else overrides them. The name must stay
 ; in step with `tauri.conf.json`'s `productName`, which is what the plugin falls back to.
 
 !ifndef TESSERACT_RUN_KEY
@@ -23,6 +24,25 @@
 !ifndef TESSERACT_AUTOSTART_NAME
   !define TESSERACT_AUTOSTART_NAME "Tesseract"
 !endif
+!ifndef TESSERACT_FIREWALL_RULE
+  !define TESSERACT_FIREWALL_RULE "Tesseract direct phone connections"
+!endif
+
+; Runs `$0` elevated, hidden, with the parameters in `$1`. A macro so the harness can
+; record the command line instead of running it: the harness must never raise a UAC
+; prompt or touch the real firewall.
+!ifmacrondef TESSERACT_FIREWALL_EXEC
+  !macro TESSERACT_FIREWALL_EXEC
+    ExecShell "runas" "$0" "$1" SW_HIDE
+  !macroend
+!endif
+
+; v0.32 D13, amended 2026-10-19 (user): the installer adds no firewall rule. It was the
+; install's only admin prompt, shown to people with no phone, and its requester read
+; "Windows Command Processor". Approving a phone asks nothing either (decided 2026-10-19
+; after device run r7f: phones reach a direct path without the rule); Settings → Phone sync
+; keeps an optional Allow button (`server::firewall::allow_command`). There is deliberately no NSIS_HOOK_POSTINSTALL;
+; the uninstall hook below still removes the rule.
 
 ; v0.30.2 (ADR-0026 amendment): hand the registration across a reinstall.
 ;
@@ -109,5 +129,15 @@
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "${TESSERACT_RUN_KEY}" "${TESSERACT_AUTOSTART_NAME}"
     DeleteRegValue HKCU "${TESSERACT_APPROVED_KEY}" "${TESSERACT_AUTOSTART_NAME}"
+    ; v0.32 D13: remove this program's rule, added by Settings' Allow (or, on a v0.32 test
+    ; build, by the retired first-phone question). The same scoped delete Allow runs before its add, so a test
+    ; desktop's rule (another program, same name) is left alone.
+    Push $0
+    Push $1
+    StrCpy $0 "$SYSDIR\netsh.exe"
+    StrCpy $1 'advfirewall firewall delete rule name=$\"${TESSERACT_FIREWALL_RULE}$\" dir=in program=$\"$INSTDIR\desktop.exe$\" protocol=UDP'
+    !insertmacro TESSERACT_FIREWALL_EXEC
+    Pop $1
+    Pop $0
   ${EndIf}
 !macroend

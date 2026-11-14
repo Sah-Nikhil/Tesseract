@@ -122,16 +122,13 @@ export interface HealthResponse {
   version: string;
   serverTime: number;
   pendingJobs: number;
-  // v0.25 (ADR-0037/ADR-0032): is the desktop still listening on the cleartext
-  // local-network fallback? The phone needs this BEFORE it composes a remote search,
-  // not after — a refusal that arrives in the response has already let the query
-  // cross the wire, which is the exact thing D6 exists to prevent.
-  //
-  // Optional so an older desktop still parses, and a **missing value must be read as
-  // `true`** (see `REMOTE_SEARCH_BLOCKED_BY_LAN_FALLBACK`). A privacy gate fails
-  // closed; treating "I don't know" as "encrypted" would open it silently on exactly
-  // the builds that can't answer.
-  lanFallbackEnabled?: boolean;
+  // v0.25's `lanFallbackEnabled` is gone with the cleartext listener it described
+  // (v0.32, ADR-0055): every request now rides the encrypted phone connection.
+  /** v0.32 (D7): the desktop's current direct `ip:port` addresses. The phone rewrites
+   *  its stored hints when they differ; they are hints only, never the desktop key. */
+  irohAddrs?: string[];
+  /** v0.32 (D7): the desktop's current home relay URL. */
+  relayUrl?: string | null;
   /** v0.30.3: the desktop's machine name. A phone paired before v0.30.3 learns it
    *  here on its next probe. Absent from older desktops. */
   desktopName?: string | null;
@@ -182,12 +179,6 @@ export interface RemoteSearchResponse {
   ids: string[];
   mode: RemoteSearchMode;
 }
-
-// v0.25 D6: the 403 body when the desktop is still reachable over the unencrypted LAN
-// fallback. The desktop refuses server-side as well as the phone refusing client-side,
-// so the gate is not enforced only by the client that would benefit from skipping it.
-// Both halves go away when v0.22 lands ADR-0033.
-export const REMOTE_SEARCH_BLOCKED_BY_LAN_FALLBACK = 'lan-fallback-is-cleartext';
 
 // --- POST /pair (v0.21, ADR-0032) ---
 

@@ -1,182 +1,149 @@
-// v0.21 (ADR-0032) — the pure half of pairing.
-//
-// **No native imports in this file, deliberately** (see apps/mobile/CLAUDE.md). Its
-// three functions are the parts of pairing that can actually be got wrong quietly:
-// what counts as a valid QR, what counts as a usable stored credential, and what the
-// user is told when the desktop says no. Everything they touch is a string or a
-// plain object, so they can be unit-tested — whereas `pairing-store.ts` reaches
-// SecureStore and `app/pairing.tsx` pulls in expo-camera and expo-device, and neither
-// can be imported by jest without heavy native mocking for shallow payoff.
-
-/** What the desktop's QR holds. A Pairing Code, never a token — see CONTEXT.md. */
+/** The version 2 QR contains a Pairing Code and the desktop's pinned key. */
 export interface PairingPayload {
-  tsAddr: string | null;
-  lanAddr: string | null;
-  port: number;
+  v: 2;
+  endpointId: string;
+  relayUrl: string | null;
+  addrs: string[];
   vaultId: string;
   code: string;
 }
 
-/** What the phone keeps after a successful pair. The token here IS a credential. */
+/** The token is minted only after desktop approval. */
 export interface StoredPairing {
-  tsAddr: string | null;
-  lanAddr: string | null;
-  port: number;
+  desktopEndpointId: string;
+  relayUrl: string | null;
+  addrs: string[];
   vaultId: string;
   token: string;
   deviceId: string;
-  /** v0.30.3: what Settings calls the desktop. `null` until a v0.30.3 desktop says. */
   desktopName: string | null;
+}
+
+/** Address hints and the Vault name may change without changing the credential. */
+export function pairingIdentity(p: StoredPairing | null): string | null {
+  return p ? JSON.stringify([p.deviceId, p.token, p.desktopEndpointId]) : null;
+}
+
+// iroh 1.3 displays an EndpointId as 64 lowercase hexadecimal characters.
+export function validEndpointId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+}
+
+function hints(value: unknown): string[] | null {
+  if (!Array.isArray(value) || !value.every((a) => typeof a === 'string' && a.trim() !== '')) return null;
+  return value;
 }
 
 export function parsePairingPayload(raw: string): PairingPayload | null {
   try {
-    const v = JSON.parse(raw) as Partial<PairingPayload>;
-    if (typeof v.port !== 'number' || typeof v.code !== 'string' || typeof v.vaultId !== 'string') {
-      return null;
-    }
-    return {
-      tsAddr: typeof v.tsAddr === 'string' ? v.tsAddr : null,
-      lanAddr: typeof v.lanAddr === 'string' ? v.lanAddr : null,
-      port: v.port,
-      vaultId: v.vaultId,
-      code: v.code,
-    };
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    const addrs = hints(value.addrs);
+    if (value.v !== 2 || !validEndpointId(value.endpointId) || addrs === null ||
+        !(value.relayUrl === null || typeof value.relayUrl === 'string') ||
+        typeof value.vaultId !== 'string' || value.vaultId.trim() === '' ||
+        typeof value.code !== 'string' || value.code.trim() === '') return null;
+    return { v: 2, endpointId: value.endpointId, relayUrl: value.relayUrl, addrs,
+      vaultId: value.vaultId, code: value.code };
   } catch {
     return null;
   }
 }
 
-/**
- * Read a stored blob, rejecting anything that isn't a v0.21 credential.
- *
- * The `deviceId` check is the upgrade path (D12): a blob written before v0.21 holds
- * a token the desktop deleted, and accepting it would produce an app that looks
- * paired and 401s on contact. Treating it as absent sends the user straight to the
- * pairing screen instead — which, combined with `PairingGate`'s `wasPaired` flag, is
- * what turns a silent breakage into a sentence.
- */
 export function parseStoredPairing(raw: string | null): StoredPairing | null {
   if (!raw) return null;
   try {
-    const v = JSON.parse(raw) as Partial<StoredPairing>;
-    if (typeof v.token !== 'string' || typeof v.deviceId !== 'string') return null;
-    if (typeof v.port !== 'number' || typeof v.vaultId !== 'string') return null;
-    return {
-      tsAddr: typeof v.tsAddr === 'string' ? v.tsAddr : null,
-      lanAddr: typeof v.lanAddr === 'string' ? v.lanAddr : null,
-      port: v.port,
-      vaultId: v.vaultId,
-      token: v.token,
-      deviceId: v.deviceId,
-      // Optional on purpose: every pairing stored before v0.30.3 lacks it, and a
-      // missing name must not un-pair a phone.
-      desktopName: typeof v.desktopName === 'string' && v.desktopName.trim() !== '' ? v.desktopName : null,
-    };
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    const addrs = hints(value.addrs);
+    if (!validEndpointId(value.desktopEndpointId) || addrs === null ||
+        !(value.relayUrl === null || typeof value.relayUrl === 'string') ||
+        typeof value.vaultId !== 'string' || typeof value.token !== 'string' ||
+        typeof value.deviceId !== 'string') return null;
+    return { desktopEndpointId: value.desktopEndpointId, relayUrl: value.relayUrl,
+      addrs, vaultId: value.vaultId, token: value.token, deviceId: value.deviceId,
+      desktopName: typeof value.desktopName === 'string' && value.desktopName.trim() !== ''
+        ? value.desktopName : null };
   } catch {
     return null;
   }
 }
 
-/**
- * What one `/health` probe told us. Three outcomes, not two — and that is the point.
- *
- * `probeHealth` used to return a bare boolean, so a phone whose token had been revoked
- * looked exactly like a laptop that was switched off: every probe "failed",
- * `resolveBaseUrl` exhausted Tailscale, LAN and mDNS in turn, and the user was told
- * **"desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)"** — sent to
- * debug a network that was working perfectly.
- *
- * `unauthorized` is conclusive and must stop the transport walk: the desktop was
- * found, and it rejected us. Trying the next address spends another timeout to reach
- * the same answer and then reports the wrong one.
- */
-export type ProbeResult = 'ok' | 'unauthorized' | 'unreachable';
+/** A previous credential has a device id and token but no pinned desktop key. */
+export function storedPairingNeedsUpgrade(raw: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    return typeof value.deviceId === 'string' && typeof value.token === 'string' &&
+      !('desktopEndpointId' in value);
+  } catch {
+    return false;
+  }
+}
+
+export type ProbeResult = 'ok' | 'unauthorized' | 'another-vault' | 'wrong-key' | 'unreachable';
 
 export function classifyProbe(status: number): ProbeResult {
   if (status === 401) return 'unauthorized';
-  // `ok` mirrors fetch's `res.ok` — 2xx. Anything else is a desktop that answered but
-  // isn't serving us, which is a reachability problem, not a credential one.
   return status >= 200 && status < 300 ? 'ok' : 'unreachable';
 }
 
-/**
- * Is this response fatal to the stored pairing?
- *
- * True means: stop retrying, clear the credential, send the user to re-pair. It is
- * deliberately narrow — a 403 from anywhere is NOT this (the pairing route uses 403
- * for "the desktop declined", which says nothing about an existing device), and
- * neither is a 5xx, which is the desktop's problem and not the phone's.
- */
 export function isTerminalAuthFailure(status: number): boolean {
   return status === 401;
 }
 
-/**
- * v0.30.2: did a *different* Vault refuse us?
- *
- * The desktop names itself on every 401 (`VAULT_ID_HEADER`). When that name is not
- * the Vault this phone paired with, the 401 is not a revocation: the laptop is
- * running some other Vault — typically a fresh one FirstRun made after an uninstall
- * wiped its config — and the Vault that issued our token may come back. Deleting
- * the credential then would force a re-pair against a Vault that never revoked us.
- *
- * A missing header (a desktop older than v0.30.2) keeps the old reading, so a real
- * revocation on an old desktop still sends the user to re-pair.
- */
-export function refusedByAnotherVault(
-  refusingVaultId: string | null,
-  pairedVaultId: string,
-): boolean {
+export function refusedByAnotherVault(refusingVaultId: string | null, pairedVaultId: string): boolean {
   return !!refusingVaultId && refusingVaultId !== pairedVaultId;
 }
 
-/** A failed `POST /pair`, flattened so this file needs nothing from `api/client`. */
-export interface PairFailure {
-  status: number;
-  body?: unknown;
+/** The four connection failures have distinct, actionable sentences. */
+export function connectionFailureMessage(kind: Exclude<ProbeResult, 'ok'>): string {
+  switch (kind) {
+    case 'unreachable': return 'Couldn’t reach your desktop. Open Tesseract there and try again.';
+    case 'unauthorized': return 'This Device is no longer paired with your desktop. Scan a new Pairing Code to reconnect.';
+    case 'another-vault': return 'Your desktop is using another Vault. Switch back to the paired Vault to reconnect.';
+    case 'wrong-key': return "This doesn't look like your desktop. Re-pair to continue.";
+  }
 }
 
 /**
- * One sentence per outcome. The status codes are the contract in
- * `packages/shared/src/api.ts`.
- *
- * `null` means the request never got an answer — no network, desktop asleep, wrong
- * address. That is a genuinely different thing from a refusal and must not share
- * wording with one: the old screen rendered `String(e)` for every case, which is how
- * "your laptop said no" and "your Wi-Fi is down" ended up indistinguishable.
+ * The sentence above the pairing screen's camera for the `reason` it was opened with, or
+ * `undefined` for none. `revoked` (the desktop answered 401: Disconnect or Reset desktop
+ * identity there) is D11's own sentence, from `connectionFailureMessage`, so the pairing
+ * screen and the sync sheet never word it differently (Stage B device run, finding 3).
  */
-export function pairFailureMessage(failure: PairFailure | null): string {
-  if (!failure) {
-    return 'Couldn’t reach the desktop. Check that Tesseract is open and that both devices are on Tailscale or the same Wi-Fi.';
-  }
-  switch (failure.status) {
-    case 401:
-      return 'That pairing code isn’t valid any more. Show a fresh one on the desktop and scan again.';
-    case 403:
-      return 'The desktop declined this device.';
-    case 408:
-      return 'Nobody approved this on the desktop in time. Scan a fresh code to try again.';
-    // 409 covers three distinct refusals — already-used code, another pairing in
-    // flight, device cap reached — and only the desktop knows which, so its own
-    // sentence is passed through rather than flattened into a generic one.
-    case 409:
-      return bodyText(failure.body) ?? 'The desktop couldn’t accept this request right now.';
-    case 410:
-      return 'That pairing code has expired. Show a fresh one on the desktop and scan again.';
-    default:
-      return `The desktop returned an error (${failure.status}).`;
+export function pairingReasonBanner(reason: string | undefined): string | undefined {
+  switch (reason) {
+    case 'revoked': return connectionFailureMessage('unauthorized');
+    // v0.30.3: this phone's own Disconnect. "No longer paired" would be wrong for a user
+    // who just pressed the button.
+    case 'disconnected':
+      return 'Disconnected from your desktop. Your notes are still on this phone. Scan a new code to pair again.';
+    // v0.32 D12: a pairing saved before the encrypted connection.
+    case 'upgraded':
+      return 'Tesseract now uses an end-to-end encrypted connection to your desktop. Scan a new Pairing Code to reconnect.';
+    default: return undefined;
   }
 }
 
-/** The server wraps errors as `{"error": "..."}`; show the sentence, not the JSON. */
+export interface PairFailure { status: number; body?: unknown; kind?: 'wrong-key' | 'unreachable' }
+
+export function pairFailureMessage(failure: PairFailure | null): string {
+  if (!failure || failure.kind === 'unreachable') return connectionFailureMessage('unreachable');
+  if (failure.kind === 'wrong-key') return connectionFailureMessage('wrong-key');
+  switch (failure.status) {
+    case 401: return 'That Pairing Code isn’t valid any more. Show a fresh one on the desktop and scan again.';
+    case 403: return 'The desktop declined this Device.';
+    case 408: return 'Nobody approved this on the desktop in time. Scan a fresh Pairing Code to try again.';
+    case 409: return bodyText(failure.body) ?? 'The desktop couldn’t accept this request right now.';
+    case 410: return 'That Pairing Code has expired. Show a fresh one on the desktop and scan again.';
+    default: return `The desktop returned an error (${failure.status}).`;
+  }
+}
+
 function bodyText(body: unknown): string | null {
   if (typeof body !== 'string' || body.trim() === '') return null;
   try {
     const parsed = JSON.parse(body) as { error?: unknown };
     if (typeof parsed.error === 'string' && parsed.error.trim() !== '') return parsed.error;
-  } catch {
-    /* not JSON — show it raw rather than dropping the only detail we have */
-  }
+  } catch { /* Plain text is already a useful error. */ }
   return body;
 }

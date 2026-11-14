@@ -22,8 +22,15 @@ import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { glow, withAlpha } from '@/lib/color';
+import { iroh } from '@modules/iroh-transport';
+import { irohPeerOf, irohErrorCode } from '@/lib/iroh-route';
 import { savePairing } from '@/lib/pairing-store';
-import { pairFailureMessage, parsePairingPayload, type PairingPayload } from '@/lib/pairing-payload';
+import {
+  pairFailureMessage,
+  pairingReasonBanner,
+  parsePairingPayload,
+  type PairingPayload,
+} from '@/lib/pairing-payload';
 import {
   keepsUnsent,
   vaultChoices,
@@ -32,13 +39,13 @@ import {
   type VaultChoice,
 } from '@/lib/vault-switch';
 import { getDataVaultId, localDataSummary, setDataVaultId, switchVault } from '@/db/vault-switch';
-import { ApiError, pairWithDesktop } from '@/api/client';
+import { ApiError, WrongDesktopKeyError, pairWithDesktop } from '@/api/client';
 
 type ScanState =
   | { kind: 'scanning' }
   // The desktop is showing an Approve/Deny dialog and this request is parked on the
   // answer. Not a spinner-with-no-meaning: there is a person to go and talk to.
-  | { kind: 'awaiting' }
+  | { kind: 'awaiting'; shortCode: string }
   // v0.31.15 (ADR-0051): the scanned code is for another Vault; the user decides what
   // happens to the notes on the phone before it is claimed.
   | { kind: 'choose'; payload: PairingPayload; known: boolean; objects: number; unsent: number }
@@ -69,19 +76,10 @@ function describeThisDevice(): string {
 
 /** Flatten to the plain shape `pairFailureMessage` takes; `null` = never answered. */
 function asFailure(e: unknown) {
-  return e instanceof ApiError ? { status: e.status, body: e.body } : null;
+  if (e instanceof ApiError) return { status: e.status, body: e.body };
+  return e instanceof WrongDesktopKeyError || irohErrorCode(e) === 'ERR_IROH_WRONG_KEY'
+    ? { status: 0, kind: 'wrong-key' as const } : null;
 }
-
-const REASON_BANNERS: Record<string, string> = {
-  // v0.21 D13: how this device finds out it was cut off. Without it, a revoked or
-  // pre-v0.21 phone lands here with no explanation at all.
-  revoked:
-    'This device is no longer paired with your desktop. It may have been revoked, or the desktop updated its pairing system. Scan a new code to reconnect.',
-  // v0.30.3: this phone's own Disconnect. The revoked sentence ("It may have been
-  // revoked…") would be wrong for a user who just pressed the button.
-  disconnected:
-    'Disconnected from your desktop. Your notes are still on this phone. Scan a new code to pair again.',
-};
 
 /** Scan reticle side. 68% of the narrow edge is the size at which a QR fills the
  *  frame at a comfortable arm's length — small enough to imply "bring it closer",
@@ -98,27 +96,23 @@ export default function PairingScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { reason } = useLocalSearchParams<{ reason?: string }>();
-  const banner = reason ? REASON_BANNERS[reason] : undefined;
+  const banner = pairingReasonBanner(reason);
 
   const pairNow = useCallback(
     async (payload: PairingPayload, choice: VaultChoice | null) => {
-      setState({ kind: 'awaiting' });
-
-      // The code is single-use, so this gets ONE address, not a walk over both. A
-      // failed attempt on Tailscale followed by a retry on the LAN would burn the
-      // code on the first and be refused as already-used on the second.
-      const addr = payload.tsAddr ?? payload.lanAddr;
-      if (!addr) {
-        setState({
-          kind: 'error',
-          message: 'That code has no address to connect to. Check Tailscale is running on the desktop.',
-        });
+      const peer = irohPeerOf(payload);
+      let shortCode: string;
+      try {
+        shortCode = (await iroh.deviceKey()).shortCode;
+      } catch {
+        setState({ kind: 'error', message: 'The Device Key could not be prepared. Try again.' });
         handledRef.current = false;
         return;
       }
+      setState({ kind: 'awaiting', shortCode });
 
       try {
-        const res = await pairWithDesktop(addr, payload.port, {
+        const res = await pairWithDesktop(peer, {
           code: payload.code,
           deviceName: describeThisDevice(),
           platform: Platform.OS === 'ios' ? 'ios' : 'android',
@@ -132,9 +126,9 @@ export default function PairingScreen() {
           await setDataVaultId(res.vaultId);
         }
         await savePairing({
-          tsAddr: payload.tsAddr,
-          lanAddr: payload.lanAddr,
-          port: payload.port,
+          desktopEndpointId: payload.endpointId,
+          relayUrl: payload.relayUrl,
+          addrs: payload.addrs,
           vaultId: res.vaultId,
           token: res.token,
           deviceId: res.deviceId,
@@ -241,8 +235,9 @@ export default function PairingScreen() {
             Waiting for approval
           </Text>
           <Text variant="body" className="text-center text-muted-foreground">
-            Go to your desktop and approve this device. Nothing is shared until you do.
+            Go to your desktop and compare this Device Key before approving.
           </Text>
+          <Text variant="heading" className="mt-3 text-center">{state.shortCode}</Text>
         </View>
       )}
 

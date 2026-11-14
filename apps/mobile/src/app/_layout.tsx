@@ -22,7 +22,7 @@ import { useSyncTrigger } from '@/api/use-sync-trigger';
 
 // v0.11: no auth (CONTEXT.md — single-user, one Vault; device pairing is the gate,
 // not identity, ADR-0011/v0.10 D2). `PairingGate` redirects to /pairing until the
-// phone has a stored `{tsAddr, lanAddr, port, token, vaultId}` (v0.10 D3 payload).
+// phone has a stored desktopEndpointId, token and Vault id.
 const queryClient = new QueryClient();
 
 // v0.24 (ADR-0036): hold the native splash until Switzer is registered, rather

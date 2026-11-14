@@ -8,6 +8,11 @@
 # touches the real Run key - the harness points the macros at
 # HKCU\Software\TesseractHookHarness and the marker at
 # %APPDATA%\com.v3sper.tesseract-hookharness.vault, and both are removed at the end.
+#
+# v0.32 D13: it never touches the firewall either. The harness swaps the hooks'
+# `TESSERACT_FIREWALL_EXEC` for one that writes the elevated command line to a log in the
+# temp work folder, and the preprocessed script is checked for `ExecShell` before anything
+# runs, so a broken override fails here instead of raising a UAC prompt.
 
 $ErrorActionPreference = "Stop"
 
@@ -20,6 +25,7 @@ if (-not (Test-Path $makensis)) { throw "makensis not found at $makensis - run a
 $work = Join-Path ([System.IO.Path]::GetTempPath()) "tesseract-hook-harness-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $work | Out-Null
 $exe = Join-Path $work "harness.exe"
+$firewallLog = Join-Path $work "firewall.log"
 
 $base = "HKCU:\Software\TesseractHookHarness"
 $runKey = "$base\Run"
@@ -40,6 +46,10 @@ function Run([string[]] $argv) {
   if ($p.ExitCode -ne 0) { throw "harness exited $($p.ExitCode)" }
 }
 
+function FirewallLog {
+  if (Test-Path $firewallLog) { @(Get-Content $firewallLog) } else { @() }
+}
+
 function HasValue([string] $key, [string] $value) {
   $null -ne (Get-ItemProperty -Path $key -Name $value -ErrorAction SilentlyContinue)
 }
@@ -53,9 +63,54 @@ $enabledBytes = [byte[]](0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 # What Task Manager writes on "Disable": 0x03 then a FILETIME, so the last 8 bytes are not zero.
 $disabledBytes = [byte[]](0x03, 0, 0, 0, 0x5a, 0x1c, 0x2e, 0x7d, 0x4b, 0x2f, 0xdb, 0x01)
 
+# What the uninstall hook would elevate for the harness's $INSTDIR, quoted exactly as
+# `server::firewall::allow_command` quotes its delete half. $SYSDIR is GetSystemDirectory,
+# as here. v0.32 D13 (amended 2026-10-19): the install hook elevates nothing.
+$sys = [Environment]::SystemDirectory
+$program = 'C:\Program Files (x86)\Harness & Co\desktop.exe'
+$rule = "Tesseract hook harness"
+$delete = "advfirewall firewall delete rule name=`"$rule`" dir=in program=`"$program`" protocol=UDP"
+$uninstallLine = "runas $sys\netsh.exe $delete"
+
 try {
-  & $makensis "/V2" "/DOUTFILE=$exe" "/DHOOKS=$hooks" $harness
+  # Preprocess only, then refuse to build if any instruction that can start a process
+  # survived: the harness must record the firewall commands, never run
+  # them. Any Exec* instruction, a process-running plugin, or a System::Call into a
+  # process or shell API fails here, so a new hook that runs netsh some other way than
+  # TESSERACT_FIREWALL_EXEC is caught. (The hooks' own System::Call reads the registry.)
+  $ppo = Join-Path $work "harness.ppo.nsi"
+  & $makensis "/V2" "/DOUTFILE=$exe" "/DHOOKS=$hooks" "/DFIREWALL_LOG=$firewallLog" "/PPO" $harness | Set-Content $ppo
+  if ($LASTEXITCODE -ne 0) { throw "makensis /PPO failed ($LASTEXITCODE)" }
+  $runs = '\bExec(Wait|Shell|ShellWait)?\b|\b(nsExec|ExecDos|ExecCmd|ShellExecAsUser|StdUtils|UAC)::|\bSystem::Call\b.*\b(ShellExecute\w*|CreateProcess\w*|WinExec)\b'
+  $live = Select-String -Path $ppo -Pattern "^\s*(?![;#]).*($runs)"
+  if ($live) { throw "harness would run a real command: $($live.Line)" }
+
+  & $makensis "/V2" "/DOUTFILE=$exe" "/DHOOKS=$hooks" "/DFIREWALL_LOG=$firewallLog" $harness
   if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
+
+  Write-Host "Install -> no firewall command (no UAC prompt at install; Allow lives in Settings)"
+  Reset
+  Run @("/POSTINSTALL")
+  $log = @(FirewallLog)
+  Check "no elevated command" ($log.Count -eq 0)
+  if ($log.Count -ne 0) { $log | ForEach-Object { Write-Host "    recorded: $_" } }
+  Check "the hooks never add a firewall rule" (-not (Select-String -Path $hooks -Pattern 'add rule' -SimpleMatch -Quiet))
+  Remove-Item $firewallLog -ErrorAction SilentlyContinue
+
+  Write-Host "Install with /UPDATE -> no firewall command (no UAC prompt on an in-app update)"
+  Reset
+  Run @("/POSTINSTALL", "/UPDATE")
+  Check "no elevated command" (@(FirewallLog).Count -eq 0)
+  Remove-Item $firewallLog -ErrorAction SilentlyContinue
+
+  Write-Host "Uninstall -> the scoped delete"
+  Reset
+  Run @()
+  $log = @(FirewallLog)
+  Check "exactly one elevated command" ($log.Count -eq 1)
+  Check "netsh deletes this program's rule" ($log.Count -eq 1 -and $log[0] -ceq $uninstallLine)
+  if ($log.Count -ne 1 -or $log[0] -cne $uninstallLine) { Write-Host "    expected: $uninstallLine"; $log | ForEach-Object { Write-Host "    recorded: $_" } }
+  Remove-Item $firewallLog -ErrorAction SilentlyContinue
 
   Write-Host "Run value, no StartupApproved value -> marker (auto-launch counts absent as enabled)"
   Reset
@@ -90,8 +145,10 @@ try {
   Reset
   New-ItemProperty -Path $runKey -Name $name -Value "C:\x\desktop.exe" | Out-Null
   New-ItemProperty -Path $approvedKey -Name $name -PropertyType Binary -Value $enabledBytes | Out-Null
+  Remove-Item $firewallLog -ErrorAction SilentlyContinue
   Run @("/UPDATE")
   Check "no marker" (-not (Test-Path $marker))
+  Check "firewall rule not deleted" (@(FirewallLog).Count -eq 0)
   Check "Run value kept" (HasValue $runKey $name)
   Check "StartupApproved value kept" (HasValue $approvedKey $name)
 }

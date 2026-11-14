@@ -6,6 +6,41 @@ and install steps see `run.md` / `local_release.md`; for screenshots, `visual-te
 
 ## The setup
 
+### v0.32 Stage B transport test
+
+The test desktop serves iroh on UDP `serverPort` 7415 from its test `config.json`. Check the
+actual bound port in Settings: if 7415 is occupied, iroh retries on a free UDP port and the
+pairing QR carries that port. There is no TCP `/health` endpoint, so `curl` is useful only to
+confirm that old `http://<lan-ip>:7414/health` and tailnet URLs fail to connect.
+
+The test executable is run directly. The installer adds no rule in v0.32, and approving a
+phone asks nothing about the firewall. On the tested network, direct sync worked even with
+the test executable's allow rules disabled (device runs r7f and r12). Settings → Phone sync →
+Direct connections keeps optional **Allow** for a faster first sync after the phone app opens;
+it adds a private-network UDP rule for the exact test `desktop.exe` path after UAC. If a run
+needs a rule, use the test executable's path, not the installed app's rule. Restore each test
+rule to its prior state after the run.
+
+Windows writes `Query User` block rules for a new executable as soon as its firewall pop-up
+appears. **Allow** or **Cancel** only flips those rules; neither leaves a no-rule executable.
+Do not treat a dismissed pop-up as a clean no-rule case. Record the exact program path, rule
+names and enabled states before changing them.
+
+For API checks, show a fresh Pairing Code in the test desktop, then run
+`pwsh scripts/api-smoke.ps1 -EndpointId <desktop-key> -Code <pairing-code> -Addr <ip:port>`.
+The script runs `apps/desktop/src-tauri/examples/iroh_smoke.rs` with `cargo run`; approve its
+`api-smoke` Device on the desktop after comparing the short codes. Use `-Relay <url>` if needed.
+The example Disconnects that Device when it finishes. `-KeepDevice -KeyFile <path>` preserves
+its key for a later `-Token <token>` run; do not use a token without its matching key.
+
+A Stage B phone test APK always uses iroh. There is no `EXPO_PUBLIC_IROH_PROTO` switch.
+Run `apps/mobile/modules/iroh-transport/build-rust.sh` in the WSL scratch clone before Gradle
+(`tmp/wsl-v032b-build.sh` did this on 2026-10-19: native build, A2 alignment and merged manifest
+checked; `mobile_test.md` § v0.32 Stage B). CI's `android-apk` action runs the same script but no
+hosted run has proved it. Device runs r7–r15 checked live pairing, direct and relay paths,
+key binding and re-pairing; the full
+desktop and phone checklists remain open.
+
 **Desktop: "TesseractTest", never installed.**
 
 - Build a runnable exe with its own identity and target folder, and run it straight from there:
@@ -60,6 +95,8 @@ and install steps see `run.md` / `local_release.md`; for screenshots, `visual-te
 - Pairing needs the user to scan the desktop's QR; there is no manual entry.
 - Release builds strip `console`, so logcat has no JS logs (the share path logs through
   `shareLog`, tag `TesseractShare`).
+- When Git Bash passes a Windows path to WSL, set `MSYS_NO_PATHCONV=1` for that invocation so
+  MSYS does not rewrite the path before WSL receives it.
 
 ## Phone safety rules (mandatory; learned the hard way)
 
@@ -88,6 +125,9 @@ The phone is the user's own, in daily use, while ADB is attached.
 5. Screenshots only while the test app is in front: `adb exec-out screencap -p > file.png` from
    Git Bash (PowerShell redirection corrupts the bytes). `screencap` renders a camera preview
    black.
+   Check that `com.v3sper.tesseract.test` is foreground before **every UI dump** too. A dump
+   taken while another app was in front captured its private screen on 2026-10-19; that file
+   was deleted. Do not dump or retain another app's UI.
 6. Restore anything changed for the run (e.g. `settings put system screen_off_timeout 300000`)
    and leave with HOME only if the test app is in front.
 7. **Sound is an input too** (2026-09-30). Playing a memo takes audio focus: it paused the
@@ -111,6 +151,26 @@ folder; rewrite it from rule 1 if it is gone.
 - `tauri build` can rewrite `src-tauri/Cargo.toml`'s line endings; check `git diff` after.
 - A new `.ps1` with non-ASCII text fails the repo's BOM test; run `bun run test:ts` after adding
   one.
+- Run `scripts/test-installer-hooks.ps1` with
+  `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/test-installer-hooks.ps1`.
+  Windows PowerShell refuses the unsigned script.
+- A phone on AC power is not USB-powered. For an awake device run use
+  `adb shell svc power stayon true`, then restore
+  `adb shell settings put global stay_on_while_plugged_in 0` when done.
+- A T3 crash cancels its running children. Before resuming a device run, check each child task's
+  status and the live device state: test desktop PIDs and executable paths, phone Wi-Fi and
+  foreground app, and `stay_on_while_plugged_in`. Do not infer those states from the last report.
+- Cancel every device-run child task when its run ends. After a Claude or Codex usage-limit
+  reset, T3 may restart an interrupted child with a stale brief. On 2026-10-20 an old
+  2026-10-19 child closed the test desktop, started a scratch desktop and asked to pair a
+  smoke device; the owner declined. After a reset, check for unexpected `desktop.exe`, CDP
+  and ADB activity before trusting the device or desktop state.
+- A PC restart stops the test desktop. Relaunch the same executable to keep its key and Vault.
+  If ADB over USB disappears, use a data-capable cable, set USB mode to File transfer and
+  allow USB debugging again.
+- A third `scripts/api-smoke.ps1` run against the same Vault can fail at the tag step with
+  `expected one new tag, 98 -> 98`. Earlier runs leave the tag. Use a fresh Vault or inspect
+  that tag state before treating the failure as an app defect.
 - `whisper-server`'s `verbose_json` response format runs an extra language-detection encode per
   request and doubles the time; use `json` or `srt` when measuring.
 - Speech for memo tests: Windows TTS (`System.Speech`) to WAV, ffmpeg to m4a/opus, push to

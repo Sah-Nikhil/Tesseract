@@ -1,15 +1,7 @@
-import type { ProbeResult } from './pairing-payload';
+import { AnotherVaultError, UnauthorizedError, WrongDesktopKeyError } from './connection-errors';
+import { connectionFailureMessage, type ProbeResult } from './pairing-payload';
 
-// v0.31.1: how long "the desktop is unreachable" is believed before the next request
-// walks the transports again. Pure, for jest; `api/client.ts` holds the state.
-//
-// A sync run makes one request per pushed item, then tags, Collections and the pull.
-// Offline, each one re-walked Tailscale, the LAN address and a 5 s mDNS scan before
-// failing, so the 2026-09-29 phone spent ~90 s per attempt on "Syncing…" (nine walks,
-// nine identical errors) and the dot read blue for most of the time it was offline.
-// With this, the first request walks, the rest of the run fails at once, and the run
-// ends in about one walk's time with one clear error.
-
+// Reachability belief and shared dial for the pinned desktop key.
 /** Short, so a desktop that comes back is found by the next run (every 60 s) and the
  *  command channel's 15 s reconnect is barely delayed. */
 export const UNREACHABLE_HOLD_MS = 10_000;
@@ -20,8 +12,12 @@ export interface UnreachableMark {
   at: number;
 }
 
-export function pairingKey(p: { tsAddr: string | null; lanAddr: string | null; port: number; vaultId: string }): string {
-  return `${p.tsAddr ?? ''}|${p.lanAddr ?? ''}|${p.port}|${p.vaultId}`;
+/** Address hints can refresh without changing this pairing's reachability identity. */
+export function pairingKey(p: {
+  desktopEndpointId: string;
+  vaultId: string;
+}): string {
+  return `${p.desktopEndpointId}|${p.vaultId}`;
 }
 
 export function stillUnreachable(mark: UnreachableMark | null, key: string, now: number): boolean {
@@ -33,18 +29,62 @@ export function stillUnreachable(mark: UnreachableMark | null, key: string, now:
 // had no timeout at all (React Native's Android HTTP client sets none), so the first one
 // hung until Android gave up on the connect.
 
-/** A walk of every transport found no desktop. The one failure that ends a sync run
- *  early: every later step would fail the same way (`stillUnreachable`), and each would
- *  add the same sentence to Last error. */
+/** A failed dial ends the current sync run without repeated attempts. */
 export class DesktopUnreachableError extends Error {
-  constructor(message = 'desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)') {
-    // No `name` of its own: Last error keeps reading "Error: desktop unreachable …".
+  constructor(message = connectionFailureMessage('unreachable')) {
     super(message);
   }
 }
 
 export function isDesktopUnreachable(e: unknown): e is DesktopUnreachableError {
   return e instanceof DesktopUnreachableError;
+}
+
+/** D11's four sentences, one per way the paired desktop can't be used. */
+const CONNECTION_FAILURE_SENTENCES: readonly string[] = (
+  ['unreachable', 'unauthorized', 'another-vault', 'wrong-key'] as const
+).map(connectionFailureMessage);
+
+/**
+ * One of D11's four connection failures: no desktop answered, it no longer knows this
+ * Device, it is on another Vault, or the peer isn't the paired desktop. Known by class
+ * (`lib/connection-errors.ts`, review r9 L1), or, for one rethrown as a plain `Error`, by
+ * the sentence it carries. Every later request in a run fails the same way, so a run ends
+ * at the first one.
+ */
+export function isConnectionFailure(e: unknown): e is Error {
+  return (
+    isDesktopUnreachable(e) ||
+    e instanceof UnauthorizedError ||
+    e instanceof AnotherVaultError ||
+    e instanceof WrongDesktopKeyError ||
+    (e instanceof Error && CONNECTION_FAILURE_SENTENCES.includes(e.message))
+  );
+}
+
+/**
+ * What a failed run stores as its status (the sync sheet's Last error). A connection
+ * failure is D11's sentence alone, without `String(e)`'s "Error: " in front (Stage B
+ * device runs, finding 3 and r7d); anything else keeps its error's name, the only clue
+ * the phone has to what threw.
+ */
+export function syncFailureText(e: unknown): string {
+  return isConnectionFailure(e) ? e.message : String(e);
+}
+
+/**
+ * The whole status of a run that threw `e`, after the failures it caught and went on
+ * from (`swallowed`, each `"<step>: <error>"`). Those follow as "(also: …)", except, when
+ * `e` is a connection failure, the ones that are a connection failure too: they are the
+ * same sentence again (device run r7d: "… Re-pair to continue. (also: tags: Error: …
+ * Re-pair to continue.; collections: …)"). A different failure still shows, because it is
+ * the only record of what else went wrong.
+ */
+export function syncFailureStatus(e: unknown, swallowed: readonly string[]): string {
+  const also = isConnectionFailure(e)
+    ? swallowed.filter((line) => !CONNECTION_FAILURE_SENTENCES.some((sentence) => line.endsWith(sentence)))
+    : swallowed;
+  return also.length > 0 ? `${syncFailureText(e)} (also: ${also.join('; ')})` : syncFailureText(e);
 }
 
 /** A small JSON call (a push, tags, Collections, the sync report, a tombstone page). */
@@ -120,37 +160,17 @@ export function createRecoveryEdge(): { failed(): void; found(): boolean } {
 
 // v0.31.19: a route check refreshes what the route knows, not just whether it answers.
 
-/** What a cached route knows about the Vault beyond its address. */
+/** Facts retained by an authenticated route check. */
 export interface RouteFacts {
-  /** v0.25 D6: is the desktop reachable over the cleartext local-network fallback?
-   *  `remoteSearch` refuses to compose a query at all while this is true. */
-  lanFallbackEnabled: boolean;
   vaultId: string;
 }
 
-/**
- * The route cache after a `/health` check of the route it already holds: `null` to drop
- * it, the same object when the answer says nothing new, or a copy carrying the probe's
- * facts.
- *
- * v0.31.19: the facts are the whole point of re-probing. `checkCachedRoute` read
- * `probe.result` and threw `lanFallbackEnabled` and `vaultId` away, so a route that
- * keeps working keeps whatever privacy state it was cached with. `Route`'s own promise
- * — that flipping the switch on the desktop "takes effect on the phone's next
- * resolution rather than on a restart" — only holds for a route that got dropped, and a
- * working one never is. Turn the fallback on while the phone is connected and D6's gate
- * went on refusing nothing for the rest of the session: the query left the phone over
- * cleartext and the desktop's 403 arrived after the wire crossing, which is the one
- * thing that gate exists to prevent.
- *
- * Returns `route` itself when both agree, so the caller's `cached === route` identity
- * check still means what it says.
- */
+/** Drop a failed route; otherwise refresh its Vault id if it changed. */
 export function afterRouteCheck<R extends RouteFacts>(
   route: R,
   probe: { result: ProbeResult } & RouteFacts,
 ): R | null {
   if (probe.result !== 'ok') return null;
-  if (route.lanFallbackEnabled === probe.lanFallbackEnabled && route.vaultId === probe.vaultId) return route;
-  return { ...route, lanFallbackEnabled: probe.lanFallbackEnabled, vaultId: probe.vaultId };
+  if (route.vaultId === probe.vaultId) return route;
+  return { ...route, vaultId: probe.vaultId };
 }

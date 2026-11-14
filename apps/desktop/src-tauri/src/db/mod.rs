@@ -53,6 +53,7 @@ const MIGRATION_0022: &str = include_str!("migrations/0022_tag_links_repull.sql"
 // v0.31.31: 23, not 22 — v0.31.30's branch adds 0022 (see the file's header for the merge order).
 const MIGRATION_0023: &str = include_str!("migrations/0023_transcript_segments.sql");
 const MIGRATION_0024: &str = include_str!("migrations/0024_auto_timing_jobs.sql");
+const MIGRATION_0025: &str = include_str!("migrations/0025_device_keys.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -80,10 +81,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (22, MIGRATION_0022),
     (23, MIGRATION_0023),
     (24, MIGRATION_0024),
+    (25, MIGRATION_0025),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 24;
+pub(crate) const LATEST_VERSION: i64 = 25;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -1341,6 +1343,88 @@ mod tests {
                 [],
             )
             .is_err());
+    }
+
+    /// v0.32 (D2): 0025 adds `devices.endpoint_id` and the live-key index, and revokes
+    /// every live device (each must re-pair with its key). A row revoked before keeps its
+    /// own date.
+    #[test]
+    fn v0_32_migration_0025_adds_the_key_and_revokes_every_live_device() {
+        let mut v = TestVault::at_version(24);
+        let insert = |id: &str, hash: &str, revoked: Option<i64>| {
+            v.conn
+                .execute(
+                    "INSERT INTO devices (id, name, platform, token_hash, token_prefix, created_at, revoked_at) \
+                     VALUES (?1, 'Phone', 'android', ?2, 'abc123', 0, ?3)",
+                    rusqlite::params![id, hash, revoked],
+                )
+                .unwrap();
+        };
+        insert("live1", "h1", None);
+        insert("live2", "h2", None);
+        insert("old", "h3", Some(42));
+        let before = crate::commands::objects::now_ms();
+        v.migrate_to(25);
+
+        let rows: Vec<(String, Option<i64>, Option<String>)> = v
+            .conn
+            .prepare("SELECT id, revoked_at, endpoint_id FROM devices ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for (id, revoked, key) in &rows {
+            assert_eq!(*key, None, "{id}: no row arrives with a key");
+            match id.as_str() {
+                "old" => assert_eq!(*revoked, Some(42), "an earlier revoke keeps its date"),
+                _ => assert!(
+                    revoked.is_some_and(|at| at >= before - 1_000),
+                    "{id}: a live device is revoked, dated now (epoch ms), got {revoked:?}"
+                ),
+            }
+        }
+        let index: String = v
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_devices_live_endpoint'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(index.contains("UNIQUE") && index.contains("revoked_at IS NULL"), "{index}");
+    }
+
+    /// 0025 on a Vault with no devices: nothing to revoke, and the column and index
+    /// still arrive.
+    #[test]
+    fn v0_32_migration_0025_is_a_no_op_on_an_empty_vault() {
+        let mut v = TestVault::at_version(24);
+        v.migrate_to(25);
+        let devices: i64 = v.conn.query_row("SELECT COUNT(*) FROM devices", [], |r| r.get(0)).unwrap();
+        assert_eq!(devices, 0);
+        let has_column: bool = v
+            .conn
+            .query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('devices') WHERE name = 'endpoint_id')", [], |r| r.get(0))
+            .unwrap();
+        assert!(has_column);
+    }
+
+    /// D2's index after 0025: two live rows with one key are refused; a revoked row with
+    /// that key doesn't count, so the same phone can pair again.
+    #[test]
+    fn v0_32_migration_0025_allows_one_live_row_per_key() {
+        let v = TestVault::new();
+        let insert = |id: &str, hash: &str, revoked: Option<i64>| {
+            v.conn.execute(
+                "INSERT INTO devices (id, name, platform, token_hash, token_prefix, created_at, revoked_at, endpoint_id) \
+                 VALUES (?1, 'Phone', 'android', ?2, 'abc123', 0, ?3, 'key-1')",
+                rusqlite::params![id, hash, revoked],
+            )
+        };
+        insert("a", "h1", Some(5)).unwrap();
+        insert("b", "h2", None).expect("a revoked row with the key doesn't block a live one");
+        assert!(insert("c", "h3", None).is_err(), "a second live row with the key is refused");
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two

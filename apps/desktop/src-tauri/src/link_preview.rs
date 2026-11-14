@@ -357,7 +357,7 @@ pub fn is_forbidden_preview_target(ip: std::net::IpAddr) -> bool {
         std::net::IpAddr::V4(v4) => {
             let o = v4.octets();
             // 100.64.0.0/10. Spelled as a range rather than the bit-twiddle it is —
-            // `server::detect_lan_addr` spells the same range the same way, and the
+            // `server::detect_tailscale_addr` spells the same range the same way, and the
             // one published version of this check written as a mask had it wrong.
             let cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
             v4.is_loopback()

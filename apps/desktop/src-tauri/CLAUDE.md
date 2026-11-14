@@ -240,6 +240,105 @@ success while doing nothing. The rules below are the ones that have already caus
 - `layout_box` respects a locked box; `layout_box_core` doesn't and is only for the "Tidy up
   now" menu item. Automatic code must never call `_core`.
 
+## Phone transport (v0.32, ADR-0055)
+
+- `server/iroh_transport.rs` owns the iroh endpoint, `EndpointHooks::after_handshake`,
+  the accept loop, and the hyper HTTP/1.1 adapter. The hook admits paired Device Keys and
+  unknown keys only while a Pairing Code is live. The outer request gate then lets an unknown
+  key reach only `POST /pair` while that code remains live. It rejects other requests without
+  a Vault-id header. `PeerKey` carries the authenticated QUIC peer key into middleware.
+- Auth requires the token hash, the stored `devices.endpoint_id` matching `PeerKey`, and
+  `revoked_at IS NULL`. Migration `0025_device_keys.sql` adds that column and a partial unique
+  index for live keys, and revokes old devices so they re-pair. The connection registry closes
+  a Device's streams on Disconnect; per-Device cancellation stops work already in flight.
+  Handlers and phone-started Sync re-check pairing immediately before each Vault write.
+- `server/identity.rs` keeps the desktop key outside the Vault and `config.json`, under Windows
+  DPAPI or Mac Keychain. Mac compiles but has not been tested on a Mac. A missing key with live
+  Devices waits for re-pair confirmation; an unreadable key stops Phone sync. Reset desktop
+  identity revokes the Devices before minting a new key. `server/firewall.rs` reads the
+  firewall and adds the program-scoped, private-network UDP rule. The installer adds no rule
+  (D13, amended 2026-10-19); approving a phone asks nothing (decided 2026-10-19, device run
+  r7f: phones reach a direct path without the rule), and Settings → Phone sync keeps Allow as
+  an optional extra (`lib/direct-connections.ts`). The uninstaller deletes the rule
+  with Allow's delete half (`v0_32_firewall_allow_delete_matches_the_uninstaller`). The
+  uninstall path is unverified.
+- **The firewall read** is `INetFwPolicy2` over COM in process (`firewall::read_listing`,
+  about 15–70 ms, no child process), judged in pure Rust (`judge`, tested on a real listing).
+  The network types it must cover are those of the connected networks that have a profile
+  (Network List Manager), less any network whose every connection that is up
+  (`INetworkConnection::IsConnected`) is on a host-only switch (`firewall::counted_categories`:
+  adapters matched by GUID to `server::windows_adapters`, judged by
+  `server::is_host_only_switch`; reviews r9, r10). Only known identities are host-only:
+  `vEthernet (Default Switch)`, `(WSL)`, `(WSL (Hyper-V firewall))`, `(nat)`, `(DockerNAT)`,
+  VMware's VMnet host adapters and VirtualBox Host-Only, matched whole and only without a
+  gateway. Any other switch name counts, gateway or not, because a Hyper-V external switch
+  carries the real LAN even when that LAN has no gateway. A connection that is down doesn't
+  decide. Whatever can't be looked up counts and is logged once (`[tesseract] firewall: …`): a
+  connection state that can't be read, a network with no connection up, and every unknown
+  adapter id. `CurrentProfileTypes` is used only when the list can't be read (logged), because it also counts WSL's profile-less
+  adapter as Public (device run r7d). Tunnels still count: a Public Tailscale profile does
+  block direct tailnet UDP. A Public Wi-Fi beside a Private Ethernet still reads
+  `publicNetwork`. `v0_32_firewall_nlm_live` (ignored, run by hand) reads the real networks.
+  It reads each network type's switches: firewall off or default-allow counts as covered;
+  block-all, or Group Policy's per-profile `AllowLocalPolicyMerge = 0`
+  (`HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\<Profile>`; unset counts as merged,
+  MDM's store isn't read), is `inboundBlocked`, with no Allow. Any enabled inbound allow rule
+  for this program counts, whatever its name, but only when nothing else narrows it
+  (`ListedRule::unrestricted`: any address and port, every adapter, interface types `All`); a
+  narrowed allow reads `missing` and a narrowed block is skipped (review r7). A block wins,
+  and Allow replaces it only when every winning block is UDP with this exe's exact path
+  (quotes, case, slashes and `\\?\` aside) and not one an earlier Allow left in place;
+  otherwise `blockedByRule`, with no Allow. Reads are limited to 10 s
+  (`server::read_within`); a timeout is `Unknown("Windows Firewall didn't answer in time")`.
+  `v0_32_firewall_live_listing_reads_real_rules` reads the real firewall; its DHCP-In check is
+  strict only on CI (this dev PC has no built-in rules). A Domain-only network is `otherNetwork`, never judged as Private. Never go back
+  to parsing `netsh` text (localized) or spawning PowerShell (security software flags a
+  hidden one).
+- The iroh endpoint prefers `serverPort` as its UDP port (7414 by default; 7415 for a test
+  desktop) and retries with port 0 when occupied. The QR uses the actual bound port. Tailscale
+  supplies an address hint inside iroh; n0 relays test traffic until v0.32.4. Use
+  `examples/iroh_smoke.rs` through `scripts/api-smoke.ps1` for a running test desktop; it
+  has not yet been run end to end. There is no TCP health listener.
+
+- **The QR's LAN hint is `server::pick_lan_addr`** (pure, tested), over `GetAdaptersAddresses`
+  on Windows: the default route's source on a LAN adapter. Tunnels by IfType (23/53/131) or
+  name (including AnyConnect, GlobalProtect/PANGP, Fortinet/FortiClient, Juniper/Pulse Secure,
+  SonicWall and Check Point, never a bare "virtual") never count; a host-switch name (vEthernet…) counts only with a default gateway
+  (Hyper-V external switch). This is wider than the firewall row's `is_host_only_switch` on
+  purpose (review r10): any host-switch name without a gateway stays out of the QR, while the
+  firewall row skips only the known host-only identities. Never go back to the first private interface address; WSL's
+  vEthernet lists first on Windows.
+- **Lock order (v0.32):** `server::RevokeGate` → the transport's paired-key set →
+  `AppState::vault` → `AppState::db` → `vault::CONFIG_MUTATION`. Take a lock only while holding
+  nothing to its right. The order is written once, at `RevokeGate` in `server/mod.rs`.
+- **A phone write outside the database** (`config.json`, its mirror and the Vault pointer, or an
+  upload's `.part` file: its folder, the file, every batch of its bytes, the rename and the row)
+  goes through `handlers::write_while_paired`: the gate held shared, the DB lock only for the
+  paired check, no re-check inside, run in `spawn_blocking`. Never hold the DB lock across file
+  I/O on a phone path. The upload writes in `PART_WRITE_BATCH` (1 MiB) batches through
+  `handlers::write_part`, each its own `write_while_paired`, one at a time, never nested.
+- **The generative tail's writers are generic over `sync::TailHost`** (state, config, generative
+  model, embedder), so tests can pass stand-in models. A new tail writer takes `host: &H`, not
+  `&AppHandle`.
+- **Every revoke goes through `pairing::revoke_gated`:** it writes the row, trips the token and
+  closes the connections, then waits for the gate before returning. Call it off the main thread
+  and off the async runtime. A test scans for `revoked_at` writes outside it. Never revoke inside
+  `write_while_paired`, `Requester::write`, a `mutate_config` closure or a reload loader, and
+  never nest `phone_write`.
+- **The firewall Allow** is one elevated `cmd.exe /d /v:off /s /c` that deletes this program's
+  rule and adds the D13 rule (one UAC prompt, shown as Windows Command Processor).
+  `firewall::allow_command` is pure; its delete half is tested against `installer-hooks.nsh`.
+  Called only by the Settings row (`allowDirectConnections`). Rust
+  picks the delete from the state it reads just before the prompt: name-scoped (the
+  uninstaller's) normally, every inbound UDP rule for this program
+  (`AllowKind::ReplaceBlock`) when a block rule wins. Declining UAC (`0x800704C7`) is not an
+  error: the state is read again. Allow is read → `elevate(kind)` → `firewall::read` →
+  `after_allow`: a block still there after `ReplaceBlock` reads `blockedByRule`, and the rule
+  goes into `firewall::UNREPLACEABLE` (in memory, never on disk), so every later read says
+  `blockedByRule` until that rule is gone or changed. Both programs come from
+  `GetSystemDirectoryW`, never `%SystemRoot%` or `PATH` (review r7). The UAC wait itself has
+  no time limit.
+
 ## Network safety (v0.24.11, ADR-0039)
 
 - **Link previews don't follow redirects automatically** (`Policy::none()`).
@@ -303,9 +402,10 @@ success while doing nothing. The rules below are the ones that have already caus
   total; a per-chunk check lets a 200 MB body through in 64 KB pieces, and a test fails on that.
 - **The temp file is `<id>.<uuid>.part`, never `<id>.part`.** Two uploads of the same attachment
   can overlap and would interleave their bytes into one file, which then renames into place.
-- **`attachment_dest` holds v0.18's path check and runs before anything is read**;
-  `record_attachment` writes the row and queues the desktop transcript. Those two, in that order,
-  are the whole write — there is no buffered `put_with_id_core` any more.
+- **`attachment_path` holds v0.18's path check and runs before anything is read** (pure; the
+  upload's first gated write creates the folder); `record_attachment` writes the row and queues
+  the desktop transcript. `attachment_path`, then the gated `.part` writes, then the gated rename
+  and `record_attachment`, in that order, are the whole write — there is no buffered `put_with_id_core` any more.
 - **Never copy a file while holding `AppState.db`** (v0.33). A canvas import copies to
   `<id>.<uuid>.part` with no lock (`stage_imports`), then takes the lock for one short
   transaction that inserts the rows and renames each `.part` into place before the commit

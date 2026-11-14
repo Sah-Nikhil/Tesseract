@@ -1,5 +1,12 @@
 # State of the build — 2026-09-26
 
+> **Current Stage B status (2026-10-20):** The counters and next-step list below are a
+> 2026-09-26 snapshot. v0.32 Stage B is built and under test in draft PR
+> [#46](https://github.com/Sah-Nikhil/Tesseract/pull/46). Runs r13–r15 closed the paired-key,
+> wire and disconnected-sentence checks. Every `ci.yml` job passed locally on Windows;
+> GitHub Actions did not start jobs. The Mac Keychain check remains open, and the installer
+> check moved to v0.32.4's first release candidate. See `WHATS_LEFT.md` for the current list.
+
 > **Updated 2026-09-26** at `8c5d3ae` (working-tree **v0.30.10**): releases 0.13.0–0.14.1,
 > phases v0.30.5–v0.30.10, the suite size, and CI stopping over GitHub billing.
 >

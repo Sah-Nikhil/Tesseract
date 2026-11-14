@@ -1,6 +1,7 @@
 import {
   INITIAL_PAIRING_SNAPSHOT,
   disconnectFailureMessage,
+  disconnectFailureTitle,
   disconnectOutcome,
   justPaired,
   nextPairingSnapshot,
@@ -28,6 +29,10 @@ const revoked: PairingSnapshot = { paired: false, wasPaired: true, reason: 'revo
 const disconnected: PairingSnapshot = { paired: false, wasPaired: true, reason: 'disconnected' };
 
 describe('v0_30_2 pairingRedirect', () => {
+  it('v0_32 sends an upgraded pairing to its explanation', () => {
+    const upgraded = nextPairingSnapshot(INITIAL_PAIRING_SNAPSHOT, false, 'upgraded');
+    expect(pairingRedirect(upgraded, '/')).toBe('/pairing?reason=upgraded');
+  });
   it('never redirects on an unknown pairing (the first read has not landed)', () => {
     expect(pairingRedirect(INITIAL_PAIRING_SNAPSHOT, '/')).toBeNull();
   });
@@ -48,6 +53,22 @@ describe('v0_30_2 pairingRedirect', () => {
   it('does nothing once already on the pairing screen', () => {
     expect(pairingRedirect(revoked, '/pairing')).toBeNull();
     expect(pairingRedirect(neverPaired, '/pairing')).toBeNull();
+  });
+});
+
+describe('v0_32 disconnect failures', () => {
+  it('v0_32 keeps the wrong desktop key and another Vault distinct from unreachable', () => {
+    expect(disconnectFailureMessage('wrong-key')).toBe("This doesn't look like your desktop. Re-pair to continue.");
+    expect(disconnectFailureMessage('another-vault')).toContain('another Vault');
+    expect(disconnectFailureMessage('unreachable')).toContain('reach');
+  });
+
+  // Device run r7d: "Couldn’t reach your desktop" sat over the wrong-key sentence.
+  it('v0_32 the sheet title follows the failure', () => {
+    expect(disconnectFailureTitle('unreachable')).toBe('Couldn’t reach your desktop');
+    for (const outcome of ['wrong-key', 'another-vault', 'outdated'] as const) {
+      expect(disconnectFailureTitle(outcome)).toBe('Your desktop can’t be told');
+    }
   });
 });
 

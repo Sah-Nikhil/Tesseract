@@ -86,7 +86,8 @@ test("a phone asks to pair", async ({ page }) => {
     requestId: "req-1",
     deviceName: "Pixel 8",
     platform: "android",
-    remoteAddr: "100.92.14.9",
+    // v0.32 (D5): the phone's Device Key short code replaced its IP.
+    keyShort: "3F9A21C0",
   });
   await page.getByText("Pixel 8").first().waitFor();
   await expect(page).toHaveScreenshot("board-pairing-request.png");

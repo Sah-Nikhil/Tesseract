@@ -6195,6 +6195,89 @@ Suite: 617 cargo, 388 bun (9 new), 584 jest; all passing. Typecheck and lint pas
 existing mobile lint warnings, none in the new files). No APK was built and nothing ran on a
 phone.
 
+## v0.32 Stage B: Phone traffic over iroh to paired keys (2026-10-18, desktop + mobile)
+
+**Built in the working tree; test desktop and phone checks partly done.** The Stage A gate passed;
+ADR-0055 is in effect. Plan: `docs/plans/v0.32-iroh-transport.md`. This phase needs the
+desktop and phone to ship together. No release carrying v0.32 ships before v0.32.4 replaces
+n0's relay.
+
+- [x] **One iroh transport:** the desktop accept loop and phone's native hyper client carry
+      HTTP/1.1 over QUIC/TLS 1.3. The plain TCP listener, LAN fallback and Android cleartext
+      permission are gone. Tailscale supplies a direct address hint inside iroh.
+- [x] **Paired Device Keys:** migration 0025 revokes old Devices and adds `endpoint_id` with
+      a partial unique index. Auth checks the token hash, authenticated peer key and live row;
+      the handshake hook and outer request gate restrict unknown keys. Disconnect closes
+      connections and cancels phone work, with pre-commit checks on Vault writes.
+- [x] **Pairing and identity:** QR v2 pins the desktop key. Both screens compare the Device
+      Key's eight-character uppercase hex short code. DPAPI protects the Windows desktop key;
+      the Mac Keychain path is written but untested on a Mac. Settings offers confirmed reset
+      and re-pair after restore. The phone stores its Device Key under Android Keystore and
+      routes old stored pairings to the upgraded screen.
+- [x] **Reachability controls:** the endpoint prefers a fixed UDP port and falls back to an
+      assigned port; `/health` refreshes address hints without changing the pinned key. The
+      Windows Settings row reads the firewall in process (`INetFwPolicy2`) and offers
+      **Allow** where a rule helps; approving a phone asks nothing (Allow is optional, about
+      1 s faster first sync; device run r7f), the installer adds no rule, and the uninstaller removes it (D13, amended 2026-10-19).
+- [x] **Test surfaces:** in-process transport, key-binding, migration, identity, route and
+      UI tests are in the tree. `examples/iroh_smoke.rs` and `scripts/api-smoke.ps1` are ready
+      for a live test desktop.
+- [x] **Wire CI's Android action:** it calls `modules/iroh-transport/build-rust.sh` before
+      Gradle (NDK r28 for the Rust library only) and fails on APK alignment after;
+      `scripts/lib/v0_32_ci_scan.test.ts` guards both. Not yet proved by a hosted Actions run.
+- [x] **Build and check the APK in WSL:** compile the native Kotlin/Rust module, inspect its
+      merged manifest and 16 KiB alignment, then exercise it on the test phone.
+      (2026-10-19: `tmp/v032b-build/tesseract-test-v032b.apk`; `mobile_test.md` § v0.32 Stage B)
+- [x] **Device-run fixes (2026-10-19):** the QR's LAN hint skips WSL, Hyper-V and VPN adapters;
+      the Direct connections row counts any allow rule for the program and gives calm hints
+      for Public, work-domain and blocked networks; the phone shows D11's not-paired sentence
+      and no "Error: " prefix. Reviewed four times (Opus r5, r6; Sol r7, r8). Later desktop
+      and APK checks are recorded below; the full checklists remain open.
+- [x] **Device-run fixes, second pass (2026-10-19, run r7d):** the Direct connections row reads
+      which networks are connected from Windows' Network List Manager, so WSL's adapter no
+      longer makes it say Public; every D11 failure (not only unreachable) ends a sync run and
+      shows its sentence once; the Disconnect sheet's title no longer says "Couldn’t reach"
+      over the wrong-key sentence. Review r9 (Opus) then: host-only virtual switches (Hyper-V
+      Default Switch, VMnet, VirtualBox) are skipped too, an NLM failure is logged, the phone
+      knows the four failures by class (`lib/connection-errors.ts`), and a stale token's 401
+      after a re-pair no longer reads "no longer paired". Review r10 (Sol) then: only known
+      host-only switches are skipped (a Hyper-V external switch counts even with no gateway),
+      only connections that are up decide, and every late answer for an old pairing becomes
+      `PairingChangedError`. Checked on the rebuilt test desktop and APK `v032e` (device run
+      r11): pairing kept across the install, the wrong-key sentence shown once with no prefix
+      or repeats, the Disconnect title, the firewall row on this PC with WSL.
+- [x] **No first-phone question (2026-10-19, user, after device run r7f):** 20 fresh
+      connections reached a direct path even with Windows blocking the app, so approving a
+      phone asks nothing and shows no UAC prompt. Settings keeps Allow as an optional extra
+      (first sync after the phone app opens about 1 s faster); the hints no longer claim the
+      relay. `directConnectionsPromptShown` is retired. Device run r12 checked approval without
+      the question or desktop UAC and direct sync with the test exe's allow rules off; it did
+      not capture the pairing toast or test a newly unsent note.
+- [ ] **Work the desktop and phone checklists:** packet capture, large transfer, path changes,
+      Firewall and UAC, Disconnect in flight, closed-app share, wrong key, identity reset and
+      a second-profile Vault restore (`docs/records/user_test.md` and `mobile_test.md` § v0.32).
+      2026-10-20 (r13–r15): the wire check, large transfer and paths are now ticked. The relay
+      link in the capture carries only TLS; a valid token from a different key gets nothing;
+      relay plus tailnet down reads as unreachable (r7c); and the phone shows the disconnected
+      sentence after desktop Disconnect and after Reset. Still open: the second-profile restore
+      (skipped by the owner for now), the QR hint with a non-Tailscale VPN (none on this PC),
+      the v1-upgrade regression on APK `v032e`, and the firewall row's Public, block-all and
+      firewall-off cases (left to unit tests, not changed live on the owner's PC).
+- [ ] **Check the release candidate installer adds no firewall rule and the uninstaller removes
+      this program's rule**, and check the Keychain path on a Mac. The installer check moved to
+      v0.32.4's first release candidate (user, 2026-10-20); it isn't a merge blocker for this PR.
+
+Suite: 710 cargo (3 ignored: a bench, a helper the elevated-target test runs, and the live network read), 413 bun, 623 jest; all passing (2026-10-19, after the first-phone question was removed). Typecheck and lint pass
+(the 13 existing mobile warnings). Device runs r11 and r12 checked the rebuilt test desktop
+and APK for the listed cases. The full checklists and release candidate checks remain open.
+2026-10-20: GitHub Actions is unavailable, so every `ci.yml` job ran locally on Windows at
+`0046658` (`tmp/local-ci/report.md`): ts-desktop, ts-mobile, generated, rust-test (710 passed,
+including `v0_32_firewall_live_listing_reads_real_rules`), clippy and visual (97 passed, 1
+skipped) all passed. The cloud APK job didn't run; APK `v032e` was built in WSL.
+2026-10-27: merged `main` (v0.33's import fix) into this branch; only docs conflicted, kept both
+sides. Suite after the merge: 718 cargo (710 + v0.33's 8), 413 bun, 623 jest; typecheck and
+lint pass.
+
 ## v0.33 — Importing a file doesn't hold the database while it copies (2026-10-19, desktop)
 
 **Merged to main 2026-10-20 (from `v0.33-import-without-db-lock`), ahead of the unmerged

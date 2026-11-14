@@ -19,7 +19,7 @@ import {
 import { commitPullPoint, laterRepullFrom, pullStart } from '../lib/pull-cursor';
 import { commentPushField } from '../lib/bookmark-comment';
 import { desktopKeptItsTranscript, pushedTranscriptBy, pushedTranscriptSegments } from '../lib/transcription-mode';
-import { isDesktopUnreachable } from '../lib/reachability';
+import { isConnectionFailure, syncFailureStatus } from '../lib/reachability';
 import {
   SYNC_WATCH_INTERVAL_MS,
   SyncStalledError,
@@ -269,14 +269,14 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
   } catch (e) {
     if (!isCurrentRun(gen)) throw e;
     await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
-    const swallowed = errors.length > 0 ? ` (also: ${errors.join('; ')})` : '';
-    const status = `${String(e)}${swallowed}`;
+    const status = syncFailureStatus(e, errors);
     await setMeta(db, LAST_SYNC_STATUS_KEY, status);
     // The failure path reports too, for the runs that failed for some *other* reason — a
     // conflict, a bad row, a full disk — where the desktop is right there and has no
     // other way to learn what went wrong. v0.31.8: not when the run ended because no
     // desktop could be found; that report could only fail, and could walk again to do it.
-    if (!isDesktopUnreachable(e)) {
+    // v0.32 (device run r7d): nor for the other D11 failures, which refuse it the same way.
+    if (!isConnectionFailure(e)) {
       mark(gen, 'report failure');
       await reportSyncOutcome(status);
     }
@@ -375,8 +375,9 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
       // v0.31.8 (D): no desktop anywhere ends the run. Every later step would fail the
       // same way and add the same sentence to Last error; the unpushed rows keep their
       // `needs_push` and go out on the next run (60 s, a capture, or the desktop coming
-      // back, `onDesktopReachableAgain`).
-      if (isDesktopUnreachable(e)) throw e;
+      // back, `onDesktopReachableAgain`). v0.32 (device run r7d): so does every other D11
+      // failure (not paired, another Vault, the wrong desktop key).
+      if (isConnectionFailure(e)) throw e;
       if (e instanceof ConflictError) {
         // Server row is newer — take it, drop the local edit (D4/IMPLEMENTATION_PLAN
         // LWW: single-writer-in-practice, no CRDT).
@@ -409,7 +410,7 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
       await clearAttachmentNeedsPush(db, att.id, uploaded.filePath, att.filePath);
       attachmentsPushed += 1;
     } catch (e) {
-      if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D), see the push loop
+      if (isConnectionFailure(e)) throw e; // v0.31.8 (D), see the push loop
       errors.push(`attachment ${att.id}: ${String(e)}`);
     }
   }
@@ -421,7 +422,7 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
     const tags = await api.listTags();
     await replaceTags(db, tags);
   } catch (e) {
-    if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D)
+    if (isConnectionFailure(e)) throw e; // v0.31.8 (D)
     errors.push(`tags: ${String(e)}`);
   }
   mark(gen, 'collections');
@@ -429,7 +430,7 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
     const collections = await api.listCollections();
     await replaceCollections(db, collections);
   } catch (e) {
-    if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D)
+    if (isConnectionFailure(e)) throw e; // v0.31.8 (D)
     errors.push(`collections: ${String(e)}`);
   }
 

@@ -223,21 +223,20 @@ pub(crate) fn get_by_id_core(conn: &Connection, vault: &Path, id: &str) -> Resul
 /// easy to miss. Split out of `put_with_id_core` so the streaming upload refuses a bad id
 /// or content type without spooling 200 MB first.
 ///
-/// The two sibling writers `create_dir_all` first; this one didn't. `open_vault`
+/// The two sibling writers `create_dir_all` first, and so does the upload: `open_vault`
 /// self-heals `attachments/` on every open so it is normally there, but a first push into
 /// a Vault whose folder was deleted underneath the running app would fail with a bare OS
-/// error instead of just working.
-pub(crate) fn attachment_dest(vault: &Path, id: &str, mime: &str) -> Result<(String, PathBuf), String> {
+/// error instead of just working. v0.32 (D4): not here, though (this was
+/// `attachment_dest`, which made the folder too). This is the path check alone and
+/// touches nothing; the upload makes the folder with its first write into it, under the
+/// revoke gate (`handlers::write_part`), because a new folder in the Vault is a write too.
+pub(crate) fn attachment_path(vault: &Path, id: &str, mime: &str) -> Result<(String, PathBuf), String> {
     let ext = ext_for_mime(mime);
     if !is_safe_component(id) || !is_safe_component(ext) {
         return Err("invalid attachment id or content type".to_string());
     }
     let rel = format!("attachments/{id}.{ext}");
-    let abs = vault.join(&rel);
-    if let Some(parent) = abs.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    Ok((rel, abs))
+    Ok((rel.clone(), vault.join(&rel)))
 }
 
 /// v0.31.21: the row and the follow-up job for a file that is already on disk at `abs`.
@@ -380,7 +379,8 @@ mod tests {
         bytes: &[u8],
         mime: &str,
     ) -> Attachment {
-        let (rel, abs) = attachment_dest(vault, id, mime).unwrap();
+        let (rel, abs) = attachment_path(vault, id, mime).unwrap();
+        fs::create_dir_all(abs.parent().unwrap()).unwrap();
         fs::write(&abs, bytes).unwrap();
         record_attachment(conn, id, object_id, &rel, &abs, mime).unwrap()
     }
@@ -393,13 +393,13 @@ mod tests {
         // `id` is a raw URL path segment. A backslash needs no percent-encoding to
         // survive routing, and on Windows it is a separator.
         for bad in ["../../evil", r"..\..\evil", "a/b", "..", ""] {
-            let r = attachment_dest(v.vault_path(), bad, "audio/m4a");
+            let r = attachment_path(v.vault_path(), bad, "audio/m4a");
             assert!(r.is_err(), "id {bad:?} must be rejected, not written to disk");
         }
 
         // `mime` is a raw Content-Type header, and `ext_for_mime` falls through to
         // the subtype for anything unknown — so it lands in the path too.
-        let r = attachment_dest(v.vault_path(), "ok-id", r"audio/..\..\evil");
+        let r = attachment_path(v.vault_path(), "ok-id", r"audio/..\..\evil");
         assert!(r.is_err(), "a Content-Type whose subtype is a traversal must be rejected");
 
         // Nothing escaped the Vault, and the ordinary case still works.

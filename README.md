@@ -118,12 +118,18 @@ and summary, dates, a source and attachments.
 
 ## Two devices, one Vault
 
-The desktop app *is* the server. Your phone talks to your laptop directly, over your own
-network, and the Vault is a folder on your disk that you can back up like any other.
+The desktop app *is* the server. The phone and desktop use an encrypted connection tied to
+their paired keys. They can connect directly over Wi-Fi or Tailscale, or use a relay when a
+direct path is unavailable. The relay forwards encrypted traffic; it cannot read the Vault.
+The Vault is a folder on your disk that you can back up like any other. v0.32 test builds use
+n0's relay. A release carrying v0.32 waits for our own relay.
+
+The Stage B transport is in draft PR [#46](https://github.com/Sah-Nikhil/Tesseract/pull/46).
+It remains a test build until the relay planned for v0.32.4 is ready.
 
 ```mermaid
 flowchart LR
-    P["Phone<br/>capture · transcribe · browse"] <-->|"your network only"| D["Desktop<br/>the Vault · the AI · the canvas"]
+    P["Phone<br/>capture · transcribe · browse"] <-->|"encrypted direct path or relay"| D["Desktop<br/>the Vault · the AI · the canvas"]
     D --- S[("Your disk")]
 ```
 

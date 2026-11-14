@@ -1,495 +1,54 @@
-﻿# v0.10 §8: scripted API smoke test against a running desktop app (localhost only —
-# Tailscale/LAN reachability, the Firewall prompt, and mDNS discovery from a second
-# device need your machine, see docs/records/KNOWN_ISSUES.md §v0.10).
+﻿# v0.10 section 8: scripted API smoke test against a running desktop app.
+#
+# v0.32 (ADR-0055): the desktop serves nothing but iroh now, so `curl` and
+# Invoke-RestMethod can't reach it. Every step lives in the Rust client
+# `apps/desktop/src-tauri/examples/iroh_smoke.rs`, which pairs as a throwaway device
+# and talks to the desktop over the same transport the phone uses (one HTTP/1.1 request
+# per QUIC stream). This script builds and runs it. Add a step THERE for every new route.
+#
+# Run it against a TesseractTest desktop (docs/ops/paired-test-runs.md), never the real
+# install.
 #
 # Usage:
-#   1. Launch the app, Settings > Phone sync > enable it, click "Show pairing code".
-#   2. pwsh scripts/api-smoke.ps1 -Code <the code printed under the QR> [-Port 7414]
-#   3. Click Approve on the desktop when it asks. You have 90 seconds.
+#   1. Launch the test desktop, Settings > Phone sync > enable it, "Show pairing code".
+#   2. pwsh scripts/api-smoke.ps1 -EndpointId <desktop key> -Code <pairing code> `
+#        [-Addr <ip:port>, <ip:port>] [-Relay <relay url>]
+#      The pairing pane shows all of these: they are what the QR carries.
+#   3. Approve on the desktop when it asks, checking the short code matches the one this
+#      prints. You have 90 seconds.
 #
-# v0.21 (ADR-0032) changed how this script authenticates, and the change is the point.
-# There used to be one shared token in config.json that anything could read; there is
-# no such value any more, so this pairs like a real phone would — which also makes the
-# script the only automated exercise of `POST /pair`, the newest and least-tested
-# surface in the app. (The Rust suite deliberately doesn't cover the axum layer; see
-# apps/desktop/src-tauri/CLAUDE.md.)
-#
-# It leaves a real device row behind, named "api-smoke". Revoke it in Settings when
-# you're done — and note it counts against `maxDevices`, so a few runs will hit the cap.
+# The device disconnects itself at the end (DELETE /devices/me), so Settings lists an
+# "api-smoke" row as revoked. -KeepDevice skips that; with -KeyFile the throwaway key is
+# kept, and the printed token works again next run via -Token (or $env:TESSERACT_TOKEN),
+# because a token only works from the key it paired with.
 
 param(
-  [int]$Port = 7414,
+  [Parameter(Mandatory = $true)]
+  [string]$EndpointId,
   [string]$Code,
-  # v0.30.2: with the local-network fallback off (the default since v0.24.11) the server
-  # binds the Tailscale address only, so `localhost` finds nothing. Pass that address.
-  [string]$HostName = "localhost",
-  # v0.30.3: skip the final self-revoke, so $env:TESSERACT_TOKEN stays reusable.
+  [string[]]$Addr = @(),
+  [string]$Relay,
+  [string]$KeyFile,
+  [string]$Token = $env:TESSERACT_TOKEN,
   [switch]$KeepDevice
 )
 
 $ErrorActionPreference = "Stop"
-$base = "http://${HostName}:$Port"
+$manifest = Join-Path $PSScriptRoot "..\apps\desktop\src-tauri\Cargo.toml"
 
-function Step($name, [scriptblock]$body) {
-  Write-Host "== $name ==" -ForegroundColor Cyan
-  & $body
-  Write-Host "  ok" -ForegroundColor Green
+$smokeArgs = @("--endpoint-id", $EndpointId)
+if ($Code) { $smokeArgs += @("--code", $Code) }
+foreach ($a in $Addr) { $smokeArgs += @("--addr", $a) }
+if ($Relay) { $smokeArgs += @("--relay", $Relay) }
+if ($KeyFile) { $smokeArgs += @("--key-file", $KeyFile) }
+if ($Token) {
+  if (-not $KeyFile) { throw "-Token needs the -KeyFile its device paired with." }
+  $smokeArgs += @("--token", $Token)
+}
+if ($KeepDevice) { $smokeArgs += "--keep-device" }
+if (-not $Code -and -not $Token) {
+  throw "Pass -Code <pairing code> (Settings > Phone sync > Show pairing code), or -Token with -KeyFile from an earlier -KeepDevice run."
 }
 
-# --- Pair (v0.21) ---------------------------------------------------------------
-# `-Code` is optional so an already-issued token can be reused across runs without
-# burning a device slot each time; the pairing path is the default because it is what
-# needs testing.
-if ($env:TESSERACT_TOKEN) {
-  Write-Host "Using `$env:TESSERACT_TOKEN (skipping the pairing step)." -ForegroundColor Yellow
-} else {
-  if (-not $Code) {
-    throw "Pass -Code <pairing code> (Settings > Phone sync > Show pairing code), or set `$env:TESSERACT_TOKEN to a token from a previous run."
-  }
-
-  Step "POST /pair (unauthenticated) -> waits for desktop approval" {
-    Write-Host "  Click Approve on the desktop now — this blocks for up to 90s." -ForegroundColor Yellow
-    $body = @{ code = $Code; deviceName = "api-smoke"; platform = "android" } | ConvertTo-Json
-    # -TimeoutSec past the server's own 90s cap so its answer wins the race.
-    $r = Invoke-RestMethod "$base/pair" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 120
-    if (-not $r.token) { throw "pair response had no token" }
-    if (-not $r.deviceId) { throw "pair response had no deviceId" }
-    $env:TESSERACT_TOKEN = $r.token
-    Write-Host "  paired as deviceId=$($r.deviceId) (revoke it in Settings when done)"
-  }
-
-  Step "POST /pair with the same code again -> 409 (single-use, ADR-0032 D4)" {
-    $body = @{ code = $Code; deviceName = "api-smoke-second"; platform = "android" } | ConvertTo-Json
-    try {
-      Invoke-RestMethod "$base/pair" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 120 | Out-Null
-      throw "expected 409, the second claim succeeded — a photographed QR would still work"
-    } catch {
-      $status = $_.Exception.Response.StatusCode.value__
-      if ($status -ne 409) { throw "expected 409, got $status" }
-    }
-  }
-
-  Step "POST /pair with a bogus code -> 401" {
-    $body = @{ code = "00000000000000000000000000000000"; deviceName = "nope"; platform = "ios" } | ConvertTo-Json
-    try {
-      Invoke-RestMethod "$base/pair" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 120 | Out-Null
-      throw "expected a rejection, the request succeeded"
-    } catch {
-      $status = $_.Exception.Response.StatusCode.value__
-      # 401 wrong code; 409/410 if the active code was already consumed above.
-      if ($status -notin @(401, 409, 410)) { throw "expected 401/409/410, got $status" }
-    }
-  }
-}
-
-$authHeaders = @{ Authorization = "Bearer $env:TESSERACT_TOKEN" }
-
-Step "GET /health (with token)" {
-  $r = Invoke-RestMethod "$base/health" -Headers $authHeaders
-  if (-not $r.ok) { throw "health.ok was false" }
-  if (-not $r.vaultId) { throw "health.vaultId missing" }
-  Write-Host "  vaultId=$($r.vaultId) pendingJobs=$($r.pendingJobs)"
-}
-
-Step "GET /health (no token) -> 401" {
-  try {
-    Invoke-RestMethod "$base/health" -ErrorAction Stop | Out-Null
-    throw "expected 401, request succeeded"
-  } catch {
-    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
-  }
-}
-
-Step "GET /health (wrong token) -> 401" {
-  try {
-    Invoke-RestMethod "$base/health" -Headers @{ Authorization = "Bearer wrong" } -ErrorAction Stop | Out-Null
-    throw "expected 401, request succeeded"
-  } catch {
-    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
-    # v0.30.2: the 401 names the refusing Vault, so a phone can tell "revoked" from
-    # "a different Vault is on this address" and keep its credential in the second case.
-    if (-not $_.Exception.Response.Headers.Contains("x-tesseract-vault-id")) {
-      throw "401 is missing the x-tesseract-vault-id header"
-    }
-  }
-}
-
-Step "GET /objects?since=0 (full corpus, paginated envelope)" {
-  $r = Invoke-RestMethod "$base/objects?since=0&limit=500" -Headers $authHeaders
-  if ($null -eq $r.serverTime) { throw "serverTime missing from envelope" }
-  Write-Host "  $($r.objects.Count) object(s), serverTime=$($r.serverTime), nextCursor=$($r.nextCursor)"
-}
-
-Step "POST /objects (idempotent upsert)" {
-  $id = [guid]::NewGuid().ToString()
-  $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-  $body = @{
-    id = $id; type = "note"; title = "api-smoke"; content = "hello from api-smoke.ps1"
-    source = "capture_stream"; createdAt = $now; modifiedAt = $now
-  } | ConvertTo-Json
-  $r1 = Invoke-RestMethod "$base/objects" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body
-  $r2 = Invoke-RestMethod "$base/objects" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body
-  if ($r1.id -ne $r2.id) { throw "repeat POST produced a different id" }
-
-  $since = $now - 1
-  $pull = Invoke-RestMethod "$base/objects?since=$since&limit=500" -Headers $authHeaders
-  if (-not ($pull.objects | Where-Object { $_.id -eq $id })) { throw "pushed object not visible in the next pull" }
-  Write-Host "  upserted $id, idempotent, visible in next pull"
-
-  $script:smokeObjectId = $id
-  $script:smokeModifiedAt = $r1.modifiedAt
-}
-
-Step "PATCH /objects/:id (fresh modifiedAt applies; stale -> 409)" {
-  $patch = @{ title = "api-smoke (edited)"; modifiedAt = $script:smokeModifiedAt } | ConvertTo-Json
-  $updated = Invoke-RestMethod "$base/objects/$($script:smokeObjectId)" -Method Patch -Headers $authHeaders -ContentType "application/json" -Body $patch
-  if ($updated.title -ne "api-smoke (edited)") { throw "title did not update" }
-
-  try {
-    Invoke-RestMethod "$base/objects/$($script:smokeObjectId)" -Method Patch -Headers $authHeaders -ContentType "application/json" -Body $patch -ErrorAction Stop | Out-Null
-    throw "expected 409 on stale modifiedAt, request succeeded"
-  } catch {
-    if ($_.Exception.Response.StatusCode.value__ -ne 409) { throw }
-  }
-  Write-Host "  fresh PATCH applied, stale PATCH rejected with 409"
-}
-
-Step "PATCH deleted=true -> appears in next pull with deletedAt set; GET /tombstones is reachable" {
-  $current = Invoke-RestMethod "$base/objects?since=0&limit=500" -Headers $authHeaders
-  $row = $current.objects | Where-Object { $_.id -eq $script:smokeObjectId }
-  $patch = @{ deleted = $true; modifiedAt = $row.modifiedAt } | ConvertTo-Json
-  Invoke-RestMethod "$base/objects/$($script:smokeObjectId)" -Method Patch -Headers $authHeaders -ContentType "application/json" -Body $patch | Out-Null
-
-  $pull = Invoke-RestMethod "$base/objects?since=$($row.modifiedAt - 1)&limit=500" -Headers $authHeaders
-  $deleted = $pull.objects | Where-Object { $_.id -eq $script:smokeObjectId }
-  if (-not $deleted.deletedAt) { throw "soft-deleted object missing deletedAt in the pull" }
-
-  Invoke-RestMethod "$base/tombstones?since=0" -Headers $authHeaders | Out-Null
-  Write-Host "  soft-delete visible via PATCH+pull; /tombstones reachable"
-}
-
-Step "GET /collections, GET /insights?status=pending" {
-  Invoke-RestMethod "$base/collections" -Headers $authHeaders | Out-Null
-  Invoke-RestMethod "$base/insights?status=pending" -Headers $authHeaders | Out-Null
-}
-
-Step "POST /sync/run" {
-  $r = Invoke-RestMethod "$base/sync/run" -Method Post -Headers $authHeaders
-  Write-Host "  filed=$($r.filed) newClusters=$($r.newClusters) loose=$($r.loose)"
-}
-
-# --- v0.11 D8/D11 amendments (added while building the mobile client — see
-# docs/records/KNOWN_ISSUES.md §v0.10/§v0.11) ---
-
-Step "POST /objects with no canvasId -> lands on the Inbox (v0.11 D8)" {
-  $id = [guid]::NewGuid().ToString()
-  $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-  $body = @{
-    id = $id; type = "note"; title = "api-smoke (D8)"; content = "from the phone"
-    source = "capture_stream"; createdAt = $now; modifiedAt = $now
-  } | ConvertTo-Json
-  $r = Invoke-RestMethod "$base/objects" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body
-  if (-not $r.canvasId) { throw "canvasId-less push should land on the Inbox, got null" }
-  if ($null -eq $r.canvasX -or $null -eq $r.canvasY) { throw "expected a grid position on the Inbox" }
-  Write-Host "  landed on canvasId=$($r.canvasId) at ($($r.canvasX), $($r.canvasY))"
-  $script:d8ObjectId = $id
-}
-
-Step "GET /tags, POST/DELETE /objects/:id/tags (v0.11 D11)" {
-  $before = Invoke-RestMethod "$base/tags" -Headers $authHeaders
-  $tagName = "api-smoke-tag-$([guid]::NewGuid().ToString().Substring(0,8))"
-  $tag = Invoke-RestMethod "$base/objects/$($script:d8ObjectId)/tags" -Method Post -Headers $authHeaders -ContentType "application/json" -Body (@{ name = $tagName } | ConvertTo-Json)
-  if ($tag.name -ne $tagName) { throw "tag name did not round-trip" }
-
-  $after = Invoke-RestMethod "$base/tags" -Headers $authHeaders
-  if ($after.Count -ne $before.Count + 1) { throw "expected exactly one new tag" }
-
-  Invoke-RestMethod "$base/objects/$($script:d8ObjectId)/tags/$($tag.id)" -Method Delete -Headers $authHeaders | Out-Null
-  Write-Host "  tag added ($tagName) and removed"
-}
-
-# --- v0.25 GET /search (ADR-0037) --------------------------------------------------
-# This is the only automated exercise the route gets: the Rust suite covers the three
-# decisions it makes as pure functions, but the axum layer itself needs a live
-# AppHandle and is untested by policy (apps/desktop/src-tauri/CLAUDE.md).
-#
-# The D6 gate is the reason this branches. `allowLanFallback` defaults to ON, so on a
-# stock setup the correct answer is 403 and a 200 would be the bug — the whole point of
-# the gate is that a typed query never crosses the cleartext LAN. Turn the fallback off
-# in Settings > Phone sync (needs Tailscale running) to exercise the 200 path.
-
-Step "GET /health reports lanFallbackEnabled (v0.25 D6)" {
-  $r = Invoke-RestMethod "$base/health" -Headers $authHeaders
-  if ($null -eq $r.lanFallbackEnabled) {
-    throw "health.lanFallbackEnabled missing — the phone reads this to refuse remote search BEFORE composing one"
-  }
-  $script:lanFallback = [bool]$r.lanFallbackEnabled
-  Write-Host "  lanFallbackEnabled=$($script:lanFallback)"
-}
-
-Step "GET /search (no token) -> 401" {
-  try {
-    Invoke-RestMethod "$base/search?q=test" -ErrorAction Stop | Out-Null
-    throw "expected 401, request succeeded — a new route must inherit the auth middleware"
-  } catch {
-    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
-  }
-}
-
-Step "GET /search (wrong token) -> 401 (ADR-0032: the device lookup filters revoked_at IS NULL)" {
-  try {
-    Invoke-RestMethod "$base/search?q=test" -Headers @{ Authorization = "Bearer wrong" } -ErrorAction Stop | Out-Null
-    throw "expected 401, request succeeded"
-  } catch {
-    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
-  }
-}
-
-if ($script:lanFallback) {
-  Step "GET /search while the LAN fallback is ON -> 403 (v0.25 D6, a refusal not a warning)" {
-    try {
-      Invoke-RestMethod "$base/search?q=api-smoke" -Headers $authHeaders -ErrorAction Stop | Out-Null
-      throw "expected 403 — remote search must be refused over the cleartext LAN until v0.22 lands ADR-0033"
-    } catch {
-      $status = $_.Exception.Response.StatusCode.value__
-      if ($status -ne 403) { throw "expected 403, got $status" }
-    }
-    Write-Host "  refused, as it should be. Turn the fallback off in Settings to test the 200 path."
-  }
-} else {
-  Step "GET /search (authenticated, fallback off) -> ranked ids + the mode that ran" {
-    $r = Invoke-RestMethod "$base/search?q=api-smoke&limit=10" -Headers $authHeaders
-    if ($null -eq $r.ids) { throw "response had no ids array" }
-    if ($r.mode -notin @("hybrid", "keyword")) { throw "mode was '$($r.mode)', expected hybrid|keyword" }
-    if ($r.ids.Count -gt 10) { throw "limit was not honoured: got $($r.ids.Count) ids for limit=10" }
-    # D3: `mode` is what RAN. With no embedding slot installed this is `keyword`, and
-    # that is correct — `run_search` degrades rather than erroring.
-    Write-Host "  $($r.ids.Count) id(s), mode=$($r.mode)"
-  }
-
-  Step "GET /search with an empty q -> empty ids, not the whole Vault" {
-    $r = Invoke-RestMethod "$base/search?q=" -Headers $authHeaders
-    if ($r.ids.Count -ne 0) { throw "a blank query returned $($r.ids.Count) ids — the phone would render the entire Vault" }
-  }
-
-  Step "GET /search clamps a hostile limit" {
-    $r = Invoke-RestMethod "$base/search?q=api-smoke&limit=99999" -Headers $authHeaders
-    if ($r.ids.Count -gt 500) { throw "limit clamp did not apply" }
-  }
-}
-
-Step "GET /objects/:id/relationships (v0.11 D11, read-only)" {
-  $r = Invoke-RestMethod "$base/objects/$($script:d8ObjectId)/relationships" -Headers $authHeaders
-  if ($null -eq $r.outgoing -or $null -eq $r.incoming) { throw "expected outgoing/incoming arrays" }
-  Write-Host "  outgoing=$($r.outgoing.Count) incoming=$($r.incoming.Count)"
-}
-
-# --- v0.27 the device's own routes (ADR-0042) --------------------------------------
-# Same reason the /search block above exists: the Rust suite covers the decisions these
-# routes make as pure functions, but the axum layer needs a live AppHandle and is
-# untested by policy (apps/desktop/src-tauri/CLAUDE.md). These are the newest routes in
-# the app, and the only automated exercise either of them gets.
-
-Step "POST /devices/me/sync-report (no token) -> 401" {
-  try {
-    Invoke-RestMethod "$base/devices/me/sync-report" -Method Post -ContentType "application/json" -Body "{}" -ErrorAction Stop | Out-Null
-    throw "expected 401, request succeeded — a new route must inherit the auth middleware"
-  } catch {
-    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
-  }
-}
-
-Step "GET /devices/me/commands (no token) -> 401" {
-  try {
-    Invoke-RestMethod "$base/devices/me/commands" -ErrorAction Stop | Out-Null
-    throw "expected 401, request succeeded"
-  } catch {
-    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
-  }
-}
-
-Step "POST /devices/me/sync-report (authenticated) -> 200, and the row is this caller's" {
-  # There is deliberately no device id in the body: the handler takes it from the
-  # authenticated caller alone, so there is nothing here that could address another
-  # phone's row. Check it in Settings > Phone sync — this device ("api-smoke") should
-  # now read "2 waiting" rather than "never synced".
-  $body = @{ pendingObjects = 2; pendingAttachments = 0; status = "ok" } | ConvertTo-Json
-  Invoke-RestMethod "$base/devices/me/sync-report" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body | Out-Null
-}
-
-Step "POST /devices/me/sync-report stores a failure string verbatim" {
-  # D7: this is the only diagnostic the phone has, so the desktop must not summarise
-  # it. Settings > Phone sync and the Inbox pill should both now show this sentence.
-  $body = @{ pendingObjects = 1; pendingAttachments = 1; status = "api-smoke: a deliberate failure string" } | ConvertTo-Json
-  Invoke-RestMethod "$base/devices/me/sync-report" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body | Out-Null
-}
-
-Step "POST /devices/me/sync-report clamps an oversized status instead of storing it" {
-  # The clamp is at 500 chars and is unobservable over HTTP — what this checks is that
-  # a long-but-legal body is ACCEPTED rather than rejected or crashing the handler.
-  # Look at the pill's popover afterwards: the text must be cut, not the row empty.
-  $long = "x" * 2000
-  $body = @{ pendingObjects = 0; pendingAttachments = 0; status = $long } | ConvertTo-Json
-  Invoke-RestMethod "$base/devices/me/sync-report" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body | Out-Null
-}
-
-Step "POST /devices/me/sync-report rejects a body past its own 4KB limit -> 413" {
-  # Its own limit, not the 210MB attachment one — an oversized report must not be
-  # buffered just because the attachment route on the same router may be.
-  $body = @{ pendingObjects = 0; pendingAttachments = 0; status = ("y" * 8192) } | ConvertTo-Json
-  try {
-    Invoke-RestMethod "$base/devices/me/sync-report" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body -ErrorAction Stop | Out-Null
-    throw "expected 413 — the route-level body limit did not apply"
-  } catch {
-    $status = $_.Exception.Response.StatusCode.value__
-    if ($status -ne 413) { throw "expected 413, got $status" }
-  }
-}
-
-Step "PUT /attachments/:id streams a file to the Vault, and GET brings it back" {
-  # v0.31.21: the route streams the body to a `.part` file and renames it into place, so
-  # this checks the whole path — bytes in, row written, bytes out — with a real file, which
-  # is why it was listed as not covered here until now. Needs an Object to hang off.
-  $objId = (New-Guid).ToString()
-  $objBody = @{ id = $objId; type = "note"; title = "api-smoke attachment host"; content = "x"; source = "mobile"; createdAt = 1; modifiedAt = 1 } | ConvertTo-Json
-  Invoke-RestMethod "$base/objects" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $objBody | Out-Null
-
-  $attId = (New-Guid).ToString()
-  $bytes = [byte[]](1..2048 | ForEach-Object { $_ % 251 })
-  $put = Invoke-RestMethod "$base/attachments/$attId`?objectId=$objId" -Method Put -Headers $authHeaders -ContentType "application/octet-stream" -Body $bytes
-  if (-not $put.filePath) { throw "no filePath in the answer" }
-
-  $tmp = Join-Path $env:TEMP "api-smoke-$attId.bin"
-  Invoke-WebRequest "$base/attachments/$attId" -Headers $authHeaders -OutFile $tmp | Out-Null
-  $back = [System.IO.File]::ReadAllBytes($tmp)
-  Remove-Item $tmp -Force
-  if ($back.Length -ne $bytes.Length) { throw "got $($back.Length) bytes back, sent $($bytes.Length)" }
-  if (Compare-Object $back $bytes) { throw "the bytes that came back are not the bytes that went up" }
-}
-
-Step "PUT /attachments with a traversal in the id -> 400, before anything is written" {
-  # v0.18's stress test, now checked on the route: `attachment_dest` refuses the id
-  # before a single byte is read (v0.31.21), so a hostile id costs no disk at all.
-  $objId = (New-Guid).ToString()
-  try {
-    Invoke-RestMethod "$base/attachments/..%5C..%5Cevil`?objectId=$objId" -Method Put -Headers $authHeaders -ContentType "application/octet-stream" -Body ([byte[]](1, 2, 3)) -ErrorAction Stop | Out-Null
-    throw "expected 400 — the id was accepted"
-  } catch {
-    $status = $_.Exception.Response.StatusCode.value__
-    # 400 from the handler; a router that normalises the path first answers 404, which is
-    # also a refusal and also fine. Anything 2xx is the bug.
-    if ($status -ne 400 -and $status -ne 404) { throw "expected 400 or 404, got $status" }
-  }
-}
-
-Step "GET /devices/me/commands BLOCKS, then returns an empty list (the long-poll parks)" {
-  # The whole point of the route. A fast empty answer means it is not parking, which
-  # would turn the desktop's presence signal into a lie and make "Sync now" useless.
-  # While this is parked, Settings > Phone sync shows "api-smoke" as connected.
-  $sw = [System.Diagnostics.Stopwatch]::StartNew()
-  $r = Invoke-RestMethod "$base/devices/me/commands" -Headers $authHeaders -TimeoutSec 60
-  $sw.Stop()
-  if ($null -eq $r.commands) { throw "response had no commands array" }
-  if ($r.commands.Count -ne 0) { throw "expected an empty list; got $($r.commands -join ',')" }
-  if ($sw.Elapsed.TotalSeconds -lt 20) {
-    throw "returned after $([math]::Round($sw.Elapsed.TotalSeconds,1))s — it is not parking, it is answering immediately"
-  }
-  Write-Host "  parked for $([math]::Round($sw.Elapsed.TotalSeconds,1))s, then returned empty"
-}
-
-# --- v0.31.11 the transcription mode (ADR-0050) ------------------------------------
-# The desktop holds the setting and serves it on /health; the phone may change it. The
-# Rust suite covers the body validation as a pure function; these steps are the only
-# exercise of the route itself. Watch Settings > AI models > Voice memos while this
-# runs: the Select should follow each change without a reload, then end where it began.
-
-Step "GET /health reports transcriptionMode (v0.31.11)" {
-  $r = Invoke-RestMethod "$base/health" -Headers $authHeaders
-  if ($r.transcriptionMode -notin @("both", "phone", "desktop")) {
-    throw "health.transcriptionMode was '$($r.transcriptionMode)', expected both|phone|desktop"
-  }
-  $script:transcriptionMode = $r.transcriptionMode
-  Write-Host "  transcriptionMode=$($script:transcriptionMode)"
-}
-
-Step "PUT /settings/transcription-mode (no token) -> 401" {
-  try {
-    Invoke-RestMethod "$base/settings/transcription-mode" -Method Put -ContentType "application/json" -Body '{"mode":"phone"}' -ErrorAction Stop | Out-Null
-    throw "expected 401, request succeeded — a new route must inherit the auth middleware"
-  } catch {
-    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
-  }
-}
-
-Step "PUT /settings/transcription-mode with anything but the three modes -> 400, nothing written" {
-  foreach ($bad in @('{"mode":"laptop"}', '{"mode":"Desktop"}', '{"mode":1}', '{}', 'not json')) {
-    try {
-      Invoke-RestMethod "$base/settings/transcription-mode" -Method Put -Headers $authHeaders -ContentType "application/json" -Body $bad -ErrorAction Stop | Out-Null
-      throw "expected 400 for body $bad, request succeeded"
-    } catch {
-      $status = $_.Exception.Response.StatusCode.value__
-      if ($status -ne 400) { throw "expected 400 for body $bad, got $status" }
-    }
-  }
-  $r = Invoke-RestMethod "$base/health" -Headers $authHeaders
-  if ($r.transcriptionMode -ne $script:transcriptionMode) {
-    throw "a refused body changed the mode to '$($r.transcriptionMode)'"
-  }
-}
-
-Step "PUT /settings/transcription-mode -> 200 with the winner, /health serves it back, then restored" {
-  $other = if ($script:transcriptionMode -eq "desktop") { "phone" } else { "desktop" }
-  try {
-    # v0.31.22: answers 200 with the value that won ({mode, changedAt}), not 204. A PUT with
-    # no changedAt is stamped now, so it is the newest change and wins.
-    $r = Invoke-WebRequest "$base/settings/transcription-mode" -Method Put -Headers $authHeaders -ContentType "application/json" -Body (@{ mode = $other } | ConvertTo-Json) -TimeoutSec 10
-    if ($r.StatusCode -ne 200) { throw "expected 200, got $($r.StatusCode)" }
-    $won = $r.Content | ConvertFrom-Json
-    if ($won.mode -ne $other) { throw "the answer says '$($won.mode)' won, expected '$other'" }
-    $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
-    if ($h.transcriptionMode -ne $other) { throw "health still says '$($h.transcriptionMode)' after setting '$other'" }
-  } finally {
-    # Put the user's own setting back even when a check above threw.
-    Invoke-WebRequest "$base/settings/transcription-mode" -Method Put -Headers $authHeaders -ContentType "application/json" -Body (@{ mode = $script:transcriptionMode } | ConvertTo-Json) -TimeoutSec 10 | Out-Null
-  }
-  $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
-  if ($h.transcriptionMode -ne $script:transcriptionMode) { throw "the mode was not restored to '$($script:transcriptionMode)'" }
-  Write-Host "  $($script:transcriptionMode) -> $other -> $($script:transcriptionMode)"
-}
-
-Step "DELETE /devices/me (no token) -> 401 (v0.30.3)" {
-  try {
-    Invoke-RestMethod "$base/devices/me" -Method Delete -ErrorAction Stop | Out-Null
-    throw "expected 401, request succeeded"
-  } catch {
-    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
-  }
-}
-
-# v0.30.3: the phone's Disconnect, and deliberately the LAST step: it revokes the token
-# every step above used. It also means a run no longer leaves a live "api-smoke" device
-# counting toward the limit. Pass -KeepDevice to skip it and reuse $env:TESSERACT_TOKEN.
-if (-not $KeepDevice) {
-  Step "DELETE /devices/me -> 204, and the same token is refused afterwards" {
-    $r = Invoke-WebRequest "$base/devices/me" -Method Delete -Headers $authHeaders -TimeoutSec 10
-    if ($r.StatusCode -ne 204) { throw "expected 204, got $($r.StatusCode)" }
-    try {
-      Invoke-RestMethod "$base/health" -Headers $authHeaders -ErrorAction Stop | Out-Null
-      throw "the token still works after the device revoked itself"
-    } catch {
-      if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
-    }
-  }
-}
-
-Write-Host "`nAll scripted checks passed." -ForegroundColor Green
-Write-Host "Not covered here (need a second device): Tailscale/LAN reachability, the Windows Firewall prompt, and mDNS discovery. Attachment PUT/GET is covered since v0.31.21; the 210MB refusal is not (it would mean sending 210MB)."
-if ($KeepDevice) {
-  Write-Host "This run left a sync report on the 'api-smoke' device, so the Inbox pill and Settings > Phone sync will describe it as failing until you disconnect it. That is the check: read the pill, then disconnect." -ForegroundColor Yellow
-} else {
-  Write-Host "The 'api-smoke' device disconnected itself at the end, so Settings > Phone sync lists it as revoked. That row is the check that the phone-side Disconnect reaches the desktop." -ForegroundColor Yellow
-}
-Write-Host "Also not covered here: whether a desktop 'Sync now' reaches a real phone (v0.27 D6) — that needs the phone, see docs/records/user_test.md section v0.27."
-if ($script:lanFallback) {
-  Write-Host "Also not covered this run: GET /search's 200 path — the LAN fallback is on, so it correctly refused. Turn it off in Settings > Phone sync (needs Tailscale) and re-run." -ForegroundColor Yellow
-}
+cargo run --quiet --example iroh_smoke --manifest-path $manifest -- @smokeArgs
+if ($LASTEXITCODE -ne 0) { throw "iroh_smoke failed (exit $LASTEXITCODE)" }

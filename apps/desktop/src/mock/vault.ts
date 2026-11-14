@@ -25,7 +25,7 @@ import type {
   TesseractObject,
   TypeCount,
 } from "@tesseract/shared";
-import type { Device, FailedJob, VaultConfig } from "../lib/api";
+import type { Device, FailedJob, FirewallState, PairingInfo, ServerStatus, VaultConfig } from "../lib/api";
 
 /** The wall clock the fixtures were written against — `tests/visual/fixtures.ts` pins it. */
 export const FIXED_NOW = Date.UTC(2026, 8, 15, 12, 0, 0);
@@ -653,6 +653,9 @@ export const DEVICES: Device[] = [
     pendingObjects: 0,
     pendingAttachments: 0,
     connected: true,
+    // v0.32: the Device Key's short code, and how its live connection arrives.
+    keyShort: "3F9A21C0",
+    path: "direct",
   },
   {
     id: "dev-old",
@@ -669,6 +672,9 @@ export const DEVICES: Device[] = [
     pendingObjects: null,
     pendingAttachments: null,
     connected: false,
+    // Paired before v0.32, so no key was recorded (migration 0025 revoked these).
+    keyShort: null,
+    path: null,
   },
 ];
 
@@ -694,7 +700,8 @@ export const SETTINGS: VaultConfig = {
   closeToTrayPromptShown: true,
   notifyJobFailures: true,
   maxDevices: 3,
-  allowLanFallback: false,
+  // v0.32: null is iroh's default relays.
+  relayUrl: null,
   canvasOpenMode: "readable",
   canvasReadableZoom: 0.75,
   transcriptionMode: "both",
@@ -833,11 +840,32 @@ export const PAIRING_QR_SVG = [
   "</g></svg>",
 ].join("");
 
-export const PAIRING_INFO = {
+// v0.32: what `server_status` says while Phone sync runs on a readable desktop key.
+// `relayUrl` is the endpoint's home relay, which Rust reports even when `config.json`
+// names none. Specs swap in the identity states with `setCommand`.
+export const SERVER_STATUS: ServerStatus = {
+  running: true,
+  error: null,
+  desktopKeyShort: "7C1E09B4",
+  relayUrl: "https://euc1-1.relay.n0.iroh-canary.iroh.link./",
+  udpPort: SETTINGS.serverPort,
+  portFallback: false,
+  identityState: "ready",
+  identityError: null,
+};
+
+// v0.32 (D13): missing, so the Phone sync shot shows the Allow button; the mock's
+// `firewall_allow` turns it to "allowed".
+export const FIREWALL_STATE: FirewallState = "missing";
+
+export const PAIRING_INFO: PairingInfo = {
   tsAddr: "100.92.14.7",
-  // Null whenever the local-network fallback is off, which `SETTINGS` says it is.
-  lanAddr: null,
-  port: SETTINGS.serverPort,
+  lanAddr: "192.168.1.24",
+  port: SERVER_STATUS.udpPort,
+  endpointId: "7c1e09b4d2a85f3e6b90c41d7a2e58f3b6c09d14e7a2b5c8f0d3e6a9b2c5f8e1",
+  desktopKeyShort: "7C1E09B4",
+  relayUrl: SERVER_STATUS.relayUrl,
+  addrs: [`192.168.1.24:${SETTINGS.serverPort}`, `100.92.14.7:${SETTINGS.serverPort}`],
   vaultId: SETTINGS.vaultId ?? "",
   code: "4718-2036",
   expiresAt: FIXED_NOW + 2 * MIN,

@@ -13,7 +13,8 @@ use futures_util::StreamExt;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
+use std::future::Future;
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
@@ -185,41 +186,195 @@ pub(crate) fn check_unreviewed_imports(conn: &Connection, allow: Option<bool>) -
     Ok(())
 }
 
-#[tauri::command]
-pub async fn run_sync(app: AppHandle, allow_unreviewed_imports: Option<bool>) -> Result<SyncSummary, String> {
-    let state = app.state::<AppState>();
-    if state.sync_running.swap(true, Ordering::SeqCst) {
-        return Err("sync already running".into());
-    }
-
-    // D9 gate: cheap pre-check, before any model loading / clustering / embedding
-    // work — must run before `do_sync` is even called, not inside it.
-    let gate: Result<(), String> = {
-        let guard = state.db.lock().unwrap();
-        match guard.as_ref() {
-            Some(conn) => check_unreviewed_imports(conn, allow_unreviewed_imports),
-            None => Err("vault not initialized".to_string()),
-        }
-    };
-    if let Err(e) = gate {
-        state.sync_running.store(false, Ordering::SeqCst);
-        return Err(e);
-    }
-
-    let r = do_sync(&app).await;
-    app.state::<AppState>()
-        .sync_running
-        .store(false, Ordering::SeqCst);
-    r
+/// v0.32 (D4): who a Sync run writes for.
+///
+/// A run the desktop starts (the toolbar, the tray, a re-tag job's tag pass) writes for
+/// the desktop alone and is never stopped. A run a phone asks for over `POST /sync/run`
+/// writes on that phone's behalf, so it may write only while the phone is still paired:
+/// every write the run makes goes through `write`, which asks `server::still_paired`
+/// under the database lock the write takes. A revoke writes its row under that same
+/// lock, so it either lands first, and the write is refused, or after, and the write was
+/// in before the revoke returned. That is the rule the phone's own object and attachment
+/// writes follow (`handlers::refuse_unless_paired`).
+#[derive(Clone)]
+pub(crate) enum Requester {
+    Desktop,
+    Phone(crate::server::CallerDevice),
 }
 
-async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
+impl Requester {
+    /// Run `write` under the database lock, if this run may still write. A refusal is
+    /// `server::NO_LONGER_PAIRED`, which the caller passes up to end the run there.
+    pub(crate) fn write<T>(
+        &self,
+        db: &Mutex<Option<Connection>>,
+        write: impl FnOnce(&Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let guard = db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        if let Self::Phone(caller) = self {
+            if !crate::server::still_paired(conn, caller) {
+                return Err(crate::server::NO_LONGER_PAIRED.to_string());
+            }
+        }
+        write(conn)
+    }
+
+    /// `work`, abandoned at its next await once the phone is revoked (its token trips).
+    /// Only for work that is safe to drop at an await, as the job drain is (its own
+    /// timeout drops it the same way, and its jobs stay `pending`).
+    async fn unless_revoked<F: Future>(&self, work: F) -> Result<F::Output, String> {
+        match self {
+            Self::Desktop => Ok(work.await),
+            Self::Phone(caller) => tokio::select! {
+                out = work => Ok(out),
+                () = caller.cancel.cancelled() => Err(crate::server::NO_LONGER_PAIRED.to_string()),
+            },
+        }
+    }
+}
+
+/// v0.32: what a Sync run needs from the app. The phases that need the models (the job
+/// drain, the generative tail) are behind it, so a test can run the real sequence of
+/// phases and their checks with stand-ins for those two.
+pub(crate) trait SyncHost: Sync {
+    fn app_state(&self) -> &AppState;
+    /// Step 1: the job queue's drain. Returns the embeddings it wrote.
+    fn drain(&self) -> impl Future<Output = usize> + Send;
+    /// Step 9: name the new clusters and suggest tags. `Err` only for a refused write.
+    fn generative_tail<'a>(
+        &'a self,
+        new_collection_ids: &'a [String],
+        requester: &'a Requester,
+    ) -> impl Future<Output = Result<(usize, usize, bool), String>> + Send + 'a;
+}
+
+impl SyncHost for AppHandle {
+    fn app_state(&self) -> &AppState {
+        self.state::<AppState>().inner()
+    }
+
+    async fn drain(&self) -> usize {
+        // v0.31.23: a re-tag run keeps the background drain busy, and a busy drain makes
+        // this one return at once with nothing embedded. It stops at its next job now that
+        // `sync_running` is set, so wait for that; this drain then skips the re-tag phase.
+        crate::jobs::wait_for_retag_to_yield(self).await;
+        crate::jobs::drain_embeddings(self).await.unwrap_or(0)
+    }
+
+    async fn generative_tail(&self, new_collection_ids: &[String], requester: &Requester) -> Result<(usize, usize, bool), String> {
+        generative_tail(self, new_collection_ids, requester).await
+    }
+}
+
+/// v0.32 (D4, Stage B review round 3): what the generative tail's three writers
+/// (`name_new_clusters`, `suggest_tags_pass_scoped`, `embed_missing_tags`) need from the
+/// app: the state, the config, the generative model and the text embedder. The app passes
+/// its `AppHandle`; a test passes stand-in models that answer when it says, so it can
+/// revoke a phone between a model's answer and the write that answer leads to.
+pub(crate) trait TailHost: Sync {
+    type Chat: TailChat + Send + Sync;
+    fn app_state(&self) -> &AppState;
+    /// The generative slot, already loaded by `generative_tail` (or `None`).
+    fn generative(&self) -> &tokio::sync::Mutex<Option<Self::Chat>>;
+    fn read_config(&self) -> Option<crate::vault::VaultConfig>;
+    /// The text embedder's vectors for `texts` (the document prefix), not normalised.
+    /// `None` when no embedder is installed.
+    fn embed(&self, texts: &[String]) -> impl Future<Output = Option<Result<Vec<Vec<f32>>, String>>> + Send;
+}
+
+/// The one call the tail makes to the generative model.
+pub(crate) trait TailChat {
+    fn complete_json(
+        &self,
+        system: &str,
+        user: &str,
+        schema: &str,
+    ) -> impl Future<Output = Result<serde_json::Value, String>> + Send;
+}
+
+impl TailChat for crate::ai::chat::LlamaChat {
+    fn complete_json(
+        &self,
+        system: &str,
+        user: &str,
+        schema: &str,
+    ) -> impl Future<Output = Result<serde_json::Value, String>> + Send {
+        crate::ai::chat::LlamaChat::complete_json(self, system, user, schema)
+    }
+}
+
+impl TailHost for AppHandle {
+    type Chat = crate::ai::chat::LlamaChat;
+
+    fn app_state(&self) -> &AppState {
+        self.state::<AppState>().inner()
+    }
+
+    fn generative(&self) -> &tokio::sync::Mutex<Option<Self::Chat>> {
+        &TailHost::app_state(self).generative
+    }
+
+    fn read_config(&self) -> Option<crate::vault::VaultConfig> {
+        crate::vault::read_config(self)
+    }
+
+    async fn embed(&self, texts: &[String]) -> Option<Result<Vec<Vec<f32>>, String>> {
+        if !crate::jobs::ensure_embedder(self).await {
+            return None;
+        }
+        let g = TailHost::app_state(self).embedder.lock().await;
+        Some(g.as_ref()?.embed(texts).await)
+    }
+}
+
+#[tauri::command]
+pub async fn run_sync(app: AppHandle, allow_unreviewed_imports: Option<bool>) -> Result<SyncSummary, String> {
+    run_sync_for(app, allow_unreviewed_imports, Requester::Desktop).await
+}
+
+/// `run_sync` on someone's behalf (v0.32: `POST /sync/run` passes the phone).
+pub(crate) async fn run_sync_for(
+    app: AppHandle,
+    allow_unreviewed_imports: Option<bool>,
+    requester: Requester,
+) -> Result<SyncSummary, String> {
+    run_on(&app, allow_unreviewed_imports, &requester).await
+}
+
+async fn run_on<H: SyncHost>(
+    host: &H,
+    allow_unreviewed_imports: Option<bool>,
+    requester: &Requester,
+) -> Result<SyncSummary, String> {
+    let state = host.app_state();
+    // v0.32: a guard, not a store on the last line. A phone's run is dropped mid-await
+    // when its connection closes, which a revoke does on purpose, and a flag left set
+    // would refuse every later Sync, the toolbar's included, until the app restarted.
+    let Some(_running) = crate::jobs::FlagGuard::claim(&state.sync_running) else {
+        return Err("sync already running".into());
+    };
+
+    // D9 gate: cheap pre-check, before any model loading / clustering / embedding
+    // work — must run before `do_sync` is even called, not inside it. v0.32: a phone
+    // revoked before its run started is refused here too.
+    requester.write(&state.db, |conn| check_unreviewed_imports(conn, allow_unreviewed_imports))?;
+
+    do_sync(host, requester).await
+}
+
+/// The phases of a Sync run, in order. v0.32 (D4): every phase that writes does so
+/// through `requester`, so a run a phone asked for stops at its next write once that
+/// phone is revoked: the drain is abandoned at its next await, the algorithmic pass runs
+/// whole or not at all (its check and its writes share one lock and nothing awaits in
+/// between), the tail stops at its next answer, and no Insights scan is queued.
+async fn do_sync<H: SyncHost>(host: &H, requester: &Requester) -> Result<SyncSummary, String> {
+    let db = &host.app_state().db;
+
     // 1. Drain pending jobs first (embeddings + enrichment; graceful if no models).
-    // v0.31.23: a re-tag run keeps the background drain busy, and a busy drain makes
-    // this one return at once with nothing embedded. It stops at its next job now that
-    // `sync_running` is set, so wait for that; this drain then skips the re-tag phase.
-    crate::jobs::wait_for_retag_to_yield(app).await;
-    let embedded = crate::jobs::drain_embeddings(app).await.unwrap_or(0);
+    // v0.32: the jobs are the desktop's own queue, which the background loop drains
+    // whoever asks. A revoke only ends this run's wait on it.
+    let embedded = requester.unless_revoked(host.drain()).await?;
 
     // 2..8: the algorithmic pass — pure CPU work under the DB lock (no await).
     // Scoped so the lock drops before the async generative tail.
@@ -231,25 +386,21 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
         new_collection_ids,
         collections_cleaned,
         awaiting_embedding,
-    } = {
-        let state = app.state::<AppState>();
-        let guard = state.db.lock().unwrap();
-        let conn = guard.as_ref().ok_or("vault not initialized")?;
-        algorithmic_pass(conn)?
-    }; // DB lock drops here
+    } = requester.write(db, algorithmic_pass)?; // DB lock drops here
 
     // 9. v0.5 generative tail: name new clusters + suggest tags — Sync-only writes
     // (D2). Skips gracefully when the generative model isn't installed (§5.5).
-    let (named, tagged, generative_skipped) = generative_tail(app, &new_collection_ids).await;
+    let (named, tagged, generative_skipped) = host.generative_tail(&new_collection_ids, requester).await?;
 
     // 10. v0.7 D1: queue an Insights scan — Sync just changed the landscape. Drained
     // by the periodic background loop (or the next Sync's own embeddings drain).
-    {
-        let state = app.state::<AppState>();
-        let guard = state.db.lock().unwrap();
-        if let Some(conn) = guard.as_ref() {
-            let _ = crate::insights::enqueue_scan(conn);
-        }
+    // Best-effort, as it always was, except that a refusal ends the run.
+    match requester.write(db, |conn| {
+        let _ = crate::insights::enqueue_scan(conn);
+        Ok(())
+    }) {
+        Err(e) if e == crate::server::NO_LONGER_PAIRED => return Err(e),
+        _ => {}
     }
 
     Ok(SyncSummary {
@@ -594,8 +745,13 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
 
 /// v0.5 §5.5: cluster naming + tag suggestion, run only as Sync steps (D2).
 /// Returns (named, tagged, skipped). Never blocks clustering — any failure or a
-/// missing model degrades to the v0.4 behavior.
-async fn generative_tail(app: &AppHandle, new_collection_ids: &[String]) -> (usize, usize, bool) {
+/// missing model degrades to the v0.4 behavior. v0.32 (D4): the one error it returns
+/// is a write `requester` refused, which ends the run.
+async fn generative_tail(
+    app: &AppHandle,
+    new_collection_ids: &[String],
+    requester: &Requester,
+) -> Result<(usize, usize, bool), String> {
     let state = app.state::<AppState>();
     {
         let mut g = state.generative.lock().await;
@@ -603,21 +759,43 @@ async fn generative_tail(app: &AppHandle, new_collection_ids: &[String]) -> (usi
             *g = crate::ai::make_generative(app);
         }
         if g.is_none() {
-            return (0, 0, true); // generative model not installed — skip, don't block
+            return Ok((0, 0, true)); // generative model not installed — skip, don't block
         }
     }
     crate::jobs::make_room_for(app, "generative").await;
 
-    let named = name_new_clusters(app, new_collection_ids).await.unwrap_or(0);
+    let named = match name_new_clusters(app, new_collection_ids, requester).await {
+        Err(e) if e == crate::server::NO_LONGER_PAIRED => return Err(e),
+        named => named.unwrap_or(0),
+    };
     // v0.14 D10: Sync's own pass is un-scoped (whole-vault candidates, capped by
     // MAX_TAG_OBJECTS_PER_SYNC). v0.31.23: it skips an Object with a re-tag job waiting
     // (`TagScope::Sync`); the job (`retag::retag_one`) tags that one.
-    let tagged = suggest_tags_pass_scoped(app, TagScope::Sync).await.map(|p| p.tagged).unwrap_or(0);
-    (named, tagged, false)
+    let tagged = match suggest_tags_pass_scoped(app, TagScope::Sync, requester).await {
+        Err(e) if e == crate::server::NO_LONGER_PAIRED => return Err(e),
+        pass => pass.map(|p| p.tagged).unwrap_or(0),
+    };
+    Ok((named, tagged, false))
 }
 
-async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, String> {
-    let state = app.state::<AppState>();
+/// Give a new Collection the model's name, suffixed when another Collection already has
+/// it. Collision → suffix rather than re-prompt (plan §5.3), against the names as they
+/// are now, which include any sibling named earlier in the same batch. Returns whether
+/// the name was written.
+fn write_cluster_name(conn: &Connection, cid: &str, name: &str) -> Result<bool, String> {
+    let existing = other_collection_names(conn, cid)?;
+    let name = if existing.iter().any(|e| e.eq_ignore_ascii_case(name)) {
+        format!("{name} (2)")
+    } else {
+        name.to_string()
+    };
+    Ok(conn
+        .execute("UPDATE collections SET name = ?1 WHERE id = ?2", params![name, cid])
+        .is_ok())
+}
+
+async fn name_new_clusters<H: TailHost>(host: &H, ids: &[String], requester: &Requester) -> Result<usize, String> {
+    let state = host.app_state();
     let mut named = 0usize;
 
     // v0.21.5: every prompt is built first, under one database lock; the calls then run
@@ -651,7 +829,7 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
         return Ok(0);
     }
 
-    let g = state.generative.lock().await;
+    let g = host.generative().lock().await;
     let Some(chat) = g.as_ref() else { return Ok(0) };
     let mut answers = std::pin::pin!(crate::ai::chat::generative_stream(prompts, |(cid, user)| async move {
         let result = chat
@@ -665,25 +843,14 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
     }));
     while let Some((cid, result)) = answers.next().await {
         let Ok(v) = result else { continue };
-        let Some(mut name) = v.get("name").and_then(|n| n.as_str()).map(str::to_string) else {
+        let Some(name) = v.get("name").and_then(|n| n.as_str()).map(str::trim) else {
             continue;
         };
-        name = name.trim().to_string();
         if name.is_empty() {
             continue;
         }
-        let guard = state.db.lock().unwrap();
-        let conn = guard.as_ref().ok_or("vault not initialized")?;
-        // Collision → suffix rather than re-prompt (plan §5.3), against the names as
-        // they are now, which include any sibling named earlier in this batch.
-        let existing = other_collection_names(conn, &cid)?;
-        if existing.iter().any(|e| e.eq_ignore_ascii_case(&name)) {
-            name = format!("{name} (2)");
-        }
-        if conn
-            .execute("UPDATE collections SET name = ?1 WHERE id = ?2", params![name, cid])
-            .is_ok()
-        {
+        // v0.32 (D4): a refusal returns here, dropping the calls still in flight.
+        if requester.write(&state.db, |conn| write_cluster_name(conn, &cid, name))? {
             named += 1;
         }
     }
@@ -1372,19 +1539,22 @@ pub(crate) fn collection_tag_context(conn: &Connection, collection_id: &str) -> 
 /// pass (`generative_tail`); `TagScope::Objects` is one re-tag job (v0.31.23,
 /// `retag::retag_one`), which replaces the Objects' AI tags and fails on a model error
 /// instead of skipping it, so the job keeps the reason (ADR-0030).
-async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Result<TagPass, String> {
-    let state = app.state::<AppState>();
+async fn suggest_tags_pass_scoped<H: TailHost>(
+    host: &H,
+    scope: TagScope<'_>,
+    requester: &Requester,
+) -> Result<TagPass, String> {
+    let state = host.app_state();
     let retag = matches!(scope, TagScope::Objects(_));
 
     // v0.19.4 (ADR-0024): the global half of the "stop suggesting tags for things I
     // filed myself" switch. Read here rather than at Sync entry so flipping it takes
     // effect on the very next pass. Defaults on — a missing/unreadable config must
     // not silently disable suggestions, so `unwrap_or(true)`.
-    let suggest_for_filed =
-        crate::vault::read_config(app).is_none_or(|c| c.suggest_tags_for_filed);
+    let suggest_for_filed = host.read_config().is_none_or(|c| c.suggest_tags_for_filed);
     // v0.31.3: read the same way the drain reads it (`jobs::drain`'s preview phase), so
     // "a preview is still coming" means exactly what the drain will do with it.
-    let previews_on = crate::vault::read_config(app).is_some_and(|c| c.fetch_link_previews);
+    let previews_on = host.read_config().is_some_and(|c| c.fetch_link_previews);
 
     // Load candidates (unpinned, sparse tags, text-embedded) + tag vocabulary + (D8)
     // each candidate's Collection context.
@@ -1540,7 +1710,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
     let considered = candidates.len();
 
     // Embed any tags missing embeddings (D7 grounding needs the whole vocabulary).
-    embed_missing_tags(app, &mut tags).await;
+    embed_missing_tags(host, &mut tags, requester).await?;
 
     // v0.21.5: every candidate's prompt is built before any model call, from the
     // vocabulary as loaded above (plan D9: a tag minted during this pass was never
@@ -1599,7 +1769,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
     // short loses only the calls in flight; their Objects were never written.
     let mut tagged = 0usize;
     {
-        let g = state.generative.lock().await;
+        let g = host.generative().lock().await;
         let Some(chat) = g.as_ref() else {
             // v0.31.23: a re-tag job must not read "the model went away" as done.
             if retag {
@@ -1645,7 +1815,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
             let (renamed, new_names) = split_new_names(&scored, &new_out);
             // Amended 2026-10-05: a new name close to an existing tag is that tag. The name is
             // embedded as tag names are (`embed_missing_tags`); if that fails it stays new.
-            let name_vecs = embed_documents(app, &new_names).await;
+            let name_vecs = embed_documents(host, &new_names).await;
             let (reused, new_names) = reuse_near_names(&new_names, name_vecs.as_deref(), &tags);
             let mut picks = existing_out;
             picks.extend(renamed);
@@ -1655,21 +1825,23 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
             // with the embedder that sits beside the generative model (`make_room_for` leaves
             // it loaded). If that fails they fall back to the short-note rule.
             let (checks, masked_texts) = word_match_checks(&scored, &picks, &cand.text);
-            let masked_vecs = embed_documents(app, &masked_texts).await;
+            let masked_vecs = embed_documents(host, &masked_texts).await;
             let gates = word_match_gates(&checks, &masked_texts, masked_vecs.as_deref(), &tags);
             // v0.31.18: only picks that fit this Object pass (`gate_existing_picks`).
             let gated = gate_existing_picks(&scored, &picks, &gates);
 
-            let guard = state.db.lock().unwrap();
-            let conn = guard.as_ref().ok_or("vault not initialized")?;
-            if apply_tag_picks(conn, cand, &gated, &new_names, &mut tags) > 0 {
+            // v0.32 (D4): a refusal returns here, dropping the calls still in flight.
+            let applied = requester.write(&state.db, |conn| {
+                Ok(apply_tag_picks(conn, cand, &gated, &new_names, &mut tags))
+            })?;
+            if applied > 0 {
                 tagged += 1;
             }
         }
     }
 
     // Embed the tags created this pass so the next Sync grounds against them.
-    embed_missing_tags(app, &mut tags).await;
+    embed_missing_tags(host, &mut tags, requester).await?;
 
     Ok(TagPass { considered, tagged })
 }
@@ -1858,18 +2030,11 @@ pub(crate) fn sweep_orphaned_tags(conn: &Connection, tag_ids: &[String]) -> Resu
 /// embeds a proposed new tag's name for `reuse_near_names`. `None` if the embedder is
 /// missing or fails, or answers short; the caller then keeps the short-note rule, or the
 /// name new, rather than failing the pass.
-async fn embed_documents(app: &AppHandle, texts: &[String]) -> Option<Vec<Vec<f32>>> {
+async fn embed_documents<H: TailHost>(host: &H, texts: &[String]) -> Option<Vec<Vec<f32>>> {
     if texts.is_empty() {
         return Some(Vec::new());
     }
-    if !crate::jobs::ensure_embedder(app).await {
-        return None;
-    }
-    let state = app.state::<AppState>();
-    let mut vectors = {
-        let g = state.embedder.lock().await;
-        g.as_ref()?.embed(texts).await.ok()?
-    };
+    let mut vectors = host.embed(texts).await?.ok()?;
     if vectors.len() != texts.len() {
         return None;
     }
@@ -1879,37 +2044,41 @@ async fn embed_documents(app: &AppHandle, texts: &[String]) -> Option<Vec<Vec<f3
     Some(vectors)
 }
 
-/// Ensure every tag has a text-space embedding (D7). Mutates `tags` in place.
-async fn embed_missing_tags(app: &AppHandle, tags: &mut [(String, String, Option<Vec<f32>>)]) {
+/// Ensure every tag has a text-space embedding (D7). Mutates `tags` in place. Best-effort:
+/// the one error is a write `requester` refused (v0.32, D4).
+async fn embed_missing_tags<H: TailHost>(
+    host: &H,
+    tags: &mut [(String, String, Option<Vec<f32>>)],
+    requester: &Requester,
+) -> Result<(), String> {
     let missing: Vec<(usize, String)> = tags
         .iter()
         .enumerate()
         .filter(|(_, (_, _, v))| v.is_none())
         .map(|(i, (_, n, _))| (i, n.clone()))
         .collect();
-    if missing.is_empty() || !crate::jobs::ensure_embedder(app).await {
-        return;
+    if missing.is_empty() {
+        return Ok(());
     }
-    let state = app.state::<AppState>();
+    let state = host.app_state();
     let names: Vec<String> = missing.iter().map(|(_, n)| n.clone()).collect();
-    let vectors = {
-        let g = state.embedder.lock().await;
-        match g.as_ref() {
-            Some(emb) => emb.embed(&names).await.ok(),
-            None => None,
+    let Some(Ok(vectors)) = host.embed(&names).await else { return Ok(()) };
+    let written = requester.write(&state.db, |conn| {
+        for ((idx, _), vec) in missing.iter().zip(vectors.iter()) {
+            let tag_id = tags[*idx].0.clone();
+            // v0.19.5: goes through `write_tag_embedding` — `INSERT OR REPLACE` is not
+            // honoured by vec0 tables and silently fails on any row that already exists.
+            let _ = crate::jobs::write_tag_embedding(conn, &tag_id, vec);
+            let mut v = vec.clone();
+            normalize(&mut v);
+            tags[*idx].2 = Some(v);
         }
-    };
-    let Some(vectors) = vectors else { return };
-    let guard = state.db.lock().unwrap();
-    let Some(conn) = guard.as_ref() else { return };
-    for ((idx, _), vec) in missing.iter().zip(vectors.iter()) {
-        let tag_id = tags[*idx].0.clone();
-        // v0.19.5: goes through `write_tag_embedding` — `INSERT OR REPLACE` is not
-        // honoured by vec0 tables and silently fails on any row that already exists.
-        let _ = crate::jobs::write_tag_embedding(conn, &tag_id, vec);
-        let mut v = vec.clone();
-        normalize(&mut v);
-        tags[*idx].2 = Some(v);
+        Ok(())
+    });
+    match written {
+        Err(e) if e == crate::server::NO_LONGER_PAIRED => Err(e),
+        // No Vault open: nothing written, as before.
+        _ => Ok(()),
     }
 }
 
@@ -3573,7 +3742,7 @@ mod tests {
         let after_apply = apply + code[apply..].find("\n}").unwrap();
         assert_eq!(writes.len(), 1, "one place writes the column");
         assert!(writes[0] > apply && writes[0] < after_apply, "…and it is apply_tag_picks");
-        let pass = code.find("async fn suggest_tags_pass_scoped(").unwrap();
+        let pass = code.find("async fn suggest_tags_pass_scoped<").unwrap();
         let pass = &code[pass..pass + code[pass..].find("\n}").unwrap()];
         let call = pass.find("apply_tag_picks(").unwrap();
         for arm in ["Err(e) if retag => return Err(", "Err(_) => continue"] {
@@ -3869,7 +4038,7 @@ mod tests {
 
         let src = include_str!("mod.rs");
         let code = src.split("mod tests {").next().unwrap();
-        let pass = code.find("async fn suggest_tags_pass_scoped(").unwrap();
+        let pass = code.find("async fn suggest_tags_pass_scoped<").unwrap();
         let pass = &code[pass..pass + code[pass..].find("\n}").unwrap()];
         let reuse = pass.find("reuse_near_names(").expect("the pass reuses near names");
         let joined = pass.find("picks.extend(reused)").expect("…adds them to the picks");
@@ -3906,5 +4075,504 @@ mod tests {
         assert!(moved(&stripped), "a re-tag that only removed one");
         assert!(moved(&draft), "a phone draft finished by the desktop");
         assert!(!moved(&unchanged), "no change, no re-pull");
+    }
+
+    /// v0.32 (D4): a Sync run a phone asked for writes nothing on its behalf once the phone
+    /// is revoked. The drain and the tail need the models, so `ParkedHost` stands in for
+    /// them and parks the run there; every other phase, and every check, is the real one.
+    mod phone_runs {
+        use super::super::*;
+        use crate::server::{CallerDevice, NO_LONGER_PAIRED};
+        use crate::test_support::{embedding_vec, make_object, seed_embedding, TestVault};
+        use std::sync::atomic::Ordering::SeqCst;
+        use std::sync::Arc;
+        use std::time::Duration;
+        use tokio::sync::Notify;
+
+        const SECS_5: Duration = Duration::from_secs(5);
+
+        #[derive(Clone, Copy, PartialEq)]
+        enum Park {
+            /// Where the run waits on background work: Sol's finding.
+            InDrain,
+            /// After the pass, before the tail's writes.
+            InTail,
+        }
+
+        struct ParkedHost {
+            state: AppState,
+            park: Park,
+            /// Whether the tail stand-in names the new clusters (the tail's own write) or
+            /// writes nothing, so the run reaches the Insights scan.
+            names: bool,
+            parked: Notify,
+            release: Notify,
+        }
+
+        impl ParkedHost {
+            async fn stop_here(&self, at: Park) {
+                if self.park == at {
+                    self.parked.notify_one();
+                    self.release.notified().await;
+                }
+            }
+        }
+
+        impl SyncHost for ParkedHost {
+            fn app_state(&self) -> &AppState {
+                &self.state
+            }
+
+            async fn drain(&self) -> usize {
+                self.stop_here(Park::InDrain).await;
+                0
+            }
+
+            /// As `name_new_clusters` does once the model has answered: the real write,
+            /// through the run's requester.
+            async fn generative_tail(&self, ids: &[String], requester: &Requester) -> Result<(usize, usize, bool), String> {
+                self.stop_here(Park::InTail).await;
+                let mut named = 0;
+                for id in ids.iter().filter(|_| self.names) {
+                    if requester.write(&self.state.db, |conn| write_cluster_name(conn, id, "Errands"))? {
+                        named += 1;
+                    }
+                }
+                Ok((named, 0, false))
+            }
+        }
+
+        /// Six Inbox notes in two tight groups of three, so a pass makes two clusters and
+        /// files all six (the desktop run in the second test proves it), and a paired phone.
+        struct PhoneRun {
+            host: Arc<ParkedHost>,
+            caller: CallerDevice,
+            // Last, so it drops after the host's connection closes (Windows keeps an open
+            // file from being deleted).
+            vault: TestVault,
+        }
+
+        impl PhoneRun {
+            fn new(park: Park, names: bool) -> Self {
+                let vault = TestVault::new();
+                let inbox = ensure_inbox(&vault.conn).unwrap();
+                for axis in [0usize, 2] {
+                    for k in 0..3 {
+                        let id = make_object(&vault.conn, "note", &format!("note {axis}.{k}"));
+                        vault
+                            .conn
+                            .execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, id])
+                            .unwrap();
+                        seed_embedding(&vault.conn, &id, &embedding_vec(&[(axis, 1.0), (axis + 1, 0.05 * k as f32)]));
+                    }
+                }
+                let key = iroh::SecretKey::generate().public();
+                let (device, _) =
+                    crate::pairing::register_device_core(&vault.conn, "Phone", "android", &key.to_string(), 1)
+                        .unwrap();
+                let state = AppState::new();
+                *state.db.lock().unwrap() = Some(crate::db::open(&vault.vault_path().join("test.db")).unwrap());
+                let host = Arc::new(ParkedHost { state, park, names, parked: Notify::new(), release: Notify::new() });
+                Self { host, caller: CallerDevice { id: device.id, key, cancel: Default::default() }, vault }
+            }
+
+            /// Start a run for `requester` and wait until it is parked.
+            async fn start(&self, requester: Requester) -> tokio::task::JoinHandle<Result<SyncSummary, String>> {
+                let host = self.host.clone();
+                let run = tokio::spawn(async move { run_on(&*host, Some(true), &requester).await });
+                tokio::time::timeout(SECS_5, self.host.parked.notified()).await.expect("the run parks");
+                run
+            }
+
+            fn phone(&self) -> Requester {
+                Requester::Phone(self.caller.clone())
+            }
+
+            /// The revoke's first step, as `pairing::revoke_device` takes it: the row, under
+            /// the database lock.
+            fn revoke_row(&self) {
+                let guard = self.host.state.db.lock().unwrap();
+                crate::pairing::revoke_device_core(guard.as_ref().unwrap(), &self.caller.id, 2).unwrap();
+            }
+
+            /// Its second: `after_revoke`'s reload trips the phone's token.
+            fn trip_token(&self) {
+                self.caller.cancel.cancel();
+            }
+
+            /// Everything a run writes, as one value: each Collection (name and box), each
+            /// Object's filing, place and pull watermark, and the queued Insights scans.
+            fn writes(&self) -> String {
+                let c = &self.vault.conn;
+                let one = |sql: &str| -> String { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+                let collections = one(
+                    "SELECT COALESCE(group_concat(id || '=' || name || '@' || COALESCE(canvas_box_x, '-'), ','), '') \
+                     FROM (SELECT * FROM collections ORDER BY id)",
+                );
+                let objects = one(
+                    "SELECT COALESCE(group_concat(id || '>' || COALESCE(primary_collection_id, '-') || '@' || \
+                     COALESCE(canvas_x, '-') || '/' || COALESCE(synced_at, '-'), ','), '') \
+                     FROM (SELECT * FROM objects ORDER BY id)",
+                );
+                let scans = one("SELECT CAST(COUNT(*) AS TEXT) FROM sync_jobs WHERE job_type = 'insight_scan'");
+                format!("{collections} | {objects} | scans {scans}")
+            }
+
+            async fn finish(&self, run: tokio::task::JoinHandle<Result<SyncSummary, String>>) -> Result<SyncSummary, String> {
+                tokio::time::timeout(SECS_5, run).await.expect("the run ends").unwrap()
+            }
+        }
+
+        /// Sol's finding: the run waits in its drain, the phone is revoked. The revoke trips
+        /// the phone's token, which ends the wait at once; the run never reaches the pass,
+        /// and it lets go of the Sync slot.
+        #[tokio::test]
+        async fn v0_32_a_phone_run_waiting_on_the_drain_stops_when_the_phone_is_revoked() {
+            let run = PhoneRun::new(Park::InDrain, true);
+            let before = run.writes();
+            let handle = run.start(run.phone()).await;
+            run.revoke_row();
+            run.trip_token();
+            // Not released: only the revoke can end this run.
+            assert_eq!(run.finish(handle).await.err().as_deref(), Some(NO_LONGER_PAIRED));
+            assert_eq!(run.writes(), before, "nothing filed, created or queued");
+            assert!(!run.host.state.sync_running.load(SeqCst), "the Sync slot is free again");
+        }
+
+        /// The same park, released after the revoke's row but before its token trips: the
+        /// pass checks the row under the lock it files with, and files nothing. Then the
+        /// desktop's own run over the same Vault files all six and names both clusters, so
+        /// "nothing written" was the check, not an empty pass.
+        #[tokio::test]
+        async fn v0_32_a_phone_run_released_after_the_revoke_files_nothing() {
+            let run = PhoneRun::new(Park::InDrain, true);
+            let before = run.writes();
+            let handle = run.start(run.phone()).await;
+            run.revoke_row();
+            run.host.release.notify_one();
+            assert_eq!(run.finish(handle).await.err().as_deref(), Some(NO_LONGER_PAIRED));
+            assert_eq!(run.writes(), before, "nothing filed, created or queued");
+
+            let handle = run.start(Requester::Desktop).await;
+            run.host.release.notify_one();
+            let summary = run.finish(handle).await.unwrap();
+            assert_eq!((summary.new_clusters, summary.loose, summary.named), (2, 0, 2));
+            assert_ne!(run.writes(), before);
+        }
+
+        /// Parked in the tail, after a pass that filed before the revoke (that stands). The
+        /// full revoke lands; the tail's next write, a cluster's name, is refused, and the
+        /// run ends without queueing an Insights scan.
+        #[tokio::test]
+        async fn v0_32_a_phone_run_parked_in_the_tail_writes_no_name_after_the_revoke() {
+            let run = PhoneRun::new(Park::InTail, true);
+            let handle = run.start(run.phone()).await;
+            run.revoke_row();
+            run.trip_token();
+            let at_revoke = run.writes();
+            assert!(at_revoke.contains("=Cluster 1@"), "the pass filed before the revoke: {at_revoke}");
+            run.host.release.notify_one();
+            assert_eq!(run.finish(handle).await.err().as_deref(), Some(NO_LONGER_PAIRED));
+            assert_eq!(run.writes(), at_revoke, "no name, no scan after the revoke returned");
+            assert!(!run.writes().contains("Errands"));
+        }
+
+        /// The last write of a run: with nothing for the tail to write, the run reaches the
+        /// Insights scan, and a revoked phone's run queues none.
+        #[tokio::test]
+        async fn v0_32_a_phone_run_revoked_before_its_scan_queues_none() {
+            let run = PhoneRun::new(Park::InTail, false);
+            let handle = run.start(run.phone()).await;
+            run.revoke_row();
+            run.trip_token();
+            let at_revoke = run.writes();
+            run.host.release.notify_one();
+            assert_eq!(run.finish(handle).await.err().as_deref(), Some(NO_LONGER_PAIRED));
+            assert_eq!(run.writes(), at_revoke);
+            assert!(at_revoke.ends_with("scans 0"), "{at_revoke}");
+        }
+
+        /// The tail's own writes can't run here (they need the model), so this pins how they
+        /// are made: once the model is called, `name_new_clusters`, `suggest_tags_pass_scoped`
+        /// and `embed_missing_tags` reach the database only through `requester.write`, and
+        /// `do_sync` never takes the lock or writes as the desktop on a requester's behalf.
+        #[test]
+        fn v0_32_the_tails_writes_all_go_through_the_requester() {
+            let src = include_str!("mod.rs");
+            let code = src.split("mod tests {").next().unwrap();
+            let body = |name: &str| -> &str {
+                let start = code.find(name).unwrap_or_else(|| panic!("{name} not found"));
+                &code[start..start + code[start..].find("
+}").expect("end of fn")]
+            };
+            for (name, model) in [
+                ("async fn name_new_clusters<", "generative_stream("),
+                ("async fn suggest_tags_pass_scoped<", "generative_stream("),
+                ("async fn embed_missing_tags<", ".embed(&names)"),
+            ] {
+                let b = body(name);
+                let at = b.find(model).unwrap_or_else(|| panic!("{name} calls the model"));
+                assert!(b[at..].contains("requester.write(&state.db"), "{name} writes through the requester");
+                assert!(!b[at..].contains("db.lock()"), "{name} takes the database lock itself after the model");
+            }
+            let run = body("async fn do_sync<");
+            assert!(!run.contains(".lock()"), "do_sync takes no lock of its own");
+            assert!(!run.contains("Requester::Desktop"), "do_sync writes only as its requester");
+        }
+
+        /// A revoke closes the phone's connection, and with it the request running the Sync.
+        /// A run dropped mid-await must let go of the Sync slot, or every later Sync, the
+        /// toolbar's included, answers "sync already running" until the app restarts.
+        #[tokio::test]
+        async fn v0_32_a_dropped_phone_run_frees_the_sync_slot() {
+            let run = PhoneRun::new(Park::InDrain, true);
+            let handle = run.start(run.phone()).await;
+            handle.abort();
+            assert!(handle.await.unwrap_err().is_cancelled());
+            assert!(!run.host.state.sync_running.load(SeqCst));
+        }
+    }
+
+    /// v0.32 (D4, Stage B review round 3): the generative tail's real writers, run against
+    /// a revoke. `HeldHost` stands in for the models only (`TailHost`): each model answers
+    /// once the test lets it, so the phone is revoked after the model has its answer and
+    /// before the write that answer leads to. Every such write is refused and the
+    /// database is unchanged; with the phone still paired the same answer is written, so
+    /// "unchanged" is the refusal, not an answer that writes nothing.
+    mod tail_revokes {
+        use super::super::*;
+        use crate::server::{CallerDevice, NO_LONGER_PAIRED};
+        use crate::test_support::{embedding_vec, make_object, seed_embedding, TestVault};
+        use std::sync::Arc;
+        use std::time::Duration;
+        use tokio::sync::{Notify, Semaphore};
+
+        const SECS_5: Duration = Duration::from_secs(5);
+
+        /// A model's answer, given only once `release` has permits (when `hold`).
+        /// `answered` fires as soon as a call has the answer in hand.
+        struct Held<T> {
+            answer: T,
+            hold: bool,
+            answered: Notify,
+            release: Semaphore,
+        }
+
+        impl<T: Clone> Held<T> {
+            fn new(answer: T, hold: bool) -> Arc<Self> {
+                Arc::new(Self { answer, hold, answered: Notify::new(), release: Semaphore::new(0) })
+            }
+
+            async fn give(&self) -> T {
+                if self.hold {
+                    self.answered.notify_one();
+                    self.release.acquire().await.expect("never closed").forget();
+                }
+                self.answer.clone()
+            }
+        }
+
+        struct HeldChat(Arc<Held<serde_json::Value>>);
+
+        impl TailChat for HeldChat {
+            fn complete_json(
+                &self,
+                _system: &str,
+                _user: &str,
+                _schema: &str,
+            ) -> impl Future<Output = Result<serde_json::Value, String>> + Send {
+                let held = self.0.clone();
+                async move { Ok(held.give().await) }
+            }
+        }
+
+        struct HeldHost {
+            state: AppState,
+            generative: tokio::sync::Mutex<Option<HeldChat>>,
+            /// The text embedder: the same vector for every text, or no embedder at all.
+            embedder: Option<Arc<Held<Vec<f32>>>>,
+        }
+
+        impl TailHost for HeldHost {
+            type Chat = HeldChat;
+            fn app_state(&self) -> &AppState {
+                &self.state
+            }
+            fn generative(&self) -> &tokio::sync::Mutex<Option<HeldChat>> {
+                &self.generative
+            }
+            fn read_config(&self) -> Option<crate::vault::VaultConfig> {
+                None
+            }
+            async fn embed(&self, texts: &[String]) -> Option<Result<Vec<Vec<f32>>, String>> {
+                let held = self.embedder.as_ref()?;
+                let v = held.give().await;
+                Some(Ok(texts.iter().map(|_| v.clone()).collect()))
+            }
+        }
+
+        /// A Vault with six Inbox notes in two tight groups (two clusters once the pass has
+        /// run, as in `phone_runs`), a paired phone, and a host whose models answer `chat`
+        /// and `embedder`.
+        struct Tail {
+            host: HeldHost,
+            caller: CallerDevice,
+            // Last, so it drops after the host's connection closes.
+            vault: TestVault,
+        }
+
+        impl Tail {
+            fn new(chat: Option<Arc<Held<serde_json::Value>>>, embedder: Option<Arc<Held<Vec<f32>>>>) -> Self {
+                let vault = TestVault::new();
+                let inbox = ensure_inbox(&vault.conn).unwrap();
+                for axis in [0usize, 2] {
+                    for k in 0..3 {
+                        let id = make_object(&vault.conn, "note", &format!("note {axis}.{k}"));
+                        vault
+                            .conn
+                            .execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, id])
+                            .unwrap();
+                        seed_embedding(&vault.conn, &id, &embedding_vec(&[(axis, 1.0), (axis + 1, 0.05 * k as f32)]));
+                    }
+                }
+                let key = iroh::SecretKey::generate().public();
+                let (device, _) =
+                    crate::pairing::register_device_core(&vault.conn, "Phone", "android", &key.to_string(), 1)
+                        .unwrap();
+                let state = AppState::new();
+                *state.db.lock().unwrap() = Some(crate::db::open(&vault.vault_path().join("test.db")).unwrap());
+                let host = HeldHost { state, generative: tokio::sync::Mutex::new(chat.map(HeldChat)), embedder };
+                Self { host, caller: CallerDevice { id: device.id, key, cancel: Default::default() }, vault }
+            }
+
+            fn phone(&self) -> Requester {
+                Requester::Phone(self.caller.clone())
+            }
+
+            /// The real revoke (`pairing::revoke_gated`): the row, the token, the gate.
+            fn revoke(&self) {
+                crate::pairing::revoke_gated(
+                    &self.host.state,
+                    |conn| crate::pairing::revoke_device_core(conn, &self.caller.id, 2),
+                    |_| self.caller.cancel.cancel(),
+                )
+                .unwrap();
+            }
+
+            /// Everything the tail can write, as one value: Collection names, tags, tag links,
+            /// tag embeddings, and each Object's seen-hash and pull watermark.
+            fn writes(&self) -> String {
+                let c = &self.vault.conn;
+                let one = |sql: &str| -> String { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+                [
+                    one("SELECT COALESCE(group_concat(id || '=' || name, ','), '') FROM (SELECT * FROM collections ORDER BY id)"),
+                    one("SELECT COALESCE(group_concat(name, ','), '') FROM (SELECT * FROM tags ORDER BY name)"),
+                    one(
+                        "SELECT COALESCE(group_concat(object_id || '>' || tag_id || ':' || source, ','), '') \
+                         FROM (SELECT * FROM object_tags ORDER BY object_id, tag_id)",
+                    ),
+                    one("SELECT CAST(COUNT(*) AS TEXT) FROM tag_embeddings"),
+                    one(
+                        "SELECT COALESCE(group_concat(id || '#' || COALESCE(ai_tags_seen_hash, '-') || '/' || \
+                         COALESCE(synced_at, '-'), ','), '') FROM (SELECT * FROM objects ORDER BY id)",
+                    ),
+                ]
+                .join(" | ")
+            }
+        }
+
+        /// Runs `tail` while waiting for `held` to have its answer, then revokes the phone
+        /// and lets the answer through. Returns the tail's result.
+        async fn revoke_after_the_answer<T: Clone, R>(t: &Tail, held: &Held<T>, tail: impl Future<Output = R>) -> R {
+            let (out, ()) = tokio::time::timeout(SECS_5, async {
+                tokio::join!(tail, async {
+                    held.answered.notified().await;
+                    t.revoke();
+                    held.release.add_permits(64);
+                })
+            })
+            .await
+            .expect("the tail ends");
+            out
+        }
+
+        fn naming_answer(hold: bool) -> Arc<Held<serde_json::Value>> {
+            Held::new(serde_json::json!({ "name": "Errands" }), hold)
+        }
+
+        fn new_clusters(t: &Tail) -> Vec<String> {
+            let ids = algorithmic_pass(&t.vault.conn).unwrap().new_collection_ids;
+            assert_eq!(ids.len(), 2, "two clusters to name");
+            ids
+        }
+
+        /// `name_new_clusters`: both names are answered after the revoke, and neither lands.
+        #[tokio::test]
+        async fn v0_32_a_cluster_name_answered_after_the_revoke_is_not_written() {
+            let chat = naming_answer(true);
+            let t = Tail::new(Some(chat.clone()), None);
+            let ids = new_clusters(&t);
+            let before = t.writes();
+            let phone = t.phone();
+            let named = revoke_after_the_answer(&t, &chat, name_new_clusters(&t.host, &ids, &phone)).await;
+            assert_eq!(named.err().as_deref(), Some(NO_LONGER_PAIRED));
+            assert_eq!(t.writes(), before, "no name after the revoke");
+
+            let t = Tail::new(Some(naming_answer(false)), None);
+            let ids = new_clusters(&t);
+            let before = t.writes();
+            assert_eq!(name_new_clusters(&t.host, &ids, &t.phone()).await, Ok(2));
+            assert!(t.writes().contains("=Errands"), "a paired phone's run writes the same answer");
+            assert_ne!(t.writes(), before);
+        }
+
+        fn tagging_answer(hold: bool) -> Arc<Held<serde_json::Value>> {
+            Held::new(serde_json::json!({ "existing": [], "new": ["errands"] }), hold)
+        }
+
+        /// `suggest_tags_pass_scoped`, Sync's pass: the model's tags for the notes are
+        /// answered after the revoke, and no tag, link, seen-hash or watermark lands.
+        #[tokio::test]
+        async fn v0_32_tags_answered_after_the_revoke_are_not_written() {
+            let chat = tagging_answer(true);
+            let t = Tail::new(Some(chat.clone()), None);
+            let before = t.writes();
+            let phone = t.phone();
+            let pass = revoke_after_the_answer(&t, &chat, suggest_tags_pass_scoped(&t.host, TagScope::Sync, &phone)).await;
+            assert_eq!(pass.err().as_deref(), Some(NO_LONGER_PAIRED));
+            assert_eq!(t.writes(), before, "no tag after the revoke");
+
+            let t = Tail::new(Some(tagging_answer(false)), None);
+            let before = t.writes();
+            let pass = suggest_tags_pass_scoped(&t.host, TagScope::Sync, &t.phone()).await.unwrap();
+            assert!(pass.tagged > 0, "a paired phone's run tags the notes");
+            assert!(t.writes().contains("errands"));
+            assert_ne!(t.writes(), before);
+        }
+
+        /// `embed_missing_tags`: the embedder answers a tag's vector after the revoke, and the
+        /// vector isn't written.
+        #[tokio::test]
+        async fn v0_32_a_tag_vector_answered_after_the_revoke_is_not_written() {
+            let vector = || embedding_vec(&[(5, 1.0)]);
+            let vocabulary = |t: &Tail| {
+                t.vault.conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'groceries')", []).unwrap();
+                vec![("t1".to_string(), "groceries".to_string(), None)]
+            };
+            let embedder = Held::new(vector(), true);
+            let t = Tail::new(None, Some(embedder.clone()));
+            let mut tags = vocabulary(&t);
+            let before = t.writes();
+            let phone = t.phone();
+            let embedded = revoke_after_the_answer(&t, &embedder, embed_missing_tags(&t.host, &mut tags, &phone)).await;
+            assert_eq!(embedded.err().as_deref(), Some(NO_LONGER_PAIRED));
+            assert_eq!(t.writes(), before, "no tag vector after the revoke");
+
+            let t = Tail::new(None, Some(Held::new(vector(), false)));
+            let mut tags = vocabulary(&t);
+            let before = t.writes();
+            embed_missing_tags(&t.host, &mut tags, &t.phone()).await.unwrap();
+            assert_ne!(t.writes(), before, "a paired phone's run writes the vector");
+        }
     }
 }

@@ -784,23 +784,6 @@ pub(crate) fn remote_search_mode(vector_used: bool) -> &'static str {
     }
 }
 
-/// D6: a refusal, not a warning.
-///
-/// While `allow_lan_fallback` is on, the server is bound to every interface and the
-/// local-network path is cleartext (v0.21 D14; ADR-0033 is reserved for encrypting it
-/// in v0.22). A search query is a sentence the user typed about what they are looking
-/// for — strictly more revealing than the object sync already on that wire — so the
-/// route refuses outright rather than offering to proceed. A "proceed anyway" button on
-/// a privacy gate is a gate that is always open.
-///
-/// This is the **server** half of the gate. The phone also refuses before composing the
-/// request (it reads `lanFallbackEnabled` off `/health`), which is the half that keeps
-/// the query off the wire at all; this half is what stops the policy being enforced
-/// only by the party that benefits from skipping it.
-pub(crate) fn remote_search_allowed(allow_lan_fallback: bool) -> bool {
-    !allow_lan_fallback
-}
-
 /// D5: flat, `created_at`-ordered, cursor-paginated. Bucketing (Today/Yesterday/
 /// This Week/month/year) is computed client-side — see the plan's §5.3 note on why
 /// (local-timezone "Today" is not something SQLite's UTC-only date functions get
@@ -1220,16 +1203,6 @@ mod tests {
     }
 
     // --- v0.25: the three decisions `GET /search` makes (ADR-0037) ---
-
-    /// D6 is a refusal, not a warning, and it is stated one way round only. Getting
-    /// this inverted would put a typed query on a cleartext wire on **every** default
-    /// install, silently — `allow_lan_fallback` defaults to true, so the wrong sense
-    /// here is the sense that never fails visibly.
-    #[test]
-    fn v0_25_remote_search_is_refused_while_the_lan_fallback_is_on() {
-        assert!(!remote_search_allowed(true), "cleartext LAN on ⇒ refuse");
-        assert!(remote_search_allowed(false), "Tailscale-only ⇒ allow");
-    }
 
     /// D3: `mode` reports what ran, never what was asked for. A desktop with no
     /// embedding slot answers `keyword` — `run_search` degrades rather than erroring,

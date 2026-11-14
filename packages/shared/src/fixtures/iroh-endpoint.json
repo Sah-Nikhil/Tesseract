@@ -1,0 +1,6 @@
+{
+  "comment": "One real desktop identity, shared by the Rust and phone tests. secretKey is 32 bytes of 7; endpointId is iroh 1.3's Display of its public key (64 lowercase hex); shortCode is its first 8 characters uppercased, as both apps show it. A Rust test (v0_32_shared_endpoint_fixture_matches_iroh) proves iroh produces exactly this value.",
+  "secretKeyByte": 7,
+  "endpointId": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+  "shortCode": "EA4A6C63"
+}

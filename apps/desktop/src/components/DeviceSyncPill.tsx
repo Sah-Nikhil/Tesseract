@@ -48,6 +48,7 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
 
   const all = devices.data ?? [];
   const listenError = status.data && !status.data.running ? status.data.error : null;
+  const keyProblem = status.data !== undefined && status.data.identityState !== "ready";
   const state = deriveDeviceLink({
     serverEnabled,
     // Only a reported failure counts; "not running yet, no error" is the first
@@ -88,7 +89,12 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
               Nothing can reach this machine while Phone sync is off.
             </p>
           )}
-          {listenError !== null && (
+          {/* v0.32 (D6): a desktop-key problem stops the retries until it is answered
+              in Settings, and Rust's sentence already says where. */}
+          {listenError !== null && keyProblem && (
+            <p className="mt-1 text-[12px] text-muted-foreground">{withStop(listenError)}</p>
+          )}
+          {listenError !== null && !keyProblem && (
             <p className="mt-1 text-[12px] text-muted-foreground">
               {withStop(listenError)} Tesseract keeps retrying on its own, and paired phones
               reconnect once it starts. Nothing needs re-pairing.
