@@ -2410,7 +2410,7 @@ Found by the 2026-09-29 run below and fixed after it; need a new test APK:
 30-second window (`audioCtx`). A memo up to 9 s is transcribed with a 10 s window, up to 14 s
 with a 15 s window, anything longer as before. A transcript line that repeats the one before it
 is dropped. Settings → Pipeline timings says which window ran. Background:
-`docs/research/WHISPER_WINDOW_RESEARCH.md`. Before installing, note two or three transcribe
+`docs/research/voice-transcription/WHISPER_WINDOW_RESEARCH.md`. Before installing, note two or three transcribe
 lines from Pipeline timings (a 3 s memo took ~55 s of compute on 2026-09-28).
 
 > **Run 1, 2026-09-30 (by Claude, over ADB):** test APK built 2026-09-30 02:14 from this

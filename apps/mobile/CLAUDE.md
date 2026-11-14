@@ -231,7 +231,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   and garbled sentences in testing. `audioCtx` exists only through
   `patches/whisper.rn@0.7.4.patch`, registered in the **root** `package.json`; upgrading
   whisper.rn means re-making that patch for the new version, or the option is silently ignored.
-  Measurements: `docs/research/WHISPER_WINDOW_RESEARCH.md`.
+  Measurements: `docs/research/voice-transcription/WHISPER_WINDOW_RESEARCH.md`.
 - **A short-window transcript is a draft** (v0.31.10, ADR-0049): the transcribe step writes
   `transcript_by = 'mobile_draft'` when `isDraftWindow(audioCtx)`, else NULL; the push sends
   only that value; the desktop's `'desktop'` transcript replaces it on the pull, and
