@@ -45,18 +45,18 @@ What Tesseract currently does
 
 The desktop is Tauri 2 with Rust, Tokio, and axum 0.7. Mobile is Expo 56 with React Native 0.85
 and existing Kotlin native code. Android is the current target; iOS is explicitly parked in
-[WHATS_LEFT.md](../../WHATS_LEFT.md). This assessment prioritizes Windows and Android.
+[WHATS_LEFT.md](../../../WHATS_LEFT.md). This assessment prioritizes Windows and Android.
 
 | Verified location | Current behavior | Migration consequence |
 |---|---|---|
-| [server/mod.rs](../../apps/desktop/src-tauri/src/server/mod.rs), `detect_tailscale_addr` | Runs `tailscale ip -4`, then scans `100.64.0.0/10` interfaces | Embedded nodes need their own status API; no OS interface need exist |
+| [server/mod.rs](../../../apps/desktop/src-tauri/src/server/mod.rs), `detect_tailscale_addr` | Runs `tailscale ip -4`, then scans `100.64.0.0/10` interfaces | Embedded nodes need their own status API; no OS interface need exist |
 | Same file, `choose_bind` and `bind_and_serve` | Binds the OS TCP listener to the Tailscale address, or all IPv4 interfaces with LAN fallback | A userspace address cannot be substituted into the existing OS bind call |
-| [pairing.rs](../../apps/desktop/src-tauri/src/pairing.rs), `pairing_info` | QR contains `tsAddr`, `lanAddr`, port, Vault ID, and a one-use code | Version the payload and carry the embedded endpoint's address and trusted identity |
-| [client.ts](../../apps/mobile/src/api/client.ts), `resolveBaseUrl` | Uses ordinary HTTP fetch; tries Tailscale, stored LAN, then mDNS | Every Vault request must use the new transport, including health, pair, and unpair |
-| Same file and [search/mod.rs](../../apps/desktop/src-tauri/src/search/mod.rs) | Both ends refuse remote semantic search when LAN fallback is enabled | Replace the old privacy gate only after all permitted network paths are encrypted |
-| [server/handlers.rs](../../apps/desktop/src-tauri/src/server/handlers.rs), `pair` | Desktop approval waits up to 90 seconds | Native client/proxy timeouts must preserve this; mobile currently allows 100 seconds |
-| Same file and [use-command-channel.ts](../../apps/mobile/src/api/use-command-channel.ts) | Commands use a 25-second HTTP long poll, foreground only | Preserve cancellation, reconnect, presence, and revocation behavior |
-| [pipeline service](../../apps/mobile/modules/pipeline-service/android/src/main/java/expo/modules/pipelineservice/PipelineForegroundService.kt) | A non-sticky Android `dataSync` foreground service supports pipeline work | This is not an existing always-on transport service |
+| [pairing.rs](../../../apps/desktop/src-tauri/src/pairing.rs), `pairing_info` | QR contains `tsAddr`, `lanAddr`, port, Vault ID, and a one-use code | Version the payload and carry the embedded endpoint's address and trusted identity |
+| [client.ts](../../../apps/mobile/src/api/client.ts), `resolveBaseUrl` | Uses ordinary HTTP fetch; tries Tailscale, stored LAN, then mDNS | Every Vault request must use the new transport, including health, pair, and unpair |
+| Same file and [search/mod.rs](../../../apps/desktop/src-tauri/src/search/mod.rs) | Both ends refuse remote semantic search when LAN fallback is enabled | Replace the old privacy gate only after all permitted network paths are encrypted |
+| [server/handlers.rs](../../../apps/desktop/src-tauri/src/server/handlers.rs), `pair` | Desktop approval waits up to 90 seconds | Native client/proxy timeouts must preserve this; mobile currently allows 100 seconds |
+| Same file and [use-command-channel.ts](../../../apps/mobile/src/api/use-command-channel.ts) | Commands use a 25-second HTTP long poll, foreground only | Preserve cancellation, reconnect, presence, and revocation behavior |
+| [pipeline service](../../../apps/mobile/modules/pipeline-service/android/src/main/java/expo/modules/pipelineservice/PipelineForegroundService.kt) | A non-sticky Android `dataSync` foreground service supports pipeline work | This is not an existing always-on transport service |
 
 No Tailscale SDK appears in the desktop Cargo manifest or mobile package manifest. Current
 integration discovers and uses an externally installed node. Tesseract itself supplies the
@@ -65,7 +65,7 @@ Vault protocol, device authorization, data reconciliation, and offline capture.
 **The existing LAN fallback sends readable HTTP and bearer tokens.** Removing Tailscale and
 turning that fallback on would remove the remote route and expose network traffic. Keep it off
 until authenticated encryption covers the LAN path. The planned
-[v0.22 transport work](../plans/v0.22-encrypted-transport.md) addresses this; it has not shipped.
+[v0.22 transport work](../../plans/v0.22-encrypted-transport.md) addresses this; it has not shipped.
 
 Embedding Tailscale
 

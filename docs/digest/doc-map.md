@@ -47,11 +47,11 @@ the first sections anyone has worked through; before that, none had been.
 
 ## Not canonical, not project docs
 
-`docs/research/` holds `JEV_RESEARCH.md`, `LAYA_RESEARCH.md`, `JEV_VS_LAYA.md` and
+`docs/research/ai-classifiers/` holds `JEV_RESEARCH.md`, `LAYA_RESEARCH.md`, `JEV_VS_LAYA.md` and
 `JEV_VS_LAYA_TESSERACT.md`, research notes from 2026-09-22 on two classifier models (at the
-root until 2026-09-26). `TAILSCALE_RESEARCH.md`
+root until 2026-09-26). `docs/research/connectivity/TAILSCALE_RESEARCH.md`
 (2026-09-25) covers what sync uses Tailscale for and the options for dropping it.
-`WHISPER_WINDOW_RESEARCH.md` (2026-09-29) covers why the phone's Whisper cost ~55 s for any
+`docs/research/voice-transcription/WHISPER_WINDOW_RESEARCH.md` (2026-09-29) covers why the phone's Whisper cost ~55 s for any
 short memo and the measurements behind v0.31.2's shorter window. Dated snapshots; they settle
 nothing an ADR has not.
 

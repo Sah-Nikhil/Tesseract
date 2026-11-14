@@ -5133,7 +5133,7 @@ input.
 **Built; not yet on a phone.** Whisper encodes a full 30-second window however short the
 memo, so a 3-second memo cost the phone ~55 s of CPU, about as much as a 30-second one.
 whisper.cpp's `audio_ctx` shrinks the window, but no whisper.rn release passes it to Whisper.
-The problem, the measurements and the rule: `docs/research/WHISPER_WINDOW_RESEARCH.md`. No plan
+The problem, the measurements and the rule: `docs/research/voice-transcription/WHISPER_WINDOW_RESEARCH.md`. No plan
 file: a bounded fix, decided with the user in the session and recorded here.
 
 - [x] **whisper.rn 0.6.0 → 0.7.4**, pinned exactly (the patch is per version). Same

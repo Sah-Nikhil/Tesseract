@@ -198,7 +198,7 @@ truncation counts as bad.
 
 **What was decided:** no phone-only setting keeps the speed and loses no words, so the short
 window's transcript became a *draft* that the desktop re-transcribes on the full window
-([ADR-0049](../adr/0049-the-phone-drafts-the-desktop-finalises.md), v0.31.10), and the phone got
+([ADR-0049](../../adr/0049-the-phone-drafts-the-desktop-finalises.md), v0.31.10), and the phone got
 the any-earlier filter so the draft reads better meanwhile.
 
 ## Not tried

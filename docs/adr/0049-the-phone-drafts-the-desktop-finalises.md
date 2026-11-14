@@ -17,7 +17,7 @@ sentence repeated at the end, an invented "Please.", and "I'm going to go." for 
 Water the fern."). A 70-clip sample on the PC with the same model and parameters found 7 of 57
 short clips bad at the 10 s window and 0 of 57 at the full window; no decoder setting, silence
 trim, timestamp check or window size fixed it without giving the speed back, and the best filter
-still left an invented tail word (`docs/research/WHISPER_WINDOW_RESEARCH.md`, 2026-09-30 section).
+still left an invented tail word (`docs/research/voice-transcription/WHISPER_WINDOW_RESEARCH.md`, 2026-09-30 section).
 
 The user's requirement: **no lost or invented words in the transcript that stays**, while still
 seeing a transcript on the phone within seconds.
