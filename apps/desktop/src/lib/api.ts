@@ -1,5 +1,6 @@
 // The ONLY file that calls `invoke`. One typed wrapper per Tauri command.
 import { invoke } from "@tauri-apps/api/core";
+import { trackNoteWrite } from "./noteWrites";
 import type {
   ApproveInsightOptions,
   Attachment,
@@ -14,6 +15,8 @@ import type {
   Insight,
   NewObject,
   ObjectPatch,
+  ObjectVersionResponse,
+  ObjectVersionSummary,
   ObjectWithTags,
   Relationship,
   RelationshipList,
@@ -39,11 +42,84 @@ export const createObject = (input: NewObject) =>
 export const getObject = (id: string) =>
   invoke<TesseractObject>("get_object", { id });
 
+/** Fix round 7 (review r6, P3-1): Rust's own answer for a missing Object (`fetch_one`'s
+ *  `"not found"`), exactly — not any error that happens to contain those words (an IPC
+ *  "command get_object not found" is a failure, not a deletion). */
+export const isNotFound = (e: unknown): boolean => e === "not found" || (e instanceof Error && e.message === "not found");
+
 export const listObjects = (objectType?: string) =>
   invoke<TesseractObject[]>("list_objects", { objectType: objectType ?? null });
 
-export const updateObject = (id: string, patch: ObjectPatch) =>
-  invoke<TesseractObject>("update_object", { id, patch });
+/** `base` (v0.36 review P2-1): `contentHash` of the stored body this content was typed on.
+ *  With it, Rust refuses a content write over a body the phone changed since
+ *  (`NOTE_CHANGED_ELSEWHERE`); without it, the old behaviour. */
+export const updateObject = (id: string, patch: ObjectPatch, base?: string) => {
+  if (patch.content === undefined) return invoke<TesseractObject>("update_object", { id, patch, base: base ?? null });
+  // Fix round 7 (review r6, P1-1): a restore waits for every body write in flight. Fix round
+  // 10: and is refused if one of them fails (`command`: a Rust write whose rejection means its
+  // text didn't land).
+  return trackNoteWrite(id, invoke<TesseractObject>("update_object", { id, patch, base: base ?? null }), { command: true });
+};
+
+/** v0.36 review (P2-1): the refusal of a based save. Mirrors
+ *  `commands::objects::NOTE_CHANGED_ELSEWHERE`. */
+export const NOTE_CHANGED_ELSEWHERE = "note-changed-elsewhere";
+export const isNoteChangedElsewhere = (e: unknown): boolean => String(e).includes(NOTE_CHANGED_ELSEWHERE);
+
+// v0.35 (ADR-0055): a Note's version history. The same shapes the phone reads from
+// `GET /objects/:id/versions[/:versionId]` (`packages/shared/src/api.ts`).
+export const listNoteVersions = (id: string) =>
+  invoke<ObjectVersionSummary[]>("list_note_versions", { id });
+export const getNoteVersion = (id: string, versionId: string) =>
+  invoke<ObjectVersionResponse>("get_note_version", { id, versionId });
+/** Called when the user leaves a Note, after its pending save has landed. Resolves to
+ *  whether a version was recorded. */
+export const checkpointNoteVersion = (id: string) => invoke<boolean>("checkpoint_note_version", { id });
+/** v0.36 (ADR-0055 Amendment 4): keep desktop typing a refused save couldn't write as a
+ *  version labelled Desktop; the note keeps the phone's text. Resolves to the version id,
+ *  or null when nothing was recorded (blank, or the same as the newest version). */
+export const recordDraftVersion = (id: string, content: string) =>
+  invoke<string | null>("record_draft_version", { id, content });
+/** v0.36 (ADR-0055 Amendment 5a): leaving the Notes editor with "Changed on your phone" up.
+ *  One call: Rust checkpoints the stored (phone's) text, then writes the typing over it. */
+/** Fix round 20 (review r19, P2): `expected` — hashes (`contentHash`) of the bodies this keep may
+ *  replace; Rust refuses it (`note-changed-elsewhere`, nothing written) when the stored body is
+ *  none of them. Omitted: unconditional. */
+export const keepDesktopTyping = (id: string, patch: ObjectPatch, expected?: string[]) =>
+  trackNoteWrite(id, invoke<KeptTyping>("keep_desktop_typing", { id, patch, expected: expected ?? null }), { command: true });
+/** Fix round 6: the row as written, and the version holding the text it replaced (the
+ *  phone's), for ADR-0055 Amendment 6's "Use phone's version instead". */
+export interface KeptTyping {
+  object: TesseractObject;
+  phoneVersionId: string | null;
+}
+/** Keeps the current content as a `restore` version, then writes the old one through
+ *  the normal update path. The caller unmounts the editor first (`runRestore`).
+ *  Fix round 8: also returns the id of the version it kept of the replaced text (null when
+ *  nothing was replaced), read in the restore's own transaction. */
+export const restoreNoteVersion = (id: string, versionId: string, opId: string | null = null) =>
+  invoke<RestoredNote>("restore_note_version", { id, versionId, opId });
+
+// v0.36 fix round 9 (review r8): what became of a restore the frontend gave up waiting for
+// (`src-tauri/src/note_ops.rs`). `cancel_note_op` stops it if it hasn't started (an id not yet
+// seen is recorded as cancelled, so a command arriving later with it writes nothing and fails
+// with `NOTE_OP_CANCELLED`), and returns the op's state either way. In memory only: a restart
+// empties it, and ends every command the old process had in flight. Fix round 10: restores
+// only (`note_op_status` is gone; a save's answer always arrives, plan § Failure model).
+export type NoteOpState =
+  | { state: "running" }
+  | { state: "done"; result: unknown }
+  | { state: "failed"; error: string }
+  | { state: "cancelled" };
+export const cancelNoteOp = (opId: string) => invoke<NoteOpState>("cancel_note_op", { opId });
+/** Mirrors `note_ops::NOTE_OP_CANCELLED`. */
+export const NOTE_OP_CANCELLED = "note-op-cancelled";
+/** A fresh op id for a restore. */
+export const newOpId = (): string => crypto.randomUUID();
+export interface RestoredNote {
+  object: TesseractObject;
+  replacedVersionId: string | null;
+}
 
 // v0.31.31: save a voice memo's transcript as the user edited it. One paragraph per
 // non-empty line; the memo's title is never touched, and the transcript becomes the
@@ -367,8 +443,27 @@ export const listRelationships = (objectId: string) =>
   invoke<RelationshipList>("list_relationships", { objectId });
 
 // D2: diffs the note's current wikilink targets against its manual_wikilink edges.
-export const reconcileWikilinks = (noteId: string, targetIds: string[]) =>
-  invoke<void>("reconcile_wikilinks", { noteId, targetIds });
+/** v0.35 Amendment 3: the Notes whose wikilinks still need reconciling (`lib/linkDrain.ts`). */
+export const listPendingLinkReconciles = () => invoke<string[]>("list_pending_link_reconciles");
+/** Reconcile a pending Note's links and take it off the list, only if `expected*` is still its
+ *  stored body ("applied"); otherwise nothing changes ("stale"). */
+export const reconcilePendingLinks = (
+  noteId: string,
+  targetIds: string[],
+  expectedContent: string | null,
+  expectedFormat: string,
+) =>
+  invoke<"applied" | "stale">("reconcile_pending_links", { noteId, targetIds, expectedContent, expectedFormat });
+
+/** v0.35 (R5-5): `expectedContent`/`expectedFormat` are the body the targets were parsed
+ *  from; Rust applies the diff only if that is still the stored body, else answers
+ *  "stale" and changes nothing. */
+export const reconcileWikilinks = (
+  noteId: string,
+  targetIds: string[],
+  expectedContent: string | null,
+  expectedFormat: string,
+) => invoke<"applied" | "stale">("reconcile_wikilinks", { noteId, targetIds, expectedContent, expectedFormat });
 
 export const listTags = () => invoke<Tag[]>("list_tags");
 
@@ -583,6 +678,9 @@ export interface VaultConfig {
   // "both". The phone can change it too (`PUT /settings/transcription-mode`), which
   // arrives here as `SETTINGS_CHANGED_EVENT`.
   transcriptionMode: TranscriptionMode;
+  // v0.35 (ADR-0055): days of Note version history kept — 7, 30, 90, 365, or null for
+  // forever. Default 30.
+  versionHistoryDays: number | null;
 }
 
 /** v0.30.7: see `VaultConfig.canvasOpenMode`. */
@@ -612,6 +710,7 @@ export interface SettingsPatch {
   canvasOpenMode?: CanvasOpenMode; // v0.30.7 — anything else is refused
   canvasReadableZoom?: number; // v0.30.7 — clamped to 0.2–1 in Rust
   transcriptionMode?: TranscriptionMode; // v0.31.11, ADR-0050 — anything else is refused
+  versionHistoryDays?: number | null; // v0.35, ADR-0055 — 7/30/90/365 or null; anything else is refused
 }
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");
@@ -619,6 +718,58 @@ export const getSettings = () => invoke<VaultConfig>("get_settings");
 /** v0.31.11: `config.json` was changed by something other than this screen (today:
  *  the phone setting the transcription mode). Re-read `getSettings` on it. */
 export const SETTINGS_CHANGED_EVENT = "settings-changed";
+
+/** v0.35 (ADR-0055 amendment): the phone restored a version of a Note; the payload is the
+ *  Note's id. Mirrors `server::handlers::NOTE_VERSIONS_CHANGED_EVENT`. */
+export const NOTE_VERSIONS_CHANGED_EVENT = "note-versions-changed";
+
+/** v0.36: a phone write changed these Objects (or what a screen draws for them: tags,
+ *  attachments, relationships, filing). Sent by every HTTP write route after its database
+ *  guard is released, and only when something really changed. An empty `ids` means
+ *  "Objects changed, ids unknown" (a phone-started Sync). Mirrors
+ *  `server::announce::OBJECTS_CHANGED_EVENT`; `lib/objectsChanged.ts` handles it. */
+export const OBJECTS_CHANGED_EVENT = "objects-changed";
+export interface ObjectsChangedEvent {
+  ids: string[];
+}
+
+/** v0.36 fix round 4: a close (✕, ✕ to the tray, tray Quit, the updater's restart) is held
+ *  until the editors have saved; answer with `finishClose(seq)`. Mirrors
+ *  `close::CLOSE_REQUESTED_EVENT`. Fix round 13: Rust runs one close at a time; a request that
+ *  arrives while one runs is announced (with its own seq) only once that one has ended. */
+export const CLOSE_REQUESTED_EVENT = "close-requested";
+export interface CloseRequestedEvent {
+  seq: number;
+  mode: "hide" | "close" | "quit" | "restart";
+}
+/** Carry out the running close `seq`. `false`: `seq` isn't the running close (stale — the
+ *  fallback took it, or showing the window ended its hide); nothing happened. */
+export const finishClose = (seq: number) => invoke<boolean>("finish_close", { seq });
+/** v0.36 fix round 5: `App.tsx` listens for `close-requested` now; until this is called,
+ *  Rust closes at once (nobody would answer). */
+export const closeListenerReady = () => invoke<void>("close_listener_ready");
+/** Fix round 11: a Close/Quit/Restart is being handled here (saves awaited, maybe a question):
+ *  Rust's fallback must not force it. Mirrors `close::close_ack`. */
+export const closeAck = (seq: number) => invoke<boolean>("close_ack", { seq });
+/** Fix round 11: "Don't quit" — drop the running close (the next queued one then starts).
+ *  Mirrors `close::cancel_close`. */
+export const cancelClose = (seq: number) => invoke<boolean>("cancel_close", { seq });
+/** Fix round 13: the updater's restart, queued like any close. Mirrors `close::request_restart`. */
+export const requestRestart = () => invoke<void>("request_restart");
+/** Fix round 16 (full pass C, P2-1): the running close/quit/restart `seq` still waits for saves or
+ *  asks; bring a hidden or minimized window back and focus it. Mirrors `close::reveal_for_close`. */
+export const revealForClose = (seq: number) => invoke<boolean>("reveal_for_close", { seq });
+/** Fix round 14 (review r13, P3-1): stop the model servers before the updater's `install()` (on
+ *  Windows it ends the process itself, skipping `RunEvent::Exit`). Mirrors
+ *  `prepare_update_install` in `lib.rs`; does nothing elsewhere. */
+export const prepareUpdateInstall = () => invoke<void>("prepare_update_install");
+/** v0.36 (ADR-0055 Amendment 6): the window was shown again (tray Open, second launch).
+ *  Mirrors `close::WINDOW_SHOWN_EVENT`. */
+export const WINDOW_SHOWN_EVENT = "window-shown";
+
+/** v0.36 review (P3-2): the phone dismissed an insight (payload: its id). Mirrors
+ *  `server::handlers::INSIGHTS_CHANGED_EVENT`. */
+export const INSIGHTS_CHANGED_EVENT = "insights-changed";
 
 /** v0.30.2: whether the phone-sync listener is actually bound — `serverEnabled` is
  *  what was asked for, this is what happened. `error` is set while it keeps failing

@@ -75,4 +75,9 @@ All three are held for planned, unbuilt work. Read the plan rather than re-deriv
 **0035 is no longer reserved** — written 2026-09-15, a month after the v0.21.4 code it
 describes. Its being a gap is why v0.24 took 0036.
 
-**Next free number: 0055.**
+- **0055** — Note version history lives on the desktop: `object_versions` rows every 5 min of
+  editing + on leaving a Note; retention `versionHistoryDays` chosen in Settings; the phone views
+  over HTTP and (amended 2026-11-17) restores through the desktop; all history routes refused on the
+  cleartext LAN fallback like `/search` (v0.35).
+
+**Next free number: 0056.**

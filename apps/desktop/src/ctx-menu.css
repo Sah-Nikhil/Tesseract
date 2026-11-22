@@ -51,3 +51,10 @@
 .ctx-menu button.danger:hover {
   background: var(--danger-subtle);
 }
+/* v0.34: a rule between groups (TextContextMenu's table actions). */
+.ctx-menu .ctx-sep {
+  flex: none;
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border);
+}

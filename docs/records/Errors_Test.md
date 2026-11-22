@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-10-18T22:03:40.442Z — 1597/1597 passed, 0 failed
+**Last run:** 2026-11-22T16:35:00.529Z — 1924/1924 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -129,6 +129,356 @@ script overwrites — it always reflects the most recent run, pass or fail.
       left: 0
      right: 1
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ```
+  - Triage:
+
+## Run 2026-11-17T10:59:27.292Z — 16 failed / 1742 passed (cargo 0/664, bun 0/429, jest 16/665)
+
+- [ ] **[v0.35]** `v0_35 note content epoch bumps per note and tells subscribers, so an open editor is rebuilt` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteContentEpoch.subscribeNoteContentEpoch) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\note-restore.test.ts:192:50)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:121:9)
+        at run (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:71:3)
+        at runAndTransformResultsToJestFormat (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\legacy-code-todo-rewrite\jestAdapterInit.js:122:21)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 restore flushes the open editor first (final review F2) saves a pending debounce before the restore asks anything of the desktop` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:102:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 restore flushes the open editor first (final review F2) waits for a suspended getJSON before checking needs_push or sending` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:122:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 restore flushes the open editor first (final review F2) waits for a suspended SQLite write the same way` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:137:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 restore flushes the open editor first (final review F2) abandons the restore, draft kept, when a save never finishes` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:157:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 restore flushes the open editor first (final review F2) abandons the restore when the save is rejected, keeps the draft and saves it again after` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:171:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 restore owns the note while it runs (final review F2) blocks typing-saves, joins a reopened screen, refuses another version, and frees the note after` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:201:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 restore owns the note while it runs (final review F2) drops every later save from the replaced editor (the fence)` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:233:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 restore owns the note while it runs (final review F2) drops a save whose WebView read was still out when the note advanced` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:246:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 restore owns the note while it runs (final review F2) never runs a save that was queued before the note advanced but had not started` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:262:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 restore owns the note while it runs (final review F2) unlocks on every ending that is not a replacement` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:284:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 rebuild only from a verified row (final review F3) a rejected refetch leaves the old body in a real QueryClient, so it is never trusted` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:307:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 rebuild only from a verified row (final review F3) seeds the verified row into the cache before the editor rebuilds` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:323:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 rebuild only from a verified row (final review F3) after a 409 pull, rebuilds from the read row, or asks to reload when the read fails` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:336:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 title draft across a restore (final review F5) rename, restore, then focus and blur without typing writes nothing and shows the restored title` (jest)
+  - Error:
+    ```text
+    TypeError: (0 , _noteSession.createNoteSessions) is not a function
+        at Object.<anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:352:40)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
+    ```
+  - Triage:
+
+- [ ] **[v0.35]** `v0_35 title draft across a restore (final review F5) still saves a title typed after the restore` (jest)
+  - Error:
+    ```text
+    Error: expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 4
+      Object {
+    -   "title": "C",
+    +   "title": Object {
+    +     "generation": 1,
+    +     "value": "C",
+    +   },
+        "write": true,
+      }
+        at Object.toEqual (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\phone-restore.test.ts:367:65)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+    ```
+  - Triage:
+
+## Run 2026-11-22T06:24:24.581Z — 3 failed / 1883 passed (cargo 0/704, bun 3/492, jest 0/690)
+
+- [ ] **[v0.36]** `v0_36 a slow save that lands quits once it has, without asking [5001.43ms]` (bun)
+  - Error:
+    ```text
+    bun test v1.4.5 (a7733435c)
+    apps\desktop\src\lib\quitFlow.test.ts:
+    ```
+  - Triage:
+
+- [ ] **[v0.36]** `v0_36 a failing save asks; Try again saves and quits [5003.53ms]` (bun)
+  - Error:
+    ```text
+      ^ this test timed out after 5000ms.
+    ```
+  - Triage:
+
+- [ ] **[v0.36]** `v0_36 a quit also waits for writes no open editor owns (a left note's save or its draft) [5001.43ms]` (bun)
+  - Error:
+    ```text
+      ^ this test timed out after 5000ms.
     ```
   - Triage:
 

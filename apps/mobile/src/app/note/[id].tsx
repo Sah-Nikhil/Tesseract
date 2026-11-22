@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { KeyboardAvoidingView, Linking, type TextInput as RNTextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CoreBridge, RichText, TenTapStartKit, Toolbar, useEditorBridge } from '@10play/tentap-editor';
-import { UNTITLED_LABEL } from '@tesseract/shared';
+import { UNTITLED_LABEL, type TesseractObject } from '@tesseract/shared';
 
 import { View, Pressable, ScrollView, TextInput } from '@/tw';
 import { getDb } from '@/db';
 import { getObject, patchLocalObject, setBookmarkComment } from '@/db/queries';
 import { flattenTiptap } from '@/db/flatten';
 import { Bloom } from '@/components/ui/bloom';
+import { IconButton } from '@/components/ui/primitives';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
@@ -19,6 +20,12 @@ import { editorCss } from '@/lib/editor-css';
 import { editorTheme } from '@/lib/editor-theme';
 import { textSelectionColors } from '@/lib/text-selection';
 import { cn } from '@/lib/cn';
+import { hasVersionHistory } from '@/lib/note-history';
+import { noteWriteGate } from '@/lib/note-session';
+import { noteDrafts } from '@/lib/note-drafts';
+import { createNoteAutosave } from '@/lib/note-autosave';
+import { showToast } from '@/lib/toast';
+import { Button } from '@/components/ui/button';
 import { parseInitialContent, unsupportedContentReasons } from '@/lib/tiptap-mobile-compat';
 
 const AUTOSAVE_DEBOUNCE_MS = 600; // matches desktop's autosave cadence (v0.2)
@@ -122,38 +129,91 @@ function BookmarkDetail({
 }
 
 function EditableNote({ id, content }: { id: string; content: string | null }) {
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tokens = useTokens();
+  const qc = useQueryClient();
+  // v0.35 (ADR-0055 amendment 2): text a failed save left behind is used when it was
+  // typed over this same stored body. Round 7 (review N4): when the stored body changed
+  // since (a sync brought a newer edit), the old text is set aside and offered below
+  // instead of silently replacing the newer edit (`noteDrafts.openBody`).
+  const [initial] = useState(() => noteDrafts.openBody(id, content));
+  const [setAside, setSetAside] = useState(() => noteDrafts.setAsideBody(id));
+  // One autosave controller for the whole mount (`lib/note-autosave.ts`). Never remade
+  // when tentap hands back a new bridge object, which it does on every render (R5-2).
+  const [autosave] = useState(() =>
+    createNoteAutosave({
+      noteId: id,
+      drafts: noteDrafts,
+      debounceMs: AUTOSAVE_DEBOUNCE_MS,
+      write: async (body) => {
+        await patchLocalObject(await getDb(), id, { content: body });
+        // Round 7 (review N1): keep the note's cached row true, so a later remount of this
+        // body (after a restore that changed nothing) never starts from an older body.
+        qc.setQueryData<TesseractObject | null>(['note', id], (old) => (old ? { ...old, content: body } : old));
+      },
+      onSaveError: (e) => showToast(`Couldn't save this note: ${String(e)}`),
+    }),
+  );
 
   const editor = useEditorBridge({
     // A configured CoreBridge appended after the kit overrides the kit's own —
     // this is tentap's documented way to restyle the WebView's contents.
     bridgeExtensions: [...TenTapStartKit, CoreBridge.configureCSS(editorCss(tokens))],
-    initialContent: parseInitialContent(content),
+    initialContent: parseInitialContent(initial),
     theme: editorTheme(tokens),
     autofocus: false,
-    // tentap fires this per-keystroke; debounce to match desktop's autosave
-    // cadence (v0.2) rather than writing SQLite on every character.
-    onChange: () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(() => {
-        void (async () => {
-          const json = await editor.getJSON();
-          const db = await getDb();
-          await patchLocalObject(db, id, { content: JSON.stringify(json) });
-        })();
-      }, AUTOSAVE_DEBOUNCE_MS);
-    },
+    // tentap fires this per-keystroke; the controller reads the body and debounces the
+    // write to match desktop's autosave cadence (v0.2).
+    onChange: () => autosave.changed(),
+  });
+
+  // Every render: the current bridge, without touching the pending save.
+  useEffect(() => {
+    autosave.setRead(async () => JSON.stringify(await editor.getJSON()));
   });
 
   useEffect(() => {
+    const unmount = noteDrafts.mount(id);
+    // Round 8 (R6-2): the close handshake others call while this editor is still mounted
+    // (leaving the screen, a restore about to close it).
+    const unregister = noteDrafts.registerFlush(id, { isDirty: autosave.isDirty, flush: autosave.flushNow });
+    autosave.saveSoon();
     return () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
+      unregister();
+      // Last resort: saves what is held now instead of dropping the debounce, and counts
+      // the save before this editor stops counting as mounted, so `whenClosed` waits.
+      void autosave.dispose();
+      unmount();
     };
-  }, []);
+  }, [autosave, id]);
+
+  const applySetAside = () => {
+    if (setAside === null) return;
+    editor.setContent(parseInitialContent(setAside));
+    noteDrafts.clearSetAside(id);
+    setSetAside(null);
+    autosave.changed();
+  };
+  const discardSetAside = () => {
+    noteDrafts.clearSetAside(id);
+    setSetAside(null);
+  };
 
   return (
     <>
+      {setAside !== null ? (
+        // Both versions kept until the user picks: neither the newer stored body nor the
+        // older unsaved text is lost without a tap.
+        <View className="gap-2 bg-muted px-4 py-2">
+          <Text variant="caption">
+            Text you typed earlier wasn’t saved, and this note has changed since. Use that text instead of what’s
+            here, or discard it?
+          </Text>
+          <View className="flex-row justify-end gap-2">
+            <Button label="Discard" variant="ghost" size="sm" onPress={discardSetAside} />
+            <Button label="Use earlier text" size="sm" onPress={applySetAside} />
+          </View>
+        </View>
+      ) : null}
       <RichText editor={editor} />
       {/* tentap's Toolbar hides itself unless the keyboard is up AND the editor is
           focused, so it costs nothing when reading. It must sit outside RichText
@@ -178,14 +238,10 @@ function EditableNote({ id, content }: { id: string; content: string | null }) {
 export default function NoteDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const qc = useQueryClient();
-  const tokens = useTokens();
-  const [titleDraft, setTitleDraft] = useState<string | null>(null);
-  const titleRef = useRef<RNTextInput>(null);
-  // v0.31.34: the title shows as at most two lines ending in "…" until it is tapped;
-  // the field exists only while editing. A long press shows the whole title.
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [showFullTitle, setShowFullTitle] = useState(false);
+  // v0.35 (ADR-0055 amendment 2): while a phone restore owns this note the body below is
+  // not mounted, which closes the editor and saves its last text before the restore
+  // goes on. When the restore ends the body mounts fresh from the restored row.
+  const restoring = useSyncExternalStore(noteWriteGate.subscribe, () => noteWriteGate.restoreOwner(id) !== null);
 
   const { data: note } = useQuery({
     queryKey: ['note', id],
@@ -202,6 +258,80 @@ export default function NoteDetailScreen() {
       </View>
     );
   }
+
+  if (restoring) {
+    return (
+      <View className="flex-1 bg-background">
+        <Bloom height={0.3} />
+        <ScreenHeader title="" eyebrow={TYPE_META[note.type].label} onBack={() => router.back()} />
+        <View className="flex-1 items-center justify-center px-8">
+          <Text variant="body" className="text-center">
+            Restoring an earlier version of this note…
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
+  return <NoteBody note={note} />;
+}
+
+function NoteBody({ note }: { note: TesseractObject }) {
+  const id = note.id;
+  const router = useRouter();
+  const navigation = useNavigation();
+  const qc = useQueryClient();
+  const tokens = useTokens();
+  // v0.35: a title typed but not saved yet, also kept in `noteDrafts` so a failed save
+  // survives leaving. Mounted fresh after a restore, so an older draft never masks the
+  // restored title (final review F5).
+  const [titleDraft, setTitleDraft] = useState<string | null>(() => noteDrafts.unsavedTitle(id)?.value ?? null);
+  const titleRef = useRef<RNTextInput>(null);
+  // v0.31.34: the title shows as at most two lines ending in "…" until it is tapped;
+  // the field exists only while editing. A long press shows the whole title.
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [showFullTitle, setShowFullTitle] = useState(false);
+  // The stored title the next title save compares with.
+  useEffect(() => {
+    noteDrafts.openTitle(id, note.title);
+  });
+
+  /** Save the newest title draft. Round 8 (R6-4): title saves run one at a time per note
+   *  and each takes the newest draft when its turn comes (`noteDrafts.saveTitle`), so an
+   *  older title never lands last. A failure keeps the draft for the next try. */
+  const saveTitle = useCallback((noteId: string) => {
+    void noteDrafts
+      .saveTitle(noteId, async (title) => {
+        await patchLocalObject(await getDb(), noteId, { title });
+        void qc.invalidateQueries({ queryKey: ['note', noteId] });
+        void qc.invalidateQueries({ queryKey: ['notes'] });
+      })
+      .then((ok) => {
+        if (!ok) showToast("Couldn't save the title. It is kept and saved on the next try.");
+      });
+  }, [qc]);
+
+  // Round 8 (R6-2): leaving the screen (Back, a gesture, a navigation that removes it)
+  // waits for the open editor to read and save its latest text while its WebView still
+  // exists, then goes on. Only when something is unsaved, and only once per leave.
+  useEffect(() => {
+    let leaving = false;
+    return navigation.addListener('beforeRemove', (e) => {
+      if (leaving || !noteDrafts.hasOpenWork(id)) return;
+      leaving = true;
+      e.preventDefault();
+      void noteDrafts.flushOpen(id).finally(() => navigation.dispatch(e.data.action));
+    });
+  }, [navigation, id]);
+
+  // Counts as an open note for `whenClosed`; on unmount, a title still unsaved is saved.
+  useEffect(() => {
+    const unmount = noteDrafts.mount(id);
+    return () => {
+      saveTitle(id);
+      unmount();
+    };
+  }, [id, saveTitle]);
 
   // v0.13, ADR-0016: a markdown-format note's `content` is raw markdown, not
   // Tiptap JSON — `unsupportedContentReasons` would wrongly read it as "nothing
@@ -238,14 +368,6 @@ export default function NoteDetailScreen() {
         : unsupportedContentReasons(note.content);
   const title = titleDraft ?? note.title ?? note.aiTitle ?? '';
 
-  const onTitleBlur = async () => {
-    if (titleDraft === null || titleDraft === note.title) return;
-    const db = await getDb();
-    await patchLocalObject(db, note.id, { title: titleDraft || null });
-    void qc.invalidateQueries({ queryKey: ['note', id] });
-    void qc.invalidateQueries({ queryKey: ['notes'] });
-  };
-
   return (
     <View className="flex-1 bg-background">
       <Bloom height={0.3} />
@@ -254,74 +376,92 @@ export default function NoteDetailScreen() {
           editable field, so the header carries only the back affordance and the
           type, and the field below stays the thing you tap. */}
       <ScreenHeader title="" eyebrow={TYPE_META[note.type].label} onBack={() => router.back()} />
-      <View className="px-4 pb-2">
-        {/* A Custom Canvas's name lives in TWO places on the desktop (`objects.title`
-            and `canvases.name`, written together by `rename_custom_canvas`). Mobile
-            can only push the first, so an edit here would silently diverge the card
-            title from the breadcrumb — render it read-only instead. */}
-        {isCanvas ? (
-          <Text variant="title">{title || UNTITLED_LABEL[note.type]}</Text>
-        ) : (
-          <View>
-            {editingTitle ? (
-              <TextInput
-                ref={titleRef}
-                value={title}
-                autoFocus
-                // Wraps while editing; still one line of text: Enter closes the
-                // keyboard and a pasted line break becomes a space.
-                onChangeText={(text) => setTitleDraft(text.replace(/\s*\n\s*/g, ' '))}
-                multiline
-                scrollEnabled={false}
-                submitBehavior="blurAndSubmit"
-                returnKeyType="done"
-                onBlur={() => {
-                  setEditingTitle(false);
-                  void onTitleBlur();
-                }}
-                placeholder="Untitled"
-                placeholderTextColor={tokens['muted-foreground']}
-                {...textSelectionColors(tokens.primary)}
-                className="p-0 text-[22px] font-semibold leading-[27px] text-foreground"
-                style={{ includeFontPadding: false }}
-              />
-            ) : (
-              <Pressable
-                onPress={() => {
-                  setShowFullTitle(false);
-                  setEditingTitle(true);
-                }}
-                onLongPress={() => setShowFullTitle((v) => !v)}
-                accessibilityRole="button"
-                accessibilityLabel={title ? `Title: ${title}. Tap to edit` : 'Untitled. Tap to add a title'}
-              >
-                <Text
-                  numberOfLines={2}
-                  ellipsizeMode="tail"
-                  className={cn(
-                    'text-[22px] font-semibold leading-[27px]',
-                    title ? 'text-foreground' : 'text-muted-foreground',
-                  )}
+      {/* v0.35 (ADR-0055): History sits beside the title rather than in the header's
+          `right` slot. This header passes `title=""`, and a `right` would bring back
+          the empty title row between the eyebrow and the name that v0.30.4 removed. */}
+      <View className="flex-row items-start gap-2 px-4 pb-2">
+        <View className="flex-1">
+          {/* A Custom Canvas's name lives in TWO places on the desktop (`objects.title`
+              and `canvases.name`, written together by `rename_custom_canvas`). Mobile
+              can only push the first, so an edit here would silently diverge the card
+              title from the breadcrumb — render it read-only instead. */}
+          {isCanvas ? (
+            <Text variant="title">{title || UNTITLED_LABEL[note.type]}</Text>
+          ) : (
+            <View>
+              {editingTitle ? (
+                <TextInput
+                  ref={titleRef}
+                  value={title}
+                  autoFocus
+                  // Wraps while editing; still one line of text: Enter closes the
+                  // keyboard and a pasted line break becomes a space.
+                  onChangeText={(text) => {
+                    const value = text.replace(/\s*\n\s*/g, ' ');
+                    setTitleDraft(value);
+                    noteDrafts.setTitle(id, value);
+                  }}
+                  multiline
+                  scrollEnabled={false}
+                  submitBehavior="blurAndSubmit"
+                  returnKeyType="done"
+                  onBlur={() => {
+                    setEditingTitle(false);
+                    saveTitle(id);
+                  }}
+                  placeholder="Untitled"
+                  placeholderTextColor={tokens['muted-foreground']}
+                  {...textSelectionColors(tokens.primary)}
+                  className="p-0 text-[22px] font-semibold leading-[27px] text-foreground"
                   style={{ includeFontPadding: false }}
+                />
+              ) : (
+                <Pressable
+                  onPress={() => {
+                    setShowFullTitle(false);
+                    setEditingTitle(true);
+                  }}
+                  onLongPress={() => setShowFullTitle((v) => !v)}
+                  accessibilityRole="button"
+                  accessibilityLabel={title ? `Title: ${title}. Tap to edit` : 'Untitled. Tap to add a title'}
                 >
-                  {title || 'Untitled'}
-                </Text>
-              </Pressable>
-            )}
-            {showFullTitle && !editingTitle && title ? (
-              <Pressable
-                onPress={() => setShowFullTitle(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Hide full title"
-                className="mt-2 rounded-lg bg-muted px-3 py-2"
-              >
-                <Text variant="caption" className="text-foreground">
-                  {title}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-        )}
+                  <Text
+                    numberOfLines={2}
+                    ellipsizeMode="tail"
+                    className={cn(
+                      'text-[22px] font-semibold leading-[27px]',
+                      title ? 'text-foreground' : 'text-muted-foreground',
+                    )}
+                    style={{ includeFontPadding: false }}
+                  >
+                    {title || 'Untitled'}
+                  </Text>
+                </Pressable>
+              )}
+              {showFullTitle && !editingTitle && title ? (
+                <Pressable
+                  onPress={() => setShowFullTitle(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Hide full title"
+                  className="mt-2 rounded-lg bg-muted px-3 py-2"
+                >
+                  <Text variant="caption" className="text-foreground">
+                    {title}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          )}
+        </View>
+        {/* Only Notes have versions, so links, canvases and files get no button. */}
+        {hasVersionHistory(note.type) ? (
+          <IconButton
+            icon="time-outline"
+            size={20}
+            accessibilityLabel="History"
+            onPress={() => router.push(`/history/${note.id}`)}
+          />
+        ) : null}
       </View>
       {isLink ? (
         <BookmarkDetail

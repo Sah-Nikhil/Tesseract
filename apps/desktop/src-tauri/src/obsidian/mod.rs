@@ -427,8 +427,18 @@ pub(crate) fn import_obsidian_core(
         }
 
         let rewritten = parse::rewrite_body(&note.body, &resolutions);
-        tx.execute("UPDATE objects SET content = ?1 WHERE id = ?2", params![rewritten, note.object_id])
+        tx.execute(
+            "UPDATE objects SET content = ?1, content_source = 'desktop' WHERE id = ?2",
+            params![rewritten, note.object_id],
+        )
             .map_err(|e| e.to_string())?;
+        // v0.35 (ADR-0055): an imported Note's history starts with what was imported.
+        crate::commands::versions::record_version_if_due(
+            &tx,
+            &note.object_id,
+            crate::commands::versions::VersionSource::Desktop,
+        )
+        .map_err(|e| e.to_string())?;
 
         // v0.14 D4: mapped frontmatter wikilinks (e.g. `group: [[hackerhut]]`) resolve
         // against the same LinkIndex as body wikilinks. A hit becomes a `partOf` edge;

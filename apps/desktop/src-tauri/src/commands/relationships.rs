@@ -165,13 +165,147 @@ pub fn list_relationships(
 }
 
 /// D2: after each autosave, diff the note's `wikilink` node targets against its
-/// existing `manual_wikilink` edges — insert missing, delete removed. One transaction,
-/// idempotent, so interleaved autosaves converge.
+/// existing `manual_wikilink` edges — insert missing, delete removed. Idempotent, so
+/// interleaved autosaves converge.
+///
+/// v0.35 final review (F4): one savepoint (until then it was claimed, never opened: a
+/// failed insert left the earlier inserts in and the removals undone), and targets that
+/// aren't Objects any more (purged, or never were) and the note itself are skipped
+/// rather than failing the whole pass on `relationships`' foreign key. A restored
+/// markdown version can link to a Note purged since; its other links must still land.
 pub(crate) fn reconcile_wikilinks_core(
     conn: &Connection,
     note_id: &str,
     target_ids: &[String],
 ) -> Result<(), String> {
+    crate::db::in_savepoint(conn, || {
+        let mut live: Vec<String> = Vec::new();
+        for t in target_ids {
+            if t == note_id || live.contains(t) {
+                continue;
+            }
+            let exists: bool = conn
+                .query_row("SELECT EXISTS(SELECT 1 FROM objects WHERE id = ?1)", [t], |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            if exists {
+                live.push(t.clone());
+            }
+        }
+        reconcile_live_targets(conn, note_id, &live)
+    })
+}
+
+/// What `reconcile_wikilinks_if_current` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reconciled {
+    Applied,
+    /// The stored body is no longer the one the targets were parsed from: nothing changed.
+    Stale,
+}
+
+/// v0.35 round-5 re-check (R5-5): `reconcile_wikilinks_core`, only if the Note's stored body
+/// is still the one the caller parsed the targets from (`expected_content` and
+/// `expected_format`, compared exactly), checked in the same savepoint and under the same
+/// database lock as the diff. Targets parsed from a body that has since been replaced — a
+/// slow event handler, a desktop save, another restore, a markdown body replaced by a Tiptap
+/// one — would otherwise overwrite the newer body's edges with stale ones.
+pub(crate) fn reconcile_wikilinks_if_current(
+    conn: &Connection,
+    note_id: &str,
+    target_ids: &[String],
+    expected_content: Option<&str>,
+    expected_format: &str,
+) -> Result<Reconciled, String> {
+    crate::db::in_savepoint(conn, || {
+        let stored: Option<(Option<String>, String)> = conn
+            .query_row("SELECT content, content_format FROM objects WHERE id = ?1", [note_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let current = matches!(&stored, Some((content, format))
+            if content.as_deref() == expected_content && format == expected_format);
+        if !current {
+            return Ok(Reconciled::Stale);
+        }
+        reconcile_wikilinks_core(conn, note_id, target_ids)?;
+        Ok(Reconciled::Applied)
+    })
+}
+
+/// v0.35 Amendment 3: put a Note on the pending link-reconcile list (or move its time on).
+/// Called inside the transaction of a body change Rust can't reconcile itself — a markdown
+/// restore, a phone edit of a markdown Note — so the body and its "links are stale" mark
+/// commit together or not at all.
+pub(crate) fn queue_link_reconcile(conn: &Connection, note_id: &str, now: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO pending_link_reconciles (object_id, queued_at) VALUES (?1, ?2) \
+         ON CONFLICT(object_id) DO UPDATE SET queued_at = excluded.queued_at",
+        params![note_id, now],
+    )?;
+    Ok(())
+}
+
+/// Queue the Note if its stored body is markdown (the only format Rust leaves to the editor's
+/// parser). Returns whether it queued.
+pub(crate) fn queue_if_markdown(conn: &Connection, note_id: &str, now: i64) -> rusqlite::Result<bool> {
+    let format: Option<String> = conn
+        .query_row(
+            "SELECT content_format FROM objects WHERE id = ?1 AND type = 'note'",
+            [note_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if format.as_deref() == Some("markdown") {
+        queue_link_reconcile(conn, note_id, now)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Queue any Note whose desktop body changed, including Tiptap notes.
+pub(crate) fn queue_if_note(conn: &Connection, note_id: &str, now: i64) -> rusqlite::Result<bool> {
+    let is_note: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM objects WHERE id = ?1 AND type = 'note')",
+        [note_id],
+        |r| r.get(0),
+    )?;
+    if is_note {
+        queue_link_reconcile(conn, note_id, now)?;
+    }
+    Ok(is_note)
+}
+
+pub(crate) fn list_pending_link_reconciles_core(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT object_id FROM pending_link_reconciles ORDER BY queued_at, object_id")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+/// The drain's step for one Note: `reconcile_wikilinks_if_current`, and — in the same
+/// savepoint — remove the Note from the pending list only if that reconcile applied against
+/// the current body. "Stale" keeps the row; the desktop reads the body again and retries.
+pub(crate) fn reconcile_pending_links_core(
+    conn: &Connection,
+    note_id: &str,
+    target_ids: &[String],
+    expected_content: Option<&str>,
+    expected_format: &str,
+) -> Result<Reconciled, String> {
+    crate::db::in_savepoint(conn, || {
+        let outcome = reconcile_wikilinks_if_current(conn, note_id, target_ids, expected_content, expected_format)?;
+        if outcome == Reconciled::Applied {
+            conn.execute("DELETE FROM pending_link_reconciles WHERE object_id = ?1", [note_id])
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(outcome)
+    })
+}
+
+fn reconcile_live_targets(conn: &Connection, note_id: &str, target_ids: &[String]) -> Result<(), String> {
     let mut stmt = conn
         .prepare(
             "SELECT to_object_id FROM relationships \
@@ -227,8 +361,35 @@ pub fn reconcile_wikilinks(
     state: State<AppState>,
     note_id: String,
     target_ids: Vec<String>,
-) -> Result<(), String> {
-    conn!(state, c => { reconcile_wikilinks_core(c, &note_id, &target_ids) })
+    expected_content: Option<String>,
+    expected_format: String,
+) -> Result<Reconciled, String> {
+    // R5-5: every caller says which body it parsed (the editor: the body it just saved; a
+    // restore: the restored body), so stale targets can't overwrite a newer body's edges.
+    conn!(state, c => {
+        reconcile_wikilinks_if_current(c, &note_id, &target_ids, expected_content.as_deref(), &expected_format)
+    })
+}
+
+/// v0.35 Amendment 3: the Notes whose wikilinks the desktop still has to reconcile.
+#[tauri::command]
+pub fn list_pending_link_reconciles(state: State<AppState>) -> Result<Vec<String>, String> {
+    conn!(state, c => { list_pending_link_reconciles_core(c) })
+}
+
+/// v0.35 Amendment 3: reconcile a pending Note's links and clear it, only if `expected_*` is
+/// still its stored body ("applied"); otherwise change nothing and keep it ("stale").
+#[tauri::command]
+pub fn reconcile_pending_links(
+    state: State<AppState>,
+    note_id: String,
+    target_ids: Vec<String>,
+    expected_content: Option<String>,
+    expected_format: String,
+) -> Result<Reconciled, String> {
+    conn!(state, c => {
+        reconcile_pending_links_core(c, &note_id, &target_ids, expected_content.as_deref(), &expected_format)
+    })
 }
 
 #[cfg(test)]

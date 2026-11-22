@@ -363,6 +363,99 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - Release builds strip `console`: the share path logs through `shareLog` to logcat, so
   `adb logcat -s TesseractShare` shows the native side and the JS drain in one stream.
 
+## Note history (v0.35, ADR-0055)
+
+- **Versions live only on the desktop.** The phone reads them with `fetchNoteVersions` /
+  `fetchNoteVersion` (`api/client.ts`, through `request`, so same walk, timeouts and 401
+  unpairing) and stores nothing: no table, no cache beyond React Query's memory.
+- **All three calls never throw** (`restoreNoteVersion` too); the outcome and every sentence are
+  the pure `lib/note-history.ts`. No answer, not paired, or 401 → "Connect to your desktop to see
+  this note's history"; 404 for a note the desktop already had → the desktop has no history (a
+  desktop older than v0.35); 403 `lan-fallback-is-cleartext` → "History needs Tailscale"; 410 (restore only, the
+  note is in the desktop's Trash) → "Restore it there first"; anything else → failed. Reading a
+  trashed note's history is a 200.
+- **History sends the note first** (ADR-0055 amendment 3, `loadHistoryAfterPush`): opening the
+  list for a note with `needs_push` (which includes one created here and never sent) runs the
+  sync push for it (`api/push-note.ts` `pushNoteNow`, also used by restore) and loads history
+  after, so the phone's own edits show as versions. No desktop, a failed push, a note still
+  pending, or a 404 right after sending → "This note hasn't reached your desktop yet. History
+  starts once it syncs." (`not-synced`). The cleartext refusal still comes before anything.
+- **History follows search's cleartext rule** (ADR-0055 amendment, 2026-11-17): `historyRouteGate`
+  refuses before composing any history or restore request while the route's
+  `lanFallbackEnabled` is on (the same check `remoteSearch` makes), and the desktop's 403 reads
+  the same way. No "anyway" button.
+- Routes: `/history/[id]` (list) and `/history/[id]/[versionId]` (one version). The clock button
+  sits beside the note screen's title, not in the header's `right` slot (that would bring back
+  v0.30.4's empty title row). Only `note` Objects get it (`hasVersionHistory`).
+- A version body draws in tentap with `editable: false` only when the phone's editor supports
+  every node (`versionBody`); otherwise plain text with a reason. Markdown shows raw.
+- **A desktop image never reaches the phone's WebView** (`isPhoneRenderableImageSrc`): an image with
+  `data-attachment-id`, or any `src` other than `https:` / `data:image/` (the desktop's
+  `convertFileSrc` URLs, `http://asset.localhost/…`, `asset://localhost/…`), becomes the words
+  "[Image on your desktop]" before tentap mounts, and markdown `![…](tsr-att://…)` likewise. Not
+  resolved through `ensureAttachmentDownloaded`: its `file://` copy can't load in tentap's
+  HTML-string WebView, and `GET /attachments/:id` needs a bearer header an `<img>` can't send.
+- **The phone restores through the desktop** (amendment): the order is the pure
+  `lib/note-restore.ts` (`restoreVersion`, every step injected so jest drives it): unsynced edits
+  to the note go up first (`runSync`, and the flag is re-read; still set → nothing restored), then
+  `POST …/restore` with the `modifiedAt` held after that push, then the answer is written through
+  `upsertFromServer` (the pull's path). A 409 pulls (`runSync`) and offers "Restore anyway". The
+  wiring and the confirm Sheet are `components/restore-version.tsx`; a ref guards double taps.
+- **A phone restore runs only with the note's editor closed** (ADR-0055 amendment 2; round 5's
+  lock/flush/fence of a live editor is gone, never bring it back). `lib/phone-restore.ts`:
+  claiming the note (`noteWriteGate.claimRestore`, one per note, a reopened screen joins) makes
+  the note screen swap its body for "Restoring…", which unmounts the editor and the title field;
+  the restore waits for `noteDrafts.whenClosed` (nothing mounted, last save done) and stops if a
+  save failed or the editor didn't close in 15 s. Then `hold` (released in a `finally`) covers
+  the needs_push check → push → POST → local write.
+- **Every local writer of a note row goes through the write gate**: `patchLocalObject` and
+  `setBookmarkComment` call `noteWriteGate.localWrite`, refused with `NoteRestoringError` while a
+  restore holds the note (the list rename says so in a toast). A new writer of an `objects` row
+  goes through it too. The sync pull stores rows through `storePulledRow`: a held note's row,
+  or one from a page requested before a restore changed the note (`pullStamp`/`markChanged`),
+  is skipped and its page fetched again next run (`repullFrom`).
+- **The pull does not compare `modified_at`** to refuse an "older" row: the server stores phone
+  timestamps (POST keeps the phone's `modifiedAt`) next to desktop ones, so with clock skew a
+  newer desktop edit or transcript can carry a smaller `modified_at` (round 6 report). The
+  restore stamp is what keeps a stale page out.
+- **The editor saves when it closes** (`lib/note-autosave.ts`, `lib/note-drafts.ts`): every
+  change reads the body from the WebView at once and keeps it in `noteDrafts`; unmounting saves
+  it now instead of dropping the 600 ms debounce. A failed save keeps the text, and the next
+  mount starts from it. A read that never answers is given up after 5 s (nothing waits on it
+  for ever) and makes the next restore refuse once. One controller per mount, made in a
+  `useState` initializer; tentap's bridge object is new every render, so it is passed with
+  `setRead` and must never reset the pending save.
+- After a restore the note's query is seeded with the verified read-back row; **every other
+  ending resets it** (`resetQueries`, round 7 N1), because the note screen's observer stays
+  mounted and its body remounts without a refetch. Each body save also writes its body into
+  `['note', id]`. Never build an editor from a cache a save may have outrun.
+- **A kept draft carries its base** (round 7 N4): the stored body it was typed over. When the
+  note opens on a different stored body, `noteDrafts.openBody` sets the draft aside and the
+  editor shows a strip ("Use earlier text" / "Discard"); it is never applied or saved silently.
+- **Every WebView read carries a change revision** (round 8, R6-1): an answer older than one
+  already taken is dropped, and an answer arriving after the editor closed is never saved (it is
+  set aside and offered on the next mount, `noteDrafts.offerLate`).
+- **Closing is a handshake** (R6-2): `autosave.flushNow` reads the latest change's body and saves
+  it while the WebView still exists. The note screen's `beforeRemove` runs it (only when
+  something is unsaved) before letting the navigation go on, and a restore runs it
+  (`flushOpen`) before claiming the note. `dispose` on unmount is only the last resort.
+- **Title saves run one at a time per note** (R6-4, `noteDrafts.saveTitle`), each on the
+  newest draft when its turn comes. Never start a title write outside it.
+- **The pull's repair point honours the tie** (R6-3, `lib/pull-loop.ts` `repairPointFor`): a
+  page that began inside a tied watermark W (it had a `sinceId`) is fetched again from W − 1,
+  because the next run starts with no id and `since` alone is exclusive (ADR-0028 D4/D5). A
+  tombstone skipped for a held note leaves the committed cursor where it was, so the next run
+  sees it again.
+- **The hold's wait for running writes is bounded** (R6-5, 10 s): a write that does not finish
+  ends the restore as `writer-busy` before anything is checked or sent. Once the steps start
+  nothing releases the hold early: a database call that never returns keeps the note held until
+  the app restarts, because releasing it could let that call land on a later edit. The push
+  loop's take-the-409-row write goes through `noteWriteGate.syncWrite` (allowed inside the
+  restore's own hold, waited for otherwise).
+- Both module maps prune idle entries (N5): the gate keeps one only while a write, hold or
+  restore runs, or for a restored note's stamp; the draft store only while a note is open or
+  has unsaved or set-aside text.
+
 ## React rules
 
 - **The React Compiler is on and its lint rules are errors:** no reading a ref during render,

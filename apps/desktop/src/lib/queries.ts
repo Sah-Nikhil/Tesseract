@@ -14,6 +14,15 @@ import type {
   RelationshipOrigin,
 } from "@tesseract/shared";
 import * as api from "./api";
+import {
+  NOTE_VERSIONS_POLL_MS,
+  afterNoteWrite,
+  failNoteWrite,
+  isNewestNoteWrite,
+  issueNoteWrite,
+  noteVersionsKey,
+  seedObjectFields,
+} from "./noteHistory";
 import { canvasFitFloor } from "./canvasView";
 
 // Every surface that renders Objects (Notes list, note editor, Inbox board, box
@@ -101,6 +110,27 @@ export const useObjects = (objectType?: string) =>
     queryFn: () => api.listObjects(objectType),
   });
 
+// v0.35 (ADR-0055): a Note's history, newest first, and one version's body. Keyed under
+// `["noteVersions", id]` so a restore or a checkpoint can refresh just that Note's list.
+export const useNoteVersions = (id: string | null) =>
+  useQuery({
+    queryKey: id ? noteVersionsKey(id) : ["noteVersions", null],
+    queryFn: () => api.listNoteVersions(id as string),
+    enabled: id != null,
+    // v0.35 review: a phone push records versions with no desktop event, so an open
+    // panel looks again on the same 15 s cadence as `useAttachments`.
+    refetchInterval: NOTE_VERSIONS_POLL_MS,
+  });
+
+export const useNoteVersion = (id: string | null, versionId: string | null) =>
+  useQuery({
+    queryKey: ["noteVersions", id, versionId],
+    queryFn: () => api.getNoteVersion(id as string, versionId as string),
+    enabled: id != null && versionId != null,
+    // A version never changes once written.
+    staleTime: Infinity,
+  });
+
 export const useObject = (id: string | null) =>
   useQuery({
     queryKey: ["object", id],
@@ -161,9 +191,31 @@ export const useCreateObject = () => {
 export const useUpdateObject = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, patch }: { id: string; patch: ObjectPatch }) =>
-      api.updateObject(id, patch),
-    onSuccess: () => invalidateObjectViews(qc),
+    // v0.36 review (P2-1): `base` is the hash of the stored body the note editor's text
+    // derives from; Rust refuses the save (`note-changed-elsewhere`) if the phone changed it.
+    mutationFn: ({ id, patch, base }: { id: string; patch: ObjectPatch; base?: string }) =>
+      api.updateObject(id, patch, base),
+    // Fix round 20: numbered as it is sent, so an older answer can't seed over a newer write.
+    onMutate: ({ id, patch }) => (patch.content !== undefined ? issueNoteWrite(id) : null),
+    // v0.35 review: the saved body goes straight into the caches, and a Note's open
+    // History list refetches (this save may have recorded a version).
+    onSuccess: (saved, { id }, seq) => {
+      if (seq !== null && seq !== undefined) {
+        if (isNewestNoteWrite(id, seq)) afterNoteWrite(qc, saved);
+      } else {
+        // Fix round 21 (review r20, P3-1): a title/pin patch's answer carries the stored body too,
+        // which may be older than a body write still running (seeded already). Seed only what the
+        // patch changed; the body comes from the body writes' own answers or the refetch.
+        // Fix round 22 (review r21, P3-1): and only into entries that exist.
+        const { content: _body, contentFormat: _format, ...rest } = saved;
+        seedObjectFields(qc, id, rest);
+      }
+      invalidateObjectViews(qc);
+    },
+    // Fix round 22 (review r21, P3-2): a failed write doesn't count as newer than an older success.
+    onError: (_e, { id }, seq) => {
+      if (seq !== null && seq !== undefined) failNoteWrite(id, seq);
+    },
   });
 };
 

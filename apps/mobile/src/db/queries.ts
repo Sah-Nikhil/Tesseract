@@ -28,6 +28,7 @@ import {
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
 import { CLEAR_COMMENT_SQL, COMMENT_CLEARED_COL, DROP_SENT_CLEAR_SQL, SET_COMMENT_SQL } from './bookmarkCommentSql';
 import { CLEAR_ATTACHMENT_PUSH_SQL, CLEAR_OBJECT_PUSH_SQL } from './pushSql';
+import { noteWriteGate } from '../lib/note-session';
 import { parseTranscriptionMode } from '../lib/transcription-mode';
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
@@ -228,6 +229,18 @@ export async function getObject(db: DB, id: string): Promise<TesseractObject | n
   return r.rows[0] ? rowToObject(r.rows[0]) : null;
 }
 
+/** v0.35: the two facts a phone restore needs about a note (`lib/note-restore.ts`):
+ *  the `modifiedAt` the desktop's LWW check compares, and whether a local edit is
+ *  still waiting to be pushed. Null when the note is not on the phone. */
+export async function getNoteSyncState(
+  db: DB,
+  id: string,
+): Promise<{ modifiedAt: number; needsPush: boolean } | null> {
+  const r = await db.execute('SELECT modified_at, needs_push FROM objects WHERE id = ?', [id]);
+  const row = r.rows[0];
+  return row ? { modifiedAt: row.modified_at as number, needsPush: row.needs_push === 1 } : null;
+}
+
 export async function listObjectsByType(db: DB, type: ObjectType, limit = 500): Promise<TesseractObject[]> {
   const r = await db.execute(
     `SELECT ${OBJECT_COLS} FROM objects WHERE type = ? AND deleted_at IS NULL ` +
@@ -328,6 +341,12 @@ export async function setBookmarkComment(
   id: string,
   comment: string | null,
 ): Promise<void> {
+  // v0.35 (ADR-0055 amendment 2): every local writer of a row goes through the note
+  // write gate; refused with `NoteRestoringError` while a phone restore holds it.
+  return noteWriteGate.localWrite(id, () => setBookmarkCommentNow(db, id, comment));
+}
+
+async function setBookmarkCommentNow(db: DB, id: string, comment: string | null): Promise<void> {
   const trimmed = comment?.trim();
   if (trimmed) {
     await db.execute(SET_COMMENT_SQL, [id, trimmed]);
@@ -342,6 +361,18 @@ export async function setBookmarkComment(
 
 /** D11: title/content edits from the Notes tab. Always sets `needs_push=1`. */
 export async function patchLocalObject(
+  db: DB,
+  id: string,
+  patch: { title?: string | null; content?: string | null },
+): Promise<void> {
+  // v0.35 (ADR-0055 amendment 2): the note screen's body and title saves and the list
+  // rename all land here, so this is where the note write gate stands. Refused with
+  // `NoteRestoringError` while a phone restore holds the note; a write already running
+  // when the restore starts finishes first (`hold` waits for it).
+  return noteWriteGate.localWrite(id, () => patchLocalObjectNow(db, id, patch));
+}
+
+async function patchLocalObjectNow(
   db: DB,
   id: string,
   patch: { title?: string | null; content?: string | null },
@@ -416,6 +447,43 @@ export async function upsertFromServer(
     );
   }
   return dropped;
+}
+
+/**
+ * v0.35 (final review F2/F3): write a phone restore's answer through the pull's own
+ * write (`upsertFromServerInTx`), and say truthfully whether it was written.
+ *
+ * `upsertFromServer` checks `needs_push` with one statement and writes in a later
+ * transaction, and returns a Collection-repair flag, not "written". Here the check and
+ * the write share one transaction, and the row is read back afterwards with the same
+ * columns `getObject` reads (mobile-only fields included), so the caller can seed the
+ * note's query cache from what the database really holds. `written` is true only when
+ * that read-back matches the answer's `modifiedAt` and content and has nothing to push.
+ * A failed read-back after a committed write reports `local: null`.
+ */
+export async function applyRestoredNote(
+  db: DB,
+  obj: TesseractObject,
+): Promise<{ written: boolean; local: TesseractObject | null }> {
+  let skipped = false;
+  await db.transaction(async (tx) => {
+    const r = await tx.execute('SELECT needs_push FROM objects WHERE id = ?', [obj.id]);
+    if (r.rows[0]?.needs_push === 1) {
+      skipped = true;
+      return;
+    }
+    await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content));
+  });
+  let local: (TesseractObject & { needsPush: boolean }) | null;
+  try {
+    const r = await db.execute(`SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL} FROM objects WHERE id = ?`, [obj.id]);
+    local = r.rows[0] ? rowToObject(r.rows[0]) : null;
+  } catch {
+    return { written: !skipped, local: null };
+  }
+  const matches =
+    !!local && !local.needsPush && local.modifiedAt === obj.modifiedAt && local.content === obj.content;
+  return { written: !skipped && matches, local };
 }
 
 async function upsertFromServerInTx(
