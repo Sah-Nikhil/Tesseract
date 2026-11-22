@@ -299,17 +299,23 @@ function NoteBody({ note }: { note: TesseractObject }) {
   /** Save the newest title draft. Round 8 (R6-4): title saves run one at a time per note
    *  and each takes the newest draft when its turn comes (`noteDrafts.saveTitle`), so an
    *  older title never lands last. A failure keeps the draft for the next try. */
-  const saveTitle = useCallback((noteId: string) => {
-    void noteDrafts
-      .saveTitle(noteId, async (title) => {
+  const writeTitle = useCallback(
+    (noteId: string) =>
+      noteDrafts.saveTitle(noteId, async (title) => {
         await patchLocalObject(await getDb(), noteId, { title });
         void qc.invalidateQueries({ queryKey: ['note', noteId] });
         void qc.invalidateQueries({ queryKey: ['notes'] });
-      })
-      .then((ok) => {
+      }),
+    [qc],
+  );
+  const saveTitle = useCallback(
+    (noteId: string) => {
+      void writeTitle(noteId).then((ok) => {
         if (!ok) showToast("Couldn't save the title. It is kept and saved on the next try.");
       });
-  }, [qc]);
+    },
+    [writeTitle],
+  );
 
   // Round 8 (R6-2): leaving the screen (Back, a gesture, a navigation that removes it)
   // waits for the open editor to read and save its latest text while its WebView still
@@ -325,13 +331,21 @@ function NoteBody({ note }: { note: TesseractObject }) {
   }, [navigation, id]);
 
   // Counts as an open note for `whenClosed`; on unmount, a title still unsaved is saved.
+  // Round 10: the title is part of the close handshake too, so opening History (which
+  // pushes a screen without removing this one) saves a typed title before it checks
+  // what to send (`noteDrafts.flushOpen`).
   useEffect(() => {
     const unmount = noteDrafts.mount(id);
+    const unregister = noteDrafts.registerFlush(id, {
+      isDirty: () => noteDrafts.unsavedTitle(id) !== null,
+      flush: () => writeTitle(id),
+    });
     return () => {
+      unregister();
       saveTitle(id);
       unmount();
     };
-  }, [id, saveTitle]);
+  }, [id, saveTitle, writeTitle]);
 
   // v0.13, ADR-0016: a markdown-format note's `content` is raw markdown, not
   // Tiptap JSON — `unsupportedContentReasons` would wrongly read it as "nothing

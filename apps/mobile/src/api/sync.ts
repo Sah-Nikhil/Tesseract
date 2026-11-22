@@ -18,6 +18,7 @@ import {
 } from '../db/queries';
 import { commitPullPoint, pullStart } from '../lib/pull-cursor';
 import { pullAllPages } from '../lib/pull-loop';
+import { pushOneNote, type PushOneResult } from '../lib/push-one';
 import { noteWriteGate, storePulledRow } from '../lib/note-session';
 import { commentPushField } from '../lib/bookmark-comment';
 import { desktopKeptItsTranscript, pushedTranscriptBy, pushedTranscriptSegments } from '../lib/transcription-mode';
@@ -312,6 +313,49 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
  *     server-side rule).
  * A failed push retries next cycle (its `needs_push` flag is simply still set).
  */
+/** The push payload for one pending row. This literal IS the push allowlist: a
+ *  mobile-local column never gets added to it (D3/§6). Shared by the sync push loop and
+ *  the single-note push (`pushOneNote`, v0.35 round 10). */
+function incomingFor(obj: PendingRow): IncomingObject {
+  return {
+    id: obj.id,
+    type: obj.type,
+    title: obj.title,
+    content: obj.content,
+    source: obj.source,
+    createdAt: obj.createdAt,
+    modifiedAt: obj.modifiedAt,
+    // v0.16.1: null for every non-memo capture; the server COALESCEs so a null
+    // never clears what's already stored.
+    durationMs: obj.durationMs,
+    // v0.18.2: a link's comment. Same COALESCE-don't-clobber contract as
+    // durationMs on the server, so sending `undefined` for a non-bookmark (or
+    // for a bookmark with no comment) can never blank a desktop-written one.
+    // v0.31.17: except a clear the user made here, sent as `''`.
+    ...commentPushField(obj.extBookmark?.comment, obj.commentCleared),
+    // v0.12 D4-D6: the on-device draft, when this row has one. `pendingPipeline`/
+    // `wavPath` are deliberately absent here — this literal IS the push allowlist,
+    // so a mobile-local-only column simply never gets added to it (D3/§6).
+    ...(obj.aiEnrichedBy === 'mobile_draft'
+      ? {
+          aiTitle: obj.aiTitle,
+          aiSummary: obj.aiSummary,
+          aiEnrichedBy: obj.aiEnrichedBy,
+          draftTags: obj.draftTags ?? [],
+        }
+      : {}),
+    // v0.31.10 (ADR-0049): a short-window transcript is a draft the desktop
+    // re-transcribes. v0.31.11 (ADR-0050): and a memo captured in `desktop` mode
+    // is one it transcribes from nothing. Only those two marks are ever sent; a
+    // final transcript omits the field.
+    ...pushedTranscriptBy(obj.type, obj.transcriptBy),
+    // v0.31.31 (ADR-0054): the transcript's segments, when it has some.
+    ...pushedTranscriptSegments(obj.type, obj.transcriptSegments),
+  };
+}
+
+type PendingRow = Awaited<ReturnType<typeof listPendingPush>>[number];
+
 async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> {
   const db = await getDb();
   let pushed = 0;
@@ -324,41 +368,7 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
     pushNo += 1;
     mark(gen, `push ${pushNo}/${pending.length}`);
     try {
-      const incoming: IncomingObject = {
-        id: obj.id,
-        type: obj.type,
-        title: obj.title,
-        content: obj.content,
-        source: obj.source,
-        createdAt: obj.createdAt,
-        modifiedAt: obj.modifiedAt,
-        // v0.16.1: null for every non-memo capture; the server COALESCEs so a null
-        // never clears what's already stored.
-        durationMs: obj.durationMs,
-        // v0.18.2: a link's comment. Same COALESCE-don't-clobber contract as
-        // durationMs on the server, so sending `undefined` for a non-bookmark (or
-        // for a bookmark with no comment) can never blank a desktop-written one.
-        // v0.31.17: except a clear the user made here, sent as `''`.
-        ...commentPushField(obj.extBookmark?.comment, obj.commentCleared),
-        // v0.12 D4-D6: the on-device draft, when this row has one. `pendingPipeline`/
-        // `wavPath` are deliberately absent here — this literal IS the push allowlist,
-        // so a mobile-local-only column simply never gets added to it (D3/§6).
-        ...(obj.aiEnrichedBy === 'mobile_draft'
-          ? {
-              aiTitle: obj.aiTitle,
-              aiSummary: obj.aiSummary,
-              aiEnrichedBy: obj.aiEnrichedBy,
-              draftTags: obj.draftTags ?? [],
-            }
-          : {}),
-        // v0.31.10 (ADR-0049): a short-window transcript is a draft the desktop
-        // re-transcribes. v0.31.11 (ADR-0050): and a memo captured in `desktop` mode
-        // is one it transcribes from nothing. Only those two marks are ever sent; a
-        // final transcript omits the field.
-        ...pushedTranscriptBy(obj.type, obj.transcriptBy),
-        // v0.31.31 (ADR-0054): the transcript's segments, when it has some.
-        ...pushedTranscriptSegments(obj.type, obj.transcriptSegments),
-      };
+      const incoming = incomingFor(obj);
       const stored = await api.pushObject(incoming);
       // v0.31.19: the version that went up, not the row's version now. An edit the user
       // made while this push was out keeps its flag and goes next run (`db/pushSql.ts`).
@@ -528,6 +538,23 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
   );
 
   return { pulled, pushed, attachmentsPushed, tombstonesApplied: tombstones.length, errors };
+}
+
+/**
+ * v0.35 round 10: push one note's pending changes, through the note write gate, and
+ * report the push's own result (`lib/push-one.ts`). A 409 changes nothing locally: the
+ * phone's edit stays pending for the caller to surface. Used by History and restore
+ * instead of a full sync, so neither touches other notes.
+ */
+export async function pushOneNoteNow(noteId: string): Promise<PushOneResult> {
+  const db = await getDb();
+  return pushOneNote({
+    loadPending: async () => (await listPendingPush(db)).find((r) => r.id === noteId) ?? null,
+    send: (row) => api.pushObject(incomingFor(row)),
+    clear: (row) => noteWriteGate.syncWrite(noteId, () => clearNeedsPush(db, row.id, row.modifiedAt)),
+    conflictOf: (e) => (e instanceof ConflictError ? e.current : null),
+    isUnreachable: isDesktopUnreachable,
+  });
 }
 
 /** D11: apply a mobile edit — LWW check happens server-side (409 -> take server row). */

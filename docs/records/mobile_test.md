@@ -3552,6 +3552,13 @@ once on the phone and let it sync, so one version says Phone.
 - [ ] Amendment 3, a note the desktop hasn't got yet: create a note on the phone (or edit one)
       and open its History at once with the desktop reachable. The spinner runs a little longer
       (the note is sent first), then the list shows the phone's own edit as a Phone version.
+- [ ] Round 10, quick tap: type in a note (or change its title without tapping away) and tap
+      the clock at once. History includes that last edit as a Phone version.
+- [ ] Round 10, both sides edited: with the phone offline, edit a note on the phone; edit the same
+      note on the desktop and let it save; bring the phone back and open History. It says "This
+      note changed on your desktop too" and nothing on the phone has changed. Other pending notes
+      are untouched. "Take the desktop's version": the note shows the desktop's text with the
+      strip offering the phone's ("Use earlier text" / "Discard"), and History loads.
 - [ ] Same with the desktop unreachable (airplane mode): History says "This note hasn't reached
       your desktop yet. History starts once it syncs." with Try again, not "update the desktop".
       Bring the desktop back and press Try again: the note is sent and its history shows.

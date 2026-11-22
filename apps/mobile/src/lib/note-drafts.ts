@@ -239,6 +239,15 @@ export function createNoteDrafts() {
       return notes.get(noteId)?.title ?? null;
     },
 
+    /**
+     * Round 10: keep the phone's own body aside after the desktop's row replaced it (a 409
+     * the user resolved with "Take the desktop's version"). The next mount offers it with
+     * "Use earlier text / Discard".
+     */
+    keepAside(noteId: string, content: string): void {
+      draft(noteId).setAside = content;
+    },
+
     /** A kept body set aside because the note changed since (see `openBody`). */
     setAsideBody(noteId: string): string | null {
       return notes.get(noteId)?.setAside ?? null;

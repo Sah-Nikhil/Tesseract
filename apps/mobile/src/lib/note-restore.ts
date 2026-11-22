@@ -151,6 +151,10 @@ export function restoreOutcomeMessage(outcome: Exclude<RestoreOutcome, { kind: '
           return "This note is in the desktop's Trash. Restore it there first.";
         case 'not-synced':
           return "This note hasn't reached your desktop yet. Try again once it syncs.";
+        case 'flush-failed':
+          return "Your latest edits to this note couldn't be saved on this phone, so nothing was restored.";
+        case 'conflict':
+          return 'This note changed on your desktop too. Open its History to choose which version to keep.';
         case 'failed':
           return 'Your desktop couldn’t restore this version. Try again in a moment.';
       }

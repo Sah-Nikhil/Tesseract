@@ -8,14 +8,21 @@
 import { ActivityIndicator, FlatList } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
-import type { ObjectVersionSummary } from '@tesseract/shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import type { ObjectVersionSummary, TesseractObject } from '@tesseract/shared';
+import { noteDrafts } from '@/lib/note-drafts';
+import { noteWriteGate } from '@/lib/note-session';
+import { restoreOutcomeMessage } from '@/lib/note-restore';
+import { phoneRestoreMessage } from '@/lib/phone-restore';
+import { takeDesktopRow } from '@/lib/take-desktop-row';
+import { showToast } from '@/lib/toast';
 
 import { View } from '@/tw';
 import { fetchNoteVersions, historyRouteGate } from '@/api/client';
-import { pushNoteNow } from '@/api/push-note';
+import { pushOneNoteNow } from '@/api/sync';
 import { getDb } from '@/db';
-import { getNoteSyncState, getObject } from '@/db/queries';
+import { applyDesktopRowOverPending, getNoteSyncState, getObject } from '@/db/queries';
 import { Bloom } from '@/components/ui/bloom';
 import { Button } from '@/components/ui/button';
 import { EmptyState, IconButton } from '@/components/ui/primitives';
@@ -42,9 +49,12 @@ const FAILURE_ICON: Record<
   | 'lock-open-outline'
   | 'trash-outline'
   | 'cloud-upload-outline'
+  | 'git-compare-outline'
 > = {
   offline: 'cloud-offline-outline',
   cleartext: 'lock-open-outline',
+  'flush-failed': 'alert-circle-outline',
+  conflict: 'git-compare-outline',
   'not-synced': 'cloud-upload-outline',
   trashed: 'trash-outline',
   'not-found': 'time-outline',
@@ -114,6 +124,7 @@ export default function NoteHistoryScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const tokens = useTokens();
+  const qc = useQueryClient();
 
   // The note's own title, from the phone's database, for the header. Same key as the
   // note screen, so a rename there shows here.
@@ -127,12 +138,15 @@ export default function NoteHistoryScreen() {
   const history = useQuery({
     queryKey: ['noteHistory', id],
     // ADR-0055 amendment 3: a note with changes the desktop hasn't got is sent first,
-    // so the phone's own edits show up as versions (`loadHistoryAfterPush`).
+    // so the phone's own edits show up as versions (`loadHistoryAfterPush`). Round 10: the
+    // open note (still mounted under this screen) saves its latest body and title first,
+    // and only this note is pushed; a 409 comes back as `conflict`, nothing overwritten.
     queryFn: async () => ({
       outcome: await loadHistoryAfterPush({
+        flush: () => noteDrafts.flushOpen(id),
         gate: historyRouteGate,
         localState: async () => getNoteSyncState(await getDb(), id),
-        push: () => pushNoteNow(id),
+        push: () => pushOneNoteNow(id),
         fetch: () => fetchNoteVersions(id),
       }),
       fetchedAt: Date.now(),
@@ -145,6 +159,36 @@ export default function NoteHistoryScreen() {
   const noteTitle = note?.title?.trim() || note?.aiTitle?.trim() || 'Untitled';
 
   const refresh = () => void history.refetch();
+
+  // Round 10: the desktop's newer row, when the push got a 409.
+  const outcome = history.data?.outcome;
+  const conflictRow = outcome && !outcome.ok && outcome.reason === 'conflict' ? (outcome.current ?? null) : null;
+  const [taking, setTaking] = useState(false);
+  /** "Take the desktop's version": its row replaces the phone's, the phone's body is kept
+   *  aside on the note ("Use earlier text / Discard"), then History loads. */
+  const takeDesktop = async (current: TesseractObject) => {
+    setTaking(true);
+    try {
+      const result = await takeDesktopRow(noteWriteGate, id, current, {
+        flushOpen: () => noteDrafts.flushOpen(id),
+        whenClosed: () => noteDrafts.whenClosed(id),
+        applyOverPending: async (row) => applyDesktopRowOverPending(await getDb(), row),
+        keepAside: (content) => noteDrafts.keepAside(id, content),
+        seed: (local) => qc.setQueryData(['note', id], local),
+        forget: () => void qc.resetQueries({ queryKey: ['note', id], exact: true }),
+      });
+      if (result.kind === 'restored') {
+        showToast("Took the desktop's version. Your phone's text is on the note.");
+        void history.refetch();
+      } else {
+        showToast(phoneRestoreMessage(result, restoreOutcomeMessage));
+      }
+    } catch (e) {
+      showToast(`Couldn't take the desktop's version: ${String(e)}`);
+    } finally {
+      setTaking(false);
+    }
+  };
 
   return (
     <View className="flex-1 bg-background">
@@ -173,7 +217,17 @@ export default function NoteHistoryScreen() {
             message={historyFailureCopy(state.reason).message}
             hint={historyFailureCopy(state.reason).hint}
           />
-          {historyFailureCopy(state.reason).retry ? (
+          {conflictRow ? (
+            <View className="mt-5 items-center gap-2">
+              <Button
+                label="Take the desktop's version"
+                size="sm"
+                disabled={taking}
+                onPress={() => void takeDesktop(conflictRow)}
+              />
+              <Button label="Back to the note" variant="ghost" size="sm" onPress={() => router.back()} />
+            </View>
+          ) : historyFailureCopy(state.reason).retry ? (
             <View className="mt-5 items-center">
               <Button label="Try again" icon="refresh" variant="ghost" size="sm" onPress={refresh} />
             </View>

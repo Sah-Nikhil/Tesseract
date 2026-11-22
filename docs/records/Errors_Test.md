@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-11-22T16:35:00.529Z — 1924/1924 passed, 0 failed
+**Last run:** 2026-11-22T20:53:38.096Z — 1931/1932 passed, 1 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -479,6 +479,29 @@ script overwrites — it always reflects the most recent run, pass or fail.
   - Error:
     ```text
       ^ this test timed out after 5000ms.
+    ```
+  - Triage:
+
+## Run 2026-11-22T20:53:38.111Z — 1 failed / 1931 passed (cargo 0/720, bun 0/518, jest 1/694)
+
+- [ ] **[v0.35]** `v0_35 round 10: History saves the open note first and pushes only it waits for the open body and title to be saved before it looks at what to send (P2)` (jest)
+  - Error:
+    ```text
+    ReferenceError: deferred is not defined
+        at Object.deferred (C:\Users\sahni\.t3\worktrees\tesseract\t3-19271edc-ca87e79262371a97\apps\mobile\src\lib\note-history.test.ts:556:19)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at _next (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:22:7)
+        at new Promise (<anonymous>)
+        at Object.<anonymous> (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:14:12)
+        at Promise.then.completed (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:298:28)
+        at new Promise (<anonymous>)
+        at callAsyncCircusFn (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\utils.js:231:10)
+        at _callCircusTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:316:40)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+        at _runTest (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:252:3)
+        at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
     ```
   - Triage:
 

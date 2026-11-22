@@ -486,6 +486,36 @@ export async function applyRestoredNote(
   return { written: !skipped && matches, local };
 }
 
+/**
+ * v0.35 round 10: take the desktop's row over a phone row whose push got a 409 (the user
+ * chose "Take the desktop's version" in History). Unlike every other server write, this
+ * one replaces a row with `needs_push = 1`, so it returns the phone's body and title as
+ * they were, for the caller to keep aside (`noteDrafts.keepAside`), never dropped. Runs
+ * inside a restore-style hold, with the note's editor closed (`lib/take-desktop-row.ts`).
+ */
+export async function applyDesktopRowOverPending(
+  db: DB,
+  obj: TesseractObject,
+): Promise<{ written: boolean; local: TesseractObject | null; phoneContent: string | null; phoneTitle: string | null }> {
+  let phoneContent: string | null = null;
+  let phoneTitle: string | null = null;
+  await db.transaction(async (tx) => {
+    const r = await tx.execute('SELECT content, title FROM objects WHERE id = ?', [obj.id]);
+    phoneContent = (r.rows[0]?.content as string | null | undefined) ?? null;
+    phoneTitle = (r.rows[0]?.title as string | null | undefined) ?? null;
+    await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content));
+  });
+  let local: (TesseractObject & { needsPush: boolean }) | null;
+  try {
+    const r = await db.execute(`SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL} FROM objects WHERE id = ?`, [obj.id]);
+    local = r.rows[0] ? rowToObject(r.rows[0]) : null;
+  } catch {
+    return { written: true, local: null, phoneContent, phoneTitle };
+  }
+  const written = !!local && local.modifiedAt === obj.modifiedAt && local.content === obj.content;
+  return { written, local, phoneContent, phoneTitle };
+}
+
 async function upsertFromServerInTx(
   tx: Transaction,
   obj: TesseractObject,

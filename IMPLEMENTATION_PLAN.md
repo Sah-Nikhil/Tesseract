@@ -404,6 +404,13 @@ CREATE TABLE pending_link_reconciles (
   object_id TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
   queued_at INTEGER NOT NULL   -- Unix ms, the latest body change that queued it
 );
+-- Startup repair (v0.35/v0.36 review P1): 0025 is unreleased and grew after its first version, so
+-- a Vault that already ran an earlier copy (user_version 25: the test desktop, dev Vaults) never
+-- runs it again. `db::open` brings it up to date on every open, idempotently and never fatally:
+-- `db::repair_migration_0025` adds `objects.content_source` if missing and creates
+-- `pending_link_reconciles` IF NOT EXISTS; `versions::ensure_draft_column` adds
+-- `object_versions.is_draft`. Only at user_version >= 25. Nothing to repair once 0025 is
+-- released as it stands; a later change to the schema gets a new migration number instead.
 ```
 
 **Note editor content format:** Tiptap (ProseMirror-based) — chosen because it has maintained extensions for tables, checklists, and images, runs in React, and its document is plain JSON that maps cleanly onto the `content` column. Don't reach for a different rich-text engine without a concrete reason; this was picked to close an open question, not left open on purpose. **v0.13 amendment (ADR-0016):** `content_format` makes this a per-Note choice rather than an absolute rule — a `'markdown'` Note stores raw markdown text in `content` instead of Tiptap JSON, but is still edited through this same Tiptap editor via a load/save codec, not a separate plain-text editor.

@@ -1,3 +1,5 @@
+import type { TesseractObject } from '@tesseract/shared';
+
 import {
   desktopImagePlaceholder,
   loadHistoryAfterPush,
@@ -432,6 +434,10 @@ describe('v0_35 History sends the phone\'s changes first (ADR-0055 amendment 3)'
     const log: string[] = [];
     const states = [...(over.states ?? [{ needsPush: false }])];
     const d: HistoryAfterPushDeps<unknown[]> = {
+      flush: () => {
+        log.push('flush');
+        return Promise.resolve(true);
+      },
       gate: () => {
         log.push('gate');
         return Promise.resolve(null);
@@ -442,7 +448,7 @@ describe('v0_35 History sends the phone\'s changes first (ADR-0055 amendment 3)'
       },
       push: () => {
         log.push('push');
-        return Promise.resolve();
+        return Promise.resolve({ kind: 'pushed' as const });
       },
       fetch: (): Promise<HistoryOutcome<unknown[]>> => {
         log.push('fetch');
@@ -457,13 +463,13 @@ describe('v0_35 History sends the phone\'s changes first (ADR-0055 amendment 3)'
   it('pushes a note with unsent changes before loading its history', async () => {
     const { d, log } = deps({ states: [{ needsPush: true }, { needsPush: false }] });
     expect(await loadHistoryAfterPush(d)).toEqual({ ok: true, value: VERSIONS });
-    expect(log).toEqual(['gate', 'state', 'push', 'state', 'fetch']);
+    expect(log).toEqual(['flush', 'gate', 'state', 'push', 'fetch']);
   });
 
   it('loads at once when nothing is pending', async () => {
     const { d, log } = deps();
     await loadHistoryAfterPush(d);
-    expect(log).toEqual(['gate', 'state', 'fetch']);
+    expect(log).toEqual(['flush', 'gate', 'state', 'fetch']);
   });
 
   it('says the note has not reached the desktop when the push fails, and asks nothing more', async () => {
@@ -480,10 +486,13 @@ describe('v0_35 History sends the phone\'s changes first (ADR-0055 amendment 3)'
     });
   });
 
-  it('says the same when the push ran but the note is still waiting, or no desktop answers', async () => {
-    const stillPending = deps({ states: [{ needsPush: true }, { needsPush: true }] });
-    expect(await loadHistoryAfterPush(stillPending.d)).toEqual({ ok: false, reason: 'not-synced' });
-    expect(stillPending.log).not.toContain('fetch');
+  it('says the same when the push reports no desktop, or no desktop answers at all', async () => {
+    const unreachable = deps({
+      states: [{ needsPush: true }],
+      push: () => Promise.resolve({ kind: 'unreachable' as const }),
+    });
+    expect(await loadHistoryAfterPush(unreachable.d)).toEqual({ ok: false, reason: 'not-synced' });
+    expect(unreachable.log).not.toContain('fetch');
     const offline = deps({ states: [{ needsPush: true }], gate: () => Promise.resolve('offline') });
     expect(await loadHistoryAfterPush(offline.d)).toEqual({ ok: false, reason: 'not-synced' });
     expect(offline.log).not.toContain('push');
@@ -506,11 +515,88 @@ describe('v0_35 History sends the phone\'s changes first (ADR-0055 amendment 3)'
   it('the cleartext refusal comes before anything is sent', async () => {
     const { d, log } = deps({ states: [{ needsPush: true }], gate: () => Promise.resolve('cleartext') });
     expect(await loadHistoryAfterPush(d)).toEqual({ ok: false, reason: 'cleartext' });
-    expect(log).toEqual([]);
+    // Only the local save of the open note ran; nothing was sent.
+    expect(log).toEqual(['flush']);
   });
 
   it('an already-synced note offline still says "connect to your desktop"', async () => {
     const { d } = deps({ gate: () => Promise.resolve('offline') });
     expect(await loadHistoryAfterPush(d)).toEqual({ ok: false, reason: 'offline' });
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+describe('v0_35 round 10: History saves the open note first and pushes only it', () => {
+  const CURRENT = { ...row('n1', 1), content: 'desktop edit', modifiedAt: 900 } as unknown as TesseractObject;
+  function deps10(over: Partial<HistoryAfterPushDeps<unknown[]>> = {}) {
+    const log: string[] = [];
+    const d: HistoryAfterPushDeps<unknown[]> = {
+      flush: () => {
+        log.push('flush');
+        return Promise.resolve(true);
+      },
+      gate: () => Promise.resolve(null),
+      localState: () => {
+        log.push('state');
+        return Promise.resolve({ needsPush: true });
+      },
+      push: () => {
+        log.push('push');
+        return Promise.resolve({ kind: 'pushed' as const });
+      },
+      fetch: () => {
+        log.push('fetch');
+        return Promise.resolve({ ok: true as const, value: [] });
+      },
+      ...over,
+    };
+    return { d, log };
+  }
+
+  it('waits for the open body and title to be saved before it looks at what to send (P2)', async () => {
+    const saved = deferred<boolean>();
+    const { d, log } = deps10({
+      flush: () => {
+        log.push('flush');
+        return saved.promise;
+      },
+    });
+    const loading = loadHistoryAfterPush(d);
+    await Promise.resolve();
+    expect(log).toEqual(['flush']);
+    saved.resolve(true);
+    await loading;
+    expect(log).toEqual(['flush', 'state', 'push', 'fetch']);
+  });
+
+  it('does not open History over unsaved text when that save fails (P2)', async () => {
+    const { d, log } = deps10({ flush: () => Promise.resolve(false) });
+    expect(await loadHistoryAfterPush(d)).toEqual({ ok: false, reason: 'flush-failed' });
+    expect(log).toEqual([]);
+    expect(historyFailureCopy('flush-failed').retry).toBe(true);
+  });
+
+  it('a 409 keeps the phone edit and comes back as a conflict with the desktop row (P1)', async () => {
+    const { d, log } = deps10({ push: () => Promise.resolve({ kind: 'conflict' as const, current: CURRENT }) });
+    expect(await loadHistoryAfterPush(d)).toEqual({ ok: false, reason: 'conflict', current: CURRENT });
+    expect(log).not.toContain('fetch');
+    expect(historyFailureCopy('conflict').message).toBe('This note changed on your desktop too');
+  });
+
+  it('never reads a cleared needs_push as delivery: only the push result counts (P1)', async () => {
+    // The flag reads clear afterwards (as if something else touched it), but the push said 409.
+    let reads = 0;
+    const { d } = deps10({
+      localState: () => Promise.resolve({ needsPush: reads++ === 0 }),
+      push: () => Promise.resolve({ kind: 'conflict' as const, current: CURRENT }),
+    });
+    expect((await loadHistoryAfterPush(d)).ok).toBe(false);
   });
 });

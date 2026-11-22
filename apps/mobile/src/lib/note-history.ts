@@ -6,6 +6,7 @@
 // can reach it: `api/client.ts` imports native modules jest cannot load.
 
 import type {
+  TesseractObject,
   ObjectVersionResponse,
   ObjectVersionSource,
   ObjectVersionSummary,
@@ -28,9 +29,20 @@ import { unsupportedContentReasons } from './tiptap-mobile-compat';
  *   search is (ADR-0037 D6), and the desktop's 403 `lan-fallback-is-cleartext` reads
  *   the same way.
  */
-export type HistoryFailure = 'offline' | 'not-found' | 'failed' | 'cleartext' | 'trashed' | 'not-synced';
+export type HistoryFailure =
+  | 'offline'
+  | 'not-found'
+  | 'failed'
+  | 'cleartext'
+  | 'trashed'
+  | 'not-synced'
+  | 'flush-failed'
+  | 'conflict';
 
-export type HistoryOutcome<T> = { ok: true; value: T } | { ok: false; reason: HistoryFailure };
+export type HistoryOutcome<T> =
+  | { ok: true; value: T }
+  /** `current` is set with `conflict`: the desktop's newer row (round 10). */
+  | { ok: false; reason: HistoryFailure; current?: TesseractObject };
 
 /** The sentence the plan fixes for the offline case (plan § Phone UI). */
 export const HISTORY_OFFLINE_MESSAGE = "Connect to your desktop to see this note's history";
@@ -107,6 +119,20 @@ export function historyFailureCopy(reason: HistoryFailure): {
       return {
         message: "This note hasn't reached your desktop yet. History starts once it syncs.",
         hint: 'Make sure this phone can reach your desktop, then try again.',
+        retry: true,
+      };
+    case 'flush-failed':
+      // Round 10: the open note's latest typing (or title) couldn't be saved first, so
+      // History would have shown older text as the current version.
+      return {
+        message: "Your latest edits couldn't be saved on this phone",
+        hint: 'History was not opened, so it would not show older text as current. Try again.',
+        retry: true,
+      };
+    case 'conflict':
+      return {
+        message: 'This note changed on your desktop too',
+        hint: "Your phone's edit hasn't been sent, and nothing was overwritten. Take the desktop's version to see history: your phone's text stays on the note, to use or discard.",
         retry: true,
       };
     case 'trashed':
@@ -392,41 +418,64 @@ export async function loadHistory<T>(
   return value === null ? { ok: false, reason: 'failed' } : { ok: true, value };
 }
 
+/** What one push of the note reported (`lib/push-one.ts`), as History reads it. */
+export type NotePushResult =
+  | { kind: 'pushed' }
+  | { kind: 'nothing' }
+  | { kind: 'conflict'; current: TesseractObject }
+  | { kind: 'unreachable' }
+  | { kind: 'failed'; error: unknown };
+
 /** What `loadHistoryAfterPush` needs, injected so jest can drive the order. */
 export interface HistoryAfterPushDeps<T> {
+  /** Round 10: the open note's close handshake (body and title saved now, while the
+   *  editor is still mounted). True when everything typed is on disk. */
+  flush: () => Promise<boolean>;
   /** The cleartext gate (`historyRouteGate`): runs before anything is sent. */
   gate: () => Promise<HistoryFailure | null>;
   /** The note as the phone holds it; null when it isn't on the phone. */
   localState: () => Promise<{ needsPush: boolean } | null>;
-  /** Send the phone's pending changes (the sync push, through the write gate). May throw. */
-  push: () => Promise<void>;
+  /** Push THIS note only and report what happened (`pushOneNoteNow`). */
+  push: () => Promise<NotePushResult>;
   /** `GET /objects/:id/versions`. Never throws. */
   fetch: () => Promise<HistoryOutcome<T>>;
 }
 
 /**
- * ADR-0055 amendment 3: open a note's history so the phone's own edits are in it. A note
- * with changes the desktop hasn't got (`needs_push`, which includes a note created here
- * and never sent) is pushed first; history is loaded after. When that can't happen (no
- * desktop, the push failed, the note is still pending, or the desktop answers 404 for a
- * note it has only just been sent), the answer is `not-synced`, not the "update your
- * desktop" 404, which stays for a note the desktop already had. The cleartext refusal
- * comes first and sends nothing.
+ * ADR-0055 amendment 3, round 10: open a note's history so the phone's own edits are in it.
+ *
+ *   1. The open editor's latest body and title are saved first (the same handshake as
+ *      leaving the note). If that fails, History doesn't open: it would show older text as
+ *      the current version.
+ *   2. The cleartext refusal, before anything is sent.
+ *   3. A note with changes the desktop hasn't got (`needs_push`, which includes one created
+ *      here and never sent) is pushed, this note only, and the push's own result decides.
+ *      A cleared flag is never read as delivery. A 409 is `conflict` with the desktop's row:
+ *      nothing local is changed, and the screen offers the choice. No desktop or a failed
+ *      push is `not-synced`.
+ *   4. History is loaded. A 404 for a note just sent is `not-synced` too; the "update your
+ *      desktop" 404 stays for a note the desktop already had.
  */
 export async function loadHistoryAfterPush<T>(deps: HistoryAfterPushDeps<T>): Promise<HistoryOutcome<T>> {
+  const flushed = await deps.flush().catch(() => false);
+  if (!flushed) return { ok: false, reason: 'flush-failed' };
   const refused = await deps.gate().catch((): HistoryFailure => 'offline');
   if (refused === 'cleartext') return { ok: false, reason: 'cleartext' };
   const before = await deps.localState().catch(() => null);
   const pending = before?.needsPush === true;
   if (pending) {
     if (refused) return { ok: false, reason: 'not-synced' };
-    try {
-      await deps.push();
-    } catch {
-      return { ok: false, reason: 'not-synced' };
+    const pushed = await deps.push().catch((error: unknown): NotePushResult => ({ kind: 'failed', error }));
+    switch (pushed.kind) {
+      case 'pushed':
+      case 'nothing':
+        break;
+      case 'conflict':
+        return { ok: false, reason: 'conflict', current: pushed.current };
+      case 'unreachable':
+      case 'failed':
+        return { ok: false, reason: 'not-synced' };
     }
-    const after = await deps.localState().catch(() => null);
-    if (after?.needsPush) return { ok: false, reason: 'not-synced' };
   } else if (refused) {
     return { ok: false, reason: refused };
   }

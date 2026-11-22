@@ -375,9 +375,16 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   note is in the desktop's Trash) → "Restore it there first"; anything else → failed. Reading a
   trashed note's history is a 200.
 - **History sends the note first** (ADR-0055 amendment 3, `loadHistoryAfterPush`): opening the
-  list for a note with `needs_push` (which includes one created here and never sent) runs the
-  sync push for it (`api/push-note.ts` `pushNoteNow`, also used by restore) and loads history
-  after, so the phone's own edits show as versions. No desktop, a failed push, a note still
+  list first saves the open note's body and title (`noteDrafts.flushOpen`; the note screen stays
+  mounted under History, so its `beforeRemove` never runs; failure → "Your latest edits couldn't
+  be saved", History not opened). Then a note with `needs_push` (which includes one created here
+  and never sent) is pushed, **this note only** (`api/sync.ts` `pushOneNoteNow`,
+  `lib/push-one.ts`, also behind restore's `pushNoteNow`), never a full sync, and the push's own
+  result decides: a cleared `needs_push` is never proof of delivery. A 409 changes nothing
+  locally and shows "This note changed on your desktop too" with "Take the desktop's version"
+  (`lib/take-desktop-row.ts`: the restore pipeline, writing the 409's row with
+  `applyDesktopRowOverPending` and keeping the phone's body aside for the note's "Use earlier
+  text / Discard" strip). History then loads, so the phone's own edits show as versions. No desktop, a failed push, a note still
   pending, or a 404 right after sending → "This note hasn't reached your desktop yet. History
   starts once it syncs." (`not-synced`). The cleartext refusal still comes before anything.
 - **History follows search's cleartext rule** (ADR-0055 amendment, 2026-11-17): `historyRouteGate`
