@@ -9,6 +9,7 @@ import {
   type RestoreCallResult,
   type RestoreDeps,
 } from './note-restore';
+import { PushConflictError } from './push-one';
 
 const RESTORED = {
   id: 'n1',
@@ -84,6 +85,21 @@ describe('v0_35 restoreVersion: push first', () => {
     });
     expect(await restoreVersion(deps)).toEqual({ kind: 'push-failed' });
     expect(log.some((l) => l.startsWith('restore'))).toBe(false);
+  });
+
+  it('v0_35 round 11: a push the desktop refused restores nothing and points to History', async () => {
+    const { deps, log } = harness({
+      notes: [{ modifiedAt: 100, needsPush: true }],
+      push: () => Promise.reject(new PushConflictError(RESTORED)),
+    });
+    const out = await restoreVersion(deps);
+    expect(out).toEqual({ kind: 'failed', reason: 'conflict' });
+    // Never restored over (and never wrote over) an edit the desktop did not take.
+    expect(log).toEqual(['load', 'push']);
+    if (out.kind !== 'failed') throw new Error('unreachable');
+    expect(restoreOutcomeMessage(out)).toMatch(/History/);
+    // Trying the restore again cannot help: History is where the user chooses.
+    expect(canRetryRestore(out)).toBe(false);
   });
 
   it('restores nothing when the push ran but the edit is still waiting', async () => {

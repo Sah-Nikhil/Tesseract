@@ -3640,6 +3640,23 @@ once on the phone and let it sync, so one version says Phone.
       the title stays "A" on the phone and, after a sync, on the desktop.
 - [ ] Every screen above in dark mode and in light mode: badge, rows, spinner and the read-only
       strip all follow the theme, and nothing is white on white.
+- [ ] Round 13, purge: make a phone copy (both sides edit the title and body, "Take the
+      desktop's version"; the note screen shows the phone's title and text). Delete the note on
+      the test desktop and empty its Trash, then sync the phone. The Timeline's top row is a new
+      note with the phone's title and text; opening it shows "Your phone kept this note when the
+      note it belonged to was deleted on your desktop…" with Dismiss. After the next sync the
+      note is on the desktop too. Dismiss removes the strip, and it stays gone after a reopen.
+- [ ] Round 13, the deleted note's own screen (open it from the stale screen or a back stack, or
+      from a Deletion Marker): "This note isn't on this phone any more…", with "Open “<title>”"
+      to the kept note. Never a lasting "Loading…".
+- [ ] Round 13, title only: same as the purge row with only the title changed on the phone. The
+      kept note has the phone's title and the note's text.
+- [ ] Round 13, pairing with another Vault, "Bring the unsent": with a phone copy on a synced note,
+      scan another Vault's code. The question counts the copy as never reached a desktop. After
+      pairing, the kept note (phone's version, strip says "paired with another Vault") is on the
+      phone and reaches the new Vault; the old note is gone.
+- [ ] Round 13, "Start fresh" with a phone copy: nothing of the old Vault stays; no kept note
+      appears, and nothing from the copy reaches the new Vault.
 *2026-11-17 device run: phone rows not run: `tmp/tesseract-test-v035.apk` did not appear during the 60-minute wait. No phone input was sent; the isolated test desktop was stopped.*
 
 

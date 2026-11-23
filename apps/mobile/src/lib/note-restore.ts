@@ -23,6 +23,7 @@
 import type { TesseractObject } from '@tesseract/shared';
 
 import type { HistoryFailure } from './note-history';
+import { PushConflictError } from './push-one';
 
 /** The local facts a restore needs about the note. */
 export interface LocalNoteState {
@@ -81,7 +82,11 @@ export async function restoreVersion(deps: RestoreDeps): Promise<RestoreOutcome>
   if (note.needsPush) {
     try {
       await deps.pushPending();
-    } catch {
+    } catch (e) {
+      // Round 11: the desktop refused the phone's edit because its own copy is newer.
+      // Trying again can't help, and restoring now would drop the phone's edit unseen:
+      // History is where the user chooses (`historyFailureCopy('conflict')`).
+      if (e instanceof PushConflictError) return { kind: 'failed', reason: 'conflict' };
       return { kind: 'push-failed' };
     }
     // Read again: the push either cleared the flag (and the desktop's 409 answer, if
@@ -168,7 +173,8 @@ export function canRetryRestore(outcome: Exclude<RestoreOutcome, { kind: 'restor
     case 'push-failed':
       return true;
     case 'failed':
-      return outcome.reason !== 'not-found';
+      // A conflict is settled in History, not by restoring again.
+      return outcome.reason !== 'not-found' && outcome.reason !== 'conflict';
     case 'restored-not-written':
     case 'missing':
       return false;

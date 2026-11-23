@@ -380,13 +380,47 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   be saved", History not opened). Then a note with `needs_push` (which includes one created here
   and never sent) is pushed, **this note only** (`api/sync.ts` `pushOneNoteNow`,
   `lib/push-one.ts`, also behind restore's `pushNoteNow`), never a full sync, and the push's own
-  result decides: a cleared `needs_push` is never proof of delivery. A 409 changes nothing
-  locally and shows "This note changed on your desktop too" with "Take the desktop's version"
-  (`lib/take-desktop-row.ts`: the restore pipeline, writing the 409's row with
-  `applyDesktopRowOverPending` and keeping the phone's body aside for the note's "Use earlier
-  text / Discard" strip). History then loads, so the phone's own edits show as versions. No desktop, a failed push, a note still
+  result decides: a cleared `needs_push` is never proof of delivery, **and neither is a 200**
+  (round 11): the desktop's `POST /objects` refuses an older `modifiedAt` inside its upsert and
+  answers 200 with the row it kept, so `refusedBy` reads a newer answer that differs in title or
+  body as a refusal. A refusal (that, or a 409) changes nothing locally and shows "This note
+  changed on your desktop too" with "Take the desktop's version" (`lib/take-desktop-row.ts`:
+  the restore pipeline). The take **fetches the desktop's row again inside the hold** (pushes
+  the pending row once more, `fetchLatest`), never the row History saw: a pull meanwhile could
+  have skipped a newer desktop edit (the row was pending) and moved its cursor past it. Its
+  write (`applyDesktopRowOverPending`) keeps the phone's differing title and body as a **phone
+  copy** (`lib/phone-copy.ts`, one `sync_meta` row per copy, `db/phoneCopySql.ts`) in the
+  same transaction, never in memory only, and the note screen offers it
+  (`components/phone-copy-strip.tsx`) on every note, editable or read-only: "Use this title",
+  "Use this text" (only into an editor that supports the body), "Discard phone's version"; a
+  part leaves the database only after its save succeeded. A push taken after all → `sent`;
+  nothing pending any more → `not-pending`; neither replaces anything. A restore whose push is
+  refused stops as `failed`/`conflict` and points to History. History then loads, so the phone's own edits show as versions. No desktop, a failed push, a note still
   pending, or a 404 right after sending → "This note hasn't reached your desktop yet. History
   starts once it syncs." (`not-synced`). The cleartext refusal still comes before anything.
+  **The full sync reads the answer the same way** (round 12): `runSyncInner`'s push step is
+  `lib/push-loop.ts`, through the same `sendPendingRow`. A refused Note keeps `needs_push`
+  (the pull skips it, so nothing writes over the phone's text; every run sends it again,
+  harmlessly) and gets a refusal record (`lib/push-refusal.ts`, a `sync_meta` row written
+  only while the refused revision is still pending, `db/pushRefusalSql.ts`); the note screen
+  then shows "This note changed on your desktop too" with "Open History"
+  (`components/push-refused-strip.tsx`) until a push is taken, the take runs, or an edit at
+  least as new as the desktop's row is typed. Any other type takes the desktop's row after
+  step 3 (last-writer-wins, `takeRefusedRow`, only while the refused revision is unchanged);
+  it has no History to resolve a conflict in, and kept pending it would never sync again.
+- **A phone copy never outlives its note as hidden text** (round 13, `lib/phone-copy-rescue.ts`).
+  Anything that deletes `objects` rows first turns the copies of each deleted note into new
+  pending notes (`source 'note_editor'`, new id, a `tesseract.phoneCopyRescued.<newId>` marker
+  naming the old note) **in the same transaction**: `hardDeleteObject` (a tombstone) runs
+  `deleteObjectKeepingCopies`; `applyVaultSwitch` rescues copies whose note "Bring the unsent"
+  drops; each sync's tombstone step sweeps copies left with no note (`rescueOrphanPhoneCopies`).
+  "Start fresh" deletes every copy, and the pairing question counts copies as unsent
+  (`localDataSummary`). A new delete path of `objects` rows must do the same. The note screen
+  shows `components/missing-note.tsx` for a row that is gone (`getObject` → `null`), never
+  "Loading…" for ever, with links to the notes its copies became; a rescued note shows
+  `components/phone-copy-rescue-strip.tsx` until dismissed. A part "used" on a note whose row is
+  gone is not removed (`removePhoneCopyPart` → false). The push sends `contentFormat` only for a
+  markdown row (`pushedContentFormat`): the desktop reads it only when the push creates the row.
 - **History follows search's cleartext rule** (ADR-0055 amendment, 2026-11-17): `historyRouteGate`
   refuses before composing any history or restore request while the route's
   `lanFallbackEnabled` is on (the same check `remoteSearch` makes), and the desktop's 403 reads

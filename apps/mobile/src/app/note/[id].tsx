@@ -8,7 +8,17 @@ import { UNTITLED_LABEL, type TesseractObject } from '@tesseract/shared';
 
 import { View, Pressable, ScrollView, TextInput } from '@/tw';
 import { getDb } from '@/db';
-import { getObject, patchLocalObject, setBookmarkComment } from '@/db/queries';
+import {
+  dismissPhoneCopyRescue,
+  getObject,
+  getPhoneCopyRescue,
+  getPushRefusal,
+  listPhoneCopies,
+  patchLocalObject,
+  removePhoneCopyPart,
+  setBookmarkComment,
+} from '@/db/queries';
+import { isSyncing, subscribeSyncActivity } from '@/api/sync';
 import { flattenTiptap } from '@/db/flatten';
 import { Bloom } from '@/components/ui/bloom';
 import { IconButton } from '@/components/ui/primitives';
@@ -26,6 +36,14 @@ import { noteDrafts } from '@/lib/note-drafts';
 import { createNoteAutosave } from '@/lib/note-autosave';
 import { showToast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
+import { MissingNote } from '@/components/missing-note';
+import { PhoneCopyStrip } from '@/components/phone-copy-strip';
+import { PhoneCopyRescueStrip } from '@/components/phone-copy-rescue-strip';
+import { PushRefusedStrip } from '@/components/push-refused-strip';
+import { onRunEnd } from '@/lib/local-refresh';
+import { phoneCopiesQueryKey, type PhoneCopyPart } from '@/lib/phone-copy';
+import { phoneCopyRescueQueryKey } from '@/lib/phone-copy-rescue';
+import { pushRefusalQueryKey, refusalStillShows } from '@/lib/push-refusal';
 import { parseInitialContent, unsupportedContentReasons } from '@/lib/tiptap-mobile-compat';
 
 const AUTOSAVE_DEBOUNCE_MS = 600; // matches desktop's autosave cadence (v0.2)
@@ -128,7 +146,19 @@ function BookmarkDetail({
   );
 }
 
-function EditableNote({ id, content }: { id: string; content: string | null }) {
+/** Round 11: how the note screen puts the phone's kept body into the open editor and saves
+ *  it (`PhoneCopyStrip`). Resolves true once the body is on disk. */
+type BodyApplier = (content: string | null) => Promise<boolean>;
+
+function EditableNote({
+  id,
+  content,
+  registerApplier,
+}: {
+  id: string;
+  content: string | null;
+  registerApplier: (apply: BodyApplier | null) => void;
+}) {
   const tokens = useTokens();
   const qc = useQueryClient();
   // v0.35 (ADR-0055 amendment 2): text a failed save left behind is used when it was
@@ -169,6 +199,17 @@ function EditableNote({ id, content }: { id: string; content: string | null }) {
   // Every render: the current bridge, without touching the pending save.
   useEffect(() => {
     autosave.setRead(async () => JSON.stringify(await editor.getJSON()));
+  });
+
+  // Round 11: the phone's kept body goes in through the editor like typing, then the close
+  // handshake saves it while the WebView is there. The copy is removed only after that.
+  useEffect(() => {
+    registerApplier(async (body) => {
+      editor.setContent(parseInitialContent(body));
+      autosave.changed();
+      return autosave.flushNow();
+    });
+    return () => registerApplier(null);
   });
 
   useEffect(() => {
@@ -251,6 +292,10 @@ export default function NoteDetailScreen() {
     },
   });
 
+  // v0.35 round 13: `null` is a read that found no row (deleted on the desktop, or left
+  // behind by a Vault switch), not a read still running: say so, and open what the phone
+  // kept of it, instead of "Loading…" for ever.
+  if (note === null) return <MissingNote id={id} />;
   if (!note) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
@@ -291,6 +336,38 @@ function NoteBody({ note }: { note: TesseractObject }) {
   // the field exists only while editing. A long press shows the whole title.
   const [editingTitle, setEditingTitle] = useState(false);
   const [showFullTitle, setShowFullTitle] = useState(false);
+  // Round 11: the phone's own version kept after "Take the desktop's version", from the
+  // database (it survives a restart), offered whether or not this screen can edit the note.
+  const { data: phoneCopies } = useQuery({
+    queryKey: [...phoneCopiesQueryKey(id)],
+    queryFn: async () => listPhoneCopies(await getDb(), id),
+    enabled: hasVersionHistory(note.type),
+  });
+  // Round 12: the desktop refused this note's pending push (a background sync or History
+  // found its row newer). Read again with every change to the note (the key carries its
+  // `modifiedAt`: an edit newer than the desktop's row ends it) and after every sync run.
+  const { data: pushRefusal } = useQuery({
+    queryKey: [...pushRefusalQueryKey(id), note.modifiedAt],
+    queryFn: async () => getPushRefusal(await getDb(), id),
+    enabled: hasVersionHistory(note.type),
+  });
+  useEffect(
+    () =>
+      subscribeSyncActivity(
+        onRunEnd(isSyncing, () => void qc.invalidateQueries({ queryKey: [...pushRefusalQueryKey(id)] })),
+      ),
+    [qc, id],
+  );
+  // Round 13: this note is a phone copy that became a note of its own; the strip says so.
+  const { data: rescue } = useQuery({
+    queryKey: [...phoneCopyRescueQueryKey(id)],
+    queryFn: async () => getPhoneCopyRescue(await getDb(), id),
+    enabled: hasVersionHistory(note.type),
+  });
+  const bodyApplier = useRef<BodyApplier | null>(null);
+  const registerApplier = useCallback((apply: BodyApplier | null) => {
+    bodyApplier.current = apply;
+  }, []);
   // The stored title the next title save compares with.
   useEffect(() => {
     noteDrafts.openTitle(id, note.title);
@@ -316,6 +393,27 @@ function NoteBody({ note }: { note: TesseractObject }) {
     },
     [writeTitle],
   );
+
+  /** Round 11: the phone copy's title, written like a typed title (one at a time, newest
+   *  draft wins, `noteDrafts.saveTitle`). */
+  const applyCopyTitle = async (value: string | null): Promise<boolean> => {
+    setTitleDraft(value ?? '');
+    noteDrafts.setTitle(id, value ?? '');
+    return writeTitle(id);
+  };
+  const applyCopyBody = async (content: string | null): Promise<boolean> => {
+    const apply = bodyApplier.current;
+    return apply ? apply(content) : false;
+  };
+  const removeCopyPart = async (key: string, part: PhoneCopyPart | null): Promise<boolean> => {
+    const removed = await removePhoneCopyPart(await getDb(), id, key, part);
+    await qc.invalidateQueries({ queryKey: [...phoneCopiesQueryKey(id)] });
+    return removed;
+  };
+  const dismissRescue = async (): Promise<void> => {
+    await dismissPhoneCopyRescue(await getDb(), id);
+    await qc.invalidateQueries({ queryKey: [...phoneCopyRescueQueryKey(id)] });
+  };
 
   // Round 8 (R6-2): leaving the screen (Back, a gesture, a navigation that removes it)
   // waits for the open editor to read and save its latest text while its WebView still
@@ -477,6 +575,19 @@ function NoteBody({ note }: { note: TesseractObject }) {
           />
         ) : null}
       </View>
+      {pushRefusal && refusalStillShows(pushRefusal.refusal, pushRefusal.rowModifiedAt) ? (
+        <PushRefusedStrip onOpenHistory={() => router.push(`/history/${note.id}`)} />
+      ) : null}
+      {rescue ? <PhoneCopyRescueStrip rescue={rescue} dismiss={dismissRescue} /> : null}
+      {phoneCopies && phoneCopies.length > 0 ? (
+        <PhoneCopyStrip
+          copies={phoneCopies}
+          editable={!isLink && reasons.length === 0}
+          applyTitle={applyCopyTitle}
+          applyBody={applyCopyBody}
+          remove={removeCopyPart}
+        />
+      ) : null}
       {isLink ? (
         <BookmarkDetail
           id={note.id}
@@ -498,7 +609,7 @@ function NoteBody({ note }: { note: TesseractObject }) {
           }
         />
       ) : (
-        <EditableNote id={note.id} content={note.content} />
+        <EditableNote id={note.id} content={note.content} registerApplier={registerApplier} />
       )}
     </View>
   );

@@ -132,7 +132,7 @@ export function historyFailureCopy(reason: HistoryFailure): {
     case 'conflict':
       return {
         message: 'This note changed on your desktop too',
-        hint: "Your phone's edit hasn't been sent, and nothing was overwritten. Take the desktop's version to see history: your phone's text stays on the note, to use or discard.",
+        hint: "Your phone's edit hasn't been sent, and nothing was overwritten. Take the desktop's version to see history: your phone's title and text stay on the note, to use or discard.",
         retry: true,
       };
     case 'trashed':

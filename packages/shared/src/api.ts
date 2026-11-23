@@ -72,6 +72,10 @@ export type IncomingObject = Pick<
   // belong to (the phone's own, or the desktop's it pulled). Omitted keeps what the desktop
   // has; a 'user' push clears them on the desktop whatever this says.
   transcriptSegments?: TranscriptSegment[] | null;
+  // v0.35 round 13: sent only for a markdown row, such as a phone copy kept as a note of
+  // its own (`apps/mobile/src/lib/phone-copy-rescue.ts`). The desktop reads it only when the
+  // push creates the row (absent ⇒ 'tiptap'); its upsert never changes a stored format.
+  contentFormat?: 'tiptap' | 'markdown';
 };
 
 // --- PATCH /objects/:id (D8) ---

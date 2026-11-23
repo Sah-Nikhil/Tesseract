@@ -10,12 +10,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { ObjectVersionSummary, TesseractObject } from '@tesseract/shared';
+import type { ObjectVersionSummary } from '@tesseract/shared';
 import { noteDrafts } from '@/lib/note-drafts';
 import { noteWriteGate } from '@/lib/note-session';
-import { restoreOutcomeMessage } from '@/lib/note-restore';
-import { phoneRestoreMessage } from '@/lib/phone-restore';
-import { takeDesktopRow } from '@/lib/take-desktop-row';
+import { phoneCopiesQueryKey } from '@/lib/phone-copy';
+import { pushRefusalQueryKey } from '@/lib/push-refusal';
+import { takeDesktopMessage, takeDesktopRow, takeEndsConflict } from '@/lib/take-desktop-row';
 import { showToast } from '@/lib/toast';
 
 import { View } from '@/tw';
@@ -141,16 +141,19 @@ export default function NoteHistoryScreen() {
     // so the phone's own edits show up as versions (`loadHistoryAfterPush`). Round 10: the
     // open note (still mounted under this screen) saves its latest body and title first,
     // and only this note is pushed; a 409 comes back as `conflict`, nothing overwritten.
-    queryFn: async () => ({
-      outcome: await loadHistoryAfterPush({
+    queryFn: async () => {
+      const outcome = await loadHistoryAfterPush({
         flush: () => noteDrafts.flushOpen(id),
         gate: historyRouteGate,
         localState: async () => getNoteSyncState(await getDb(), id),
         push: () => pushOneNoteNow(id),
         fetch: () => fetchNoteVersions(id),
-      }),
-      fetchedAt: Date.now(),
-    }),
+      });
+      // Round 12: the push may have recorded or ended a refusal; the note screen under
+      // this one reads it again.
+      void qc.invalidateQueries({ queryKey: [...pushRefusalQueryKey(id)] });
+      return { outcome, fetchedAt: Date.now() };
+    },
     retry: false,
     staleTime: 0,
   });
@@ -160,31 +163,31 @@ export default function NoteHistoryScreen() {
 
   const refresh = () => void history.refetch();
 
-  // Round 10: the desktop's newer row, when the push got a 409.
+  // Round 10: History found the phone's pending edit refused by a newer desktop row.
   const outcome = history.data?.outcome;
-  const conflictRow = outcome && !outcome.ok && outcome.reason === 'conflict' ? (outcome.current ?? null) : null;
+  const inConflict = !!outcome && !outcome.ok && outcome.reason === 'conflict';
   const [taking, setTaking] = useState(false);
-  /** "Take the desktop's version": its row replaces the phone's, the phone's body is kept
-   *  aside on the note ("Use earlier text / Discard"), then History loads. */
-  const takeDesktop = async (current: TesseractObject) => {
+  /** "Take the desktop's version": the desktop's newest row replaces the phone's (fetched
+   *  again inside the hold, round 11), the phone's title and body are kept in the database
+   *  for the note screen to offer, then History loads. */
+  const takeDesktop = async () => {
     setTaking(true);
     try {
-      const result = await takeDesktopRow(noteWriteGate, id, current, {
+      const result = await takeDesktopRow(noteWriteGate, id, {
         flushOpen: () => noteDrafts.flushOpen(id),
         whenClosed: () => noteDrafts.whenClosed(id),
+        fetchLatest: () => pushOneNoteNow(id),
         applyOverPending: async (row) => applyDesktopRowOverPending(await getDb(), row),
-        keepAside: (content) => noteDrafts.keepAside(id, content),
         seed: (local) => qc.setQueryData(['note', id], local),
         forget: () => void qc.resetQueries({ queryKey: ['note', id], exact: true }),
       });
-      if (result.kind === 'restored') {
-        showToast("Took the desktop's version. Your phone's text is on the note.");
-        void history.refetch();
-      } else {
-        showToast(phoneRestoreMessage(result, restoreOutcomeMessage));
-      }
+      void qc.invalidateQueries({ queryKey: [...phoneCopiesQueryKey(id)] });
+      void qc.invalidateQueries({ queryKey: [...pushRefusalQueryKey(id)] });
+      showToast(takeDesktopMessage(result));
+      if (takeEndsConflict(result)) void history.refetch();
     } catch (e) {
-      showToast(`Couldn't take the desktop's version: ${String(e)}`);
+      // Thrown only by the database write, which then committed nothing.
+      showToast(`Couldn't take the desktop's version: ${String(e)}. Nothing was changed.`);
     } finally {
       setTaking(false);
     }
@@ -217,13 +220,13 @@ export default function NoteHistoryScreen() {
             message={historyFailureCopy(state.reason).message}
             hint={historyFailureCopy(state.reason).hint}
           />
-          {conflictRow ? (
+          {inConflict ? (
             <View className="mt-5 items-center gap-2">
               <Button
                 label="Take the desktop's version"
                 size="sm"
                 disabled={taking}
-                onPress={() => void takeDesktop(conflictRow)}
+                onPress={() => void takeDesktop()}
               />
               <Button label="Back to the note" variant="ghost" size="sm" onPress={() => router.back()} />
             </View>
