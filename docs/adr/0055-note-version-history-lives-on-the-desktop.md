@@ -127,3 +127,15 @@ body is still the stored one (or the editor's base, or the body of an earlier ke
 anything else was written meanwhile (a second phone edit the user never saw, another desktop
 editor), nothing is replaced: the typing is kept as unsaved typing in History. While a left
 editor's writes are still running, the note stays closed ("Still saving this note…").
+
+
+## Amendment 8 (2026-12-01, the user's decision after the 2026-11-23 phone run)
+
+**A title on its own counts.** A Note with a title and an empty body is not empty: it gets
+versions like any Note (a new phone note named but not yet written showed "No earlier versions
+yet"). Only a Note with neither a title nor a body is skipped. A rename on its own is a change:
+the duplicate check compares the title as well as the body, and a title-only edit (desktop
+`PATCH`, or a phone push that changes only the title) records a version under the same 5-minute
+rule, with leaving the Note (`checkpoint_note_version`) recording it at once. A title-only Note
+with no stored body is kept with an empty body. Restoring a version that differs only in its
+title restores the title.

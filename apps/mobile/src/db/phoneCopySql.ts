@@ -68,8 +68,14 @@ export function phoneCopyRescueKey(noteId: string): string {
  *  unsent keeps it. Binds (note id). Mirrors `UNSENT_OBJECT` in `vaultSwitchSql.ts`. */
 export const RESCUE_OWNER_SQL =
   'SELECT title, content, content_format, ' +
-  '(needs_push = 1 OR id IN (SELECT object_id FROM attachments WHERE needs_push = 1)) AS unsent ' +
+  '(needs_push = 1 OR id IN (SELECT object_id FROM attachments WHERE needs_push = 1)) AS unsent, ' +
+  // v0.36 review: a note in the desktop's Trash is out of the phone's reach too.
+  '(deleted_at IS NOT NULL) AS trashed ' +
   'FROM objects WHERE id = ?';
+
+/** Whether a note is still on the phone where its screens can reach it (not gone, not in
+ *  the desktop's Trash). Binds (note id). */
+export const REACHABLE_NOTE_SQL = 'SELECT 1 FROM objects WHERE id = ? AND deleted_at IS NULL';
 
 /** The note a copy becomes: a phone note waiting to be pushed, like a capture, but not a
  *  Stream bubble (`note_editor`, the desktop's own source for notes written in the editor).

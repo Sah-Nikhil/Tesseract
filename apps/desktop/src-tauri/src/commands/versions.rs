@@ -119,17 +119,37 @@ fn read_note(conn: &Connection, id: &str) -> rusqlite::Result<Option<(Option<Str
     .map(|row| row.and_then(|(kind, title, content, format)| (kind == "note").then_some((title, content, format))))
 }
 
-/// The newest version's time and body, if the Note has any — drafts left out (v0.36,
-/// ADR-0055 Amendment 5): a draft was never the stored body, so it neither hides a duplicate
-/// of the stored body nor restarts the 5-minute window.
-fn newest_version(conn: &Connection, object_id: &str) -> rusqlite::Result<Option<(i64, String, String)>> {
+/// The newest version's time, body, format and title, if the Note has any — drafts left out
+/// (v0.36, ADR-0055 Amendment 5): a draft was never the stored body, so it neither hides a
+/// duplicate of the stored body nor restarts the 5-minute window.
+type NewestVersion = (i64, String, String, Option<String>);
+fn newest_version(conn: &Connection, object_id: &str) -> rusqlite::Result<Option<NewestVersion>> {
     conn.query_row(
-        "SELECT created_at, content, content_format FROM object_versions WHERE object_id = ?1 AND is_draft = 0 \
+        "SELECT created_at, content, content_format, title FROM object_versions WHERE object_id = ?1 AND is_draft = 0 \
          ORDER BY created_at DESC, id DESC LIMIT 1",
         [object_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )
     .optional()
+}
+
+/// The newest (non-draft) version's id when it holds exactly this title, body and format.
+fn newest_version_exact(
+    conn: &Connection,
+    object_id: &str,
+    title: Option<&str>,
+    content: &str,
+    format: &str,
+) -> rusqlite::Result<Option<String>> {
+    let newest: Option<(String, Option<String>, String, String)> = conn
+        .query_row(
+            "SELECT id, title, content, content_format FROM object_versions WHERE object_id = ?1 AND is_draft = 0 \
+             ORDER BY created_at DESC, id DESC LIMIT 1",
+            [object_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    Ok(newest.and_then(|(id, t, c, f)| (t.as_deref() == title && c == content && f == format).then_some(id)))
 }
 
 /// The newest draft's body, for the draft recorder's own duplicate check.
@@ -205,11 +225,17 @@ fn record_at(conn: &Connection, object_id: &str, source: VersionSource, now: i64
     };
     // An empty Note is not worth a version: a fresh "New note" saves an empty doc
     // before the first keystroke, and that would fill every history with blanks.
-    let Some(content) = content.filter(|c| !is_blank(c, &format)) else {
+    // v0.36 (ADR-0055 Amendment 8): a Note with a title is not empty, even with no body, so a
+    // title-only Note has history; only a Note with neither title nor body is skipped.
+    let title_blank = title.as_deref().is_none_or(|t| t.trim().is_empty());
+    let body_blank = content.as_deref().is_none_or(|c| is_blank(c, &format));
+    if title_blank && body_blank {
         return Ok(false);
-    };
-    if let Some((at, newest, newest_format)) = newest_version(conn, object_id)? {
-        if newest == content && newest_format == format {
+    }
+    let content = content.unwrap_or_default();
+    if let Some((at, newest, newest_format, newest_title)) = newest_version(conn, object_id)? {
+        // Amendment 8: a title change on its own is a change.
+        if newest == content && newest_format == format && newest_title == title {
             return Ok(false);
         }
         if when == When::Due && now - at < VERSION_INTERVAL_MS {
@@ -448,7 +474,10 @@ fn restore_with_kept(
     let Some((title, current, format)) = read_note(conn, object_id).map_err(|e| e.to_string())? else {
         return Err("not found".to_string());
     };
-    if current.as_deref() == Some(version.content.as_str()) && format == version.content_format {
+    // Amendment 8: a version that differs only in its title still restores (its title). A
+    // title-only Note's NULL body was recorded as "" (`record_at`), so it compares as "" here
+    // (review r23 P3: restoring the current title-only version rewrote the Note).
+    if current.as_deref().unwrap_or("") == version.content && format == version.content_format && title == version.title {
         return Ok((fetch_one(conn, object_id)?, None));
     }
     // A savepoint (v0.35 review), so a restore inside another transaction still nests.
@@ -535,10 +564,15 @@ fn restore_inner(
     source: VersionSource,
 ) -> Result<(TesseractObject, Option<String>), String> {
     let Replaced { title, body: current, format } = replaced;
+    // Amendment 8: a title-only Note (no body) is kept too, as its title over an empty body.
+    let titled = title.is_some_and(|t| !t.trim().is_empty());
     let kept = match current {
         Some(current) => Some(
             insert_version(tx, object_id, title, current, format, VersionSource::Restore, now).map_err(|e| e.to_string())?,
         ),
+        None if titled => {
+            Some(insert_version(tx, object_id, title, "", format, VersionSource::Restore, now).map_err(|e| e.to_string())?)
+        }
         None => None,
     };
     if format != version.content_format.as_str() {
@@ -820,8 +854,20 @@ pub(crate) fn keep_typing_core(
         };
         let stored = stored.unwrap_or_default();
         let phone_version_id = if is_blank(&stored, &format) {
-            let source = writer_source(conn, object_id).map_err(|e| e.to_string())?;
-            Some(insert_version(conn, object_id, title.as_deref(), &stored, &format, source, now).map_err(|e| e.to_string())?)
+            // Review r24 (P3): since Amendment 8 a *titled* blank Note is checkpointed above (or
+            // already is the newest version), so reuse that newest version when it holds exactly
+            // this state instead of inserting a duplicate. An untitled blank body is still never
+            // checkpointed and gets its own version here, as before.
+            match newest_version_exact(conn, object_id, title.as_deref(), &stored, &format).map_err(|e| e.to_string())? {
+                Some(id) => Some(id),
+                None => {
+                    let source = writer_source(conn, object_id).map_err(|e| e.to_string())?;
+                    Some(
+                        insert_version(conn, object_id, title.as_deref(), &stored, &format, source, now)
+                            .map_err(|e| e.to_string())?,
+                    )
+                }
+            }
         } else {
             version_holding_stored(conn, object_id).map_err(|e| e.to_string())?
         };
@@ -966,12 +1012,188 @@ mod tests {
         assert!(!checkpoint_core(&v.conn, &memo, now_ms()).unwrap());
         assert_eq!(history(&v.conn, &memo).len(), 0, "only Notes keep versions (ADR-0055)");
 
-        let blank = make_object(&v.conn, "note", "blank");
+        // A fresh "New note" (no title, an empty doc), as `Notes.tsx` creates one.
         let empty_doc = serde_json::json!({ "type": "doc", "content": [{ "type": "paragraph" }] }).to_string();
+        let blank = untitled_note(&v.conn, Some(empty_doc.clone()));
         patch_object_core(&v.conn, &blank, &ObjectPatch { content: Some(empty_doc), ..Default::default() }).unwrap();
         assert!(!checkpoint_core(&v.conn, &blank, now_ms()).unwrap());
         assert_eq!(history(&v.conn, &blank).len(), 0, "a fresh empty Note is not a version");
         assert_eq!(list_versions_core(&v.conn, &blank).unwrap(), vec![]);
+        // A blank title (spaces) is no title either.
+        patch_object_core(&v.conn, &blank, &ObjectPatch { title: Some(Some("  ".into())), ..Default::default() }).unwrap();
+        assert!(!checkpoint_core(&v.conn, &blank, now_ms()).unwrap());
+        assert_eq!(history(&v.conn, &blank).len(), 0);
+    }
+
+    fn untitled_note(conn: &Connection, content: Option<String>) -> String {
+        insert_object(
+            conn,
+            &NewObject {
+                r#type: "note".to_string(),
+                title: None,
+                content,
+                source: "note_editor".to_string(),
+                canvas_id: None,
+                canvas_x: None,
+                canvas_y: None,
+                content_format: None,
+            },
+        )
+        .unwrap()
+    }
+
+    /// `(title, content)` newest first.
+    fn titled_history(conn: &Connection, id: &str) -> Vec<(Option<String>, String)> {
+        let mut stmt = conn
+            .prepare("SELECT title, content FROM object_versions WHERE object_id = ?1 ORDER BY created_at DESC, id DESC")
+            .unwrap();
+        let rows = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+    }
+
+    /// v0.36 (ADR-0055 Amendment 8): a Note with a title and no body has history. The 2026-11-23
+    /// phone run named a new empty note and History said "No earlier versions yet".
+    #[test]
+    fn v0_36_a_title_only_note_has_history() {
+        let v = TestVault::new();
+        let empty_doc = serde_json::json!({ "type": "doc", "content": [{ "type": "paragraph" }] }).to_string();
+        let id = untitled_note(&v.conn, Some(empty_doc.clone()));
+        assert_eq!(history(&v.conn, &id).len(), 0);
+        patch_object_core(&v.conn, &id, &ObjectPatch { title: Some(Some("Groceries".into())), ..Default::default() })
+            .unwrap();
+        assert_eq!(
+            titled_history(&v.conn, &id),
+            vec![(Some("Groceries".to_string()), empty_doc.clone())],
+            "naming an empty note is its first version"
+        );
+        assert!(!checkpoint_core(&v.conn, &id, now_ms()).unwrap(), "and is not recorded twice");
+
+        // A title-only Note with no body at all (NULL content) too, stored over an empty body.
+        let bare = make_object(&v.conn, "note", "Bare");
+        assert_eq!(titled_history(&v.conn, &bare), vec![(Some("Bare".to_string()), String::new())]);
+    }
+
+    /// v0.36 (ADR-0055 Amendment 8): a rename on its own is a change, and restoring a version
+    /// that differs only in its title brings the title back.
+    #[test]
+    fn v0_36_a_rename_alone_is_a_version_and_restores() {
+        let v = TestVault::new();
+        let id = new_note(&v.conn, "same body");
+        let first = list_versions_core(&v.conn, &id).unwrap()[0].id.clone();
+        let rename = |t: &str| {
+            patch_object_core(&v.conn, &id, &ObjectPatch { title: Some(Some(t.into())), ..Default::default() }).unwrap();
+        };
+        rename("Renamed");
+        assert_eq!(history(&v.conn, &id).len(), 1, "a rename inside the 5-minute window waits");
+        assert!(checkpoint_core(&v.conn, &id, now_ms()).unwrap(), "leaving the Note keeps the rename");
+        assert_eq!(titled_history(&v.conn, &id)[0], (Some("Renamed".to_string()), doc("same body")));
+
+        age(&v.conn, &id, VERSION_INTERVAL_MS);
+        rename("Due rename");
+        assert_eq!(titled_history(&v.conn, &id)[0].0.as_deref(), Some("Due rename"), "a due rename records at once");
+
+        let restored = restore_version_core(&v.conn, &id, &first, now_ms() + 5).unwrap();
+        assert_eq!(restored.title.as_deref(), Some("same body"), "a title-only difference still restores");
+        assert_eq!(titled_history(&v.conn, &id)[0], (Some("Due rename".to_string()), doc("same body")));
+    }
+
+    /// v0.36 (ADR-0055 Amendment 8): a phone push that only renames records a Phone version;
+    /// a refused (stale) rename records nothing.
+    #[test]
+    fn v0_36_a_phone_rename_alone_is_a_version() {
+        let v = TestVault::new();
+        let id = Uuid::now_v7().to_string();
+        let t = now_ms();
+        upsert_object_core(&v.conn, &phone_push(&id, "body", t)).unwrap();
+        assert_eq!(history(&v.conn, &id).len(), 1);
+        age(&v.conn, &id, VERSION_INTERVAL_MS);
+        let renamed = IncomingObject { title: Some("Phone title".into()), ..phone_push(&id, "body", t + 10) };
+        upsert_object_core(&v.conn, &renamed).unwrap();
+        let h = titled_history(&v.conn, &id);
+        assert_eq!(h.len(), 2, "the rename is a version");
+        assert_eq!(h[0], (Some("Phone title".to_string()), doc("body")));
+        assert_eq!(history(&v.conn, &id)[0].1, "phone");
+
+        age(&v.conn, &id, VERSION_INTERVAL_MS);
+        let stale = IncomingObject { title: Some("Stale".into()), ..phone_push(&id, "body", t) };
+        upsert_object_core(&v.conn, &stale).unwrap();
+        assert_eq!(titled_history(&v.conn, &id).len(), 2, "a refused push records nothing");
+    }
+
+    /// v0.36 (ADR-0055 Amendment 8): restoring over a title-only Note (no body) keeps it first.
+    #[test]
+    fn v0_36_restore_over_a_title_only_note_keeps_it() {
+        let v = TestVault::new();
+        let id = new_note(&v.conn, "words");
+        let first = list_versions_core(&v.conn, &id).unwrap()[0].id.clone();
+        v.conn.execute("UPDATE objects SET content = NULL, title = 'Only a title' WHERE id = ?1", [&id]).unwrap();
+        restore_version_core(&v.conn, &id, &first, now_ms() + 5).unwrap();
+        let h = titled_history(&v.conn, &id);
+        assert_eq!(h[0], (Some("Only a title".to_string()), String::new()), "the title-only Note is kept");
+    }
+
+    /// Review r23 P3: restoring the version a title-only Note (NULL body) already shows writes
+    /// nothing — its body was recorded as "", which must compare equal to NULL.
+    #[test]
+    fn v0_36_restoring_the_current_title_only_version_is_a_no_op() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "note", "Bare");
+        let current = list_versions_core(&v.conn, &id).unwrap()[0].id.clone();
+        let before = fetch_one(&v.conn, &id).unwrap().modified_at;
+        let out = restore_version_kept_core(&v.conn, &id, &current, now_ms() + 50_000).unwrap();
+        assert_eq!(out.replaced_version_id, None, "nothing was replaced");
+        assert_eq!(history(&v.conn, &id).len(), 1, "no Before-restore version");
+        assert_eq!(fetch_one(&v.conn, &id).unwrap().modified_at, before, "the Note is not rewritten");
+    }
+
+    /// Review r24 P3: a desktop patch that repeats the current title is not a rename, so it
+    /// records nothing, and the phone's deferred rename keeps its Phone label.
+    #[test]
+    fn v0_36_a_same_title_patch_does_not_take_a_phone_rename() {
+        let v = TestVault::new();
+        let id = Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &phone_push(&id, "body", now_ms())).unwrap();
+        let renamed = IncomingObject { title: Some("Phone title".into()), ..phone_push(&id, "body", now_ms() + 10) };
+        upsert_object_core(&v.conn, &renamed).unwrap();
+        assert_eq!(history(&v.conn, &id).len(), 1, "the phone rename is deferred inside the window");
+        age(&v.conn, &id, VERSION_INTERVAL_MS);
+        patch_object_core(&v.conn, &id, &ObjectPatch { title: Some(Some("Phone title".into())), ..Default::default() }).unwrap();
+        assert_eq!(history(&v.conn, &id).len(), 1, "a same-title patch records nothing");
+        assert!(checkpoint_core(&v.conn, &id, now_ms()).unwrap());
+        assert_eq!(history(&v.conn, &id)[0].1, "phone", "the phone's rename keeps its label");
+    }
+
+    /// Review r23 P3: a rename inside the 5-minute window is recorded by the next checkpoint
+    /// under the renamer's name, not the body's writer — both directions.
+    #[test]
+    fn v0_36_a_deferred_rename_is_labelled_by_who_renamed() {
+        let v = TestVault::new();
+        // A desktop body, renamed on the phone.
+        let id = Uuid::now_v7().to_string();
+        let t = now_ms();
+        upsert_object_core(&v.conn, &phone_push(&id, "body", t)).unwrap();
+        patch_object_core(&v.conn, &id, &ObjectPatch { content: Some(doc("desk body")), ..Default::default() }).unwrap();
+        assert!(checkpoint_core(&v.conn, &id, now_ms()).unwrap());
+        assert_eq!(history(&v.conn, &id)[0].1, "desktop");
+        let renamed = IncomingObject { title: Some("Phone title".into()), content: Some(doc("desk body")), ..phone_push(&id, "x", now_ms() + 10) };
+        upsert_object_core(&v.conn, &renamed).unwrap();
+        assert!(checkpoint_core(&v.conn, &id, now_ms()).unwrap());
+        assert_eq!(titled_history(&v.conn, &id)[0].0.as_deref(), Some("Phone title"));
+        assert_eq!(history(&v.conn, &id)[0].1, "phone", "the phone renamed it");
+
+        // A phone body, renamed on the desktop.
+        let id2 = Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &phone_push(&id2, "phone body", now_ms())).unwrap();
+        patch_object_core(&v.conn, &id2, &ObjectPatch { title: Some(Some("Desk title".into())), ..Default::default() }).unwrap();
+        assert!(checkpoint_core(&v.conn, &id2, now_ms()).unwrap());
+        assert_eq!(titled_history(&v.conn, &id2)[0].0.as_deref(), Some("Desk title"));
+        assert_eq!(history(&v.conn, &id2)[0].1, "desktop", "the desktop renamed it");
+
+        // Re-saving the same title changes no label.
+        upsert_object_core(&v.conn, &IncomingObject { title: Some("Desk title".into()), ..phone_push(&id2, "phone body", now_ms() + 20) }).unwrap();
+        patch_object_core(&v.conn, &id2, &ObjectPatch { title: Some(Some("Desk title".into())), ..Default::default() }).unwrap();
+        let src: String = v.conn.query_row("SELECT content_source FROM objects WHERE id = ?1", [&id2], |r| r.get(0)).unwrap();
+        assert_eq!(src, "desktop");
     }
 
     fn phone_push(id: &str, text: &str, modified_at: i64) -> IncomingObject {
@@ -1121,6 +1343,17 @@ mod tests {
             assert_eq!(version.content_format, format);
             assert_eq!(version.source, "phone", "{format}: labelled by its writer");
             assert_eq!(version.created_at, t + 10_000, "{format}: the keep's own version, not the older blank");
+            // Review r24 (P3): a titled blank body is checkpointed (Amendment 8), and the keep
+            // reuses that version instead of inserting the same state again.
+            let same: i64 = v
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM object_versions WHERE object_id = ?1 AND title = 'x' AND content = ?2",
+                    params![id, blank],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(same, 1, "{format}: one version of the cleared note, not two");
             // And it restores.
             let restored = restore_version_core(&v.conn, &id, &vid, t + 20_000).unwrap();
             assert_eq!(restored.content.as_deref(), Some(blank));
@@ -1505,7 +1738,7 @@ mod tests {
         let a = make_object(&v.conn, "note", "A");
         let b = make_object(&v.conn, "note", "B");
         let c = make_object(&v.conn, "note", "C");
-        let id = make_object(&v.conn, "note", "linker");
+        let id = untitled_note(&v.conn, None); // untitled: a titled note has a version from creation (Amendment 8)
         patch_object_core(&v.conn, &id, &ObjectPatch { content: Some(linked_doc("to ", &a)), ..Default::default() }).unwrap();
         crate::commands::relationships::reconcile_wikilinks_core(&v.conn, &id, std::slice::from_ref(&a)).unwrap();
         let old = list_versions_core(&v.conn, &id).unwrap()[0].id.clone();
@@ -1534,7 +1767,7 @@ mod tests {
     fn v0_35_restore_skips_wikilink_targets_purged_since() {
         let v = TestVault::new();
         let a = make_object(&v.conn, "note", "A");
-        let id = make_object(&v.conn, "note", "linker");
+        let id = untitled_note(&v.conn, None); // untitled: a titled note has a version from creation (Amendment 8)
         let body = serde_json::json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
             { "type": "wikilink", "attrs": { "objectId": a, "label": "A" } },
             { "type": "wikilink", "attrs": { "objectId": "gone-id", "label": "Gone" } }
@@ -1974,7 +2207,7 @@ mod tests {
         let b = make_object(&v.conn, "note", "B");
         let c = make_object(&v.conn, "note", "C");
         let e = make_object(&v.conn, "note", "E");
-        let id = make_object(&v.conn, "note", "linker");
+        let id = untitled_note(&v.conn, None); // untitled: a titled note has a version from creation (Amendment 8)
         crate::commands::relationships::reconcile_wikilinks_core(&v.conn, &id, std::slice::from_ref(&b)).unwrap();
         v.conn
             .execute_batch(&format!(

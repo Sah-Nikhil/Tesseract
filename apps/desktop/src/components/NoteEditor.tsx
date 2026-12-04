@@ -583,10 +583,15 @@ export default function NoteEditor({
         : null;
       if (clearGlow) {
         // Re-check 2 (R8): any change to the text — a key, a Toolbar button — ends it too.
-        const onChange = () => glowClear.current?.();
-        editor.on("update", onChange);
+        // Round 23 device run: a Toolbar mark button with only a caret (Bold) changes the
+        // stored marks, not the text, so `update` never fired and the glow stayed; a
+        // transaction that sets stored marks ends it as well.
+        const onChange = ({ transaction }: { transaction: { docChanged: boolean; storedMarksSet: boolean } }) => {
+          if (transaction.docChanged || transaction.storedMarksSet) glowClear.current?.();
+        };
+        editor.on("transaction", onChange);
         glowClear.current = () => {
-          editor.off("update", onChange);
+          editor.off("transaction", onChange);
           clearGlow();
           glowClear.current = null;
         };

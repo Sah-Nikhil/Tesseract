@@ -377,9 +377,15 @@ test("v0_35 an autosave reconciles its links against the body it just saved", as
   await page.evaluate(() => {
     const w = window as unknown as MockWindow & { __reconciled?: Record<string, unknown>[] };
     w.__reconciled = [];
-    w.__tesseract_mock.setCommand("reconcile_wikilinks", (a) => {
-      w.__reconciled!.push(a);
-      return "applied";
+    // Amendment 3: the autosave reconciles through `reconcile_pending_links` (the editor's
+    // `reconcilePendingLinks`), which also clears the note's retry entry; `reconcile_wikilinks`
+    // is no longer what the editor calls.
+    w.__tesseract_mock.setCommand("reconcile_pending_links", (a) => {
+      // Review r24 (P3): the body stored *when the call arrives*, so a reconcile sent before
+      // its save landed can't pass by comparing against a row read later.
+      const row = w.__tesseract_mock.getCommand("get_object")!({ id: "obj-note-review" }) as { content: string };
+      w.__reconciled!.push({ ...a, storedAtCall: row.content });
+      return a.expectedContent === row.content ? "applied" : "stale";
     });
   });
   const editor = page.locator(".ProseMirror").first();
@@ -395,6 +401,8 @@ test("v0_35 an autosave reconciles its links against the body it just saved", as
     return [w.__reconciled.at(-1)!, row.content] as const;
   });
   expect(call.expectedFormat).toBe("tiptap");
+  expect(call.noteId).toBe("obj-note-review");
+  expect(call.expectedContent).toBe(call.storedAtCall); // the body stored when the call arrived
   expect(call.expectedContent).toBe(stored); // exactly the body now stored
   expect(String(call.expectedContent)).toContain("AUTOSAVED");
 });

@@ -417,7 +417,22 @@ fn patch_object_inner(
     patch: &ObjectPatch,
     source: crate::commands::versions::VersionSource,
 ) -> Result<TesseractObject, String> {
+    // Review r24 (P3): whether a title-only patch really renamed the Note. A same-title patch
+    // records nothing, or a deferred phone rename would be recorded under the Desktop label.
+    let mut renamed = false;
     if let Some(title) = &patch.title {
+        // ADR-0055 Amendment 8 (review r23 P3): a rename on its own makes its writer the
+        // Note's latest writer, so a later checkpoint labels the renamed version by who renamed
+        // it (`content_source` is read only by `versions::writer_source`). Only a real change.
+        if patch.content.is_none() {
+            renamed = conn
+                .execute(
+                    "UPDATE objects SET content_source = ?1 WHERE id = ?2 AND title IS NOT ?3",
+                    params![source.content_source(), id, title],
+                )
+                .map_err(|e| e.to_string())?
+                > 0;
+        }
         conn.execute("UPDATE objects SET title = ?1 WHERE id = ?2", params![title, id])
             .map_err(|e| e.to_string())?;
     }
@@ -460,6 +475,9 @@ fn patch_object_inner(
         } else {
             crate::commands::relationships::queue_if_note(conn, id, now_ms()).map_err(|e| e.to_string())?;
         }
+    } else if renamed {
+        // v0.36 (ADR-0055 Amendment 8): a rename on its own may leave a version too.
+        crate::commands::versions::record_version_if_due(conn, id, source).map_err(|e| e.to_string())?;
     }
     crate::jobs::enqueue_embed(conn, id).map_err(|e| e.to_string())?; // re-embed if changed (D9)
     crate::jobs::enqueue_enrichment(conn, id).map_err(|e| e.to_string())?; // v0.5
@@ -903,11 +921,12 @@ fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<Tess
         _ => None,
     };
     // v0.31.31: what the push replaces, to tell an applied phone edit (1b below).
-    let prior_content: Option<String> = conn
-        .query_row("SELECT content FROM objects WHERE id = ?1", [&input.id], |r| r.get(0))
+    // v0.36 (ADR-0055 Amendment 8): and its title, so a phone rename alone leaves a version.
+    let (prior_content, prior_title): (Option<String>, Option<String>) = conn
+        .query_row("SELECT content, title FROM objects WHERE id = ?1", [&input.id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
         .map_err(|e| e.to_string())?
-        .flatten();
+        .unwrap_or((None, None));
     let sql = format!(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
          canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by, content_format, duration_ms, \
@@ -963,8 +982,8 @@ fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<Tess
     // v0.35 (ADR-0055): a phone edit of a Note may leave a version. Only when the push
     // really changed the stored content: a stale push the LWW `WHERE` refused must not
     // record the desktop's own unrecorded edit under the phone's name.
-    let stored_content: Option<String> = conn
-        .query_row("SELECT content FROM objects WHERE id = ?1", [&input.id], |r| r.get(0))
+    let (stored_content, stored_title): (Option<String>, Option<String>) = conn
+        .query_row("SELECT content, title FROM objects WHERE id = ?1", [&input.id], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(|e| e.to_string())?;
     if stored_content != prior_content {
         conn.execute("UPDATE objects SET content_source = 'phone' WHERE id = ?1", [&input.id])
@@ -974,6 +993,13 @@ fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<Tess
         // Amendment 3: as for the phone's PATCH, a pushed markdown body's links wait for
         // the desktop's drain.
         crate::commands::relationships::queue_if_markdown(conn, &input.id, now_ms()).map_err(|e| e.to_string())?;
+    } else if stored_title != prior_title {
+        // v0.36 (ADR-0055 Amendment 8): a phone rename alone may leave a version too, and makes
+        // the phone the Note's latest writer, so a deferred checkpoint labels it Phone (r23 P3).
+        conn.execute("UPDATE objects SET content_source = 'phone' WHERE id = ?1", [&input.id])
+            .map_err(|e| e.to_string())?;
+        crate::commands::versions::record_version_if_due(conn, &input.id, crate::commands::versions::VersionSource::Phone)
+            .map_err(|e| e.to_string())?;
     }
     // v0.31.31 (1b): a transcript the user edited on the phone, applied here, is
     // re-titled and re-summarised like a desktop edit (`set_memo_transcript_core`), so the

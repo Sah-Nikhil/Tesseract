@@ -702,6 +702,19 @@ test("v0_36 a Toolbar change ends the glow (re-check 2 R8)", async ({ page }) =>
   expect(await highlightOn(page)).toBe(false);
 });
 
+// Round 23 device run: Bold with only a caret changes the stored marks, not the text, and
+// left the glow on.
+test("v0_36 a Toolbar mark button with only a caret ends the glow too", async ({ page }) => {
+  const editor = await openNote(page);
+  await phoneEdit(page, NOTE_ID, "PHONE-BOLD written on the train");
+  await expect(editor).toContainText("PHONE-BOLD");
+  expect(await highlightOn(page)).toBe(true);
+  const empty = await page.evaluate(() => window.getSelection()?.isCollapsed ?? true);
+  expect(empty).toBe(true);
+  await page.getByTitle(/^Bold/).first().click();
+  expect(await highlightOn(page)).toBe(false);
+});
+
 test("v0_36 a card's refused typing shows in the note's History as Unsaved typing (Amendment 5b)", async ({ page }) => {
   await open(page);
   await page.locator(".board-card").filter({ hasText: "Field notes" }).first().dblclick();

@@ -3525,23 +3525,40 @@ desktop from the same branch (the routes `GET /objects/:id/versions` and
 on the desktop for more than 5 minutes and leave it, so it has at least two versions; edit it
 once on the phone and let it sync, so one version says Phone.
 
-- [ ] A Note's screen shows a round clock button to the right of its title. A link, a canvas, a
+- [x] A Note's screen shows a round clock button to the right of its title. A link, a canvas, a
       PDF or a video opened on the same screen has no such button.
-- [ ] The button does not move the title down: the gap between the type label and the title is
+*2026-12-01 (test APK + test desktop, Terra, phone run): partial — a Note showed the clock beside its title; link, canvas, PDF, and video screens were not checked. Evidence: tmp/device-run/r23c-rename-restored-20261201c.png.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — a Note showed the clock beside its title; link, canvas, PDF and video screens had none. Evidence: tmp/device-run/rich-note-20261201e.png, tmp/device-run/link-screen-20261201e.png, tmp/device-run/canvas-screen-20261201e.png, tmp/device-run/pdf-screen-20261201e.png, tmp/device-run/video-screen-20261201e.png.*
+- [x] The button does not move the title down: the gap between the type label and the title is
       the same as on a link's screen.
-- [ ] Tapping it opens History: the eyebrow says HISTORY, the title is the Note's name, a
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — type label and title sat at the same pixel positions (y 279 and 361 in the UI dump) on note, link, PDF, video and canvas screens. Evidence: tmp/device-run/rich-note-20261201e.png, tmp/device-run/link-screen-20261201e.png.*
+- [x] Tapping it opens History: the eyebrow says HISTORY, the title is the Note's name, a
       spinner says "Asking the desktop…", then the versions appear newest first.
-- [ ] Each row shows the version's title, a badge (Desktop, Phone, or Before restore after a
+*2026-12-01 (test APK + test desktop, Terra, phone run): partial — History showed its eyebrow, note title, and versions newest first; the transient spinner was not observed. Evidence: tmp/device-run/r23c-rename-list-20261201c.png.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — eyebrow HISTORY, the note's name, "Asking the desktop…" (test desktop suspended for a few seconds), then versions newest first. Evidence: tmp/device-run/spinner-20261201e.png, tmp/device-run/history-list-20261201e.png.*
+- [x] Each row shows the version's title, a badge (Desktop, Phone, or Before restore after a
       restore on the desktop), a size, and a relative time ("12 min ago", "yesterday", or a date
       after a week) that matches the desktop's History panel.
-- [ ] Tapping a row opens that version: the eyebrow names the source and the exact time, a strip
+*2026-12-01 (test APK + test desktop, Terra, phone run): partial — rows showed titles, Phone, Desktop and Before restore badges, sizes, and relative times; desktop-panel time matching was not checked. Evidence: tmp/device-run/r23c-rename-list-20261201c.png.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — title, Before restore / Phone / Desktop badges, size, and relative times equal to the desktop panel (1, 3, 15, 15 min; a week-old version read "23 Nov" against the desktop's "Nov 23"). The phone showed "1 KB" where the desktop showed "1.3 KB". Evidence: tmp/device-run/row4-phone-list-20261201e.png, tmp/device-run/row4-desk-20261201e.png, tmp/device-run/row4-olddate-20261201e.png, tmp/device-run/row4-desk-olddate-20261201e.png.*
+- [x] Tapping a row opens that version: the eyebrow names the source and the exact time, a strip
       says it is read-only, and the body renders like the note screen (headings, lists, tasks),
       with no keyboard and no way to type into it.
-- [ ] A version that contains a table or a wikilink shows as plain text with a line naming what
+*2026-12-01 (test APK + test desktop, Terra, phone run 2): partial — a rich-text version showed the exact source and time, read-only strip and body without a keyboard; headings, lists, tasks and typing refusal were not exercised. Evidence: tmp/device-run/r23d-rich-version-20261201d.png.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — source and exact time, read-only strip, heading, bullet, numbered list and tasks rendered; tapping the text and a task box raised no keyboard and changed nothing. Evidence: tmp/device-run/rich-version-20261201e.png, tmp/device-run/rich-version-checkbox-20261201e.png.*
+
+- [x] A version that contains a table or a wikilink shows as plain text with a line naming what
       the phone cannot draw. A markdown Note's version shows its raw markdown with "Markdown note,
       shown as plain text."
-- [ ] Nothing changes the Note: back on the note screen the current text is untouched, and the
+*2026-12-01 (test APK + test desktop, Terra, phone run 2): partial — a markdown version showed raw markdown and "Markdown note, shown as plain text." Table and wikilink handling were not checked. Evidence: tmp/device-run/r23d-markdown-version-20261201d.png.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): fail — a table version showed plain text with the naming line; a wikilink version showed the line, but the link's words vanished: the wikilink node labelled "Device Link A" between "see" and "end" read "see   end". Markdown was seen in run 2. (The top of the wikilink screenshot is blacked out: a call banner appeared.) Evidence: tmp/device-run/table-version-20261201e.png, tmp/device-run/wiki-version-20261201e.png, tmp/device-run/e-db-20261201e.txt.*
+*2026-12-05 (test APK + test desktop, Sonnet, fix re-check): pass — fresh APK (SHA-256 db7078eb0ed4fe1ddcc05cc96e42ae6fe97c43445716794b30ee9fe34edf167b, cert fac61745…3b9c, installed over the test app) shows the wikilink version (text "see ", wikilink "Device Link A", text " end") as "see  [[Device Link A]]  end" with the banner "This version has wikilinks, shown as plain text. Open it on the desktop to see it as written."; the table version shows "Name Age cellone celltwo aftertable" with "This version has tables, shown as plain text. …"; the markdown note's version shows raw markdown with "Markdown note, shown as plain text." Evidence: tmp/device-run/wiki-version-fixed-20261205.png, tmp/device-run/table-version-fixed-20261205.png, tmp/device-run/md-version-fixed-20261205.png.*
+
+- [x] Nothing changes the Note: back on the note screen the current text is untouched, and the
       next sync pushes nothing new for it.
+*2026-12-01 (test APK + test desktop, Terra, phone run 2): partial — returning from the markdown version left the current body visible; no push inspection was captured. Evidence: tmp/device-run/r23d-markdown-current-20261201d.png.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — after opening History and a version the note text was unchanged; after a further sync the desktop row's modified_at, synced_at, length and version count were unchanged. Evidence: tmp/device-run/rich-note-20261201e.png, tmp/device-run/rich-note-after-20261201e.png, tmp/device-run/e-db-20261201e.txt.*
+
 - [x] Turn off Wi-Fi and mobile data (or quit the desktop app), then open History: it says
       "Connect to your desktop to see this note's history" with a Try again button, within about
       10 seconds. Bring the desktop back and press Try again: the list loads.
@@ -3549,27 +3566,38 @@ once on the phone and let it sync, so one version says Phone.
       has not loaded yet shows the same sentence, not a blank screen.
 - [ ] Against a desktop older than v0.35 (the installed 0.16.1, if a test pairing to it is
       possible), History says "The desktop has no history for this note" and offers no retry.
-- [ ] Amendment 3, a note the desktop hasn't got yet: create a note on the phone (or edit one)
+- [x] Amendment 3, a note the desktop hasn't got yet: create a note on the phone (or edit one)
       and open its History at once with the desktop reachable. The spinner runs a little longer
       (the note is sent first), then the list shows the phone's own edit as a Phone version.
-- [ ] Round 10, quick tap: type in a note (or change its title without tapping away) and tap
+*2026-12-01 (test APK + test desktop, Terra, phone run 2): partial — a newly created phone title appeared as a Phone version in History; desktop absence before opening History and spinner timing were not established. Evidence: tmp/device-run/r23d-quick-history-20261201d.png.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — new note's title typed with the test desktop suspended; the test DB had no such note; History showed "Asking the desktop…" with the DB still empty; after resume the list showed it as a Phone version. Evidence: tmp/device-run/am3-spinner-20261201e.png, tmp/device-run/am3-list-20261201e.png.*
+
+- [x] Round 10, quick tap: type in a note (or change its title without tapping away) and tap
       the clock at once. History includes that last edit as a Phone version.
-- [ ] Round 10, both sides edited: with the phone offline, edit a note on the phone; edit the same
+*2026-12-01 (test APK + test desktop, Terra, phone run 2): partial — after typing a new title and tapping History without tapping away, History showed the title as a Phone version; safety checks delayed the tap, so immediate timing was not established. Evidence: tmp/device-run/r23d-quick-history-20261201d.png.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — text typed into a note whose last version was over 5 minutes old, clock tapped 38 ms later without tapping away; the new Phone version holds the typed word. (Inside the 5-minute window the edit saves to the note but adds no version.) Evidence: tmp/device-run/quicktap-20261201e.png, tmp/device-run/e-db-20261201e.txt.*
+
+- [x] Round 10, both sides edited: with the phone offline, edit a note on the phone; edit the same
       note on the desktop and let it save; bring the phone back and open History. It says "This
       note changed on your desktop too" and nothing on the phone has changed. Other pending notes
       are untouched. "Take the desktop's version": the note shows the desktop's text with the
       strip offering the phone's ("Use earlier text" / "Discard"), and History loads.
-- [ ] Same with the desktop unreachable (airplane mode): History says "This note hasn't reached
+*2026-12-01 (test APK + test desktop, Terra, phone run): partial — the conflict message preserved the phone title and body, and taking the desktop version loaded History and exposed both phone parts in the strip. Other pending notes were not checked. Evidence: tmp/device-run/r23c-conflict-20261201c.png, tmp/device-run/r23c-phone-copy-20261201c.png.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — with test Phone sync off, both sides edited; History said "This note changed on your desktop too"; the phone's title and text were unchanged; two other refused notes stayed pending with their phone text after this one was taken; Take the desktop's version showed the desktop text, loaded History, and the strip offered the phone's title and text (labels are now "Use this title" / "Use this text" / "Discard phone's version"). Evidence: tmp/device-run/r10-conflict-20261201e.png, tmp/device-run/r10-note-before-take-20261201e.png, tmp/device-run/r10-history-after-take-20261201e.png, tmp/device-run/r10-note-after-take-20261201e.png, tmp/device-run/r10-other-pending-20261201e.png.*
+- [x] Same with the desktop unreachable (airplane mode): History says "This note hasn't reached
       your desktop yet. History starts once it syncs." with Try again, not "update the desktop".
       Bring the desktop back and press Try again: the note is sent and its history shows.
+*2026-12-01 (test APK + test desktop, Terra, phone run): pass — with test desktop Phone sync off and port 7415 closed, History showed the specified message; after sync was restored, Try again loaded history and sent the title and body. Evidence: tmp/device-run/r23c-offline-history-20261201c.png, tmp/device-run/r23c-offline-retry-20261201c.png, tmp/device-run/r23c-offline-push-20261201c.txt.*
 - [ ] With the desktop's local-Wi-Fi fallback on and Tailscale off (amended 2026-11-17): History
       says "History needs Tailscale" with the reason, and the desktop's log shows no
       `/objects/…/versions` request from the phone (it refused before asking). Turn the fallback
       off on the desktop, wait for the phone's next route check (about a minute) or reopen the
       app, then Try again: the list loads.
+*2026-12-01 (test APK + test desktop, Terra, phone run): partial — enabling test desktop fallback showed "History needs Tailscale"; disabling it and retrying loaded History. Tailscale remained on and desktop request logs were not captured. Evidence: tmp/device-run/r23c-fallback-on-20261201c.png, tmp/device-run/r23c-fallback-off-20261201c.png.*
 - [ ] Same with the fallback switched on *after* the phone cached its route (flip it on the
       desktop while History is open, then press refresh or open a version): the desktop's
       403 also shows "History needs Tailscale", never "Couldn't load".
+*2026-12-01 (test APK + test desktop, Terra, phone run): partial — after fallback was enabled with History open, opening a version showed "History needs Tailscale". The HTTP response was not captured, so a 403 was not established. Evidence: tmp/device-run/r23c-fallback-cached-20261201c.png.*
 - [x] A version with an image pasted on the desktop (paste a screenshot into a Note on the
       TesseractTest desktop, wait 5 minutes, leave the Note): on the phone the version shows the
       text around it and, where the image was, the italic words "[Image on your desktop]" (or
@@ -3578,22 +3606,28 @@ once on the phone and let it sync, so one version says Phone.
       `![…](tsr-att://…)`.
 - [x] Restore (amended 2026-11-17). On a version, the strip shows "Restore this version". Tap it:
       a sheet asks "Restore this version?" with Cancel and Restore. Cancel changes nothing.
-- [ ] Restore: the sheet says "Restoring with your desktop…", then closes; a "Version restored"
+- [x] Restore: the sheet says "Restoring with your desktop…", then closes; a "Version restored"
       toast shows and the app lands back on the note screen with the restored text in the editor
       (not the old text). Typing a word there and leaving keeps both the restored text and the
       word; the desktop's note shows the same after its next sync, and its History panel has a
       new "Before restore" row holding the text that was replaced.
+*2026-12-01 (test APK + test desktop, Terra, phone run 2): partial — restoring an older version returned to the note with its restored title and body; a subsequent phone edit survived reopen and reached the desktop database, whose restore version retained the replaced title and body. The transient sheet and toast and desktop History panel were not observed. Evidence: tmp/device-run/r23d-restore-20261201d.png, tmp/device-run/r23d-after-edit-20261201d.png, tmp/device-run/r23d-restore-db-20261201d.txt.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — "Restoring with your desktop…", sheet closed, "Version restored" toast, note screen with the restored text; a typed word survived leaving; the desktop note held both and its History panel had a new Before restore row with the replaced text. Evidence: tmp/device-run/restoring-20261201e.png, tmp/device-run/restored-toast-1-20261201e.png, tmp/device-run/restore-after-word-20261201e.png, tmp/device-run/a2-desk-history-20261201e.png, tmp/device-run/a2-desk-before-restore-20261201e.png.*
+
 - [x] Double-tap Restore quickly: only one restore happens (one new "Before restore" row on the
       desktop, not two).
-- [ ] Push first: edit the note on the phone with the desktop reachable, open History straight
+- [x] Push first: edit the note on the phone with the desktop reachable, open History straight
       away and restore an older version. The desktop's History shows the phone edit as its own
       Phone version *before* the "Before restore" row, so nothing typed on the phone was lost.
       *(Row expectation outdated, noted 2026-11-22: the 5-minute rule folds the phone edit into the "Before restore" version, so no separate Phone row appears; `phoneedit` was in the Before restore text, `tmp/device-run/phone-restore-before.txt`. Not a bug.)*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — the previous version was over 5 minutes old, so the phone sentence appeared as its own Phone version before the Before restore row. Evidence: tmp/device-run/a2-history-20261201e.png, tmp/device-run/a2-desk-history-20261201e.png, tmp/device-run/e-db-20261201e.txt.*
 - [x] Push fails: edit the note on the phone, turn on airplane mode, then Restore: the sheet says
       the edits couldn't be sent and nothing was restored; the note still has the edit.
-- [ ] 409: open a version on the phone, then edit the same note on the desktop (and let it save),
+- [x] 409: open a version on the phone, then edit the same note on the desktop (and let it save),
       then Restore on the phone. The sheet says the note changed on the desktop and offers
       "Restore anyway"; the note screen now shows the desktop's edit. "Restore anyway" restores.
+*2026-12-01 (test APK + test desktop, Terra, phone run): partial — a desktop edit after opening the version produced the changed-note sheet, and Restore anyway restored the older phone text. The note screen beneath the sheet was not inspected for the desktop edit. Evidence: tmp/device-run/r23c-409-20261201c.png, tmp/device-run/r23c-409-restored-20261201c.png.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — desktop edit after the version was opened; Restore showed the changed-note sheet with "Restore anyway"; after Close the note screen showed the desktop's edit. "Restore anyway" restored from the same sheet earlier in this run (Trash retry). Evidence: tmp/device-run/409-sheet-20261201e.png, tmp/device-run/409-note-20261201e.png, tmp/device-run/trash-restored-anyway-20261201e.png.*
 - [x] Restore with the local-Wi-Fi fallback on and Tailscale off: "Restoring needs Tailscale…",
       nothing changes on either side.
 - [ ] Trash: move the note to the Trash on the desktop (before the phone syncs the deletion),
@@ -3602,6 +3636,7 @@ once on the phone and let it sync, so one version says Phone.
       Restore it there first." and nothing changes. Restore the note from the desktop's Trash,
       press Try again on the phone: the version restores.
       *(Row expectation outdated, noted 2026-11-22: after the note is restored from the Trash, Try again shows the "note changed on your desktop" sheet with "Restore anyway", and that restores (observed; the cause was not investigated). `tmp/device-run/phone-trash-retry-conflict.png`. Not a bug.)*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): partial — list and version loaded for the trashed note; Restore showed the Trash sentence and the desktop row and version count were unchanged. After untrashing, Try again showed the changed-note sheet and did not restore by itself (as noted 2026-11-22); "Restore anyway" restored. Evidence: tmp/device-run/trash-history-20261201e.png, tmp/device-run/trash-refused-20261201e.png, tmp/device-run/trash-retry-20261201e.png, tmp/device-run/trash-restored-anyway-20261201e.png.*
 - [x] Restore a version that has an image pasted on the desktop: the phone's note shows the
       restored text, and the desktop shows the real image again (the phone only ever sends the
       version id, never its own placeholder words).
@@ -3610,6 +3645,7 @@ once on the phone and let it sync, so one version says Phone.
       version of this note…" while it runs; the desktop's History shows the sentence as a Phone
       version just before the "Before restore" row (saved and pushed first). The app lands on the
       note showing the restored text, and a sync a minute later does not bring the sentence back.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): partial — sentence typed, History opened at once, older version restored: the desktop had the sentence as a Phone version just before Before restore, the app landed on the restored text, and later syncs did not bring the sentence back. "Restoring an earlier version of this note…" on the note screen underneath was not observed (the restore screen covers it). Evidence: tmp/device-run/a2-history-20261201e.png, tmp/device-run/restoring-20261201e.png, tmp/device-run/restored-toast-1-20261201e.png, tmp/device-run/e-db-20261201e.txt.*
 - [x] Leaving a note within a second of typing (Back to the list) keeps the last words: reopen it
       and they are there, and they reach the desktop.
 - [ ] **Not testable on a device; jest only.** Final save fails: hard to force on a phone; if the toast "Couldn't save this note" ever
@@ -3621,8 +3657,9 @@ once on the phone and let it sync, so one version says Phone.
       restore" can no longer be reached, because this block keeps you on the restore screen.
       The list-rename refusal and the one-restore-per-note rule stay covered by jest `v0_35 …`
       tests only. Seen in the 2026-11-18 Sonnet run (`tmp/device-run/report.md`).*
-- [ ] Sync during a restore: tap "Sync now" on the desktop while the phone's restore runs. After
+- [x] Sync during a restore: tap "Sync now" on the desktop while the phone's restore runs. After
       it finishes, the phone shows the restored text, and the next sync keeps it.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — restore held on a test DB write lock and the Sync now command (request_device_sync, what the button sends) sent while it waited; the phone showed the restored text and a further sync kept it on both sides. Evidence: tmp/device-run/sync-restoring-20261201e.png, tmp/device-run/sync-after-20261201e.png, tmp/device-run/e-db-20261201e.txt.*
 - [x] Round 7, failed restore keeps the newest text: type in the note, open History at once and
       restore with the desktop unreachable (airplane mode after the version loaded). After
       "Not restored", go back to the note: it shows the words you typed last (briefly "Loading…"
@@ -3640,23 +3677,46 @@ once on the phone and let it sync, so one version says Phone.
       the title stays "A" on the phone and, after a sync, on the desktop.
 - [ ] Every screen above in dark mode and in light mode: badge, rows, spinner and the read-only
       strip all follow the theme, and nothing is white on white.
-- [ ] Round 13, purge: make a phone copy (both sides edit the title and body, "Take the
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): fail — list, badges, rows, spinner, read-only strip and sheet follow the in-app theme in both modes, but in Light the Android status bar icons and clock are white on a near-white background (also seen 2026-11-18). Theme restored to Dark. Evidence: tmp/device-run/theme-light-all-20261201e.png, tmp/device-run/theme-dark-all-20261201e.png.*
+- [x] Round 13, purge: make a phone copy (both sides edit the title and body, "Take the
       desktop's version"; the note screen shows the phone's title and text). Delete the note on
       the test desktop and empty its Trash, then sync the phone. The Timeline's top row is a new
       note with the phone's title and text; opening it shows "Your phone kept this note when the
       note it belonged to was deleted on your desktop…" with Dismiss. After the next sync the
       note is on the desktop too. Dismiss removes the strip, and it stays gone after a reopen.
-- [ ] Round 13, the deleted note's own screen (open it from the stale screen or a back stack, or
+*2026-12-01 (test APK + test desktop, Terra, phone run): partial — the conflicted test note was individually deleted permanently from Trash; Empty Trash was not used because it contained another item; sync rescued its phone title and body into the top Timeline row, showed the kept-note strip, and sent the new note to the desktop. Dismiss persisted after reopening. Evidence: tmp/device-run/r23c-purge-copy-20261201c.png, tmp/device-run/r23c-purge-timeline-20261201c.png, tmp/device-run/r23c-purge-kept-20261201c.png, tmp/device-run/r23c-purge-dismissed-20261201c.png, tmp/device-run/r23c-purge-desktop-20261201c.txt.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — copy made, the note and two others deleted and the test Trash emptied with its button (the unrelated item was taken out first and put back after); after sync the kept notes headed the Timeline, the strip with Dismiss showed, they reached the desktop, and Dismiss stayed gone after reopening. Evidence: tmp/device-run/r10-note-after-take-20261201e.png, tmp/device-run/purge-timeline-20261201e.png, tmp/device-run/purge-kept-20261201e.png, tmp/device-run/purge-dismissed-20261201e.png, tmp/device-run/purge-reopened-20261201e.png, tmp/device-run/e-db-20261201e.txt.*
+- [x] Round 13, the deleted note's own screen (open it from the stale screen or a back stack, or
       from a Deletion Marker): "This note isn't on this phone any more…", with "Open “<title>”"
       to the kept note. Never a lasting "Loading…".
-- [ ] Round 13, title only: same as the purge row with only the title changed on the phone. The
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — "This note isn't on this phone any more…" with "Open “New note”", which opened the kept note; no lasting Loading. The already-open screen did not change by itself after the sync; it did after opening History and going back, and that History said "The desktop has no history for this note … Update the desktop app if it is older." Evidence: tmp/device-run/stale-screen-after-sync-20261201e.png, tmp/device-run/stale-history-20261201e.png, tmp/device-run/deleted-screen-untitled-20261201e.png, tmp/device-run/untitled-kept-20261201e.png.*
+- [x] Round 13, title only: same as the purge row with only the title changed on the phone. The
       kept note has the phone's title and the note's text.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — only the phone's title differed; the kept note had the phone's title and the note's text. Evidence: tmp/device-run/copy-titleonly-20261201e.png, tmp/device-run/titleonly-kept-20261201e.png, tmp/device-run/e-db-20261201e.txt.*
 - [ ] Round 13, pairing with another Vault, "Bring the unsent": with a phone copy on a synced note,
       scan another Vault's code. The question counts the copy as never reached a desktop. After
       pairing, the kept note (phone's version, strip says "paired with another Vault") is on the
       phone and reaches the new Vault; the old note is gone.
 - [ ] Round 13, "Start fresh" with a phone copy: nothing of the old Vault stays; no kept note
       appears, and nothing from the copy reaches the new Vault.
+- [x] v0.36 review, Trash: make a phone copy as in the purge row, then move the note to the
+      test desktop's Trash (don't empty it) and sync the phone. A new note with the phone's
+      version appears, with the "Your phone kept this note…" strip. Restoring the note from the
+      desktop's Trash brings it back beside the kept note; neither is lost.
+*2026-12-01 (test APK + test desktop, Terra, phone run): pass — the phone copy became a new note with its title, body, and kept-note strip after Trash sync; restoring the original showed both notes on the phone and desktop. Evidence: tmp/device-run/r23c-phone-copy-20261201c.png, tmp/device-run/r23c-trash-kept-20261201c.png, tmp/device-run/r23c-trash-restored-both-20261201c.png.*
+- [x] v0.36 review, untitled kept note: make a phone copy of an untitled note with only the body
+      changed on the phone, purge it on the desktop, open the old note's screen. The link reads
+      "Open “New note”", never "Open “[object Object]”".
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — untitled note, only the body changed on the phone, purged: the old screen's link read "Open “New note”" and opened the kept note. Evidence: tmp/device-run/copy-untitled-20261201e.png, tmp/device-run/deleted-screen-untitled-20261201e.png, tmp/device-run/untitled-kept-20261201e.png.*
+- [x] ADR-0055 Amendment 8, title only: create a note on the phone, type only a title, open
+      History. One Phone version with that title and an empty body; never "No earlier versions
+      yet".
+*2026-12-01 (test APK + test desktop, Terra, phone run): pass — R23cTitleOnly appeared as the sole Phone version; its preview said "This version has a title but no text." Evidence: tmp/device-run/r23c-title-history-20261201c.png, tmp/device-run/r23c-title-version-20261201c.png.*
+- [x] ADR-0055 Amendment 8, rename only: on a note with text whose newest version is at least
+      5 minutes old (inside the window a rename waits for the next checkpoint, by design), change
+      only the title, open History. The newest version has the new title and the same text; restoring the older one
+      brings the old title back.
+*2026-12-01 (test APK + test desktop, Terra, phone run): pass — renaming R23 Empty Confirm produced a Phone version with the unchanged body; restoring the older version returned the old title and body. Evidence: tmp/device-run/r23c-rename-list-20261201c.png, tmp/device-run/r23c-rename-preview-20261201c.png, tmp/device-run/r23c-rename-restored-20261201c.png.*
 *2026-11-17 device run: phone rows not run: `tmp/tesseract-test-v035.apk` did not appear during the 60-minute wait. No phone input was sent; the isolated test desktop was stopped.*
 
 

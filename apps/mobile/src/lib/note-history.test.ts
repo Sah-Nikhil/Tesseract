@@ -288,9 +288,27 @@ describe('v0_35 versionBody', () => {
     const body = versionBody({ content, contentFormat: 'tiptap' });
     expect(body.kind).toBe('text');
     if (body.kind === 'text') {
-      expect(body.text).toBe('before after');
+      // A wikilink with no label still leaves a mark of where it was.
+      expect(body.text).toBe('before [[link]] after');
       expect(body.banner).toMatch(/wikilinks/);
     }
+  });
+
+  // Round 23 device run: the wikilink's words vanished ("see   end").
+  it('v0_36 keeps a wikilink label in the plain-text version', () => {
+    const content = doc([
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'see ' },
+          { type: 'wikilink', attrs: { objectId: 'a', label: 'Device Link A' } },
+          { type: 'text', text: ' end' },
+        ],
+      },
+    ]);
+    const body = versionBody({ content, contentFormat: 'tiptap' });
+    expect(body.kind).toBe('text');
+    if (body.kind === 'text') expect(body.text).toContain('[[Device Link A]]');
   });
 
   it('shows markdown raw, never through the tiptap renderer', () => {
@@ -312,6 +330,32 @@ describe('v0_35 versionBody', () => {
       text: '',
       banner: 'This version is empty.',
     });
+  });
+
+  // ADR-0055 Amendment 8 (review r23 P3): a title-only version is not "empty".
+  it('v0_36 says a titled version with no text has a title', () => {
+    expect(versionBody({ content: '', contentFormat: 'tiptap', title: 'Groceries' })).toEqual({
+      kind: 'text',
+      text: '',
+      banner: 'This version has a title but no text.',
+    });
+    expect(versionBody({ content: '', contentFormat: 'tiptap', title: '  ' }).banner).toBe('This version is empty.');
+  });
+
+  // Review r24 (P3): a cleared rich note is an empty Tiptap document, not "".
+  it('v0_36 treats an empty Tiptap document like an empty body', () => {
+    const empty = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph' }] });
+    expect(versionBody({ content: empty, contentFormat: 'tiptap', title: 'Groceries' })).toEqual({
+      kind: 'text',
+      text: '',
+      banner: 'This version has a title but no text.',
+    });
+    expect(versionBody({ content: empty, contentFormat: 'tiptap', title: null }).banner).toBe('This version is empty.');
+    // An image or a wikilink alone is not empty.
+    const imageOnly = JSON.stringify({ type: 'doc', content: [{ type: 'image', attrs: { src: 'https://x/y.png' } }] });
+    expect(versionBody({ content: imageOnly, contentFormat: 'tiptap', title: 'G' }).banner ?? '').not.toMatch(/no text|empty/);
+    const linkOnly = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'wikilink', attrs: { label: 'A' } }] }] });
+    expect(versionBody({ content: linkOnly, contentFormat: 'tiptap', title: 'G' }).banner ?? '').not.toMatch(/no text|empty/);
   });
 });
 

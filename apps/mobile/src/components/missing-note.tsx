@@ -8,7 +8,6 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { UNTITLED_LABEL } from '@tesseract/shared';
 
 import { View } from '@/tw';
 import { getDb } from '@/db';
@@ -19,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Text } from '@/components/ui/text';
 import { onRunEnd } from '@/lib/local-refresh';
-import { missingNoteMessage, missingNoteQueryKey } from '@/lib/phone-copy-rescue';
+import { missingNoteMessage, missingNoteQueryKey, rescuedNoteLinkLabel } from '@/lib/phone-copy-rescue';
 import { showToast } from '@/lib/toast';
 
 export function MissingNote({ id }: { id: string }) {
@@ -77,7 +76,7 @@ export function MissingNote({ id }: { id: string }) {
         {data?.rescued.map((note) => (
           <View key={note.id} className="flex-row">
             <Button
-              label={`Open “${note.title || UNTITLED_LABEL}”`}
+              label={rescuedNoteLinkLabel(note.title)}
               size="sm"
               variant="primary"
               onPress={() => router.replace(`/note/${note.id}`)}

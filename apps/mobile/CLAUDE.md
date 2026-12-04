@@ -413,7 +413,10 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   pending notes (`source 'note_editor'`, new id, a `tesseract.phoneCopyRescued.<newId>` marker
   naming the old note) **in the same transaction**: `hardDeleteObject` (a tombstone) runs
   `deleteObjectKeepingCopies`; `applyVaultSwitch` rescues copies whose note "Bring the unsent"
-  drops; each sync's tombstone step sweeps copies left with no note (`rescueOrphanPhoneCopies`).
+  drops; each sync's tombstone step sweeps copies left with no note (`rescueOrphanPhoneCopies`),
+  **or whose note is in the desktop's Trash** (v0.36 review: the phone has no Trash screen, so
+  such a copy was out of reach; `RESCUE_OWNER_SQL`'s `trashed`). Restoring that note on the
+  desktop afterwards leaves both: the note, and the phone's version as its own note.
   "Start fresh" deletes every copy, and the pairing question counts copies as unsent
   (`localDataSummary`). A new delete path of `objects` rows must do the same. The note screen
   shows `components/missing-note.tsx` for a row that is gone (`getObject` → `null`), never

@@ -6,6 +6,7 @@ import {
   pushedContentFormat,
   rescueMessage,
   rescuedNoteFor,
+  rescuedNoteLinkLabel,
 } from './phone-copy-rescue';
 
 function doc(text: string): string {
@@ -75,6 +76,14 @@ describe('v0_35 round 13: copy keys and rescue markers', () => {
     expect(missingNoteMessage({ rescued: 0, leftover: 0 })).not.toContain('version');
     expect(missingNoteMessage({ rescued: 1, leftover: 0 })).toContain('separate note');
     expect(missingNoteMessage({ rescued: 0, leftover: 1 })).toContain('still holds');
+  });
+
+  // v0.36 review (P3): an untitled rescued note's link read `Open “[object Object]”`.
+  it('v0_36 labels a link to an untitled rescued note with the note fallback', () => {
+    expect(rescuedNoteLinkLabel(null)).toBe('Open “New note”');
+    expect(rescuedNoteLinkLabel('  ')).toBe('Open “New note”');
+    expect(rescuedNoteLinkLabel('Groceries')).toBe('Open “Groceries”');
+    expect(rescuedNoteLinkLabel(null)).not.toContain('object');
   });
 });
 

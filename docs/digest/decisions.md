@@ -78,6 +78,7 @@ describes. Its being a gap is why v0.24 took 0036.
 - **0055** — Note version history lives on the desktop: `object_versions` rows every 5 min of
   editing + on leaving a Note; retention `versionHistoryDays` chosen in Settings; the phone views
   over HTTP and (amended 2026-11-17) restores through the desktop; all history routes refused on the
-  cleartext LAN fallback like `/search` (v0.35).
+  cleartext LAN fallback like `/search` (v0.35). Amended 2026-12-01 (Amendment 8): a title
+  alone makes a Note non-empty, and a rename on its own is a version.
 
 **Next free number: 0056.**

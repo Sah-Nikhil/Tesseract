@@ -35,6 +35,7 @@ import {
   LIST_PHONE_COPY_RESCUES_SQL,
   PHONE_COPY_RESCUE_KEY_PREFIX,
   PUT_PHONE_COPY_SQL,
+  REACHABLE_NOTE_SQL,
   phoneCopyKey,
   phoneCopyKeyPrefix,
   phoneCopyRescueKey,
@@ -641,7 +642,8 @@ export async function rescueOrphanPhoneCopies(db: DB, noteId?: string): Promise<
       made = await rescuePhoneCopies(exec, { kind: 'orphans' }, opts);
       return;
     }
-    const owner = await tx.execute('SELECT 1 FROM objects WHERE id = ?', [noteId]);
+    // v0.36 review: a note in the desktop's Trash counts as gone here too.
+    const owner = await tx.execute(REACHABLE_NOTE_SQL, [noteId]);
     if (owner.rows.length > 0) return;
     made = await rescuePhoneCopies(exec, { kind: 'note', noteId }, opts);
   });

@@ -305,6 +305,23 @@ function placeholderText(alt: string | null | undefined) {
 }
 
 /** Replace every image the phone cannot load with placeholder words, counting them. */
+/**
+ * A wikilink is an atom node with only attributes (`attrs.label`), so `flattenTiptap`
+ * (which must keep matching the desktop's search flatten) drops it: the 2026-12-01 phone
+ * run showed `see [[Device Link A]] end` as "see   end". The plain-text preview turns each
+ * one into the text `[[label]]` first.
+ */
+function wikilinksAsText(node: unknown): unknown {
+  if (!node || typeof node !== 'object') return node;
+  const obj = node as { type?: unknown; attrs?: Record<string, unknown>; content?: unknown };
+  if (obj.type === 'wikilink') {
+    const label = typeof obj.attrs?.label === 'string' && obj.attrs.label.trim() ? obj.attrs.label : 'link';
+    return { type: 'text', text: `[[${label}]]` };
+  }
+  if (!Array.isArray(obj.content)) return node;
+  return { ...obj, content: obj.content.map(wikilinksAsText) };
+}
+
 function replaceDesktopImages(node: unknown, parentType: string, counter: { n: number }): unknown {
   if (!node || typeof node !== 'object') return node;
   const obj = node as { type?: unknown; attrs?: Record<string, unknown>; content?: unknown };
@@ -351,9 +368,45 @@ function joinBanners(...parts: (string | null)[]): string | null {
   return kept.length > 0 ? kept.join(' ') : null;
 }
 
-export function versionBody(version: Pick<ObjectVersionResponse, 'content' | 'contentFormat'>): VersionBody {
+/**
+ * Whether a Tiptap JSON body has nothing in it: no non-blank text and no leaf other than a
+ * paragraph, heading or hard break (an image, a wikilink or a rule counts). The same rule as
+ * the desktop's `versions::is_blank` / `doc_has_substance`. Not JSON → not blank (a v0.1
+ * plain-text note has text).
+ */
+function isBlankTiptap(content: string): boolean {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(content);
+  } catch {
+    return false;
+  }
+  const hasSubstance = (node: unknown): boolean => {
+    if (!node || typeof node !== 'object') return false;
+    const n = node as { type?: unknown; text?: unknown; content?: unknown };
+    if (typeof n.text === 'string' && n.text.trim()) return true;
+    if (Array.isArray(n.content) && n.content.length > 0) return n.content.some(hasSubstance);
+    const kind = typeof n.type === 'string' ? n.type : '';
+    return !['doc', 'paragraph', 'hardBreak', 'text', 'heading', ''].includes(kind);
+  };
+  return !!doc && typeof doc === 'object' && !hasSubstance(doc);
+}
+
+export function versionBody(
+  version: Pick<ObjectVersionResponse, 'content' | 'contentFormat'> & { title?: string | null },
+): VersionBody {
   const { content, contentFormat } = version;
-  if (!content.trim()) return { kind: 'text', text: '', banner: 'This version is empty.' };
+  // ADR-0055 Amendment 8: a title alone is a version, so a titled one with no body is not
+  // "empty"; only its text is.
+  const noText = (): VersionBody => ({
+    kind: 'text',
+    text: '',
+    banner: version.title?.trim() ? 'This version has a title but no text.' : 'This version is empty.',
+  });
+  if (!content.trim()) return noText();
+  // Review r24 (P3): a cleared rich note is stored as an empty Tiptap document, not "", and
+  // the same rule applies to it (mirrors the desktop recorder's `is_blank`).
+  if (contentFormat !== 'markdown' && isBlankTiptap(content)) return noText();
   const images = { n: 0 };
   if (contentFormat === 'markdown') {
     const text = replaceMarkdownDesktopImages(content, images);
@@ -378,7 +431,7 @@ export function versionBody(version: Pick<ObjectVersionResponse, 'content' | 'co
   if (reasons.length > 0) {
     return {
       kind: 'text',
-      text: flattenTiptap(rewritten),
+      text: flattenTiptap(JSON.stringify(wikilinksAsText(JSON.parse(rewritten)))),
       banner: joinBanners(
         `This version has ${reasons.join(' and ')}, shown as plain text. Open it on the desktop to see it as written.`,
         imagesBanner(images.n),

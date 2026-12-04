@@ -35,6 +35,8 @@ import {
   phoneCopyOwnerId,
   phoneCopyRescueKey,
 } from '../db/phoneCopySql';
+import { UNTITLED_LABEL } from '@tesseract/shared';
+
 import { DELETE_PUSH_REFUSAL_SQL, pushRefusalKey } from '../db/pushRefusalSql';
 import { flattenTiptap } from '../db/flatten';
 import { parsePhoneCopy, type PhoneCopy } from './phone-copy';
@@ -115,19 +117,23 @@ export function rescuedNoteFor(copy: PhoneCopy, owner: RescueOwner | null): Resc
 /**
  * Which copies a rescue takes:
  *  - `note`: every copy of this note, which is about to be deleted (a tombstone);
- *  - `orphans`: every copy whose note is no longer on the phone;
+ *  - `orphans`: every copy whose note is no longer on the phone, or is in the desktop's
+ *    Trash (v0.36 review: the phone has no Trash screen, so a trashed note's copy was out of
+ *    reach until the desktop restored or purged the note);
  *  - `vault-switch`: every copy whose note a Vault switch that keeps the unsent removes
  *    (it already reached the old Vault), or that is already gone. A copy of a note the
  *    switch keeps stays with its note, which goes to the new Vault with it.
  */
 export type RescueScope = { kind: 'note'; noteId: string } | { kind: 'orphans' } | { kind: 'vault-switch' };
 
-function takes(scope: RescueScope, owner: (RescueOwner & { unsent: boolean }) | null): boolean {
+type OwnerRow = RescueOwner & { unsent: boolean; trashed: boolean };
+
+function takes(scope: RescueScope, owner: OwnerRow | null): boolean {
   switch (scope.kind) {
     case 'note':
       return true;
     case 'orphans':
-      return owner === null;
+      return owner === null || owner.trashed;
     case 'vault-switch':
       return owner === null || !owner.unsent;
   }
@@ -145,7 +151,7 @@ export async function rescuePhoneCopies(
 ): Promise<string[]> {
   const prefix = scope.kind === 'note' ? phoneCopyKeyPrefix(scope.noteId) : PHONE_COPY_KEY_PREFIX;
   const copies = await exec(LIST_PHONE_COPIES_SQL, [prefix.length, prefix]);
-  const owners = new Map<string, (RescueOwner & { unsent: boolean }) | null>();
+  const owners = new Map<string, OwnerRow | null>();
   const made: string[] = [];
   for (const row of copies.rows) {
     const key = row.key;
@@ -162,6 +168,7 @@ export async function rescuePhoneCopies(
               content: (r.content as string | null | undefined) ?? null,
               contentFormat: (r.content_format as string | null | undefined) ?? null,
               unsent: Number(r.unsent) === 1,
+              trashed: Number(r.trashed) === 1,
             }
           : null,
       );
@@ -215,6 +222,13 @@ export function rescueMessage(r: PhoneCopyRescue): string {
   return r.reason === 'vault-switch'
     ? 'Your phone kept this note when it was paired with another Vault. It is your phone’s version of a note that stayed in the old Vault, and it syncs to this one like any note.'
     : 'Your phone kept this note when the note it belonged to was deleted on your desktop. It is your phone’s version of that note, and it syncs back to your desktop like any note.';
+}
+
+/** A missing note's link to a note one of its copies became. v0.36 review: a body-only copy
+ *  of an untitled note makes an untitled note, and the label read `[object Object]`
+ *  (`UNTITLED_LABEL` is a map by type, not a string). */
+export function rescuedNoteLinkLabel(title: string | null): string {
+  return `Open “${title?.trim() || UNTITLED_LABEL.note}”`;
 }
 
 /** The sentence a missing note's screen shows. */

@@ -6511,3 +6511,29 @@ red against a broken copy: 9 breaks in the first round, 21 in review round 1, 16
 round 3, 8 in round 4, 16 in round 5, 9 in round 6, 13 in round 7, 10 in round 8, 9 in round 9, 7 in
 round 10, 10 in round 11, 8 in round 12, 12 in round 13, 7 in round 14, 2 in round 15, 12 in round 16, 2 in round 17, 3 in round 18, 3 in round 19, 4 in round 20, 4 in round 21, 3 in round 22. Typecheck and lint pass. The round-5 to round-22 fixes
 haven't been on the test desktop yet.
+
+Fix round 23 (2026-12-01, the Codex review of `a3a6f8d..2d83bfe` and ADR-0055 Amendment 8):
+**a phone copy of a note in the desktop's Trash becomes a note of its own** at the next sync, like
+one whose note was purged (the phone has no Trash screen, so it was out of reach); the missing
+note's link to an untitled kept note reads "Open “New note”", not "[object Object]". **A title on
+its own counts** (the user's decision): a named note with no text has history, and a rename alone
+is a version, from the desktop or a phone push; restoring a version that differs only in its title
+restores the title. New rows in `user_test.md` § v0.36 and `mobile_test.md` § v0.35.
+Its independent review (Terra xhigh, `tmp/v0.36-review-r23.md`: 0 P1, 0 P2, 3 P3, all fixed the same day): a
+rename now makes its writer the note's latest writer, so a rename recorded later is labelled by who
+renamed it; restoring the version a titled note with no body already shows writes nothing; the phone
+says "This version has a title but no text." instead of "This version is empty."
+Device runs (2026-12-01, test desktop and test APK; Terra, then Sonnet; `tmp/device-run/report.md` §§
+"Round 23"): 32 more rows ticked across `user_test.md` and `mobile_test.md`, no new failure in this
+round's changes. Two defects found and fixed the same day: a phone version shown as plain text lost
+its wikilinks' words ("see   end"; now `[[label]]`, `versionBody`), and on the desktop Bold with only
+a caret left the "Updated from your phone" glow on (it ended on text changes only; now on stored-mark
+changes too). The light-mode status bar (white icons on a light screen) is the known open
+`KNOWN_ISSUES.md` row from 2026-10-12, app-wide, not this branch's.
+Independent review of the whole round (GPT-6.2 Sol high, `tmp/v0.36-review-r24-sol.md`: 0 P1, 0 P2,
+5 P3, all fixed 2026-12-05): keeping desktop typing over a named note the phone cleared no longer
+records the cleared note twice; a desktop patch that repeats the title is not a rename (a deferred
+phone rename keeps its Phone label); the phone treats an empty rich-text body like an empty one
+("This version has a title but no text."); the autosave Playwright test checks the body stored when
+the reconcile arrives (it had hooked the old `reconcile_wikilinks` command, which failed CI); the
+phone rename row names the 5-minute window.

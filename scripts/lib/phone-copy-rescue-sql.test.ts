@@ -192,6 +192,28 @@ describe("v0_35 round 13: copies left with no note", () => {
     expect(metaKeys(db).sort()).toEqual([phoneCopyKey("alive", 1_000), phoneCopyRescueKey("o")].sort());
   });
 
+  // v0.36 review (P2): the phone has no Trash screen, so a copy whose note the desktop
+  // trashed (soft-deleted, the row still here with `deleted_at`) was out of reach.
+  test("v0_36 a copy of a note in the desktop's Trash becomes a note too", async () => {
+    const db = phoneDb();
+    note(db, "trashed", "Desktop title", doc("desktop body"));
+    db.run("UPDATE objects SET deleted_at = 950 WHERE id = 'trashed'");
+    note(db, "alive", "Alive", doc("a"));
+    putCopy(db, "trashed", { setAsideAt: 1_000, desktopModifiedAt: 900, body: { content: doc("phone body"), format: "tiptap" } });
+    putCopy(db, "alive", { setAsideAt: 2_000, desktopModifiedAt: 900, body: { content: doc("stays"), format: "tiptap" } });
+
+    const made = await inTx(db, () => rescuePhoneCopies(execOf(db), { kind: "orphans" }, { reason: "deleted", now: 7_000, newId: () => "t" }));
+
+    expect(made).toEqual(["t"]);
+    // The body is the phone's; the title the copy left out is the (trashed) note's own.
+    expect(row(db, "t")).toMatchObject({ title: "Desktop title", content: doc("phone body"), needs_push: 1 });
+    const marker = db.query("SELECT value FROM sync_meta WHERE key = ?").get(phoneCopyRescueKey("t")) as { value: string };
+    expect(parsePhoneCopyRescue(marker.value)).toMatchObject({ fromNoteId: "trashed" });
+    expect(metaKeys(db).sort()).toEqual([phoneCopyKey("alive", 2_000), phoneCopyRescueKey("t")].sort());
+    // The trashed note itself is left alone: restoring it on the desktop still works.
+    expect(row(db, "trashed")).toMatchObject({ title: "Desktop title" });
+  });
+
   test("v0_35 the copy count names copies, not markers or other rows", () => {
     const db = phoneDb();
     putCopy(db, "a", { setAsideAt: 1, desktopModifiedAt: 1, title: { value: "x" } });
