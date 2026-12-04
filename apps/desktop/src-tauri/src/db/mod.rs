@@ -53,6 +53,9 @@ const MIGRATION_0022: &str = include_str!("migrations/0022_tag_links_repull.sql"
 // v0.31.31: 23, not 22 — v0.31.30's branch adds 0022 (see the file's header for the merge order).
 const MIGRATION_0023: &str = include_str!("migrations/0023_transcript_segments.sql");
 const MIGRATION_0024: &str = include_str!("migrations/0024_auto_timing_jobs.sql");
+// v0.35 (ADR-0055): the unmerged v0.32-iroh-prototype branch also has a 0025; whichever
+// merges second renumbers (see the file's header).
+const MIGRATION_0025: &str = include_str!("migrations/0025_object_versions.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -80,10 +83,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (22, MIGRATION_0022),
     (23, MIGRATION_0023),
     (24, MIGRATION_0024),
+    (25, MIGRATION_0025),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 24;
+pub(crate) const LATEST_VERSION: i64 = 25;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -91,9 +95,22 @@ pub fn open(db_path: &Path) -> Result<Connection> {
     register_sqlite_vec();
     let mut conn = Connection::open(db_path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
+    // v0.36 fix round 4: wait up to 5 s for a lock held by another process instead of
+    // failing at once. rusqlite already sets 5000 ms on every new connection
+    // (`inner_connection.rs`), so this pins that default rather than changing behaviour; a
+    // test fails if it ever becomes 0. Inside the app every query goes through one
+    // `Mutex<Connection>`, so it only matters when something outside holds the file. The
+    // device run's one "database is locked" (a card save while a test script read the Vault
+    // every 3 s from another process) is unexplained: it wasn't a missing timeout, and in WAL a
+    // reader doesn't block the writer. Seen only with that outside reader (review r4, P3-7).
+    conn.busy_timeout(std::time::Duration::from_millis(BUSY_TIMEOUT_MS))?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     let was: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     run_migrations(&mut conn)?;
+    // v0.36: a column added to the unreleased migration 0025 after some Vault copies ran it.
+    crate::commands::versions::ensure_draft_column(&conn);
+    // v0.35/v0.36 review (P1): the other objects added to 0025 after its first version.
+    repair_migration_0025(&conn);
     // v0.24.7's card-height correction only reaches a box when something lays that
     // box out, and nothing does that on launch — so on the first run after the
     // upgrade every existing box would keep the old engine's too-short height
@@ -108,6 +125,49 @@ pub fn open(db_path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// v0.35/v0.36 review (P1, "Vaults that already ran the earlier migration 0025 never receive
+/// the pending table"): migration 0025 is unreleased and grew after its first version — the
+/// test desktop and dev Vaults ran an earlier copy and sit at `user_version` 25, so they
+/// never run it again. Bring such a Vault up to the current 0025, idempotently, on every open:
+///
+/// - `objects.content_source` (v0.35 review round 2): who wrote a Note's body.
+/// - `pending_link_reconciles` (Amendment 3): without it every drain fails and every write
+///   that queues a Note (a markdown restore, a phone edit of a markdown Note) rolls back.
+/// - `object_versions.is_draft` (v0.36) is repaired by `versions::ensure_draft_column`.
+///
+/// Only at version 25 or later, so a Vault below it gets the real migration first. Each
+/// step is checked and logged on failure, never fatal: a Vault the user can't open is worse
+/// than one feature failing loudly. Nothing to do once 0025 is released as it stands.
+pub(crate) fn repair_migration_0025(conn: &Connection) {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+    if version < 25 {
+        return;
+    }
+    let has_column = |table: &str, column: &str| -> bool {
+        conn.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))
+            .and_then(|mut st| st.exists([column]))
+            .unwrap_or(true)
+    };
+    if !has_column("objects", "content_source") {
+        if let Err(e) = conn.execute_batch(
+            "ALTER TABLE objects ADD COLUMN content_source TEXT CHECK (content_source IN ('desktop','phone'))",
+        ) {
+            eprintln!("[tesseract] could not add objects.content_source: {e}");
+        }
+    }
+    if let Err(e) = conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS pending_link_reconciles ( \
+           object_id TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE, \
+           queued_at INTEGER NOT NULL \
+         )",
+    ) {
+        eprintln!("[tesseract] could not create pending_link_reconciles: {e}");
+    }
+}
+
+/// v0.36 fix round 4: how long a statement waits for another process's lock.
+pub(crate) const BUSY_TIMEOUT_MS: u64 = 5000;
+
 /// The schema version at which every box was re-laid-out once. A Vault that arrives
 /// already at or past this has had the pass; one below it has not.
 const BOX_RELAYOUT_VERSION: i64 = 16;
@@ -120,6 +180,49 @@ fn relayout_every_box(conn: &Connection) {
         Ok(0) => {}
         Ok(n) => eprintln!("[tesseract] re-laid out {n} collection box(es) after the upgrade"),
         Err(e) => eprintln!("[tesseract] could not re-lay out boxes after the upgrade: {e}"),
+    }
+}
+
+/// v0.35 review: what `in_savepoint` needs from a caller's error type, so writers that
+/// return `String` errors and writers that return `rusqlite::Error` share one helper.
+pub(crate) trait SavepointError {
+    fn from_sql(e: rusqlite::Error) -> Self;
+}
+
+impl SavepointError for rusqlite::Error {
+    fn from_sql(e: rusqlite::Error) -> Self {
+        e
+    }
+}
+
+impl SavepointError for String {
+    fn from_sql(e: rusqlite::Error) -> Self {
+        e.to_string()
+    }
+}
+
+/// v0.35 review (ADR-0055): run `body` atomically on a `&Connection`.
+///
+/// A SAVEPOINT, not `BEGIN`: outside a transaction it opens one, inside one (restore,
+/// the Obsidian import, a canvas import's `record_imports`) it nests, where a `BEGIN`
+/// would fail with "cannot start a transaction within a transaction". On an error the
+/// savepoint is rolled back and released, so the content write, `modified_at`, the jobs
+/// and the Note version it records all land together or not at all.
+pub(crate) fn in_savepoint<T, E: SavepointError>(
+    conn: &Connection,
+    body: impl FnOnce() -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    conn.execute_batch("SAVEPOINT tesseract_write").map_err(E::from_sql)?;
+    match body() {
+        Ok(v) => {
+            conn.execute_batch("RELEASE tesseract_write").map_err(E::from_sql)?;
+            Ok(v)
+        }
+        Err(e) => {
+            // Best effort: the original error is the one worth reporting.
+            let _ = conn.execute_batch("ROLLBACK TO tesseract_write; RELEASE tesseract_write");
+            Err(e)
+        }
     }
 }
 
@@ -190,7 +293,98 @@ fn apply_migration(conn: &mut Connection, n: i64, sql: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Migration 0025 as its first version ran (v0.35, before the review rounds): the
+    /// history table and its index, and nothing else.
+    const MIGRATION_0025_FIRST: &str = "
+        CREATE TABLE object_versions (
+          id             TEXT PRIMARY KEY,
+          object_id      TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+          title          TEXT,
+          content        TEXT NOT NULL,
+          content_format TEXT NOT NULL CHECK (content_format IN ('tiptap','markdown')),
+          source         TEXT NOT NULL CHECK (source IN ('desktop','phone','restore')),
+          byte_len       INTEGER NOT NULL,
+          created_at     INTEGER NOT NULL
+        );
+        CREATE INDEX idx_object_versions_object ON object_versions(object_id, created_at DESC);
+        PRAGMA user_version = 25;";
+
+    /// Review P1: a Vault that ran the first 0025 (user_version 25, none of the later
+    /// additions) is repaired when it is opened, and every later 0025 feature works on it.
+    #[test]
+    fn v0_35_a_vault_that_ran_the_first_migration_0025_is_repaired_on_open() {
+        let v = crate::test_support::TestVault::at_version(24);
+        v.conn.execute_batch(MIGRATION_0025_FIRST).unwrap();
+        let has = |c: &Connection, sql: &str| -> bool { c.prepare(sql).unwrap().exists([]).unwrap() };
+        assert!(!has(&v.conn, "SELECT 1 FROM sqlite_master WHERE name = 'pending_link_reconciles'"));
+        assert!(!has(&v.conn, "SELECT 1 FROM pragma_table_info('objects') WHERE name = 'content_source'"));
+
+        let conn = open(&v.vault_path().join("test.db")).unwrap();
+        let uv: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(uv, LATEST_VERSION);
+        assert!(has(&conn, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_link_reconciles'"));
+        assert!(has(&conn, "SELECT 1 FROM pragma_table_info('objects') WHERE name = 'content_source'"));
+        assert!(has(&conn, "SELECT 1 FROM pragma_table_info('object_versions') WHERE name = 'is_draft'"));
+
+        // The features work: a phone edit of a markdown note queues it and records its writer,
+        // the drain's commands read and clear it, and a purge cascades.
+        let id = crate::commands::objects::insert_object(
+            &conn,
+            &crate::models::NewObject {
+                r#type: "note".to_string(),
+                title: Some("md".to_string()),
+                content: Some("first".to_string()),
+                source: "import".to_string(),
+                canvas_id: None,
+                canvas_x: None,
+                canvas_y: None,
+                content_format: Some("markdown".to_string()),
+            },
+        )
+        .unwrap();
+        let patch = crate::models::ObjectPatch { content: Some("phone [[tsr:x|X]]".to_string()), ..Default::default() };
+        crate::commands::objects::patch_object_core_from(&conn, &id, &patch, crate::commands::versions::VersionSource::Phone)
+            .unwrap();
+        let writer: Option<String> =
+            conn.query_row("SELECT content_source FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(writer.as_deref(), Some("phone"));
+        assert_eq!(crate::commands::relationships::list_pending_link_reconciles_core(&conn).unwrap(), vec![id.clone()]);
+        crate::commands::relationships::reconcile_pending_links_core(&conn, &id, &[], Some("phone [[tsr:x|X]]"), "markdown")
+            .unwrap();
+        assert!(crate::commands::relationships::list_pending_link_reconciles_core(&conn).unwrap().is_empty());
+        crate::commands::relationships::queue_link_reconcile(&conn, &id, 1).unwrap();
+        conn.execute("DELETE FROM object_versions WHERE object_id = ?1", [&id]).unwrap();
+        conn.execute("DELETE FROM objects WHERE id = ?1", [&id]).unwrap();
+        assert!(crate::commands::relationships::list_pending_link_reconciles_core(&conn).unwrap().is_empty());
+
+        // Idempotent: opening again changes nothing and fails nothing.
+        drop(conn);
+        let again = open(&v.vault_path().join("test.db")).unwrap();
+        repair_migration_0025(&again);
+        assert!(has(&again, "SELECT 1 FROM sqlite_master WHERE name = 'pending_link_reconciles'"));
+    }
+
     use super::*;
+
+    /// v0.36 fix round 4: a write waits for another process's lock instead of failing with
+    /// "database is locked" (the device run's card save, while a script read the Vault).
+    #[test]
+    fn v0_36_a_write_waits_for_another_connections_lock() {
+        let v = crate::test_support::TestVault::new();
+        let path = v.vault_path().join("test.db");
+        let app = open(&path).unwrap();
+        let timeout: i64 = app.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
+        assert_eq!(timeout, BUSY_TIMEOUT_MS as i64);
+        // Another connection holds the write lock for a moment.
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            other.execute_batch("COMMIT").unwrap();
+        });
+        app.execute("UPDATE canvases SET name = name", []).expect("waited for the lock, then wrote");
+        releaser.join().unwrap();
+    }
     use crate::test_support::TestVault;
 
     /// The `objects` rebuild in 0007 is the single highest-risk step in v0.17:

@@ -3,6 +3,7 @@ import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import Placeholder from "@tiptap/extension-placeholder";
 import type { AnyExtension } from "@tiptap/react";
+import { LivePreview } from "./livePreview";
 
 /**
  * v0.17: the extension set shared by the full Notes editor and the Custom
@@ -21,6 +22,11 @@ import type { AnyExtension } from "@tiptap/react";
  * concrete: a checklist typed inside a text card is Tiptap nodes in that Note's
  * body and creates NO Objects. A `＋ Todo` card next to it is a real `task`
  * Object. Same visual, different model — v0.17 D7.
+ *
+ * v0.34: `LivePreview` (heading/quote markers on the active line, Backspace lowering a
+ * heading, `a. ` lettered lists) is in both, so a heading edits the same way on a
+ * card as in Notes. Its `| a | b |` table rule is a no-op here: the card's schema has
+ * no table node.
  */
 export function inlineNoteExtensions(placeholder: string): AnyExtension[] {
   return [
@@ -28,5 +34,6 @@ export function inlineNoteExtensions(placeholder: string): AnyExtension[] {
     TaskList,
     TaskItem.configure({ nested: true }),
     Placeholder.configure({ placeholder }),
+    LivePreview,
   ];
 }

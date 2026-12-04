@@ -3,7 +3,8 @@
 //! can never disagree about behavior, because there is only one implementation of
 //! each. Runs only while "Phone sync" is enabled in Settings (D1, off by default).
 
-mod handlers;
+pub(crate) mod announce;
+pub(crate) mod handlers;
 pub mod presence;
 
 use crate::vault::AppState;
@@ -61,20 +62,71 @@ pub(crate) fn clean_desktop_name(raw: Option<String>) -> Option<String> {
     raw.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
 }
 
-/// D4: first non-loopback, non-CGNAT private IPv4 — the LAN fallback address.
+/// D4: the LAN fallback address the pairing QR and mDNS advertise.
+///
+/// 2026-11-22: it used to be the *first* private IPv4 in Windows' adapter list, and on a
+/// PC with WSL that was the WSL virtual switch (`vEthernet (WSL …)`, 172.30.x.x), which
+/// no phone can reach, so pairing over local Wi-Fi did nothing at all. Now every adapter
+/// is ranked (`pick_lan_addr`): virtual switches and VPN adapters are skipped, home-router
+/// ranges beat the rest, and among equals the adapter the PC uses to reach the internet
+/// (`outbound_v4`) wins. The outbound address alone isn't trusted: a full-tunnel VPN with a
+/// private address (10.8.0.2) is "outbound" too, and a phone on Wi-Fi can't reach it.
 pub fn detect_lan_addr() -> Option<String> {
-    if_addrs::get_if_addrs().ok()?.into_iter().find_map(|iface| {
-        if iface.is_loopback() {
-            return None;
-        }
-        let std::net::IpAddr::V4(v4) = iface.addr.ip() else { return None };
-        let o = v4.octets();
-        let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
-        let is_private = o[0] == 10
-            || (o[0] == 172 && (16..=31).contains(&o[1]))
-            || (o[0] == 192 && o[1] == 168);
-        (is_private && !is_cgnat).then(|| v4.to_string())
-    })
+    let ifaces = if_addrs::get_if_addrs().ok()?;
+    pick_lan_addr(
+        ifaces.into_iter().filter(|i| !i.is_loopback()).filter_map(|i| match i.addr.ip() {
+            std::net::IpAddr::V4(v4) => Some((i.name, v4)),
+            std::net::IpAddr::V6(_) => None,
+        }),
+        outbound_v4(),
+    )
+}
+
+/// A private, non-CGNAT IPv4 (Tailscale's 100.64/10 is CGNAT and has its own address).
+fn is_lan_v4(v4: std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+    let is_private =
+        o[0] == 10 || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168);
+    is_private && !is_cgnat
+}
+
+/// The local address of the route to the internet. `connect` on a UDP socket sends
+/// nothing; it only asks the OS which source address it would use. None when offline.
+fn outbound_v4() -> Option<std::net::Ipv4Addr> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    match sock.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(v4) => Some(v4),
+        std::net::IpAddr::V6(_) => None,
+    }
+}
+
+/// The pick from `(adapter name, address)` pairs. Skips non-LAN addresses and adapters
+/// whose name says virtual switch or VPN; then prefers 192.168/16 over 10/8 over 172.16/12
+/// (home routers hand out the first; VPNs favour 10/8; WSL and Docker live in 172.16/12);
+/// among equal ranges the PC's outbound address wins. Pure, so the ranking has a test.
+pub(crate) fn pick_lan_addr(
+    ifaces: impl IntoIterator<Item = (String, std::net::Ipv4Addr)>,
+    outbound: Option<std::net::Ipv4Addr>,
+) -> Option<String> {
+    const SKIP: [&str; 14] = [
+        "vethernet", "wsl", "hyper-v", "docker", "virtualbox", "vmware", "vbox",
+        "vpn", "wireguard", "wintun", "openvpn", "nordlynx", "zerotier", "tap-",
+    ];
+    let range = |v4: std::net::Ipv4Addr| match v4.octets() {
+        [192, 168, ..] => 0,
+        [10, ..] => 1,
+        _ => 2,
+    };
+    ifaces
+        .into_iter()
+        .filter(|(name, v4)| {
+            let n = name.to_ascii_lowercase();
+            is_lan_v4(*v4) && !SKIP.iter().any(|v| n.contains(v))
+        })
+        .min_by_key(|(_, v4)| (range(*v4), Some(*v4) != outbound))
+        .map(|(_, v4)| v4.to_string())
 }
 
 /// D1: bearer-token check on every route, `/health` included — an unauthenticated
@@ -94,32 +146,13 @@ pub fn detect_lan_addr() -> Option<String> {
 /// plus a `last_seen_at` write that is throttled to once a minute per device (D10) —
 /// unthrottled, that write would land on the hot path of every page of every pull.
 async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: Next) -> Response {
-    let provided = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::to_string);
-    let Some(token) = provided else {
-        return unauthorized(&app);
-    };
-
     let device_id = {
         let state = app.state::<AppState>();
         let guard = state.db.lock().unwrap();
         let Some(conn) = guard.as_ref() else {
             return unauthorized(&app);
         };
-        match crate::pairing::device_for_token(conn, &token) {
-            Ok(Some((id, last_seen))) => {
-                let now = crate::commands::objects::now_ms();
-                // Best-effort: a failed last-seen write must not fail the request the
-                // user is actually making.
-                let _ = crate::pairing::touch_device_if_stale(conn, &id, last_seen, now);
-                Some(id)
-            }
-            _ => None,
-        }
+        caller_for_request(conn, req.headers(), crate::commands::objects::now_ms())
     };
 
     match device_id {
@@ -132,6 +165,30 @@ async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: N
             next.run(req).await
         }
         None => unauthorized(&app),
+    }
+}
+
+/// v0.35 review: the middleware's decision, split out so it has a test that sends real
+/// requests through a router (`v0_35_versions_refuse_a_missing_or_revoked_token`): the
+/// device for a `Bearer` token that is live (`device_for_token` filters `revoked_at IS
+/// NULL`), or `None` for no header, another scheme, or an unknown or revoked token.
+pub(crate) fn caller_for_request(
+    conn: &rusqlite::Connection,
+    headers: &axum::http::HeaderMap,
+    now: i64,
+) -> Option<String> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))?;
+    match crate::pairing::device_for_token(conn, token) {
+        Ok(Some((id, last_seen))) => {
+            // Best-effort: a failed last-seen write must not fail the request the
+            // user is actually making.
+            let _ = crate::pairing::touch_device_if_stale(conn, &id, last_seen, now);
+            Some(id)
+        }
+        _ => None,
     }
 }
 
@@ -296,6 +353,12 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
         .route("/objects", get(handlers::list_objects).post(handlers::create_object))
         .route("/objects/:id", patch(handlers::patch_object))
         .route("/objects/:id/attachments", get(handlers::list_attachments))
+        // v0.35 (ADR-0055): a Note's history, read-only. Inside `authenticated()` like
+        // every route but `/pair`; a test checks they stay here.
+        .route("/objects/:id/versions", get(handlers::list_object_versions))
+        .route("/objects/:id/versions/:version_id", get(handlers::get_object_version))
+        // ADR-0055 amendment: the phone restores through the desktop's restore.
+        .route("/objects/:id/versions/:version_id/restore", post(handlers::restore_object_version))
         .route(
             "/attachments/:id",
             get(handlers::get_attachment).put(handlers::put_attachment),
@@ -638,6 +701,57 @@ pub async fn stop(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-11-22: the user's PC lists the WSL switch (172.30.128.1) before Ethernet and
+    /// Wi-Fi, and the old "first private address" put it in the pairing QR.
+    #[test]
+    fn v0_36_lan_addr_skips_the_wsl_switch_and_prefers_192_168() {
+        use std::net::Ipv4Addr;
+        let pcs = || {
+            vec![
+                ("Tailscale".to_string(), Ipv4Addr::new(100, 102, 140, 112)),
+                ("vEthernet (WSL (Hyper-V firewall))".to_string(), Ipv4Addr::new(172, 30, 128, 1)),
+                ("Ethernet".to_string(), Ipv4Addr::new(192, 168, 1, 4)),
+                ("Wi-Fi".to_string(), Ipv4Addr::new(192, 168, 1, 2)),
+            ]
+        };
+        // Among the two home-router addresses, the outbound one wins.
+        assert_eq!(pick_lan_addr(pcs(), Some(Ipv4Addr::new(192, 168, 1, 2))).as_deref(), Some("192.168.1.2"));
+        assert_eq!(pick_lan_addr(pcs(), Some(Ipv4Addr::new(192, 168, 1, 4))).as_deref(), Some("192.168.1.4"));
+        // Offline (no outbound): still never the WSL switch.
+        assert_eq!(pick_lan_addr(pcs(), None).as_deref(), Some("192.168.1.4"));
+        // An unnamed 172.x adapter loses to a 10.x one on range alone.
+        let other = vec![
+            ("{GUID-1}".to_string(), Ipv4Addr::new(172, 17, 0, 1)),
+            ("{GUID-2}".to_string(), Ipv4Addr::new(10, 0, 0, 7)),
+        ];
+        assert_eq!(pick_lan_addr(other, None).as_deref(), Some("10.0.0.7"));
+        // Only CGNAT and virtual switches: nothing to advertise.
+        let none = vec![
+            ("Tailscale".to_string(), Ipv4Addr::new(100, 64, 0, 1)),
+            ("vEthernet (Default Switch)".to_string(), Ipv4Addr::new(172, 20, 0, 1)),
+        ];
+        assert_eq!(pick_lan_addr(none, None), None);
+    }
+
+    /// 2026-11-22 review: a full-tunnel VPN with a private address is the outbound route,
+    /// but a phone on Wi-Fi can't reach it. Wi-Fi must still win.
+    #[test]
+    fn v0_36_lan_addr_ignores_a_private_vpn_default_route() {
+        use std::net::Ipv4Addr;
+        let vpn = Ipv4Addr::new(10, 8, 0, 2);
+        let named = vec![
+            ("OpenVPN Data Channel Offload".to_string(), vpn),
+            ("Wi-Fi".to_string(), Ipv4Addr::new(192, 168, 1, 2)),
+        ];
+        assert_eq!(pick_lan_addr(named, Some(vpn)).as_deref(), Some("192.168.1.2"));
+        // A VPN adapter with an unhelpful name still loses to Wi-Fi's home-router range.
+        let unnamed = vec![
+            ("{GUID-VPN}".to_string(), vpn),
+            ("Wi-Fi".to_string(), Ipv4Addr::new(192, 168, 1, 2)),
+        ];
+        assert_eq!(pick_lan_addr(unnamed, Some(vpn)).as_deref(), Some("192.168.1.2"));
+    }
 
     /// v0.30.2: the header name is written twice — here and in the shared API
     /// contract the phone reads. Drift is silent: the phone sees no header, falls back

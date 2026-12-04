@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import type { Editor } from "@tiptap/react";
+import { TextSelection } from "@tiptap/pm/state";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import { useMenuFit } from "../lib/menuPosition";
 import "../ctx-menu.css";
 
@@ -21,6 +24,12 @@ import "../ctx-menu.css";
  * Hand-rolled rather than Radix for the same reason `CardContextMenu` is: it opens at
  * pointer coordinates against a target we found ourselves, not against a trigger
  * element we render.
+ *
+ * v0.34: inside the note editor it also has the table's row and column actions when
+ * the right-click lands in a table, and its edits go through the Tiptap editor (found
+ * on the editor's DOM node, where Tiptap puts it) rather than `execCommand`. The
+ * "empty thin bar" this menu sometimes drew was `useMenuFit` re-using a fit measured
+ * from the previous, already-removed menu (`lib/menuPosition.ts`).
  */
 
 type EditableEl = HTMLInputElement | HTMLTextAreaElement | HTMLElement;
@@ -35,7 +44,32 @@ type MenuState = {
   clipboard: string | null;
   /** A read-only or disabled field gets Copy and Select all, nothing that writes. */
   writable: boolean;
+  /** The Tiptap editor when the target is one, else null. */
+  editor: Editor | null;
+  /** The right-click landed inside a table in that editor. */
+  inTable: boolean;
 };
+
+/** Tiptap stores the editor on its root DOM node (`view.dom.editor`). */
+function tiptapEditorOf(el: EditableEl): Editor | null {
+  const editor = (el as HTMLElement & { editor?: Editor }).editor;
+  return editor && !editor.isDestroyed ? editor : null;
+}
+
+/**
+ * Put the caret where the user right-clicked, unless that is inside the current
+ * selection (then the selection is what Cut/Copy are for). Without this, a
+ * right-click in another table cell would add a row next to wherever the caret
+ * happened to be.
+ */
+function moveCaretToClick(editor: Editor, x: number, y: number) {
+  const hit = editor.view.posAtCoords({ left: x, top: y });
+  if (!hit) return;
+  const { from, to } = editor.state.selection;
+  if (hit.pos >= from && hit.pos <= to && from !== to) return;
+  const sel = TextSelection.near(editor.state.doc.resolve(hit.pos));
+  editor.view.dispatch(editor.state.tr.setSelection(sel));
+}
 
 /** `<input>` types you can actually type text into. `type` is missing → "text". */
 const TEXT_INPUT_TYPES = new Set([
@@ -73,6 +107,17 @@ function isWritable(el: EditableEl): boolean {
   return el.isContentEditable;
 }
 
+/**
+ * Text for an inline atom inside a copied selection. Without it `textBetween` gives a
+ * wikilink chip no text at all, so selecting only a chip hid Copy and Cut, and Cut of a
+ * mixed selection deleted a link it had not copied. A wikilink copies as `[[label]]`,
+ * the way it is written in markdown; other leaves (images) copy as nothing.
+ */
+function leafTextOf(node: PMNode): string {
+  if (node.type.name === "wikilink") return `[[${String(node.attrs.label ?? "")}]]`;
+  return "";
+}
+
 export default function TextContextMenu() {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const close = useCallback(() => setMenu(null), []);
@@ -84,10 +129,20 @@ export default function TextContextMenu() {
       // `native-menu.ts` already cancels the default, but this listener must not
       // depend on load order to be correct.
       e.preventDefault();
-      const selection = selectionIn(el);
-      const writable = isWritable(el);
       const x = e.clientX;
       const y = e.clientY;
+      const editor = tiptapEditorOf(el);
+      if (editor) moveCaretToClick(editor, x, y);
+      const selection = editor
+        ? editor.state.doc.textBetween(
+            editor.state.selection.from,
+            editor.state.selection.to,
+            "\n",
+            leafTextOf,
+          )
+        : selectionIn(el);
+      const writable = editor ? editor.isEditable : isWritable(el);
+      const inTable = !!editor && editor.isActive("table");
       // Reading the clipboard is what makes "Paste only when there's something to
       // paste" possible at all, and it is async — so the menu opens a tick late.
       // Nothing else in the app depends on that tick.
@@ -102,7 +157,7 @@ export default function TextContextMenu() {
             clipboard = null;
           }
         }
-        setMenu({ x, y, el, selection, clipboard, writable });
+        setMenu({ x, y, el, selection, clipboard, writable, editor, inTable });
       })();
     };
     window.addEventListener("contextmenu", onContextMenu);
@@ -146,16 +201,24 @@ export default function TextContextMenu() {
     void Promise.resolve(f()).finally(close);
   };
 
+  const { editor } = menu;
   const copy = () => writeText(menu.selection);
   const cut = async () => {
     await writeText(menu.selection);
-    document.execCommand("delete");
+    if (editor) editor.chain().focus().deleteSelection().run();
+    else document.execCommand("delete");
   };
   const paste = () => {
-    if (menu.clipboard) document.execCommand("insertText", false, menu.clipboard);
+    if (!menu.clipboard) return;
+    // `pasteText` runs ProseMirror's own paste path (input rules, link handling) —
+    // the same thing Ctrl+V of plain text does.
+    if (editor) editor.view.pasteText(menu.clipboard);
+    else document.execCommand("insertText", false, menu.clipboard);
   };
   const selectAll = () => {
-    if (menu.el instanceof HTMLInputElement || menu.el instanceof HTMLTextAreaElement) {
+    if (editor) {
+      editor.chain().focus().selectAll().run();
+    } else if (menu.el instanceof HTMLInputElement || menu.el instanceof HTMLTextAreaElement) {
       menu.el.select();
     } else {
       document.execCommand("selectAll");
@@ -179,6 +242,21 @@ export default function TextContextMenu() {
       {menu.selection && <button onClick={run(copy)}>Copy</button>}
       {menu.clipboard && <button onClick={run(paste)}>Paste</button>}
       <button onClick={run(selectAll)}>Select all</button>
+      {editor && menu.inTable && menu.writable && (
+        <>
+          <div className="ctx-sep" role="separator" />
+          <button onClick={run(() => void editor.chain().focus().addRowBefore().run())}>Insert row above</button>
+          <button onClick={run(() => void editor.chain().focus().addRowAfter().run())}>Insert row below</button>
+          <button onClick={run(() => void editor.chain().focus().addColumnBefore().run())}>Insert column left</button>
+          <button onClick={run(() => void editor.chain().focus().addColumnAfter().run())}>Insert column right</button>
+          <div className="ctx-sep" role="separator" />
+          <button onClick={run(() => void editor.chain().focus().deleteRow().run())}>Delete row</button>
+          <button onClick={run(() => void editor.chain().focus().deleteColumn().run())}>Delete column</button>
+          <button className="danger" onClick={run(() => void editor.chain().focus().deleteTable().run())}>
+            Delete table
+          </button>
+        </>
+      )}
     </div>
   );
 }

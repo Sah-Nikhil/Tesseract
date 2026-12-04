@@ -43,7 +43,13 @@ pub fn show_main_window(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
+    // v0.36 (review r4, P3-3): a ✕-to-tray still saving would hide the window again. Fix
+    // round 13: it ends that hide (and drops queued ones); the next queued close then starts.
+    crate::close::window_shown(app);
     let _ = win.show();
+    // v0.36 (ADR-0055 Amendment 6): the frontend offers the phone's version of any note whose
+    // typing a hide kept over a phone change.
+    let _ = app.emit(crate::close::WINDOW_SHOWN_EVENT, ());
     // A window hidden while minimized comes back minimized otherwise, which reads
     // as the click having done nothing.
     let _ = win.unminimize();
@@ -79,7 +85,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "tray_open" => show_main_window(app),
             "tray_sync" => run_sync_from_tray(app),
-            "tray_quit" => app.exit(0),
+            // v0.36 fix round 4: the editors save first; it still ends in `app.exit(0)`
+            // (`close::finish`), the one exit path.
+            "tray_quit" => crate::close::request(app, crate::close::CloseMode::Quit),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

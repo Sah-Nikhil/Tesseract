@@ -57,6 +57,12 @@ import {
 // v0.16: the settings chrome lives in its own module so KeyboardSection and
 // StartupSection can use it without a cycle back through this screen.
 import { ApplyButton, PageHeader, SettingRow, SettingsGroup, settingsCard } from "../components/settings-ui";
+import {
+  VERSION_HISTORY_CHOICES,
+  historyChoiceFromValue,
+  historyChoiceLabel,
+  historyChoiceValue,
+} from "../lib/noteHistory";
 import { draftChanged } from "../lib/settingsDraft";
 import { RetagBar, RetagCancelButton, useRetagBar } from "../components/RetagProgress";
 import { RetagDialog } from "../components/RetagDialog";
@@ -329,6 +335,34 @@ function GeneralSection() {
                 {READABLE_ZOOMS.map((z) => (
                   <SelectItem key={z} value={String(z)}>
                     {Math.round(z * 100)}%
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
+      </SettingsGroup>
+
+      {/* v0.35 (ADR-0055): how long each Note keeps its earlier versions. The daily
+          prune drops older ones (and thins what is left); a Note's newest version is
+          always kept. A plain number in config.json so a future plan can cap it. */}
+      <SettingsGroup title="Notes">
+        <SettingRow
+          label="Version history"
+          hint="How long each note keeps its earlier versions."
+          control={
+            <Select
+              value={historyChoiceValue(cfg?.versionHistoryDays)}
+              onValueChange={(v) => void patch({ versionHistoryDays: historyChoiceFromValue(v) })}
+              disabled={!cfg}
+            >
+              <SelectTrigger size="sm" aria-label="Version history" className="w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {VERSION_HISTORY_CHOICES.map((d) => (
+                  <SelectItem key={historyChoiceValue(d)} value={historyChoiceValue(d)}>
+                    {historyChoiceLabel(d)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -1185,7 +1219,7 @@ function PhoneSyncSection() {
   useEffect(() => {
     if (atCap) setPairing(null);
   }, [atCap]);
-  const visibleIds = visibleDeviceIds(devices.data ?? [], cfg?.maxDevices ?? 0);
+  const visibleIds = visibleDeviceIds(devices.data ?? []);
   const lastShownId = (devices.data ?? []).filter((d) => visibleIds.has(d.id)).at(-1)?.id;
   const listenError =
     cfg?.serverEnabled && serverStatus.data && !serverStatus.data.running ? serverStatus.data.error : null;
@@ -1229,11 +1263,10 @@ function PhoneSyncSection() {
               </span>
             }
           >
-            {devices.data && devices.data.length > 0 ? (
+            {devices.data && liveDevices.length > 0 ? (
               <div className="px-4 py-1">
-                {/* v0.30.3: at most `maxDevices` rows. Live phones always show;
-                    disconnected ones fill what room is left, newest first, and the rest
-                    fade out (`visibleDeviceIds`). A row that loses its slot collapses
+                {/* Only connected phones show (`visibleDeviceIds`, the user's rule
+                    2026-11-22); a disconnected one fades out. A row that loses its slot collapses
                     in place (height and opacity, 300ms) rather than vanishing, so the
                     list visibly makes room instead of jumping. Faded rows stay mounted,
                     `inert`, which is what lets CSS animate the change with no timers. */}
@@ -1275,7 +1308,7 @@ function PhoneSyncSection() {
                 )}
               </div>
             ) : (
-              <p className="m-0 px-4 py-3 text-[13px] text-muted-foreground">No phones paired yet.</p>
+              <p className="m-0 px-4 py-3 text-[13px] text-muted-foreground">No phones connected.</p>
             )}
 
             <SettingRow

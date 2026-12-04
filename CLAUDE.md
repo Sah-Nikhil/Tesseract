@@ -66,9 +66,12 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-10-20:** newest phase **v0.33** (desktop import copies without the database
+- **Snapshot, 2026-12-05:** newest phases **v0.34–v0.36** (Obsidian-like note editor, note
+  version history on the desktop and phone, the desktop hearing phone edits; PR #53, through
+  ADR-0055 Amendment 8; device rows still partly unticked in `user_test.md` § v0.34–v0.36 and
+  `mobile_test.md` § v0.35), after **v0.33** (desktop import copies without the database
   lock; test desktop checks pending; merged ahead of the unmerged v0.32 iroh branch, whose docs
-  will conflict, see `docs/plans/v0.33-import-without-db-lock.md`), after v0.32.1 (Android
+  will conflict, see `docs/plans/v0.33-import-without-db-lock.md`), and v0.32.1 (Android
   backup and device transfer off; APK and phone checks pending) and v0.32.2 (OTA removed; APK and phone checks pending;
   v0.31.36–37 not yet checked on the test desktop); newest release **0.16.1** (published locally
   2026-10-15; carries v0.21.5 and every
@@ -127,9 +130,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 51 written (0001–0054); one-line summaries and amendments in
+- ADRs: 52 written (0001–0055); one-line summaries and amendments in
   `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
-  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0055.**
+  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0056.**
 
 ## Rules for working here
 

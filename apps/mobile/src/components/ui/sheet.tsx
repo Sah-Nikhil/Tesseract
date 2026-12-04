@@ -45,10 +45,14 @@ export interface SheetProps {
    *  keyboard and the field and its buttons stay in view. The field itself must be
    *  gorhom's `BottomSheetTextInput`. Reasoning: `lib/sheet-keyboard.ts`. */
   keyboardAware?: boolean;
+  /** v0.35: false while the sheet shows work that must not be walked away from (a
+   *  phone restore in flight). Backdrop taps, the swipe down and Android's Back then do
+   *  nothing, rather than closing the sheet and only telling the caller afterwards. */
+  dismissible?: boolean;
   children?: ReactNode;
 }
 
-export function Sheet({ open, onClose, title, keyboardAware = false, children }: SheetProps) {
+export function Sheet({ open, onClose, title, keyboardAware = false, dismissible = true, children }: SheetProps) {
   const ref = useRef<BottomSheetModal>(null);
   const insets = useSafeAreaInsets();
   const tokens = useTokens();
@@ -73,11 +77,12 @@ export function Sheet({ open, onClose, title, keyboardAware = false, children }:
     if (!open) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (sheetBackAction(Keyboard.isVisible()) === 'hideKeyboard') Keyboard.dismiss();
-      else onClose();
+      // Consumed either way, so Back doesn't reach the navigator underneath either.
+      else if (dismissible) onClose();
       return true;
     });
     return () => sub.remove();
-  }, [open, onClose]);
+  }, [open, onClose, dismissible]);
 
   const renderBackdrop = useCallback(
     (props: BottomSheetBackdropProps) => (
@@ -85,12 +90,12 @@ export function Sheet({ open, onClose, title, keyboardAware = false, children }:
         {...props}
         appearsOnIndex={0}
         disappearsOnIndex={-1}
-        pressBehavior="close"
+        pressBehavior={dismissible ? 'close' : 'none'}
         opacity={1}
         style={[props.style, { backgroundColor: tokens.overlay }]}
       />
     ),
-    [tokens.overlay],
+    [tokens.overlay, dismissible],
   );
 
   // -1 is gorhom's closed index. A swipe-down dismiss has to report back, or the
@@ -109,7 +114,7 @@ export function Sheet({ open, onClose, title, keyboardAware = false, children }:
       // field or five status rows, and a half-screen sheet containing one input
       // is exactly what makes a dialog feel like a form.
       enableDynamicSizing
-      enablePanDownToClose
+      enablePanDownToClose={dismissible}
       // A sheet containing a text field (the rename dialog) must lift with the
       // keyboard. v0.31.12: `adjustResize` here told gorhom that Android resizes the
       // window, so it left the sheet where it was; under edge-to-edge the window does

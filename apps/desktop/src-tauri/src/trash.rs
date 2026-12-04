@@ -479,6 +479,36 @@ mod tests {
         assert_eq!(recent_still, 1, "within the 15-day window should be kept");
     }
 
+    /// v0.35 (ADR-0055): a Note purged from the Trash takes its version history with it
+    /// (`ON DELETE CASCADE`, which needs `PRAGMA foreign_keys` on — `db::open` sets it);
+    /// a Note still in the Trash keeps it.
+    #[test]
+    fn v0_35_purging_a_note_takes_its_versions_and_the_trash_keeps_them() {
+        let mut v = TestVault::new();
+        let fk: i64 = v.conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+        assert_eq!(fk, 1, "the cascade only fires with foreign keys on");
+        let gone = make_object(&v.conn, "note", "gone");
+        let kept = make_object(&v.conn, "note", "kept");
+        for id in [&gone, &kept] {
+            patch_object_core(&v.conn, id, &ObjectPatch { content: Some(format!("words of {id}")), ..Default::default() })
+                .unwrap();
+            patch_object_core(&v.conn, id, &ObjectPatch { deleted: Some(true), ..Default::default() }).unwrap();
+        }
+        let versions = |id: &str| -> i64 {
+            v.conn.query_row("SELECT COUNT(*) FROM object_versions WHERE object_id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((versions(&gone), versions(&kept)), (1, 1), "moving to the Trash keeps history");
+        let now = now_ms();
+        v.conn.execute("UPDATE objects SET deleted_at = ?1 WHERE id = ?2", params![now - 16 * DAY_MS, gone]).unwrap();
+        let vault_path = v.vault_path().to_path_buf();
+        assert_eq!(run_purge_pass(&mut v.conn, &vault_path).unwrap().purged, 1);
+        let versions = |id: &str| -> i64 {
+            v.conn.query_row("SELECT COUNT(*) FROM object_versions WHERE object_id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(versions(&gone), 0, "the purge took the history");
+        assert_eq!(versions(&kept), 1);
+    }
+
     #[test]
     fn v0_8_5_purge_writes_tombstone() {
         let mut v = TestVault::new();
