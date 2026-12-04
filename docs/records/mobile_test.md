@@ -3738,3 +3738,13 @@ once on the phone and let it sync, so one version says Phone.
 
 *2026-11-21: a current-source ARM64 Tesseract Test APK was built at `tmp/tesseract-test-v035-20261121.apk`, signed with the same debug certificate as the prior test APK. It was not installed: the phone remained in use or locked for the safety wait. A fresh test Vault requires a new pairing; earlier mobile passes and failures were observed on the older APK.*
 
+## v0.36.1 — WhatsApp voice notes reach the desktop (phone)
+
+The phone app is unchanged in this phase; these checks run against a desktop with v0.36.1.
+
+- [ ] **The stuck notes go through on their own.** On the real phone (the four WhatsApp notes
+      shared 2026-12-05, which got `API error 400` on every sync), sync once the real desktop
+      runs a release with v0.36.1. The Last error clears and the four memos' audio is on the
+      desktop. No new APK needed.
+- [ ] **A new share goes straight through** on the test phone (see `user_test.md` § v0.36.1 for
+      the desktop side).

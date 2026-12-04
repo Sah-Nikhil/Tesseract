@@ -26,6 +26,7 @@ import type {
   Tag,
   TagCount,
   TesseractObject,
+  ThirdPartyLicences,
 } from "@tesseract/shared";
 import type { TranscriptionMode } from "./transcriptionMode";
 
@@ -974,3 +975,8 @@ export const JOBS_FAILED_EVENT = "tesseract://jobs-failed";
 // (ImportProgress payloads) throughout — Settings.tsx listens for those separately.
 export const importObsidianVault = (vaultPath: string) =>
   invoke<ImportSummary>("import_obsidian_vault", { vaultPath });
+
+// v0.36.1 (ADR-0056): Settings → About → Third-party licences. Read from the bundled
+// `THIRD_PARTY_NOTICES.json` only when that view opens. Rejects with a sentence meant for
+// the user when the file is missing (a `--no-bundle` test build) or damaged.
+export const thirdPartyLicences = () => invoke<ThirdPartyLicences>("third_party_licences");

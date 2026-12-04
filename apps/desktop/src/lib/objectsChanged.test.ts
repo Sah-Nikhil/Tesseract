@@ -33,6 +33,7 @@ const NOT_OBJECT_QUERY_KEYS: Record<string, string> = {
   "tailscale-addr": "the network",
   removableDrives: "backup drives",
   snapshots: "backup snapshots",
+  "third-party-licences": "the bundled licence list (v0.36.1), fixed for the build",
   AUTOSTART_KEY: "the OS's launch-at-login switch",
 };
 

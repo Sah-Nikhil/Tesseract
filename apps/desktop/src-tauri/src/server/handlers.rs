@@ -772,11 +772,12 @@ pub(crate) async fn put_attachment(
         .get("objectId")
         .cloned()
         .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "objectId query param required".into()))?;
-    let mime = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_string();
+    // v0.36.1: parameters dropped (`audio/ogg; codecs=opus` → `audio/ogg`): they are not
+    // part of the file's type, and left in they became the file extension and failed its
+    // check. `application/ogg` is stored as `audio/ogg` (see `upload_mime`).
+    let mime = crate::commands::attachments::upload_mime(
+        headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+    );
     let state = app.state::<AppState>();
     let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized".to_string())?;
     // Refused before anything is read: a bad id or content type must not cost 200 MB of

@@ -119,6 +119,16 @@ the Tauri NSIS build, then copies the installer to
 `sha256sum -c`. Add `--skip-preflight` if you just ran the tests. Budget ~20 minutes; the
 first build ever also downloads onnxruntime binaries (needs network).
 
+**Third-party notices (v0.36.1, ADR-0056).** `release:desktop` runs
+`tauri build --config src-tauri/tauri.bundle.conf.json`. That config's `beforeBuildCommand`
+runs `scripts/third-party-notices.ts` first, which writes `THIRD_PARTY_NOTICES.txt` and
+`.json` into `apps/desktop/src-tauri/` (gitignored) from every crate and JS package the
+installer ships, and then bundles both files as resources. Settings → About → Third-party
+licences reads the JSON. **Never run a bare `tauri build` for a release:** it ships libopus
+with no BSD-3 notice and the licence view shows an error. `bun run notices` writes the files
+on their own, e.g. to look at them or to try the view in `bun run dev`. The build also needs
+CMake for libopus (`docs/ops/run.md` § 0).
+
 The env vars only exist in that shell — close it and they're gone, which is the point.
 *Since v0.28.3 they are optional:* `loadSigningEnv` reads them first (CI's source, which a
 local file never overrides) and otherwise dot-sources `scripts/release.secrets.ps1` through

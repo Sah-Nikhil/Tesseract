@@ -6537,3 +6537,54 @@ phone rename keeps its Phone label); the phone treats an empty rich-text body li
 ("This version has a title but no text."); the autosave Playwright test checks the body stored when
 the reconcile arrives (it had hooked the old `reconcile_wikilinks` command, which failed CI); the
 phone rename row names the 5-minute window.
+
+## v0.36.1 — WhatsApp voice notes reach the desktop; Third-party licences (2026-12-05, desktop)
+
+**Built on branch `t3/investigate-attachment-sync-error`; not merged; test desktop and phone
+checks pending.** Found on the real phone: four voice notes shared from WhatsApp, and the
+desktop's phone card showing `attachment 01a242a5-…: Error: API error 400` on every sync.
+WhatsApp labels them `audio/ogg; codecs=opus`; the desktop turned `ogg; codecs=opus` into the
+file extension and its path check refused it. Behind that, the desktop's decoder (symphonia 0.5,
+AAC only) could not decode Opus at all. Plan: `docs/plans/v0.36.1-whatsapp-voice-notes.md`;
+ADR-0056.
+
+- [x] **The upload keeps only the bare type** (`attachments::upload_mime`): parameters dropped,
+      lowercased, empty → `application/octet-stream`, and `application/ogg` stored as
+      `audio/ogg` (every desktop audio query filters `audio/%`). `IMPLEMENTATION_PLAN.md`
+      amended. The notes stuck on a phone go through on the next sync; no new APK.
+- [x] **The desktop decodes Ogg Opus with libopus** (`ai/audio.rs`): symphonia's `ogg` feature
+      plus `symphonia-adapter-libopus =0.2.9` (bundled libopus 1.6.1, built with CMake) in a
+      codec registry beside symphonia's own AAC decoder. Mono and stereo; other channel
+      mappings refused by name; OpusHead output gain applied; no exact gapless trim (the
+      output feeds Whisper). Desktop builds need CMake (`CMAKE` → Visual Studio's
+      `cmake.exe`, `docs/ops/run.md` § 0).
+- [x] **Settings → About → Third-party licences**: `scripts/third-party-notices.ts` writes
+      `THIRD_PARTY_NOTICES.txt`/`.json` from the shipped crate graph (per target), production
+      npm packages (no `@types/*`), libopus (from its bundled `COPYING`), ONNX Runtime 1.24.2
+      (pinned LICENSE and ThirdPartyNotices from Microsoft's PyPI wheel) and the bundled fonts
+      (Geist, Geist Mono, Excalidraw's Assistant; pinned OFL texts). The generator runs after
+      the frontend build and fails on an unlisted font in `dist/` or anything but the README in
+      `resources/bin/`. Bundled only through
+      `tauri.bundle.conf.json` (also used by `release.yml` and `release-desktop.ts`); a
+      `--no-bundle` test build shows why the list is missing. The approach follows Takyon's;
+      the list and the UI are Tesseract's.
+- [x] **From the independent reviews:** Codex GPT-6.1 Terra xhigh on the upload and decoder
+      (the `application/ogg` alias came from it); the Codex review of the licences stopped at
+      the account's spend cap, and CC_Alt Opus high reviewed them instead (no blocking
+      findings; its 8 were fixed: fonts listed, `@types/*` dropped, an open row's focus ring,
+      broader wiring tests, the `resources/bin/` guard, a visible skip, the toast asserted, a
+      compile-time `cfg`).
+- [x] **Tests (`v0_36_1_…`)**: cargo — the upload type, the `application/ogg` transcript queue,
+      Opus decode (WhatsApp-style mono, stereo with a dead channel, no extension hint, a
+      truncated file, gain, refused layouts, AAC unchanged), the notices command; TS — the
+      generator (edges, features, libopus, ONNX Runtime per target and version, release
+      wiring) and the view's helpers; Playwright — the list and its error state, light and
+      dark. Each proven red by breaking what it guards.
+- [x] **A WhatsApp-style speech fixture** (`whatsapp-style-speech.opus`): Windows
+      text-to-speech, encoded by ffmpeg with WhatsApp's settings, chosen by the user over
+      committing a real note; decodes at ffmpeg's length and level.
+- [ ] **Work `user_test.md` / `mobile_test.md` § v0.36.1** on the test desktop and phone, and
+      check the list in a real installer build.
+
+Suite: 638 cargo, 420 bun, 584 jest; all passing. Typecheck and lint pass (the 13 existing
+mobile lint warnings). Nothing was run on the test desktop or a phone.

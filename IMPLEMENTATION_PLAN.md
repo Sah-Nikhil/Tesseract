@@ -677,6 +677,13 @@ GET  /attachments/:id                  -> binary stream            (mobile downl
 PUT  /attachments/:id?objectId={id}    <- raw bytes, Content-Type = mime -> Attachment
                                             id is client-generated UUIDv7; objectId as a query param (not a JSON
                                             body, since the body is the raw file).
+                                            v0.36.1: Content-Type **parameters are dropped** before anything else
+                                            (`audio/ogg; codecs=opus` → `audio/ogg`, lowercased); the bare type
+                                            names the file and is what `attachments.mime_type` stores. An empty
+                                            result counts as `application/octet-stream`; `application/ogg` is
+                                            stored as `audio/ogg`, because every desktop audio query filters
+                                            `audio/%` and the phone files it as a voice memo. Before, the parameters
+                                            became the file extension and the path check answered 400.
                                             v0.31.21: **streamed to disk**, not buffered. The body goes to a
                                             uniquely named `.part` file beside its destination and is renamed over
                                             it once whole, so a dead connection cannot leave a truncated file that
@@ -960,6 +967,8 @@ interface VaultConfig {
 - **`contentHash` is synchronous** (re-check 2): a plain SHA-256, so a save flushed on unload sends its IPC within the same task, as before v0.36.
 - **Echo rule, round 2.** A stored body equal to the editor's base under a new `modifiedAt` (a title or pin change, a phone rename) is no news; if the strip was up for another body, it comes down (the phone undid its change).
 - **Reload signal** (plan decision 2026-11-19). A clean reload of the open note shows a toast "Updated from your phone" (one per note, replaced if repeated) whose "Show history" opens the History panel, and the changed span (`lib/phoneGlow.ts` `changedRange`) glows through the CSS Custom Highlight API (`CSS.highlights` name `tesseract-phone-edit`, `::highlight(tesseract-phone-edit)` and `@property --tesseract-phone-edit-highlight-opacity` in `editor.css`, colour `var(--primary)`), animated on the editor root with T3 Code's timing (pulse 650 ms, hold 1575 ms, fade 450 ms, peak 0.45, total 3000 ms; no pulse under `prefers-reduced-motion: reduce`), cleared at the end or on the first key or click in the note. No sound, no OS notification, only the open note.
+
+**v0.36.1 amendment (ADR-0056) — one Tauri command.** **`third_party_licences` → `ThirdPartyLicences`** (`packages/shared/src/licences.ts`: `{ components: { kind: 'crate' | 'c' | 'npm' | 'font', name, version, licence, licenceName, repository, texts: number[], canonical }[], texts: { name, text }[] }`), read by `notices.rs` from `THIRD_PARTY_NOTICES.json` in the resource folder (debug builds also beside `Cargo.toml`) only when Settings → About → Third-party licences opens, and passed through unparsed. Errors are one sentence for the user: missing (a `--no-bundle` test build, or in debug "run `bun run notices`"), unreadable, or damaged JSON. `scripts/third-party-notices.ts` writes the file and `THIRD_PARTY_NOTICES.txt` before every bundled `tauri build` (`tauri.bundle.conf.json`); both are gitignored. No route, no schema change, no `config.json` field.
 
 **v0.31.11 amendment (ADR-0050) — the transcription mode.** One `config.json` field (`transcriptionMode`), one field on `/health`, one authenticated route (`PUT /settings/transcription-mode`), one new `transcript_by` value (`'desktop_pending'`), and one Tauri event, **`settings-changed`** (no payload; `vault::SETTINGS_CHANGED_EVENT`, mirrored in `apps/desktop/src/lib/api.ts`): fired when `config.json` was changed by something other than the Settings screen, which today is only that route. `App.tsx` listens once and refetches the `["settings"]` query every pane reads. No migration on either app.
 

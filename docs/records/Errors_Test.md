@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-12-04T21:04:31.216Z — 2025/2025 passed, 0 failed
+**Last run:** 2026-12-04T22:37:57.528Z — 2069/2070 passed, 1 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -504,4 +504,27 @@ script overwrites — it always reflects the most recent run, pass or fail.
         at _runTestsForDescribeBlock (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:126:9)
     ```
   - Triage:
+
+## Run 2026-12-04T22:37:57.564Z — 1 failed / 2069 passed (cargo 0/740, bun 1/572, jest 0/758)
+
+- [ ] **[v0.36]** `v0_36 every query that can draw an Object is refreshed by a phone edit [31.93ms]` (bun)
+  - Error:
+    ```text
+    bun test v1.4.5 (a7733435c)
+    apps\desktop\src\lib\objectsChanged.test.ts:
+    72 |     // The scan found the screens' queries at all (a regex that matched nothing would pass).
+    73 |     expect(roots.has("objects")).toBe(true);
+    74 |     expect(roots.has("noteVersions")).toBe(true);
+    75 |     const covered = new Set<string>([...OBJECT_QUERY_ROOTS, ...PER_ID_QUERY_ROOTS]);
+    76 |     const missing = [...roots.keys()].filter((r) => !covered.has(r) && !(r in NOT_OBJECT_QUERY_KEYS));
+    77 |     expect(missing).toEqual([]);
+                             ^
+    error: expect(received).toEqual(expected)
+    - []
+    + [
+    +   "third-party-licences",
+    + ]
+    - Expected  - 1
+    ```
+  - Triage: 2026-12-05, merging v0.36.1 onto main's v0.36. The licences view's query key `third-party-licences` was neither refreshed nor listed; added to `NOT_OBJECT_QUERY_KEYS` (the bundled list is fixed for the build). Fixed; 572/572 after.
 
