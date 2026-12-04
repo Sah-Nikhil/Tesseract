@@ -16,6 +16,7 @@ mod link_preview;
 mod memo_timings;
 mod models;
 mod models_host;
+mod notices;
 mod obsidian;
 mod pairing;
 mod search;
@@ -361,6 +362,7 @@ pub fn run() {
             commands::system::failed_jobs,
             commands::system::failed_jobs_for_object,
             obsidian::import_obsidian_vault,
+            notices::third_party_licences,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

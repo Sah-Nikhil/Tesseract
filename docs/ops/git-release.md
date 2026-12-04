@@ -14,7 +14,11 @@ commits, pushes, **waits for a CI run to exist on that commit**, and only then p
 
 - **preflight** (ubuntu): typecheck + full test suite, and asserts the tag matches
   `apps/desktop/package.json`'s version.
-- **build-desktop** (windows): Tauri NSIS installer.
+- **build-desktop** (windows): Tauri NSIS installer. Since v0.33.1 both desktop builds pass
+  `--config src-tauri/tauri.bundle.conf.json`, which runs `scripts/third-party-notices.ts`
+  for the build's target and bundles `THIRD_PARTY_NOTICES.txt`/`.json` (ADR-0055;
+  `scripts/lib/third-party-notices.test.ts` fails if either build drops the flag). libopus
+  compiles with the runner's CMake.
 - **build-mobile** (ubuntu): `assembleRelease` → signed APK. The build itself is the
   composite action `.github/actions/android-apk`, which this job runs restore-only
   (v0.30.5).

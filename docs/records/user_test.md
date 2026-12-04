@@ -4192,3 +4192,33 @@ large image) somewhere outside the Vault. Never the real install or the real Vau
       no card appears for either, and `attachments/` has no new file or `.part`.
 - [ ] **Picking a file still works.** The canvas toolbar's import (file picker) on the Inbox and
       on a Custom Canvas each add the card where expected.
+
+## v0.33.1 — WhatsApp voice notes reach the desktop; Third-party licences
+
+Test desktop (a `TesseractTest` build of this branch) paired with the test phone, plus one
+bundled installer build for the licence list. Never the real install or the real Vault. The
+test desktop needs CMake to build (`docs/ops/run.md` § 0). Have two or three short WhatsApp
+voice notes you can share from the phone.
+
+- [ ] **A shared WhatsApp note uploads.** On the test phone, share a WhatsApp voice note to
+      Tesseract Test and let it sync. The desktop's phone card shows no Last error, and the
+      test Vault's `attachments/` holds a new `<id>.ogg` (not `.ogg; codecs=opus`).
+- [ ] **The desktop transcribes it.** With the transcription mode on `both`, the memo's draft
+      transcript is replaced by the desktop's within a minute or two; Insights → Background work
+      shows the `transcribe` job done, not failed. Repeat once with the mode on `desktop`: the
+      memo arrives with no transcript and gets the desktop's.
+- [ ] **It plays on the desktop.** Open the memo; the player plays the note from start to end.
+- [ ] **Recorded memos are unaffected.** Record a normal memo on the phone; it uploads and the
+      desktop transcribes it as before (the m4a path).
+- [ ] **The licence list is missing in a test build, and says so.** In the `--no-bundle` test
+      build, Settings → About → Third-party licences → View shows the sentence that the list is
+      not in this build, not an empty list.
+- [ ] **The licence list is there in an installer build.** Build with
+      `--config src-tauri/tauri.bundle.conf.json` (never run the installer on this machine;
+      unpack it or copy `THIRD_PARTY_NOTICES.json` beside the test `desktop.exe`, per
+      `docs/ops/paired-test-runs.md`): the list opens, searching `opus` finds libopus 1.6.1
+      (BSD-3-Clause, its COPYING text), `onnx` finds ONNX Runtime 1.24.2 with its LICENSE and
+      ThirdPartyNotices, `geist` finds Geist and Geist Mono (font, OFL-1.1), and a crate row
+      expands to its texts. No `@types/` rows. Light and dark both read.
+- [ ] **The installer still carries its resources.** The built installer still includes
+      `resources/bin/README.md` (the bundle config repeats the base `resources` list).

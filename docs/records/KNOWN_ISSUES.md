@@ -2828,3 +2828,11 @@ Still open: whether the second pass on long memos ever reaches 90%. 2026-10-12 (
 on the 28:30 memo (63%, twice, after a clean timestamps-off transcript), so long desktop memos
 keep no timings. Not a transcript regression; a possible follow-up
 is a looser threshold or chunked alignment, which would need the user's decision.
+
+## 2026-12-05 — WhatsApp voice notes shared to the phone never reach the desktop
+
+| Issue | Status | Detail |
+|---|---|---|
+| **Every upload of a shared WhatsApp voice note got a 400** | ✅ Fixed in code (test `v0_33_1_content_type_parameters_never_reach_the_file_name`); desktop check pending | Seen on the real phone: four `.opus` notes shared from WhatsApp, Last error `attachment 01a242a5-…: Error: API error 400` on every sync. WhatsApp labels them `audio/ogg; codecs=opus`. The phone strips the parameters to classify the file (`objectTypeForMime`) but stores and sends the raw type; the desktop's `ext_for_mime` fell through to the subtype, `ogg; codecs=opus` became the file extension, and `attachment_dest`'s path check refused it. `put_attachment` now drops the parameters (`bare_mime`) before the path check and stores the bare type. The phone retries on its own: the next sync after the fixed desktop runs uploads them, no new APK needed. |
+| **The phone's Last error hides the desktop's reason** | ⚪ Minor, open | `String(e)` on an `ApiError` prints only `API error 400`; the desktop's JSON body (`invalid attachment id or content type`) was dropped, which turned a one-line diagnosis into a code hunt. |
+| **The desktop can't decode Opus** | 🔍 Open, needs a decision | `ai::audio` uses symphonia with `isomp4` + `aac` only, and symphonia 0.5 has no Opus decoder. Once uploaded, a shared WhatsApp note's desktop `transcribe` job will fail: in `both` mode the phone's draft transcript stays (`finish_transcribe_job` releases the hold on failure); in `desktop` mode the note gets no transcript at all. Playback in the desktop app should work (WebView2 plays Ogg Opus), not checked. |

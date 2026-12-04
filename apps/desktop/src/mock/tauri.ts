@@ -568,6 +568,10 @@ const COMMANDS: Record<string, Handler> = {
     attachmentsCopied: 24,
     pruned: 1,
   }),
+  // v0.33.1: Settings → About → Third-party licences. A handful of real-looking rows
+  // rather than the ~800 a generated file holds; a spec swaps in an error with
+  // `setCommand` to see the missing-file message.
+  third_party_licences: () => vault.LICENCES,
   import_obsidian_vault: () => ({
     batchId: "batch-2",
     notesImported: 312,

@@ -75,10 +75,24 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `useState`.** The phone can change a setting too (`transcriptionMode`, v0.31.11);
   `App.tsx` refetches that query on the `settings-changed` event, and a copy would keep
   showing the old value.
-- No page descriptions (only Keyboard has one line). A hint is one line; anything longer
-  belongs in an ADR. Every pane renders `PageHeader`.
+- No page descriptions (only Keyboard and Third-party licences have one line). A hint is one
+  line; anything longer belongs in an ADR. Every pane renders `PageHeader`.
 - Panes: General (theme, link previews, tag suggestions, Startup & tray), Keyboard, AI models,
-  Phone sync, Backup, Import, About.
+  Phone sync, Backup, Import, About (version and updates; Third-party licences, a sub-view
+  that replaces the pane with a Back button, `components/ThirdPartyLicences.tsx`).
+- **Third-party licences (v0.33.1, ADR-0055)** come from `THIRD_PARTY_NOTICES.json`, which
+  `scripts/third-party-notices.ts` generates (gitignored) and `src-tauri/tauri.bundle.conf.json`
+  bundles. Rust's `third_party_licences` reads it only when the view opens. Name it only in
+  the bundle config, never in `tauri.conf.json`: a missing resource breaks every cargo build,
+  clippy and test run. A `--no-bundle` test build has no file; the view shows Rust's sentence
+  in place of the list, never an empty list. Every installer build passes
+  `--config src-tauri/tauri.bundle.conf.json` (a test checks `release.yml` and
+  `release-desktop.ts`). A new crate whose archive ships no licence file gets a pinned copy in
+  `scripts/licences/upstream/` (README there); a new SPDX id fails the generator until it is
+  named in `LICENCE_NAMES`. **A new font needs a `BUNDLED_FONTS` entry** with its pinned
+  licence: the bundle config runs the generator after `bun run build`, and a font file in
+  `dist/` that no entry covers fails it (so does anything but the README in
+  `resources/bin/`).
 - **The job queue is not in Settings and must not come back** (v0.30, ADR-0045). It lives in
   `components/BackgroundWorkPanel.tsx` on Insights. Only "Rebuild AI tags" and the
   failure-notification switch stay in Settings, under AI models → Background work. Every

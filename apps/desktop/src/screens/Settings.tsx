@@ -21,6 +21,7 @@ import {
   FolderInput,
   Info,
   Keyboard,
+  ScrollText,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -70,6 +71,7 @@ import {
 import { cn } from "../lib/utils";
 import KeyboardSection from "../components/KeyboardSection";
 import StartupSection from "../components/StartupSection";
+import ThirdPartyLicences from "../components/ThirdPartyLicences";
 import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
 import { supportsCloseToTray } from "../lib/platform";
 import * as api from "../lib/api";
@@ -1713,9 +1715,13 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
 function AboutSection() {
   const [version, setVersion] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  // v0.33.1: the licence list replaces the pane while open; its file is read only then.
+  const [licences, setLicences] = useState(false);
   useEffect(() => {
     void getVersion().then(setVersion);
   }, []);
+
+  if (licences) return <ThirdPartyLicences onBack={() => setLicences(false)} />;
 
   return (
     <>
@@ -1739,6 +1745,16 @@ function AboutSection() {
             >
               <Download />
               {checking ? "Checking…" : "Check for updates"}
+            </Button>
+          }
+        />
+        <SettingRow
+          label="Third-party licences"
+          hint="Every third-party component Tesseract ships, with its licence texts."
+          control={
+            <Button variant="outline" size="sm" onClick={() => setLicences(true)} aria-label="View third-party licences">
+              <ScrollText />
+              View
             </Button>
           }
         />

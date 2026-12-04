@@ -36,7 +36,11 @@ of truth.
 - check before "done": `bun run typecheck && bun run lint` (lint includes clippy
   `-D warnings`).
 - test: `bun run test` — **never bare `bun test`, `cargo test` or `jest`** (see § Testing).
-- generated files: `bun run tokens` (colours), `bun run brand` (icons); `bun run bump` only
+- every cargo command on the desktop crate needs CMake (libopus, v0.33.1): the user variable
+  `CMAKE` points at Visual Studio Build Tools' `cmake.exe`; a shell opened before it was set
+  needs `$env:CMAKE` (`docs/ops/run.md` § 0).
+- generated files: `bun run notices` (third-party licence list, run by every bundled `tauri
+  build`), `bun run tokens` (colours), `bun run brand` (icons); `bun run bump` only
   for release numbers.
 
 ## Structure
@@ -66,7 +70,10 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-10-20:** newest phase **v0.33** (desktop import copies without the database
+- **Snapshot, 2026-12-05:** newest phase **v0.33.1** (WhatsApp voice notes upload and are
+  transcribed by the desktop via libopus, ADR-0055, desktop builds need CMake; Settings → About →
+  Third-party licences; built on branch `t3/investigate-attachment-sync-error`, not merged, test
+  desktop and phone checks pending), after **v0.33** (desktop import copies without the database
   lock; test desktop checks pending; merged ahead of the unmerged v0.32 iroh branch, whose docs
   will conflict, see `docs/plans/v0.33-import-without-db-lock.md`), after v0.32.1 (Android
   backup and device transfer off; APK and phone checks pending) and v0.32.2 (OTA removed; APK and phone checks pending;
@@ -127,9 +134,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 51 written (0001–0054); one-line summaries and amendments in
+- ADRs: 52 written (0001–0055); one-line summaries and amendments in
   `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
-  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0055.**
+  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0056.**
 
 ## Rules for working here
 

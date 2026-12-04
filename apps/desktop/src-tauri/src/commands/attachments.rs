@@ -8,6 +8,28 @@ use tauri::{AppHandle, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use uuid::Uuid;
 
+/// A Content-Type without its parameters, lowercased: `audio/ogg; codecs=opus` →
+/// `audio/ogg`. WhatsApp labels every shared voice note that way, and the parameters
+/// fell through `ext_for_mime` into the file extension, where the path check refused
+/// them (400 on every upload, 2026-12-05). Empty when nothing is left.
+pub(crate) fn bare_mime(mime: &str) -> String {
+    mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase()
+}
+
+/// The type a phone upload is stored under: [`bare_mime`], with `application/ogg` read
+/// as `audio/ogg`. Some apps label an Ogg Opus voice note `application/ogg`, and the
+/// phone files those as voice memos (`objectTypeForMime`), but every desktop query that
+/// finds a memo's audio filters `mime_type LIKE 'audio/%'` (the transcript queue, the
+/// decoder, the Inspector's player), so under its own label the note would never be
+/// transcribed or played. Empty becomes `application/octet-stream`.
+pub(crate) fn upload_mime(content_type: Option<&str>) -> String {
+    match content_type.map(bare_mime).as_deref() {
+        None | Some("") => "application/octet-stream".to_string(),
+        Some("application/ogg") => "audio/ogg".to_string(),
+        Some(m) => m.to_string(),
+    }
+}
+
 fn ext_for_mime(mime: &str) -> &str {
     match mime {
         "image/png" => "png",
@@ -406,6 +428,53 @@ mod tests {
         assert!(!v.vault_path().join("../evil.m4a").exists());
         let att = write_attachment(&v.conn, v.vault_path(), "0198-abc_def", &object_id, b"x", "audio/m4a");
         assert!(att.file_path.ends_with("0198-abc_def.m4a"));
+    }
+
+    /// What `handlers::put_attachment` does with a WhatsApp voice note's Content-Type:
+    /// strip the parameters, then pass the path check. Before the strip, the subtype
+    /// `ogg; codecs=opus` became the extension and every upload got a 400.
+    #[test]
+    fn v0_33_1_content_type_parameters_never_reach_the_file_name() {
+        assert_eq!(bare_mime("audio/ogg; codecs=opus"), "audio/ogg");
+        assert_eq!(bare_mime(" Audio/OGG ;codecs=opus"), "audio/ogg");
+        assert_eq!(bare_mime("image/png"), "image/png");
+        assert_eq!(bare_mime("; codecs=opus"), "");
+
+        // What the handler actually calls.
+        assert_eq!(upload_mime(Some("audio/ogg; codecs=opus")), "audio/ogg");
+        assert_eq!(upload_mime(Some("Application/Ogg; codecs=opus")), "audio/ogg");
+        assert_eq!(upload_mime(Some("; codecs=opus")), "application/octet-stream");
+        assert_eq!(upload_mime(None), "application/octet-stream");
+        assert_eq!(upload_mime(Some("image/png")), "image/png");
+
+        let v = TestVault::new();
+        let object_id = make_object(&v.conn, "voice_memo", "memo");
+        let mime = upload_mime(Some("audio/ogg; codecs=opus"));
+        let att = write_attachment(&v.conn, v.vault_path(), "0198-wa", &object_id, b"x", &mime);
+        assert!(att.file_path.ends_with("0198-wa.ogg"), "got {}", att.file_path);
+        assert_eq!(att.mime_type.as_deref(), Some("audio/ogg"));
+    }
+
+    /// An Ogg voice note labelled `application/ogg` must still count as the memo's audio,
+    /// or `queue_desktop_transcript` (which looks for `audio/%`) never queues its job.
+    #[test]
+    fn v0_33_1_an_application_ogg_voice_note_queues_the_desktop_transcript() {
+        let v = TestVault::new();
+        let object_id = make_object(&v.conn, "voice_memo", "memo");
+        v.conn
+            .execute("UPDATE objects SET transcript_by = 'desktop_pending' WHERE id = ?1", [&object_id])
+            .unwrap();
+        let mime = upload_mime(Some("application/ogg; codecs=opus"));
+        write_attachment(&v.conn, v.vault_path(), "0198-ao", &object_id, b"x", &mime);
+        let jobs: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = 'transcribe'",
+                [&object_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(jobs, 1, "the upload must queue the desktop's transcribe job");
     }
 
     #[test]

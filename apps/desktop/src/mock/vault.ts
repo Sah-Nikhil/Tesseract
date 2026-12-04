@@ -23,6 +23,7 @@ import type {
   Relationship,
   Tag,
   TesseractObject,
+  ThirdPartyLicences,
   TypeCount,
 } from "@tesseract/shared";
 import type { Device, FailedJob, VaultConfig } from "../lib/api";
@@ -914,4 +915,88 @@ export const canvasPreviewFor = (hostObjectId: string) => {
       children.find((c) => c.type === "image")?.attachmentPath ?? null,
     sampleTitles: children.slice(0, 3).map((c) => c.title ?? "Untitled"),
   };
+};
+
+// --- Third-party licences (v0.33.1) ------------------------------------------
+
+const BSD3_LIBOPUS =
+  "Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,\n                    Jean-Marc Valin, Timothy B. Terriberry,\n                    CSIRO, Gregory Maxwell, Mark Borgerding,\n                    Erik de Castro Lopo, Mozilla, Amazon\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions\nare met:\n\n- Redistributions of source code must retain the above copyright\nnotice, this list of conditions and the following disclaimer.\n\n- Redistributions in binary form must reproduce the above copyright\nnotice, this list of conditions and the following disclaimer in the\ndocumentation and/or other materials provided with the distribution.";
+
+/**
+ * A few rows in the generated file's shape (`scripts/third-party-notices.ts`): crates,
+ * then bundled C, then npm; one with two texts, one on the canonical fallback, and
+ * libopus, the entry that made the list necessary.
+ */
+export const LICENCES: ThirdPartyLicences = {
+  components: [
+    {
+      kind: "crate",
+      name: "opusic-sys",
+      version: "0.7.9",
+      licence: "BSD-3-Clause",
+      licenceName: 'BSD 3-Clause "New" or "Revised" License (BSD-3-Clause)',
+      repository: "https://github.com/DoumanAsh/opusic-sys",
+      texts: [0],
+      canonical: false,
+    },
+    {
+      kind: "crate",
+      name: "serde",
+      version: "1.0.228",
+      licence: "MIT OR Apache-2.0",
+      licenceName: "MIT License (MIT) OR Apache License 2.0 (Apache-2.0)",
+      repository: "https://github.com/serde-rs/serde",
+      texts: [1, 2],
+      canonical: false,
+    },
+    {
+      kind: "crate",
+      name: "symphonia-format-ogg",
+      version: "0.5.5",
+      licence: "MPL-2.0",
+      licenceName: "Mozilla Public License 2.0 (MPL-2.0)",
+      repository: "https://github.com/pdeljanov/Symphonia",
+      texts: [3],
+      canonical: false,
+    },
+    {
+      kind: "c",
+      name: "libopus",
+      version: "1.6.1",
+      licence: "BSD-3-Clause",
+      licenceName: 'BSD 3-Clause "New" or "Revised" License (BSD-3-Clause)',
+      repository: "https://gitlab.xiph.org/xiph/opus",
+      texts: [4],
+      canonical: false,
+    },
+    {
+      kind: "npm",
+      name: "@excalidraw/excalidraw",
+      version: "0.18.1",
+      licence: "MIT",
+      licenceName: "MIT License (MIT)",
+      repository: "https://github.com/excalidraw/excalidraw.git",
+      texts: [5],
+      canonical: true,
+    },
+    {
+      kind: "npm",
+      name: "react",
+      version: "19.1.0",
+      licence: "MIT",
+      licenceName: "MIT License (MIT)",
+      repository: "https://github.com/facebook/react.git",
+      texts: [6],
+      canonical: false,
+    },
+  ],
+  texts: [
+    { name: "LICENSE", text: BSD3_LIBOPUS },
+    { name: "LICENSE-APACHE", text: "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/" },
+    { name: "LICENSE-MIT", text: "Permission is hereby granted, free of charge, to any\nperson obtaining a copy of this software." },
+    { name: "LICENSE (upstream source)", text: "Mozilla Public License Version 2.0\n==================================" },
+    { name: "COPYING", text: BSD3_LIBOPUS },
+    { name: "MIT", text: "MIT License\n\nCopyright (c) <year> <copyright holders>" },
+    { name: "LICENSE", text: "MIT License\n\nCopyright (c) Meta Platforms, Inc. and affiliates." },
+  ],
 };

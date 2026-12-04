@@ -3516,3 +3516,14 @@ changes with a reinstall. Install it in place over the current test build.
       empty (no notes, not paired). The cloud check above (`bmgr backupnow`) doesn't cover this:
       on Android 12+ some manufacturers run D2D even with `allowBackup="false"`, and only the
       rules file stops it. If neither can run, write down that D2D is unverified.
+
+## v0.33.1 — WhatsApp voice notes reach the desktop (phone)
+
+The phone app is unchanged in this phase; these checks run against a desktop with v0.33.1.
+
+- [ ] **The stuck notes go through on their own.** On the real phone (the four WhatsApp notes
+      shared 2026-12-05, which got `API error 400` on every sync), sync once the real desktop
+      runs a release with v0.33.1. The Last error clears and the four memos' audio is on the
+      desktop. No new APK needed.
+- [ ] **A new share goes straight through** on the test phone (see `user_test.md` § v0.33.1 for
+      the desktop side).

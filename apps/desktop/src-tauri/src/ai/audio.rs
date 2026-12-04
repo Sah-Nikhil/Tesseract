@@ -16,16 +16,60 @@
 //! The output is deliberately a WAV rather than a float array, because the server
 //! takes a file upload on `/inference`, not a sample buffer. It is built in memory —
 //! no temp file, no `--tmp-dir`, no ffmpeg anywhere in the path.
+//!
+//! v0.33.1 (ADR-0055): Ogg Opus too — WhatsApp voice notes shared to the phone.
+//! symphonia 0.5 has no Opus decoder, so the codec registry below adds libopus
+//! (`symphonia-adapter-libopus`) beside symphonia's own codecs; AAC still goes through
+//! symphonia's decoder, exactly as before.
+
+use std::sync::OnceLock;
 
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::codecs::{CodecRegistry, DecoderOptions, CODEC_TYPE_OPUS};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
+use symphonia_adapter_libopus::OpusDecoder;
 
 use crate::sync::config::WHISPER_SAMPLE_RATE;
+
+/// symphonia's enabled codecs (AAC) plus libopus for Opus. Built once.
+fn codecs() -> &'static CodecRegistry {
+    static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_all::<OpusDecoder>();
+        registry
+    })
+}
+
+/// What `decode_to_mono_16k` needs from an Ogg Opus identification header
+/// (`OpusHead`, RFC 7845 §5.1): the output gain as a linear factor, after refusing
+/// a channel mapping the libopus adapter would decode wrongly.
+///
+/// The adapter drives libopus's single-stream decoder, which is right for mapping
+/// family 0 (mono or stereo, one stream). Family 1 or 255 can pack the channels into
+/// several streams, and the single-stream decoder would turn that into noise that
+/// Whisper transcribes as words, so those are refused by name instead. Exact gapless
+/// trimming is not attempted here: the samples go to Whisper, not to a speaker.
+pub(crate) fn opus_head_gain(head: &[u8]) -> Result<f32, String> {
+    if head.len() < 19 || &head[..8] != b"OpusHead" {
+        return Err("the Opus stream has no valid OpusHead header".to_string());
+    }
+    let family = head[18];
+    if family != 0 {
+        return Err(format!(
+            "unsupported Opus channel mapping family {family} ({} channels); only mono and stereo voice notes are supported",
+            head[9]
+        ));
+    }
+    // Q7.8 decibels, to be applied to the decoded output (RFC 7845 §5.1).
+    let gain_db = f32::from(i16::from_le_bytes([head[16], head[17]])) / 256.0;
+    Ok(10f32.powf(gain_db / 20.0))
+}
 
 /// Decoded audio, already mono and already at [`WHISPER_SAMPLE_RATE`].
 #[derive(Debug, Clone, PartialEq)]
@@ -76,8 +120,18 @@ pub fn decode_to_mono_16k(bytes: Vec<u8>, hint_ext: Option<&str>) -> Result<Pcm,
         .ok_or("the audio file has no playable track")?;
     let track_id = track.id;
     let codec = track.codec_params.codec;
+    let gain = if codec == CODEC_TYPE_OPUS {
+        let head = track
+            .codec_params
+            .extra_data
+            .as_deref()
+            .ok_or("the Opus stream has no OpusHead header")?;
+        opus_head_gain(head)?
+    } else {
+        1.0
+    };
 
-    let mut decoder = symphonia::default::get_codecs()
+    let mut decoder = codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         // ADR-0044: "Great, with minor issues" is not a guarantee, and this is the
         // path an HE-AAC or ALAC file takes. Say which codec was refused — a silent
@@ -125,7 +179,11 @@ pub fn decode_to_mono_16k(bytes: Vec<u8>, hint_ext: Option<&str>) -> Result<Pcm,
         return Err("the audio file decoded to no frames".to_string());
     }
 
-    let mono = downmix_to_mono(&interleaved, channels);
+    let mut mono = downmix_to_mono(&interleaved, channels);
+    if gain != 1.0 {
+        // `to_wav_16bit_mono` clamps, so a positive gain can't wrap.
+        mono.iter_mut().for_each(|s| *s *= gain);
+    }
     let samples = resample_linear(&mono, source_rate, WHISPER_SAMPLE_RATE);
 
     Ok(Pcm {
@@ -433,5 +491,124 @@ mod tests {
             44 + pcm.samples.len() * 2,
             "header plus one i16 per sample"
         );
+    }
+
+    // ---- v0.33.1: Ogg Opus (ADR-0055) ------------------------------------------
+    //
+    // Generated with ffmpeg's libopus (2026-12-05), at the settings WhatsApp uses for
+    // a voice note (16 kbps mono, `-application voip`) and a 32 kbps stereo file whose
+    // left channel is silent. Both are a 440 Hz sine at amplitude 0.5 for 2 s. Levels
+    // measured independently with ffmpeg's `volumedetect`:
+    //   mono:   mean -9.0 dB (RMS 0.355), max -5.6 dB (peak 0.52); ffprobe 2.0065 s
+    //   stereo: averaged to mono, mean -15.0 dB (RMS 0.178), max -11.9 dB (peak 0.25)
+    const OPUS_MONO: &[u8] = include_bytes!("../../fixtures/audio/tone-opus-mono.ogg");
+    const OPUS_STEREO: &[u8] =
+        include_bytes!("../../fixtures/audio/tone-opus-stereo-right-only.ogg");
+
+    fn rms(pcm: &Pcm) -> f64 {
+        (pcm.samples.iter().map(|s| f64::from(*s) * f64::from(*s)).sum::<f64>()
+            / pcm.samples.len() as f64)
+            .sqrt()
+    }
+
+    fn peak(pcm: &Pcm) -> f32 {
+        pcm.samples.iter().fold(0f32, |a, s| a.max(s.abs()))
+    }
+
+    #[test]
+    fn v0_33_1_decodes_a_whatsapp_style_ogg_opus_voice_note() {
+        let pcm = decode_to_mono_16k(OPUS_MONO.to_vec(), Some("ogg"))
+            .expect("an Ogg Opus voice note must decode");
+        assert_eq!(pcm.sample_rate, WHISPER_SAMPLE_RATE);
+        let secs = pcm.duration_secs();
+        assert!((1.95..=2.1).contains(&secs), "expected about 2s, got {secs}");
+        let rms = rms(&pcm);
+        assert!((0.30..=0.40).contains(&rms), "ffmpeg measures RMS 0.355, got {rms}");
+        let peak = peak(&pcm);
+        assert!((0.45..=0.65).contains(&peak), "ffmpeg measures peak 0.52, got {peak}");
+    }
+
+    /// The mime hint is only a hint: a file uploaded with no extension still decodes.
+    #[test]
+    fn v0_33_1_ogg_opus_decodes_without_an_extension_hint() {
+        let pcm = decode_to_mono_16k(OPUS_MONO.to_vec(), None).expect("probe must find Ogg");
+        assert!((1.95..=2.1).contains(&pcm.duration_secs()));
+    }
+
+    /// The dead-channel case again, through the Opus path: averaging, not channel 0.
+    #[test]
+    fn v0_33_1_decodes_stereo_opus_and_keeps_the_live_channel() {
+        let pcm = decode_to_mono_16k(OPUS_STEREO.to_vec(), Some("ogg"))
+            .expect("a stereo Ogg Opus file must decode");
+        assert_eq!(pcm.sample_rate, WHISPER_SAMPLE_RATE);
+        assert!((1.95..=2.1).contains(&pcm.duration_secs()));
+        let rms = rms(&pcm);
+        assert!((0.15..=0.21).contains(&rms), "ffmpeg measures RMS 0.178, got {rms}");
+    }
+
+    /// A file cut short mid-stream must fail or decode what it has, never panic.
+    #[test]
+    fn v0_33_1_a_truncated_opus_file_does_not_panic() {
+        let cut = OPUS_MONO[..OPUS_MONO.len() / 2].to_vec();
+        if let Ok(pcm) = decode_to_mono_16k(cut, Some("ogg")) {
+            assert!(pcm.duration_secs() < 2.0);
+        }
+    }
+
+    fn opus_head(gain_q78: i16, family: u8, channels: u8) -> Vec<u8> {
+        let mut h = b"OpusHead".to_vec();
+        h.push(1); // version
+        h.push(channels);
+        h.extend_from_slice(&312u16.to_le_bytes()); // pre-skip
+        h.extend_from_slice(&48_000u32.to_le_bytes()); // input rate
+        h.extend_from_slice(&gain_q78.to_le_bytes());
+        h.push(family);
+        h
+    }
+
+    #[test]
+    fn v0_33_1_opus_head_gain_is_read_as_q7_8_decibels() {
+        assert_eq!(opus_head_gain(&opus_head(0, 0, 1)).unwrap(), 1.0);
+        // +6.02 dB doubles, -6.02 dB halves.
+        let up = opus_head_gain(&opus_head(1541, 0, 1)).unwrap();
+        assert!((up - 2.0).abs() < 0.01, "got {up}");
+        let down = opus_head_gain(&opus_head(-1541, 0, 2)).unwrap();
+        assert!((down - 0.5).abs() < 0.01, "got {down}");
+    }
+
+    #[test]
+    fn v0_33_1_multistream_opus_is_refused_by_name() {
+        let err = opus_head_gain(&opus_head(0, 1, 6)).unwrap_err();
+        assert!(err.contains("mapping family 1"), "got {err}");
+        assert!(opus_head_gain(b"OpusTags........xxx").is_err());
+        assert!(opus_head_gain(b"OpusHead").is_err(), "too short");
+    }
+
+    /// Speech, encoded the way WhatsApp encodes a voice note: Windows' text-to-speech
+    /// saying a neutral sentence (11.54 s), then ffmpeg `-ac 1 -ar 16000 -c:a libopus
+    /// -b:a 16k -vbr on -application voip -frame_duration 20 -f ogg` (2026-12-05). The user
+    /// chose this over committing one of their real notes. ffmpeg measures it at 11.5495 s,
+    /// mean -22.4 dB (RMS 0.076), max -1.2 dB (peak 0.87). Unlike the tones, speech has
+    /// pauses and a wide level range, which is what Whisper actually receives.
+    const WHATSAPP_SPEECH: &[u8] = include_bytes!("../../fixtures/audio/whatsapp-style-speech.opus");
+
+    #[test]
+    fn v0_33_1_decodes_a_whatsapp_style_speech_note_at_ffmpegs_length_and_level() {
+        let pcm = decode_to_mono_16k(WHATSAPP_SPEECH.to_vec(), Some("ogg"))
+            .expect("a WhatsApp-style speech note must decode");
+        assert_eq!(pcm.sample_rate, WHISPER_SAMPLE_RATE);
+        let secs = pcm.duration_secs();
+        assert!((11.45..=11.65).contains(&secs), "ffprobe says 11.55 s, got {secs}");
+        let rms = rms(&pcm);
+        assert!((0.06..=0.095).contains(&rms), "ffmpeg measures RMS 0.076, got {rms}");
+        let peak = peak(&pcm);
+        assert!((0.75..=1.0).contains(&peak), "ffmpeg measures peak 0.87, got {peak}");
+    }
+
+    /// The existing AAC fixtures still decode with the registry that now holds libopus.
+    #[test]
+    fn v0_33_1_adding_opus_leaves_aac_decoding_alone() {
+        let pcm = decode_to_mono_16k(TONE_16K.to_vec(), Some("m4a")).expect("AAC still decodes");
+        assert_is_the_tone(&pcm, "16 kHz fixture after v0.33.1");
     }
 }
