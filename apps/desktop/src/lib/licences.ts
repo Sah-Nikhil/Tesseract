@@ -1,4 +1,4 @@
-// v0.33.1 (ADR-0055): the pure parts of Settings → About → Third-party licences
+// v0.36.1 (ADR-0056): the pure parts of Settings → About → Third-party licences
 // (`components/ThirdPartyLicences.tsx`), so the search and the row keys have tests.
 
 import type { LicenceComponent, LicenceKind } from "@tesseract/shared";

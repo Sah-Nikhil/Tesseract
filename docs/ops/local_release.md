@@ -119,7 +119,7 @@ the Tauri NSIS build, then copies the installer to
 `sha256sum -c`. Add `--skip-preflight` if you just ran the tests. Budget ~20 minutes; the
 first build ever also downloads onnxruntime binaries (needs network).
 
-**Third-party notices (v0.33.1, ADR-0055).** `release:desktop` runs
+**Third-party notices (v0.36.1, ADR-0056).** `release:desktop` runs
 `tauri build --config src-tauri/tauri.bundle.conf.json`. That config's `beforeBuildCommand`
 runs `scripts/third-party-notices.ts` first, which writes `THIRD_PARTY_NOTICES.txt` and
 `.json` into `apps/desktop/src-tauri/` (gitignored) from every crate and JS package the

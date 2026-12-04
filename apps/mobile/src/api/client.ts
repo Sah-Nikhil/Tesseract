@@ -9,6 +9,11 @@ import type {
   IncomingObject,
   Insight,
   ObjectsPage,
+  ObjectVersionResponse,
+  ObjectVersionRestoreRequest,
+  ObjectVersionRestoreResponse,
+  ObjectVersionsResponse,
+  ObjectVersionSummary,
   PairRequest,
   PairResponse,
   PatchRequest,
@@ -23,8 +28,26 @@ import type {
   TranscriptionModeRequest,
   TranscriptionModeResponse,
 } from '@tesseract/shared';
-import { RESTARTED_HEADER, SEARCH_PATH, TRANSCRIPTION_MODE_PATH, VAULT_ID_HEADER } from '@tesseract/shared';
+import {
+  objectVersionPath,
+  objectVersionRestorePath,
+  objectVersionsPath,
+  RESTARTED_HEADER,
+  SEARCH_PATH,
+  TRANSCRIPTION_MODE_PATH,
+  VAULT_ID_HEADER,
+} from '@tesseract/shared';
 import { retryAfterRestart } from '../lib/restart-retry';
+import {
+  historyFailureForStatus,
+  historyGate,
+  loadHistory,
+  parseVersion,
+  parseVersionList,
+  type HistoryFailure,
+  type HistoryOutcome,
+} from '../lib/note-history';
+import { parseRestoredObject, type RestoreCallResult } from '../lib/note-restore';
 
 import {
   attachmentDownloadRequest,
@@ -835,6 +858,109 @@ export async function remoteSearch(query: string, limit = 50): Promise<RemoteSea
     // that has a working offline answer sitting one function call away.
     return { ok: false, reason: 'unreachable' };
   }
+}
+
+/**
+ * Classify what a history `request` threw. An `UnauthorizedError` is an `ApiError` with
+ * 401, after `request` cleared the pairing; anything that is not an `ApiError` means
+ * nothing answered. The 403 body is read for the desktop's cleartext token.
+ */
+function historyFailureOfRequestError(e: unknown): HistoryFailure {
+  return e instanceof ApiError ? historyFailureForStatus(e.status, e.body) : historyFailureForStatus(null);
+}
+
+/**
+ * v0.35 (ADR-0055 amendment, 2026-11-17): history follows remote search's cleartext
+ * rule. The same check `remoteSearch` makes, before any request is composed: resolve
+ * the route and refuse while the desktop's local-Wi-Fi fallback is on. A route that
+ * cannot be resolved is offline.
+ */
+export async function historyRouteGate(): Promise<HistoryFailure | null> {
+  let resolved: { lanFallbackEnabled: boolean } | null;
+  try {
+    resolved = await resolveBaseUrl();
+  } catch {
+    resolved = null;
+  }
+  return historyGate(resolved);
+}
+
+/**
+ * v0.35 (ADR-0055): a Note's versions, newest first, from the desktop. Never throws;
+ * the reasons and their sentences are `lib/note-history.ts`.
+ *
+ * Through `request`, so it gets the same route walk (Tailscale, then LAN, then mDNS),
+ * the 10 s belief in a failed walk, the restart resend and the 401 unpairing as every
+ * other call. Refused before sending while the cleartext LAN fallback is on
+ * (`historyRouteGate`), and the desktop's own 403 reads the same way.
+ */
+export function fetchNoteVersions(objectId: string): Promise<HistoryOutcome<ObjectVersionSummary[]>> {
+  return loadHistory(
+    () => request<ObjectVersionsResponse>(objectVersionsPath(objectId)),
+    parseVersionList,
+    historyFailureOfRequestError,
+    historyRouteGate,
+  );
+}
+
+/** v0.35: one version with its body. A page's time limit (30 s), as a body can be
+ *  long and a cold desktop slow. Never throws. */
+export function fetchNoteVersion(
+  objectId: string,
+  versionId: string,
+): Promise<HistoryOutcome<ObjectVersionResponse>> {
+  return loadHistory(
+    () => request<ObjectVersionResponse>(objectVersionPath(objectId, versionId), { timeoutMs: PAGE_TIMEOUT_MS }),
+    parseVersion,
+    historyFailureOfRequestError,
+    historyRouteGate,
+  );
+}
+
+/** Marks a 409 on its way through `loadHistory`, which only knows bodies and throws. It
+ *  carries the desktop's current row, the 409's body (as PATCH's). */
+class RestoreConflict {
+  constructor(public current: TesseractObject) {}
+}
+
+/**
+ * v0.35 (ADR-0055 amendment): restore a version on the desktop, carrying the note's
+ * `modifiedAt` as this phone holds it. Never throws: a 409 (`ConflictError`) is
+ * `conflict`, everything else a `HistoryFailure`, behind the same cleartext gate.
+ *
+ * A request that times out may still have restored on the desktop. That is safe: the
+ * phone's `modifiedAt` is then stale, so a second attempt gets a 409 and pulls the
+ * restored row instead of restoring twice.
+ */
+export async function restoreNoteVersion(
+  objectId: string,
+  versionId: string,
+  modifiedAt: number,
+): Promise<RestoreCallResult> {
+  const outcome = await loadHistory<TesseractObject | RestoreConflict>(
+    () =>
+      request<ObjectVersionRestoreResponse>(objectVersionRestorePath(objectId, versionId), {
+        method: 'POST',
+        body: { modifiedAt } satisfies ObjectVersionRestoreRequest,
+        timeoutMs: PAGE_TIMEOUT_MS,
+      }).catch((e: unknown) => {
+        if (e instanceof ConflictError) return new RestoreConflict(e.current);
+        throw e;
+      }),
+    (body) => {
+      if (body instanceof RestoreConflict) {
+        // The 409 body is the note's current row; one for another note is not usable.
+        const current = parseRestoredObject(body.current, objectId);
+        return current ? new RestoreConflict(current) : null;
+      }
+      return parseRestoredObject(body, objectId);
+    },
+    historyFailureOfRequestError,
+    historyRouteGate,
+  );
+  if (!outcome.ok) return { kind: 'failed', reason: outcome.reason };
+  if (outcome.value instanceof RestoreConflict) return { kind: 'conflict', current: outcome.value.current };
+  return { kind: 'ok', object: outcome.value };
 }
 
 export const api = {

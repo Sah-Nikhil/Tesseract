@@ -94,26 +94,20 @@ describe("v0_27 deviceLink", () => {
   });
 });
 
-describe("v0_30_3 the list holds at most maxDevices rows", () => {
+describe("v0_36 the device list shows connected phones only", () => {
   const live = (id: string) => phone({ id, revokedAt: null });
   const gone = (id: string, at: number) => phone({ id, revokedAt: at });
 
-  it("the user's example: limit 2, one live and one disconnected both show", () => {
-    expect([...visibleDeviceIds([live("a"), gone("x", 5)], 2)].sort()).toEqual(["a", "x"]);
+  it("v0_36 one live and one disconnected: only the live one shows", () => {
+    expect([...visibleDeviceIds([live("a"), gone("x", 5)])]).toEqual(["a"]);
   });
 
-  it("pairing a second phone makes the disconnected row fade", () => {
-    expect([...visibleDeviceIds([live("a"), live("b"), gone("x", 5)], 2)].sort()).toEqual(["a", "b"]);
+  it("v0_36 every live phone shows, however many", () => {
+    expect([...visibleDeviceIds([live("a"), live("b"), live("c"), gone("x", 5)])].sort()).toEqual(["a", "b", "c"]);
   });
 
-  it("disconnected rows fill the room newest first", () => {
-    const ids = visibleDeviceIds([gone("old", 1), gone("new", 9), gone("mid", 5)], 2);
-    expect([...ids].sort()).toEqual(["mid", "new"]);
-  });
-
-  it("live rows always show, even past a limit that was lowered under them", () => {
-    const ids = visibleDeviceIds([live("a"), live("b"), live("c"), gone("x", 5)], 1);
-    expect([...ids].sort()).toEqual(["a", "b", "c"]);
+  it("v0_36 nothing but disconnected phones: an empty list", () => {
+    expect(visibleDeviceIds([gone("old", 1), gone("new", 9)]).size).toBe(0);
   });
 });
 

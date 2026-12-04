@@ -1,5 +1,5 @@
 /**
- * v0.33.1 (ADR-0055): `THIRD_PARTY_NOTICES.json`, the list behind Settings → About →
+ * v0.36.1 (ADR-0056): `THIRD_PARTY_NOTICES.json`, the list behind Settings → About →
  * Third-party licences. `scripts/third-party-notices.ts` writes it beside
  * `THIRD_PARTY_NOTICES.txt` from the same components; the desktop's `notices.rs`
  * passes the file through to the webview without reading its shape. The desktop only;

@@ -1,4 +1,4 @@
-// v0.33.1 (ADR-0055): the third-party notices generator. Pure parts run against fixture
+// v0.36.1 (ADR-0056): the third-party notices generator. Pure parts run against fixture
 // metadata and temp folders; the last block checks the real repo's wiring (the pinned
 // files exist, the bundle config ships the notices, every release build uses it).
 
@@ -45,7 +45,7 @@ function write(path: string, text: string) {
 const BSD3 = "Copyright Xiph.Org\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted";
 
 describe("licenceFiles", () => {
-  test("v0_33_1 finds every top-level licence, copying and notice file, sorted", () => {
+  test("v0_36_1 finds every top-level licence, copying and notice file, sorted", () => {
     write("LICENSE-MIT", "mit\r\n");
     write("license-apache-2.0", "apache");
     write("COPYING", "copying");
@@ -55,7 +55,7 @@ describe("licenceFiles", () => {
     expect(licenceFiles(dir).map((f) => f.name)).toEqual(["COPYING", "license-apache-2.0", "LICENSE-MIT", "NOTICE"]);
   });
 
-  test("v0_33_1 a CRLF checkout reads the same text as CI's LF one", () => {
+  test("v0_36_1 a CRLF checkout reads the same text as CI's LF one", () => {
     write("LICENSE", "line one\r\nline two\r\n\r\n");
     expect(licenceFiles(dir)).toEqual([{ name: "LICENSE", text: "line one\nline two" }]);
   });
@@ -113,17 +113,17 @@ function metadata(): CargoMetadata {
 }
 
 describe("shippedCrates", () => {
-  test("v0_33_1 follows normal edges only, through path crates, listing registry crates", () => {
+  test("v0_36_1 follows normal edges only, through path crates, listing registry crates", () => {
     const names = shippedCrates(metadata(), ["desktop"]).map((c) => c.name);
     expect(names).toEqual(["deep", "opusic-sys", "shipped"]);
   });
 
-  test("v0_33_1 carries each crate's resolved features", () => {
+  test("v0_36_1 carries each crate's resolved features", () => {
     const opus = shippedCrates(metadata(), ["desktop"]).find((c) => c.name === "opusic-sys");
     expect(opus?.features).toEqual(["bundled"]);
   });
 
-  test("v0_33_1 a root that is not a workspace crate fails loudly", () => {
+  test("v0_36_1 a root that is not a workspace crate fails loudly", () => {
     expect(() => shippedCrates(metadata(), ["tesseract"])).toThrow("not a workspace package");
   });
 });
@@ -147,7 +147,7 @@ function opusCrate(features: string[], withCopying = true): ShippedCrate {
 }
 
 describe("bundledSources", () => {
-  test("v0_33_1 libopus is listed as its own component with its own BSD-3 COPYING", () => {
+  test("v0_36_1 libopus is listed as its own component with its own BSD-3 COPYING", () => {
     expect(bundledSources([opusCrate(["bundled"])], BUNDLED_SOURCES)).toEqual([
       {
         kind: "c",
@@ -160,11 +160,11 @@ describe("bundledSources", () => {
     ]);
   });
 
-  test("v0_33_1 a crate built without its bundled feature lists no C library", () => {
+  test("v0_36_1 a crate built without its bundled feature lists no C library", () => {
     expect(bundledSources([opusCrate([])], BUNDLED_SOURCES)).toEqual([]);
   });
 
-  test("v0_33_1 bundled source without its licence file fails the generator", () => {
+  test("v0_36_1 bundled source without its licence file fails the generator", () => {
     expect(() => bundledSources([opusCrate(["bundled"], false)], BUNDLED_SOURCES)).toThrow("opus/COPYING");
   });
 });
@@ -200,7 +200,7 @@ describe("prebuiltLibraries", () => {
     write(`upstream/onnxruntime-${version}-ThirdPartyNotices.txt`, "THIRD PARTY SOFTWARE NOTICES AND INFORMATION\n");
   }
 
-  test("v0_33_1 ONNX Runtime is listed with its pinned licence and third-party notices", () => {
+  test("v0_36_1 ONNX Runtime is listed with its pinned licence and third-party notices", () => {
     pins("1.24.2");
     expect(prebuiltLibraries([ortCrate(["download-binaries"], DIST)], PREBUILT_LIBRARIES, WIN, join(dir, "upstream"))).toEqual([
       {
@@ -217,7 +217,7 @@ describe("prebuiltLibraries", () => {
     ]);
   });
 
-  test("v0_33_1 a bumped ONNX Runtime with no pinned texts fails the generator", () => {
+  test("v0_36_1 a bumped ONNX Runtime with no pinned texts fails the generator", () => {
     pins("1.24.2");
     const bumped = DIST.map((l) => l.replace("ms@1.24.2", "ms@1.25.0"));
     expect(() =>
@@ -225,7 +225,7 @@ describe("prebuiltLibraries", () => {
     ).toThrow("onnxruntime-1.25.0-LICENSE.txt");
   });
 
-  test("v0_33_1 the ONNX Runtime version is read for the build's own target", () => {
+  test("v0_36_1 the ONNX Runtime version is read for the build's own target", () => {
     pins("1.24.2");
     const lines = [DIST[0]!, DIST[2]!.replace("ms@1.24.2", "ms@1.23.0")];
     expect(() =>
@@ -236,12 +236,12 @@ describe("prebuiltLibraries", () => {
     );
   });
 
-  test("v0_33_1 ort without download-binaries lists no ONNX Runtime", () => {
+  test("v0_36_1 ort without download-binaries lists no ONNX Runtime", () => {
     expect(prebuiltLibraries([ortCrate([], DIST)], PREBUILT_LIBRARIES, WIN, join(dir, "upstream"))).toEqual([]);
   });
 
   // Skipped, visibly, where the cargo registry isn't extracted (CI's Linux typecheck job).
-  test.skipIf(!shippedCratesFromLock("ort-sys"))("v0_33_1 the real repo pins ONNX Runtime's texts for the version ort-sys downloads", () => {
+  test.skipIf(!shippedCratesFromLock("ort-sys"))("v0_36_1 the real repo pins ONNX Runtime's texts for the version ort-sys downloads", () => {
     const sys = shippedCratesFromLock("ort-sys")!;
     for (const target of [WIN, MAC]) {
       const version = PREBUILT_LIBRARIES[0]!.version(sys, target);
@@ -268,14 +268,14 @@ function shippedCratesFromLock(name: string): string | null {
 }
 
 describe("licenceNames", () => {
-  test("v0_33_1 expands ids and exceptions, keeping OR and AND", () => {
+  test("v0_36_1 expands ids and exceptions, keeping OR and AND", () => {
     expect(licenceNames("Apache-2.0 WITH LLVM-exception OR MIT")).toBe(
       "Apache License 2.0 (Apache-2.0) WITH LLVM Exception (LLVM-exception) OR MIT License (MIT)",
     );
     expect(licenceNames("MIT/Apache-2.0")).toBe("MIT License (MIT) OR Apache License 2.0 (Apache-2.0)");
   });
 
-  test("v0_33_1 an unknown licence id fails instead of shipping unnamed", () => {
+  test("v0_36_1 an unknown licence id fails instead of shipping unnamed", () => {
     expect(() => licenceNames("GPL-3.0-only")).toThrow("unknown SPDX licence id GPL-3.0-only");
   });
 });
@@ -294,14 +294,14 @@ describe("render and catalogue", () => {
   const bare: Component = { kind: "npm", name: "bare", version: "3", licence: "MIT", repository: null, files: [] };
   const canonical = { MIT: "canonical MIT text" };
 
-  test("v0_33_1 the notices text carries libopus's BSD-3 text", () => {
+  test("v0_36_1 the notices text carries libopus's BSD-3 text", () => {
     const text = render([b, libopus, a], canonical);
     expect(text).toContain("c libopus 1.6.1");
     expect(text).toContain('BSD 3-Clause "New" or "Revised" License (BSD-3-Clause)');
     expect(text).toContain(BSD3);
   });
 
-  test("v0_33_1 the list orders crates, then C, then npm, shares identical texts and falls back to canonical", () => {
+  test("v0_36_1 the list orders crates, then C, then npm, shares identical texts and falls back to canonical", () => {
     const list = catalogue([bare, b, libopus, a], canonical);
     expect(list.components.map((c) => `${c.kind}:${c.name}`)).toEqual(["crate:a", "c:libopus", "npm:b", "npm:bare"]);
     const [ca, cl, cb, cbare] = list.components;
@@ -318,7 +318,7 @@ describe("bundledJs", () => {
     if (licence) write(`${path}/LICENSE`, licence);
   }
 
-  test("v0_33_1 walks production deps, skipping dev deps, build-only and our own packages", () => {
+  test("v0_36_1 walks production deps, skipping dev deps, build-only and our own packages", () => {
     pkg("app", {
       name: "@tesseract/desktop",
       private: true,
@@ -335,21 +335,21 @@ describe("bundledJs", () => {
     expect(found[1]!.files).toEqual([{ name: "LICENSE", text: "lib licence" }]);
   });
 
-  test("v0_33_1 type declarations are not listed as shipped", () => {
+  test("v0_36_1 type declarations are not listed as shipped", () => {
     pkg("app", { name: "@tesseract/desktop", private: true, dependencies: { lib: "*" } });
     pkg("app/node_modules/lib", { name: "lib", version: "1.0.0", license: "MIT", dependencies: { "@types/lib": "*" } });
     pkg("app/node_modules/@types/lib", { name: "@types/lib", version: "1.0.0", license: "MIT" });
     expect(bundledJs(join(dir, "app"), new Set()).map((c) => c.name)).toEqual(["lib"]);
   });
 
-  test("v0_33_1 a required dependency that is not installed fails", () => {
+  test("v0_36_1 a required dependency that is not installed fails", () => {
     pkg("app", { name: "@tesseract/desktop", private: true, dependencies: { missing: "*" } });
     expect(() => bundledJs(join(dir, "app"), new Set())).toThrow("missing, which is not installed");
   });
 });
 
 describe("the repo's wiring", () => {
-  test("v0_33_1 every pinned upstream licence file and canonical text exists", () => {
+  test("v0_36_1 every pinned upstream licence file and canonical text exists", () => {
     for (const files of Object.values(UPSTREAM_LICENCES)) {
       for (const f of files) expect(existsSync(join(ROOT, "scripts/licences/upstream", f))).toBe(true);
     }
@@ -357,7 +357,7 @@ describe("the repo's wiring", () => {
     for (const id of ["MIT", "Apache-2.0", "MPL-2.0"]) expect(canonical[id]?.length ?? 0).toBeGreaterThan(500);
   });
 
-  test("v0_33_1 the bundle config ships the notices and every base resource, and runs the generator", () => {
+  test("v0_36_1 the bundle config ships the notices and every base resource, and runs the generator", () => {
     const src = join(ROOT, "apps/desktop/src-tauri");
     const base = JSON.parse(readFileSync(join(src, "tauri.conf.json"), "utf8"));
     const bundle = JSON.parse(readFileSync(join(src, "tauri.bundle.conf.json"), "utf8"));
@@ -375,7 +375,7 @@ describe("the repo's wiring", () => {
     expect(readFileSync(join(src, "tauri.conf.json"), "utf8")).not.toContain("THIRD_PARTY_NOTICES");
   });
 
-  test("v0_33_1 every release build of the installer uses the bundle config", () => {
+  test("v0_36_1 every release build of the installer uses the bundle config", () => {
     const release = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
     const local = readFileSync(join(ROOT, "scripts/release-desktop.ts"), "utf8");
     // Any form of a Tauri build step: `run tauri build`, `bunx tauri build`, `tauri-action`.
@@ -388,20 +388,20 @@ describe("the repo's wiring", () => {
     expect(local).toContain('"--config", "src-tauri/tauri.bundle.conf.json"');
   });
 
-  test("v0_33_1 every font the desktop bundles has a licence entry and its text is pinned", () => {
+  test("v0_36_1 every font the desktop bundles has a licence entry and its text is pinned", () => {
     expect(unlistedFonts(join(ROOT, "apps/desktop/src/assets/fonts"), BUNDLED_FONTS)).toEqual([]);
     for (const f of BUNDLED_FONTS) {
       for (const file of f.pinned) expect(readFileSync(join(ROOT, "scripts/licences/upstream", file), "utf8")).toContain("SIL Open Font License");
     }
   });
 
-  test("v0_33_1 resources/bin ships nothing but its README", () => {
+  test("v0_36_1 resources/bin ships nothing but its README", () => {
     expect(unexpectedBinaries(join(ROOT, "apps/desktop/src-tauri/resources/bin"))).toEqual([]);
   });
 });
 
 describe("fonts and bundled binaries", () => {
-  test("v0_33_1 a font in a built dist with no entry is reported, Vite's renamed files are matched", () => {
+  test("v0_36_1 a font in a built dist with no entry is reported, Vite's renamed files are matched", () => {
     write("dist/assets/Geist_wght_-a1b2.woff2", "");
     write("dist/assets/GeistMono_wght_-c3d4.woff2", "");
     write("dist/assets/Assistant-Regular-e5f6.woff2", "");
@@ -411,7 +411,7 @@ describe("fonts and bundled binaries", () => {
     expect(unlistedFonts(join(dir, "missing"), BUNDLED_FONTS)).toEqual([]);
   });
 
-  test("v0_33_1 each font is listed with its pinned OFL text", () => {
+  test("v0_36_1 each font is listed with its pinned OFL text", () => {
     write("upstream/geist-OFL.txt", "Copyright The Geist Project Authors\r\nSIL Open Font License\r\n");
     write("upstream/assistant-OFL.txt", "Copyright The Assistant Project Authors\n");
     const fonts = bundledFonts(BUNDLED_FONTS, join(dir, "upstream"));
@@ -425,7 +425,7 @@ describe("fonts and bundled binaries", () => {
     ]);
   });
 
-  test("v0_33_1 anything but the README in resources/bin is reported", () => {
+  test("v0_36_1 anything but the README in resources/bin is reported", () => {
     write("bin/README.md", "");
     expect(unexpectedBinaries(join(dir, "bin"))).toEqual([]);
     write("bin/llama-server.exe", "");

@@ -8,6 +8,7 @@ import { LayoutDashboard, Lock, Plus, RefreshCw, Square } from "lucide-react";
 import type { CanvasObject, Collection } from "@tesseract/shared";
 import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
+import { requestLinkDrain } from "../lib/linkDrain";
 import {
   invalidateObjectViews,
   invalidateQueueViews,
@@ -509,6 +510,8 @@ export default function Board({
   );
 
   const doSync = async (allowUnreviewedImports?: boolean) => {
+    // v0.35 Amendment 3: Sync also drains the pending link-reconcile list (not awaited).
+    void requestLinkDrain();
     setSyncing(true);
     try {
       const s = await api.runSync(allowUnreviewedImports);

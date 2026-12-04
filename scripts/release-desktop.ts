@@ -41,7 +41,7 @@ console.log(
 console.log("Note: first build fetches onnxruntime binaries at build time (ort crate) — needs network.\n");
 if (!signing) console.log("Signing key: none (--unsigned) — no .sig will be produced.\n");
 
-// v0.33.1 (ADR-0055): the bundle config runs scripts/third-party-notices.ts first and
+// v0.36.1 (ADR-0056): the bundle config runs scripts/third-party-notices.ts first and
 // ships THIRD_PARTY_NOTICES.txt/.json with the installer. A bare `tauri build` would ship
 // libopus without its BSD-3 notice.
 const buildCode = runInherit(

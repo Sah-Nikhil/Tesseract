@@ -1,4 +1,4 @@
-// v0.33.1 (ADR-0055): Settings → About → Third-party licences. Every component the
+// v0.36.1 (ADR-0056): Settings → About → Third-party licences. Every component the
 // installer ships, its version and licence, searchable, each row opening onto its licence
 // texts. The idea follows takyon's licence view; the list is Tesseract's own dependencies
 // and the UI is Tesseract's (settings-ui, shadcn, lucide).

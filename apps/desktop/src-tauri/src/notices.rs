@@ -1,4 +1,4 @@
-//! v0.33.1 (ADR-0055): Settings → About → Third-party licences reads
+//! v0.36.1 (ADR-0056): Settings → About → Third-party licences reads
 //! `THIRD_PARTY_NOTICES.json` on demand.
 //!
 //! `scripts/third-party-notices.ts` writes it beside the notices text before every bundled
@@ -77,7 +77,7 @@ mod tests {
     }
 
     #[test]
-    fn v0_33_1_a_build_without_the_notices_file_says_so() {
+    fn v0_36_1_a_build_without_the_notices_file_says_so() {
         let dir = temp_dir();
         let paths = [dir.join(FILE), dir.join("elsewhere").join(FILE)];
 
@@ -92,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn v0_33_1_the_first_existing_notices_file_is_passed_through_unchanged() {
+    fn v0_36_1_the_first_existing_notices_file_is_passed_through_unchanged() {
         let dir = temp_dir();
         let body = r#"{"components":[{"name":"libopus"}],"texts":[]}"#;
         std::fs::write(dir.join(FILE), body).unwrap();
@@ -103,7 +103,7 @@ mod tests {
     }
 
     #[test]
-    fn v0_33_1_a_damaged_notices_file_is_an_error_not_an_empty_list() {
+    fn v0_36_1_a_damaged_notices_file_is_an_error_not_an_empty_list() {
         let dir = temp_dir();
         std::fs::write(dir.join(FILE), "{\"components\": [").unwrap();
         let err = read(&[dir.join(FILE)], false).unwrap_err();

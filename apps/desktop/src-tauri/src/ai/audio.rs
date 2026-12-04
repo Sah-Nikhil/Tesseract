@@ -17,7 +17,7 @@
 //! takes a file upload on `/inference`, not a sample buffer. It is built in memory —
 //! no temp file, no `--tmp-dir`, no ffmpeg anywhere in the path.
 //!
-//! v0.33.1 (ADR-0055): Ogg Opus too — WhatsApp voice notes shared to the phone.
+//! v0.36.1 (ADR-0056): Ogg Opus too — WhatsApp voice notes shared to the phone.
 //! symphonia 0.5 has no Opus decoder, so the codec registry below adds libopus
 //! (`symphonia-adapter-libopus`) beside symphonia's own codecs; AAC still goes through
 //! symphonia's decoder, exactly as before.
@@ -493,7 +493,7 @@ mod tests {
         );
     }
 
-    // ---- v0.33.1: Ogg Opus (ADR-0055) ------------------------------------------
+    // ---- v0.36.1: Ogg Opus (ADR-0056) ------------------------------------------
     //
     // Generated with ffmpeg's libopus (2026-12-05), at the settings WhatsApp uses for
     // a voice note (16 kbps mono, `-application voip`) and a 32 kbps stereo file whose
@@ -516,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn v0_33_1_decodes_a_whatsapp_style_ogg_opus_voice_note() {
+    fn v0_36_1_decodes_a_whatsapp_style_ogg_opus_voice_note() {
         let pcm = decode_to_mono_16k(OPUS_MONO.to_vec(), Some("ogg"))
             .expect("an Ogg Opus voice note must decode");
         assert_eq!(pcm.sample_rate, WHISPER_SAMPLE_RATE);
@@ -530,14 +530,14 @@ mod tests {
 
     /// The mime hint is only a hint: a file uploaded with no extension still decodes.
     #[test]
-    fn v0_33_1_ogg_opus_decodes_without_an_extension_hint() {
+    fn v0_36_1_ogg_opus_decodes_without_an_extension_hint() {
         let pcm = decode_to_mono_16k(OPUS_MONO.to_vec(), None).expect("probe must find Ogg");
         assert!((1.95..=2.1).contains(&pcm.duration_secs()));
     }
 
     /// The dead-channel case again, through the Opus path: averaging, not channel 0.
     #[test]
-    fn v0_33_1_decodes_stereo_opus_and_keeps_the_live_channel() {
+    fn v0_36_1_decodes_stereo_opus_and_keeps_the_live_channel() {
         let pcm = decode_to_mono_16k(OPUS_STEREO.to_vec(), Some("ogg"))
             .expect("a stereo Ogg Opus file must decode");
         assert_eq!(pcm.sample_rate, WHISPER_SAMPLE_RATE);
@@ -548,7 +548,7 @@ mod tests {
 
     /// A file cut short mid-stream must fail or decode what it has, never panic.
     #[test]
-    fn v0_33_1_a_truncated_opus_file_does_not_panic() {
+    fn v0_36_1_a_truncated_opus_file_does_not_panic() {
         let cut = OPUS_MONO[..OPUS_MONO.len() / 2].to_vec();
         if let Ok(pcm) = decode_to_mono_16k(cut, Some("ogg")) {
             assert!(pcm.duration_secs() < 2.0);
@@ -567,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn v0_33_1_opus_head_gain_is_read_as_q7_8_decibels() {
+    fn v0_36_1_opus_head_gain_is_read_as_q7_8_decibels() {
         assert_eq!(opus_head_gain(&opus_head(0, 0, 1)).unwrap(), 1.0);
         // +6.02 dB doubles, -6.02 dB halves.
         let up = opus_head_gain(&opus_head(1541, 0, 1)).unwrap();
@@ -577,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn v0_33_1_multistream_opus_is_refused_by_name() {
+    fn v0_36_1_multistream_opus_is_refused_by_name() {
         let err = opus_head_gain(&opus_head(0, 1, 6)).unwrap_err();
         assert!(err.contains("mapping family 1"), "got {err}");
         assert!(opus_head_gain(b"OpusTags........xxx").is_err());
@@ -593,7 +593,7 @@ mod tests {
     const WHATSAPP_SPEECH: &[u8] = include_bytes!("../../fixtures/audio/whatsapp-style-speech.opus");
 
     #[test]
-    fn v0_33_1_decodes_a_whatsapp_style_speech_note_at_ffmpegs_length_and_level() {
+    fn v0_36_1_decodes_a_whatsapp_style_speech_note_at_ffmpegs_length_and_level() {
         let pcm = decode_to_mono_16k(WHATSAPP_SPEECH.to_vec(), Some("ogg"))
             .expect("a WhatsApp-style speech note must decode");
         assert_eq!(pcm.sample_rate, WHISPER_SAMPLE_RATE);
@@ -607,8 +607,8 @@ mod tests {
 
     /// The existing AAC fixtures still decode with the registry that now holds libopus.
     #[test]
-    fn v0_33_1_adding_opus_leaves_aac_decoding_alone() {
+    fn v0_36_1_adding_opus_leaves_aac_decoding_alone() {
         let pcm = decode_to_mono_16k(TONE_16K.to_vec(), Some("m4a")).expect("AAC still decodes");
-        assert_is_the_tone(&pcm, "16 kHz fixture after v0.33.1");
+        assert_is_the_tone(&pcm, "16 kHz fixture after v0.36.1");
     }
 }

@@ -1,6 +1,6 @@
-# 0055 — The desktop decodes Opus with libopus, and the installer lists what it ships
+# 0056 — The desktop decodes Opus with libopus, and the installer lists what it ships
 
-**Status:** accepted (2026-12-05, the user's decisions on `docs/plans/v0.33.1-whatsapp-voice-notes.md`).
+**Status:** accepted (2026-12-05, the user's decisions on `docs/plans/v0.36.1-whatsapp-voice-notes.md`).
 Builds on [ADR-0044](0044-the-desktop-gets-an-audio-slot.md) (the desktop's audio slot),
 [ADR-0048](0048-a-share-is-spooled-natively-and-drained-by-the-app.md) (shared voice notes) and
 [ADR-0050](0050-who-transcribes-a-phone-memo-is-a-setting.md).

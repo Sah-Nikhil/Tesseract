@@ -699,7 +699,75 @@ export const SETTINGS: VaultConfig = {
   canvasOpenMode: "readable",
   canvasReadableZoom: 0.75,
   transcriptionMode: "both",
+  versionHistoryDays: 30,
 };
+
+// --- Note version history (v0.35, ADR-0055) ---------------------------------
+//
+// "Weekly review" has a history covering each badge (desktop, phone, before restore)
+// and both formats' worth of age wording; "Scratch" has none, for the empty state.
+
+const versionDoc = (...paragraphs: string[]) =>
+  JSON.stringify({
+    type: "doc",
+    content: paragraphs.map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })),
+  });
+
+export interface MockNoteVersion {
+  id: string;
+  objectId: string;
+  title: string | null;
+  createdAt: number;
+  source: "desktop" | "phone" | "restore";
+  byteLen: number;
+  content: string;
+  contentFormat: "tiptap" | "markdown";
+  /** v0.36 (ADR-0055 Amendment 5): refused desktop typing ("Unsaved typing"). */
+  isDraft?: boolean;
+}
+
+const version = (
+  id: string,
+  createdAt: number,
+  source: MockNoteVersion["source"],
+  ...paragraphs: string[]
+): MockNoteVersion => {
+  const content = versionDoc(...paragraphs);
+  return {
+    id,
+    objectId: "obj-note-review",
+    title: "Weekly review",
+    createdAt,
+    source,
+    byteLen: new TextEncoder().encode(content).length,
+    content,
+    contentFormat: "tiptap",
+  };
+};
+
+export const NOTE_VERSIONS: MockNoteVersion[] = [
+  version(
+    "ver-review-4",
+    FIXED_NOW - 40 * MIN,
+    "desktop",
+    "Three things that moved: the pairing rewrite, the Timeline filter, the foreground service.",
+    "One that did not: nothing above release 0.9.0 has been looked at on hardware.",
+  ),
+  version(
+    "ver-review-3",
+    FIXED_NOW - 3 * HOUR,
+    "phone",
+    "Three things that moved: the pairing rewrite and the Timeline filter.",
+    "Added on the train: check the foreground service.",
+  ),
+  version(
+    "ver-review-2",
+    FIXED_NOW - DAY - 2 * HOUR,
+    "restore",
+    "Two things moved this week.",
+  ),
+  version("ver-review-1", FIXED_NOW - 9 * DAY, "desktop", "Weekly review: start here."),
+];
 
 // --- The job queue, and what has gone wrong in it --------------------------
 //
@@ -917,7 +985,7 @@ export const canvasPreviewFor = (hostObjectId: string) => {
   };
 };
 
-// --- Third-party licences (v0.33.1) ------------------------------------------
+// --- Third-party licences (v0.36.1) ------------------------------------------
 
 const BSD3_LIBOPUS =
   "Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,\n                    Jean-Marc Valin, Timothy B. Terriberry,\n                    CSIRO, Gregory Maxwell, Mark Borgerding,\n                    Erik de Castro Lopo, Mozilla, Amazon\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions\nare met:\n\n- Redistributions of source code must retain the above copyright\nnotice, this list of conditions and the following disclaimer.\n\n- Redistributions in binary form must reproduce the above copyright\nnotice, this list of conditions and the following disclaimer in the\ndocumentation and/or other materials provided with the distribution.";

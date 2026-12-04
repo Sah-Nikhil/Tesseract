@@ -12,9 +12,9 @@ Every command needed to install, run, build, and test Tesseract. This is the "ju
 | **Rust** (stable, MSVC) | `cargo --version` | https://rustup.rs |
 | **WebView2** | ships with Windows 11 | https://developer.microsoft.com/microsoft-edge/webview2 |
 | **MSVC build tools** | needed by Rust on Windows | "Desktop development with C++" in Visual Studio Build Tools |
-| **CMake** (v0.33.1, ADR-0055) | `& $env:CMAKE --version` | libopus is compiled from source by every desktop build, cargo test and clippy included. Use the CMake that ships with Visual Studio Build Tools: set the user environment variable `CMAKE` once, then open a new terminal (below) |
+| **CMake** (v0.36.1, ADR-0056) | `& $env:CMAKE --version` | libopus is compiled from source by every desktop build, cargo test and clippy included. Use the CMake that ships with Visual Studio Build Tools: set the user environment variable `CMAKE` once, then open a new terminal (below) |
 
-**CMake for libopus (v0.33.1).** The desktop decodes WhatsApp's Opus notes with libopus, which
+**CMake for libopus (v0.36.1).** The desktop decodes WhatsApp's Opus notes with libopus, which
 `opusic-sys` builds with CMake. Without it every `cargo` command on the desktop crate fails with
 a CMake error. Visual Studio Build Tools already carries one (3.31.6 when this was written); point
 the `CMAKE` user variable at it, once:

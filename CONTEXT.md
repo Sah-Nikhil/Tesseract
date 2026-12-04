@@ -194,8 +194,9 @@ _Avoid_: Job queue (the desktop's), pipeline, background task
 **Device**:
 A phone approved on the desktop, with its own credential for this Vault. Each can be
 disconnected on its own. **Disconnect** is the word used in both apps and means revoke: the
-credential dies and reconnecting needs a new Pairing Code. Disconnected phones stay listed
-while there is room under the device limit.
+credential dies and reconnecting needs a new Pairing Code. Disconnected phones are not
+listed (the user's rule, 2026-11-22; before that they stayed listed while there was room
+under the device limit).
 _Avoid_: client, session, seat, login
 
 **Pairing Code**:

@@ -149,7 +149,7 @@ jobs:
       # ADR-0018: the signing key + password sign the NSIS installer so the
       # auto-updater can verify it against the pubkey in tauri.conf.json.
       # createUpdaterArtifacts (tauri.conf.json) makes this emit the `.sig` too.
-      # v0.33.1 (ADR-0055): `--config` is the notices step. tauri.bundle.conf.json's
+      # v0.36.1 (ADR-0056): `--config` is the notices step. tauri.bundle.conf.json's
       # beforeBuildCommand runs scripts/third-party-notices.ts for this target (Tauri
       # sets TAURI_ENV_TARGET_TRIPLE) and bundles THIRD_PARTY_NOTICES.txt/.json; a
       # generator failure fails the build. Without it the installer ships libopus with

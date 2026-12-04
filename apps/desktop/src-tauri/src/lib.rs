@@ -8,6 +8,7 @@
 
 mod ai;
 mod backup;
+mod close;
 mod commands;
 mod db;
 mod insights;
@@ -16,6 +17,7 @@ mod link_preview;
 mod memo_timings;
 mod models;
 mod models_host;
+mod note_ops;
 mod notices;
 mod obsidian;
 mod pairing;
@@ -121,16 +123,16 @@ pub fn run() {
                 let close_handle = app.handle().clone();
                 win.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        if !tray_ok || !tray::should_hide_on_close(&close_handle) {
-                            return;
-                        }
+                        // v0.36 fix round 4: always held, so the note editors can save
+                        // their last keystrokes first (`close.rs`); the hide or the
+                        // close then happens in `close::finish`, or after a fallback.
                         api.prevent_close();
-                        if let Some(w) = close_handle.get_webview_window("main") {
-                            let _ = w.hide();
-                        }
-                        // D4, after the hide: the window is gone, so this has to be an
-                        // OS notification. Once, ever.
-                        tray::maybe_notify_hidden(&close_handle);
+                        let mode = if tray_ok && tray::should_hide_on_close(&close_handle) {
+                            close::CloseMode::Hide
+                        } else {
+                            close::CloseMode::Close
+                        };
+                        close::request(&close_handle, mode);
                     }
                 });
             }
@@ -237,6 +239,9 @@ pub fn run() {
                 }
             });
 
+            // v0.35 (ADR-0055): prune Note version history at startup, then daily.
+            commands::versions::spawn_prune_loop(handle.clone());
+
             // v0.10 D10: independent 5s cadence for removable-drive detection — the
             // 20s embeddings-drain loop above is the wrong cadence for a UI banner.
             let drive_bg = handle.clone();
@@ -256,6 +261,22 @@ pub fn run() {
             commands::objects::list_objects,
             commands::objects::update_object,
             commands::objects::delete_object,
+            commands::versions::list_note_versions,
+            commands::versions::get_note_version,
+            commands::versions::checkpoint_note_version,
+            commands::versions::record_draft_version,
+            commands::versions::keep_desktop_typing,
+            close::finish_close,
+            close::close_listener_ready,
+            close::close_ack,
+            close::cancel_close,
+            close::request_restart,
+            close::reveal_for_close,
+            prepare_update_install,
+            note_ops::cancel_note_op,
+            commands::versions::restore_note_version,
+            commands::relationships::list_pending_link_reconciles,
+            commands::relationships::reconcile_pending_links,
             commands::attachments::save_attachment,
             commands::attachments::list_attachments,
             commands::attachments::copy_image_to_clipboard,
@@ -383,8 +404,27 @@ pub fn run() {
 /// same path would leave Qwen3-8B holding the GPU. Capped at 5 s so a slot held by a
 /// running job can't stall the exit; anything left is still swept at the next launch.
 fn shutdown_model_servers(app: &tauri::AppHandle) {
+    tauri::async_runtime::block_on(stop_model_servers(app));
+}
+
+/// v0.36 fix round 14 (review r13, P3-1): on Windows the updater plugin's `install()` launches
+/// the installer and then ends the process itself (`std::process::exit(0)` inside the plugin), so
+/// neither `finish_close` nor `RunEvent::Exit` runs and a loaded model server would be left
+/// running. `lib/updater.ts` awaits this — after the saves, right before `install()`. Elsewhere
+/// `install()` returns and the restart goes through `RunEvent::Exit`, so this does nothing. If the
+/// install then fails, the servers start again on demand (`jobs::ensure_*`).
+#[tauri::command]
+async fn prepare_update_install(app: tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    stop_model_servers(&app).await;
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+}
+
+/// The servers' shutdown, shared by the exit handler and `prepare_update_install`.
+async fn stop_model_servers(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
-    tauri::async_runtime::block_on(async {
+    {
         let _ = tokio::time::timeout(Duration::from_secs(5), async {
             if let Some(e) = state.embedder.lock().await.take() {
                 e.shutdown().await;
@@ -400,7 +440,7 @@ fn shutdown_model_servers(app: &tauri::AppHandle) {
             }
         })
         .await;
-    });
+    }
 }
 
 #[cfg(test)]
@@ -418,5 +458,17 @@ mod tests {
         for slot in ["embedder", "generative", "captioner", "transcriber"] {
             assert!(body.contains(&format!("state.{slot}")), "{slot} must be shut down on exit");
         }
+    }
+
+    /// v0.36 fix round 14 (review r13, P3-1): the Windows updater exits inside the plugin, so the
+    /// model servers are stopped by a command the updater awaits before `install()`.
+    #[test]
+    fn v0_36_the_windows_update_stops_the_model_servers_before_installing() {
+        let src = include_str!("lib.rs").replace("\r\n", "\n");
+        let cmd = &src[src.find("async fn prepare_update_install(").expect("the command")..];
+        let cmd = &cmd[..cmd.find("\n}\n").unwrap()];
+        assert!(cmd.contains("#[cfg(target_os = \"windows\")]\n    stop_model_servers(&app).await;"));
+        assert!(src.contains("            prepare_update_install,\n"), "registered");
+        // The order (saves → this command → `install()`) is pinned by `lib/updater.test.ts`.
     }
 }

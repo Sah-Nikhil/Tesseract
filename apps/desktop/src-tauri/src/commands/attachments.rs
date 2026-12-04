@@ -434,7 +434,7 @@ mod tests {
     /// strip the parameters, then pass the path check. Before the strip, the subtype
     /// `ogg; codecs=opus` became the extension and every upload got a 400.
     #[test]
-    fn v0_33_1_content_type_parameters_never_reach_the_file_name() {
+    fn v0_36_1_content_type_parameters_never_reach_the_file_name() {
         assert_eq!(bare_mime("audio/ogg; codecs=opus"), "audio/ogg");
         assert_eq!(bare_mime(" Audio/OGG ;codecs=opus"), "audio/ogg");
         assert_eq!(bare_mime("image/png"), "image/png");
@@ -458,7 +458,7 @@ mod tests {
     /// An Ogg voice note labelled `application/ogg` must still count as the memo's audio,
     /// or `queue_desktop_transcript` (which looks for `audio/%`) never queues its job.
     #[test]
-    fn v0_33_1_an_application_ogg_voice_note_queues_the_desktop_transcript() {
+    fn v0_36_1_an_application_ogg_voice_note_queues_the_desktop_transcript() {
         let v = TestVault::new();
         let object_id = make_object(&v.conn, "voice_memo", "memo");
         v.conn

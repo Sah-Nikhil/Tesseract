@@ -1,9 +1,11 @@
 import { File } from 'expo-file-system';
 import type { DB } from '@op-engineering/op-sqlite';
 
-import { getDb } from './index';
+import { getDb, nowMs } from './index';
 import { PENDING_BREAKDOWN_SQL } from './pendingSql';
-import { DATA_VAULT_KEY, droppedFilesSql, SET_DATA_VAULT_SQL, vaultSwitchStatements } from './vaultSwitchSql';
+import { COUNT_PHONE_COPIES_SQL } from './phoneCopySql';
+import { applyVaultSwitch, DATA_VAULT_KEY, SET_DATA_VAULT_SQL } from './vaultSwitchSql';
+import { uuidv7 } from '../lib/uuid';
 
 // v0.31.15 (ADR-0051): the database half of pairing with another Vault. The SQL is
 // `vaultSwitchSql.ts` (tested against real SQLite); the choice is the user's, asked on
@@ -38,15 +40,18 @@ export async function followVaultIdChange(oldId: string, newId: string): Promise
 }
 
 /** What the pairing screen's question names: how much is on the phone, and how much of
- *  it the old Vault never got. */
+ *  it the old Vault never got. v0.35 round 13: a phone copy (`lib/phone-copy.ts`) is text
+ *  the desktop never got, so each counts as an item and as unsent: "Bring the unsent" keeps
+ *  it, "Start fresh" removes it, and a phone whose only text is a copy is still asked. */
 export async function localDataSummary(): Promise<{ objects: number; unsent: number }> {
   const db = await getDb();
   const total = await db.execute('SELECT COUNT(*) AS n FROM objects');
   const pending = await db.execute(PENDING_BREAKDOWN_SQL);
+  const copies = ((await db.execute(COUNT_PHONE_COPIES_SQL)).rows[0]?.n as number) ?? 0;
   const row = pending.rows[0];
   return {
-    objects: (total.rows[0]?.n as number) ?? 0,
-    unsent: ((row?.objects as number) ?? 0) + ((row?.attachments as number) ?? 0),
+    objects: ((total.rows[0]?.n as number) ?? 0) + copies,
+    unsent: ((row?.objects as number) ?? 0) + ((row?.attachments as number) ?? 0) + copies,
   };
 }
 
@@ -57,14 +62,12 @@ export async function localDataSummary(): Promise<{ objects: number; unsent: num
  */
 export async function switchVault(newVaultId: string, keepUnsent: boolean): Promise<void> {
   const db = await getDb();
-  const files: string[] = [];
+  let files: string[] = [];
   await db.transaction(async (tx) => {
-    const r = await tx.execute(droppedFilesSql(keepUnsent));
-    for (const row of r.rows) {
-      if (typeof row.path === 'string') files.push(row.path);
-    }
-    for (const sql of vaultSwitchStatements(keepUnsent)) await tx.execute(sql);
-    await tx.execute(SET_DATA_VAULT_SQL, [DATA_VAULT_KEY, newVaultId]);
+    files = await applyVaultSwitch((sql, params) => tx.execute(sql, params), newVaultId, keepUnsent, {
+      now: nowMs(),
+      newId: uuidv7,
+    });
   });
   files.forEach((path) => {
     try {

@@ -1,5 +1,5 @@
 /**
- * v0.33.1 (ADR-0055): the logic behind `scripts/third-party-notices.ts`, kept apart from
+ * v0.36.1 (ADR-0056): the logic behind `scripts/third-party-notices.ts`, kept apart from
  * the entry script so the tests can drive it with fixture metadata and temp folders
  * instead of a real `cargo metadata` run.
  *
@@ -134,7 +134,7 @@ export interface PrebuiltLibrary {
 }
 
 /**
- * v0.33.1: ONNX Runtime (image embeddings, `ort`). `ort-sys`'s `download-binaries`
+ * v0.36.1: ONNX Runtime (image embeddings, `ort`). `ort-sys`'s `download-binaries`
  * fetches a static `onnxruntime.lib` and links it into `desktop.exe`; the installer
  * ships no separate DLL. Its version is in the download URL (`ms@1.24.2`) for the
  * target in `build/download/dist.txt`. The pinned texts come from Microsoft's own

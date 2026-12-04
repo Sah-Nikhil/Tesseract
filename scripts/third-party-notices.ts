@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * v0.33.1 (ADR-0055): write `THIRD_PARTY_NOTICES.txt`, the licence and notice text of
+ * v0.36.1 (ADR-0056): write `THIRD_PARTY_NOTICES.txt`, the licence and notice text of
  * every third-party component the desktop installer distributes. MIT wants its notice in
  * all copies, Apache-2.0 §4 the licence plus any NOTICE file, BSD-3-Clause (libopus) its
  * notice with every binary. `THIRD_PARTY_NOTICES.json` carries the same components for

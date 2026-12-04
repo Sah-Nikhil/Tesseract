@@ -6234,15 +6234,319 @@ the copy of every file, so a 200 MB import froze the window and every phone requ
 Suite: 625 cargo (8 new), 388 bun, 584 jest; all passing. Typecheck and lint pass (the 13
 existing mobile lint warnings). Nothing was run on the test desktop.
 
-## v0.33.1 — WhatsApp voice notes reach the desktop; Third-party licences (2026-12-05, desktop)
+## v0.34 — The note editor behaves like Obsidian (2026-11-17, desktop)
+
+**In progress on `t3/markdown-notes-history`.** The user's report of 2026-11-17: heading `#`s
+vanish for good, list bullets are invisible, tables are hard to make, right-click inside a note
+shows an empty bar, images have no edge and Backspace can delete them. Kept on Tiptap with an
+Obsidian-style live preview (the user's choice over CodeMirror). Plan:
+`docs/plans/v0.34-obsidian-style-note-editor.md`.
+
+- [x] **Heading and quote markers come back on the active line**; Backspace at a heading's start lowers its level.
+- [x] **Visible list markers** by depth; `- `, `1. `, `a. ` start lists; Tab / Shift-Tab indent.
+- [x] **Tables:** `| a | b |` + Enter makes one; add/remove rows and columns; Tab between cells.
+- [x] **Right-click menu works inside a note**, with table actions inside a table.
+- [x] **Images have a visible frame**; Backspace selects an image before deleting it.
+- [ ] **Work `user_test.md` § v0.34 on the test desktop.**
+
+Review fixes (Codex GPT-6.1 Terra xhigh review, 2026-11-17): `| a | b |` converts only plain text; Roman-numeral letters no longer start a lettered list; right-click Copy/Cut includes wikilinks as `[[label]]`; upper-case list markers left as a known issue (`KNOWN_ISSUES.md` § v0.34).
+
+Suite: 414 bun (17 new: 13 in `editor/livePreview.test.ts`, 4 in `lib/markdown.test.ts`), plus 11
+new Playwright checks in `tests/visual/editor.spec.ts` (typing in the browser mock, light and
+dark); cargo and jest not re-run for this phase (no Rust or mobile change). Each new test was
+seen red against a broken copy of what it guards, except three markdown tests (lettered and
+nested lists) that guard Tiptap's own codec: `lib/markdown.ts` needed no change. Typecheck passes; lint passes for every v0.34
+file (the desktop lint run currently stops on the v0.35 sibling's `noteHistory.test.ts`). The
+empty right-click bar was `useMenuFit` (`lib/menuPosition.ts`) reusing a fit measured from the
+removed previous menu (`maxHeight: 0`). Nothing was run on the test desktop.
+
+## v0.35 — Note version history (2026-11-17, desktop and mobile)
+
+**In progress on `t3/markdown-notes-history`.** Every Note keeps earlier versions: one per 5
+minutes of editing plus one when you leave it; how long they are kept is a Settings choice
+(ADR-0055). Desktop reads and restores; the phone reads while paired. Plan:
+`docs/plans/v0.35-note-version-history.md`.
+
+- [x] **`object_versions` table** (migration 0025) and recording from every Note writer, Sync included.
+- [x] **Checkpoint on leaving a Note**; **restore** that can't be overwritten by the editor's last save.
+- [x] **Retention setting** `versionHistoryDays` with the daily prune and thinning.
+- [x] **Desktop History panel**: list, read-only preview, restore.
+- [x] **HTTP routes** `GET /objects/:id/versions` and `/versions/:versionId`.
+- [x] **Phone History screen**; offline says why. **Phone restore** (`POST …/versions/:versionId/restore`) and the cleartext-link block like `/search` (the user's decisions, 2026-11-17, ADR-0055 amendment).
+- [x] **Pending link-reconcile list** (Amendment 3, 2026-11-18): markdown restores and phone edits of
+  markdown Notes queue the Note in Rust; the desktop drains it with the editor's parser on startup,
+  every minute, on `note-versions-changed`, on a phone sync report and on Sync.
+- [ ] **Work `user_test.md` and `mobile_test.md` § v0.35** on the test desktop and APK.
+
+Desktop suite: 664 cargo (39 `v0_35_`: 36 in `commands/versions.rs`, 2 in `vault.rs`, 1 in
+`trash.rs`), 429 bun (24 `v0_35`: 19 in `lib/noteHistory.test.ts`, 5 in `lib/noteSave.test.ts`),
+14 Playwright checks in `tests/visual/history.spec.ts` (panel, read-only preview, empty state,
+restore through the in-app confirm, the Settings row in light and dark; plus three against the real
+editor: locking an untouched editor saves nothing, a failed final save keeps the draft while the
+note can't be switched, a slow save restores the same note; and a phone restore refreshing an open
+panel through `note-versions-changed`; a New note landing during a restore or its confirm dialog;
+the desktop reconciling a phone-restored markdown note's wikilinks; an autosave reconciling against the
+body it saved), all 25 history and editor specs
+passing; jest 646 (the mobile half's). Two independent reviews (`tmp/v0.35-review.md`,
+`tmp/v0.35-recheck.md`) found 2 + 2 P1 and 4 + 1 desktop P2 defects, all fixed the same session:
+the editor is locked (without an update event) and saved before a restore takes it, a restore is
+bound to its Note and nothing can switch the note until the editor is back, every Note content write
+and its version share one savepoint, the remounted editor reads the Object the restore returned, an
+open History panel refreshes after saves and polls for phone versions, a checkpoint keeps the
+phone's label (`objects.content_source`, migration 0025), and a restore reconciles the Note's
+wikilink edges (Tiptap in Rust; markdown with the editor's own parser). Each new test was seen red
+against a broken copy of what it guards (41 Rust breaks, 28 TypeScript/Playwright breaks over six
+rounds). Desktop side of the 2026-11-17 amendment: `POST /objects/:id/versions/:versionId/restore`
+(LWW 409, 410 in the Trash, the phone recorded as the restored body's writer) and all three history
+routes refused with `lan-fallback-is-cleartext` while `allowLanFallback` is on, covered by a
+real-request test of the whole phone path. The auth test sends real requests (no token, wrong scheme, unknown and revoked tokens);
+the `api-smoke.ps1` step has still not run against a live desktop. Typecheck and lint pass. Nothing
+was run on the test desktop.
+
+## v0.36 — The desktop hears phone edits (2026-11-18, desktop)
+
+**Built on `t3/markdown-notes-history` (2026-11-18), not yet checked on the test desktop.** Found
+in the v0.35 device run: with the desktop window in front, a phone edit never reached the Notes
+screen (no event; the Notes list never polls; an open note loads once), and the next desktop
+keystroke saved older text over it. Predates v0.35. The user chose the full fix on 2026-11-18.
+Plan: `docs/plans/v0.36-desktop-hears-phone-edits.md`.
+
+- [x] **Rust emits `objects-changed`** (changed ids) after every phone write; nothing on a no-op.
+  One helper, `server::announce`: the write runs between two fingerprints of each named Object
+  under the database guard, and the event goes out after the guard drops, with only the ids that
+  changed. Routes: `POST /objects`, `PATCH /objects/:id`, tag add/remove, `PUT /attachments/:id`,
+  the version restore, insight approval; `POST /sync/run` sends `ids: []` when Sync changed
+  anything.
+- [x] **Every desktop screen refreshes** the Object queries holding those ids (`App.tsx` →
+  `lib/objectsChanged.ts`), whether or not the window has focus. Not Search's results (held by the
+  screen; run the search again).
+- [x] **An open note follows the phone:** reloads in place when clean (scroll and cursor kept);
+  "Changed on your phone" strip when you have unsaved typing, with autosave held and the phone's
+  text checkpointed to History first (`lib/phoneEdits.ts`). Nothing reloads mid-restore. The
+  Canvas text card (`InlineNoteCard`) does not share the editor's load path and does not reload
+  while open; since review round 1 its save over a phone edit is refused and offered back
+  through a "Keep mine" toast.
+- [ ] **Work `user_test.md` § v0.36** on the test desktop and test APK.
+
+Review fixes, round 1 (independent Opus review, `tmp/v0.36-review.md`: 2 P1, 4 P2, 5 P3, all
+fixed 2026-11-19): the editor's echo rule no longer trusts a body it saw before (a phone restore
+back to it was missed) nor compares timestamps across writers (a skewed phone was missed);
+`seedObject` cancels refetches in flight instead. **Note saves now name their base**
+(`update_object(id, patch, base)`, SHA-256 of the stored body): Rust refuses one written over a
+body the phone changed since (`note-changed-elsewhere`), the editor turns that into the strip,
+and the Canvas text card into a toast with Keep mine — so the desktop can no longer save older
+text over a phone edit, even before the refetch, and a restore's final save can't either. A reload
+is not an undo step and is checkpointed; events are coalesced (200 ms) and each list refreshed
+once; the phone's insight dismissal refreshes Insights (`insights-changed`); a write that commits
+then fails still announces; an embed-only Sync announces nothing; the route scans are CRLF-safe.
+
+Re-check fixes, round 2 (`tmp/v0.36-recheck.md`: 1 P1, 3 P2, 4 P3, all fixed 2026-11-19, with the
+user's decisions of that day: ADR-0055 Amendment 4 and the plan's "Decisions added 2026-11-19"):
+leaving a note after a refused autosave no longer loses the typing — it becomes a Desktop version
+(new Tauri command `record_draft_version`), the note keeps the phone's text, and a failure puts it
+on the clipboard; a title or pin change no longer raises the strip; the Canvas card records its
+typing in History before its toast and closes at once (one toast); the restore's refusal reads in
+plain words; the last CRLF-fragile scan is fixed; the base hash has a plain SHA-256 fallback. New:
+a clean reload shows "Updated from your phone" (Show history opens the panel) and the changed text
+glows like T3 Code's quoted-text highlight (CSS Custom Highlight API, `var(--primary)`, two pulses
+and a fade over 3 s, no pulse with reduced motion, cleared by typing or a click).
+
+Re-check fixes, round 3 (`tmp/v0.36-recheck2.md`: 2 P2, 7 P3, all fixed 2026-11-19, with ADR-0055
+Amendments 4 and 5): **leaving the Notes editor with the strip up now keeps the desktop typing** —
+one synchronous call (`keep_desktop_typing`) checkpoints the phone's text as a Phone version and
+saves the typing over it (Amendment 5a; round 2 kept the phone's text instead); draft versions are
+marked (`object_versions.is_draft`, still migration 0025) and skipped by the duplicate check and the
+5-minute window, and History labels them "Unsaved typing" (desktop; the phone gets `isDraft` but
+doesn't show it). The base hash is synchronous, so a save flushed on unload leaves in the same task
+as before v0.36; a cleared strip re-arms the save; a late refused save can't overwrite newer typing
+kept on leave; the card's failure path goes to the clipboard with a toast that can't be closed; a
+markdown note isn't edited inline; Show history opens the changed note; the glow uses a
+`StaticRange` and any doc change (a Toolbar button too) ends it.
+
+Device-run fixes, round 4 (the 2026-11-19 run on the test desktop and phone: 13 pass, 4 fail, 5
+not run; `tmp/device-run/report.md` § "v0.36 run"): leaving with the strip up saved the typing but
+the reopened note showed the phone's cached text — the caches now take the typing at once and
+Rust's row when it answers; typing just before ✕ or tray Quit was lost (the close raced the last
+save; the same close code is at `4c55085`, so this predates v0.36) — every close is now held in
+Rust (`close.rs`), the editors save (or keep the typing over the phone's change) and the close
+finishes on their answer or after 2.5 s; the one "database is locked" came from the tester's
+reader process, not a missing timeout (rusqlite already waits 5 s; now explicit and tested). The
+four failed rows stay unticked until re-run.
+
+Fix round 5 (2026-11-21: the round-4 close review, a Terra review and a re-check of the current
+tree, and ADR-0055 Amendment 6): a save queued behind one in flight can no longer overwrite typing a
+leave or close kept; Keep mine reads the stored row before its checkpoint, so a second phone edit
+is offered, not overwritten; a failed keep leaves the strip and the unsaved typing (and keeps them
+as a draft, then the clipboard); a refused save after leaving keeps the typing even if the row
+can't be read; an editor looks again at a phone edit it ignored during a failed restore; Search
+results follow phone edits in place. Closing: a ✕ after a slow Quit no longer turns it into a hide
+(the stronger mode wins), editors are read-only while a close is held, a double ✕ saves once, a ✕
+during startup closes at once, tray Open cancels a pending hide, the updater's restart saves first.
+Hiding with the strip up keeps the typing and, when the window is back, offers **Use phone's
+version instead** (Amendment 6).
+
+Fix round 6 (2026-11-21, Terra review of round 5): **Use phone's version instead** now restores
+through the History panel's editor-aware order (typing saved first or the restore refused, nothing
+in flight lands after) and restores exactly the version the hide's keep recorded; its toast also
+appears when the window is opened before the keep finishes; close locks are owned by the close
+coordinator and always released (hung or failed flush, failed restart); a phone Sync's broad
+refresh survives coalescing; Search keeps results it merely failed to re-read.
+
+Fix round 7 (2026-11-21, Terra review of round 6 and the user's decision "one restore engine, two
+buttons"): the History panel and the hide toast share one restore engine that locks, saves and takes
+away every open editor of the note (Notes editor and Canvas text cards), waits for every save still
+in flight, and keeps the note from opening until the restore is done; editor locks have owners, so a
+close can't give back an editor a restore holds; a failed restart during a hide releases the editors
+when the hide ends; a phone that cleared the note still gets the hide toast; the toast survives
+leaving the note before the keep returns; Search applies only the newest refresh, never to a newer
+search, and drops a result only on Rust's exact "not found".
+
+Fix round 8 (2026-11-21, Terra review of round 7): a restore can't hang the app — every wait is
+bounded; a save still running aborts the restore before it is issued (the typing stays, nothing old
+is written over it), and a restore command that doesn't answer is checked against the row, then the
+app is released while only that note waits for the answer. The success message's History claim now
+comes from `restore_note_version`'s own answer.
+
+Fix round 9 (2026-11-21, Terra review of round 8): what a timed-out restore did is asked of Rust,
+never guessed from a re-read. Restores and content writes carry an op id; Rust records whether each
+ran (`note_ops.rs`, new commands `note_op_status` and `cancel_note_op`), a cancelled restore can
+never run later, and a lost answer is recovered from that record.
+
+Fix round 10 (2026-11-21, in-scope parts of the Terra review of round 9; lost WebView↔Rust messages
+and a WebView reload mid-restore are out of scope by the user's decision, plan § Failure model): a
+left note's or closed card's save that fails keeps its typing as unsaved typing in History (else the
+clipboard), and a restore that sees a save of its note fail is refused; a note whose save outlived
+the restore's wait reopens on the saved row. The op registry is now for restores only (saves always
+answer): `opId` dropped from saves, `note_op_status` removed; asked-about entries don't expire, and
+the registry is capped.
+
+Fix round 11 (2026-11-22, Terra review of round 10 and the user's decision "quitting waits for saves,
+with a way out"): a close, quit or updater restart waits for every note and Canvas card save
+("Saving your notes before quitting…") and, if one fails or takes over ~10 s, asks Try again / Copy
+text and quit / Don't quit; Rust no longer forces an acknowledged close. The editor is read-only while
+"Load phone's version" finishes. The op registry's cap never drops a result still being asked for or
+a cancel fence.
+
+Fix round 12 (2026-11-22, Terra review of round 11): every save holds its text until it is safe, so
+Copy text and quit takes a card save still running and a quit asks while a left note's text couldn't
+be kept anywhere; `finish_close` names the mode, so a hide can't carry out a quit; the updater's restart
+and a window quit share one wait and one question; ✕-to-quit exits through `app.exit(0)`.
+
+Fix round 13 (2026-11-22, Terra review of round 12 and the user's decision "closes run one at a
+time"): Rust runs one close at a time (hide, quit, ✕-to-quit, the updater's restart) and queues the
+rest; each starts fresh with its own seq, wait and question once the previous one has ended, and is
+moot once the app exits. The round-12 joining, mode upgrades and "strongest finisher" are gone. Every
+text that needs rescuing goes to the clipboard in one write, labelled per note, and a clipboard-only
+text stays held; a refused Canvas card save rescues the newest typing; Try again no longer freezes
+the question. The updater downloads first, queues its restart, and installs only after the saves.
+
+Fix round 14 (2026-11-22, Terra review of round 13): every rescue clipboard write goes through one
+coordinator, one at a time, each computing its text when it runs, so a slow clipboard command can't
+land over the combined copy; on Windows the update stops the model servers before the installer ends
+the process (`prepare_update_install`); a hide decided just before tray Open no longer hides the window
+after it was shown.
+
+Fix round 15 (2026-11-22, Terra review of round 14): a Canvas card's failed save is re-armed only when
+nothing newer was queued or typed, so it can't come back over a newer save; the card's conflict toast
+says where the typing really is and offers Copy typing when History and the clipboard both failed.
+
+Fix round 16 (2026-11-22, full-pass reviews A2, B, C): `update_object`'s base check is a full
+compare-and-swap, so two desktop editors of one note can't overwrite each other (a stale Canvas save
+no longer erases typing kept on leaving Notes); a card refused after closing keeps its newest queued
+text; a held note refuses a second restore and holds are counted; a quit from the tray while the
+window is hidden brings the window back when it has to wait or ask.
+
+Fix round 17 (2026-11-22, Terra re-check of round 16): a Notes save refused after leaving the note
+keeps the newest queued text (and drops the saves queued behind it), not the refused save's older
+text.
+
+Fix round 18 (2026-11-22, Terra re-check of round 17): a close keep that waited past a hide's budget
+rechecks ownership after the wait and writes nothing if the note was left (and kept) or the editor
+is gone; the whole keep is a tracked write.
+
+Fix round 19 (2026-11-22, Terra re-check of round 18): the Notes editor's "typing kept" flag became
+revision coverage, so typing after a keep that is still running is kept again when leaving or
+quitting (after that keep, which is chained), reported to quit, and rescued if every keep fails.
+
+Fix round 20 (2026-11-22, Terra re-check of round 19): `keep_desktop_typing` is conditional — it
+names the bodies it may replace and is refused otherwise (the typing becomes a draft); a note whose
+left editor or closed card still has writes in flight stays closed until they settle; only the
+newest write's answer seeds the caches.
+
+Fix round 21 (2026-11-22, Terra re-check of round 20): the keep after a refused save authorises only
+bodies the editor showed (an unseen phone edit stays; the typing goes to History), blank drafts are
+recorded, write holds wait for every write, and cache seeding is guarded on more paths. The phone's
+timestamp-ordered writes stay for v0.37.
+
+Fix round 22 (2026-11-22, Terra re-check of round 21): a card's Keep mine replaces only the body it
+offered (a newer one makes it ask again); partial answers no longer create cache entries; a failed
+newer write no longer blocks an older success from seeding. Suite after round 22: 715 cargo, 519 bun,
+690 jest, 137/137 Playwright (110 in phone-edits).
+
+Suite (round 21): 715 cargo, 517 bun (87 `v0_36`, incl. `lib/writeHold.test.ts`), 690 jest, and 109 Playwright
+checks in `tests/visual/phone-edits.spec.ts` (136/136 with the editor and history specs, after round 21).
+
+Round 20: 715 cargo (47 `v0_36_`, 9 in `commands/versions.rs`), 516 bun (86 `v0_36`, 3 in
+`lib/noteHistory.test.ts`), 690 jest, and 106 Playwright checks in `tests/visual/phone-edits.spec.ts`
+(133/133 with the editor and history specs, after round 20). Per-file detail below is as of round 19.
+
+Before round 20: 714 cargo (46 `v0_36_`: 10 in `server/announce.rs`, 5 in `commands/objects.rs`, 8 in
+`commands/versions.rs`, 13 in `close.rs`, 8 in `note_ops.rs`, 1 in `db/mod.rs`, 1 in `lib.rs`), 515 bun
+(85 `v0_36`: 19 in `lib/phoneEdits.test.ts`, 5 in `lib/phoneGlow.test.ts`, 6 in
+`lib/objectsChanged.test.ts`, 7 in `lib/closeFlush.test.ts`, 4 in `lib/noteSave.test.ts`, 2 in
+`lib/noteHistory.test.ts`, 2 in `lib/editorLock.test.ts`, 13 in `lib/noteRestore.test.ts`, 24 in
+`lib/quitFlow.test.ts`, 3 in `lib/updater.test.ts`), 690 jest (no mobile change), and 104 Playwright
+checks in `tests/visual/phone-edits.spec.ts` (131/131 with the editor and history specs, after round
+19).
+
+Before round 16: 711 cargo (43 `v0_36_`: 10 in `server/announce.rs`, 3 in `commands/objects.rs`, 8 in
+`commands/versions.rs`, 12 in `close.rs`, 8 in `note_ops.rs`, 1 in `db/mod.rs`, 1 in `lib.rs`), 511 bun
+(81 `v0_36`: 19 in `lib/phoneEdits.test.ts`, 5 in `lib/phoneGlow.test.ts`, 6 in
+`lib/objectsChanged.test.ts`, 7 in `lib/closeFlush.test.ts`, 4 in `lib/noteSave.test.ts`, 2 in
+`lib/noteHistory.test.ts`, 2 in `lib/editorLock.test.ts`, 11 in `lib/noteRestore.test.ts`, 22 in
+`lib/quitFlow.test.ts`, 3 in `lib/updater.test.ts`), 690 jest (no mobile change), and 88 Playwright
+checks in `tests/visual/phone-edits.spec.ts` (117/117 with the editor and history specs; 90 in
+phone-edits after round 15). Each new test was seen
+red against a broken copy: 9 breaks in the first round, 21 in review round 1, 16 in round 2, 15 in
+round 3, 8 in round 4, 16 in round 5, 9 in round 6, 13 in round 7, 10 in round 8, 9 in round 9, 7 in
+round 10, 10 in round 11, 8 in round 12, 12 in round 13, 7 in round 14, 2 in round 15, 12 in round 16, 2 in round 17, 3 in round 18, 3 in round 19, 4 in round 20, 4 in round 21, 3 in round 22. Typecheck and lint pass. The round-5 to round-22 fixes
+haven't been on the test desktop yet.
+
+Fix round 23 (2026-12-01, the Codex review of `a3a6f8d..2d83bfe` and ADR-0055 Amendment 8):
+**a phone copy of a note in the desktop's Trash becomes a note of its own** at the next sync, like
+one whose note was purged (the phone has no Trash screen, so it was out of reach); the missing
+note's link to an untitled kept note reads "Open “New note”", not "[object Object]". **A title on
+its own counts** (the user's decision): a named note with no text has history, and a rename alone
+is a version, from the desktop or a phone push; restoring a version that differs only in its title
+restores the title. New rows in `user_test.md` § v0.36 and `mobile_test.md` § v0.35.
+Its independent review (Terra xhigh, `tmp/v0.36-review-r23.md`: 0 P1, 0 P2, 3 P3, all fixed the same day): a
+rename now makes its writer the note's latest writer, so a rename recorded later is labelled by who
+renamed it; restoring the version a titled note with no body already shows writes nothing; the phone
+says "This version has a title but no text." instead of "This version is empty."
+Device runs (2026-12-01, test desktop and test APK; Terra, then Sonnet; `tmp/device-run/report.md` §§
+"Round 23"): 32 more rows ticked across `user_test.md` and `mobile_test.md`, no new failure in this
+round's changes. Two defects found and fixed the same day: a phone version shown as plain text lost
+its wikilinks' words ("see   end"; now `[[label]]`, `versionBody`), and on the desktop Bold with only
+a caret left the "Updated from your phone" glow on (it ended on text changes only; now on stored-mark
+changes too). The light-mode status bar (white icons on a light screen) is the known open
+`KNOWN_ISSUES.md` row from 2026-10-12, app-wide, not this branch's.
+Independent review of the whole round (GPT-6.2 Sol high, `tmp/v0.36-review-r24-sol.md`: 0 P1, 0 P2,
+5 P3, all fixed 2026-12-05): keeping desktop typing over a named note the phone cleared no longer
+records the cleared note twice; a desktop patch that repeats the title is not a rename (a deferred
+phone rename keeps its Phone label); the phone treats an empty rich-text body like an empty one
+("This version has a title but no text."); the autosave Playwright test checks the body stored when
+the reconcile arrives (it had hooked the old `reconcile_wikilinks` command, which failed CI); the
+phone rename row names the 5-minute window.
+
+## v0.36.1 — WhatsApp voice notes reach the desktop; Third-party licences (2026-12-05, desktop)
 
 **Built on branch `t3/investigate-attachment-sync-error`; not merged; test desktop and phone
 checks pending.** Found on the real phone: four voice notes shared from WhatsApp, and the
 desktop's phone card showing `attachment 01a242a5-…: Error: API error 400` on every sync.
 WhatsApp labels them `audio/ogg; codecs=opus`; the desktop turned `ogg; codecs=opus` into the
 file extension and its path check refused it. Behind that, the desktop's decoder (symphonia 0.5,
-AAC only) could not decode Opus at all. Plan: `docs/plans/v0.33.1-whatsapp-voice-notes.md`;
-ADR-0055.
+AAC only) could not decode Opus at all. Plan: `docs/plans/v0.36.1-whatsapp-voice-notes.md`;
+ADR-0056.
 
 - [x] **The upload keeps only the bare type** (`attachments::upload_mime`): parameters dropped,
       lowercased, empty → `application/octet-stream`, and `application/ogg` stored as
@@ -6270,7 +6574,7 @@ ADR-0055.
       findings; its 8 were fixed: fonts listed, `@types/*` dropped, an open row's focus ring,
       broader wiring tests, the `resources/bin/` guard, a visible skip, the toast asserted, a
       compile-time `cfg`).
-- [x] **Tests (`v0_33_1_…`)**: cargo — the upload type, the `application/ogg` transcript queue,
+- [x] **Tests (`v0_36_1_…`)**: cargo — the upload type, the `application/ogg` transcript queue,
       Opus decode (WhatsApp-style mono, stereo with a dead channel, no extension hint, a
       truncated file, gain, refused layouts, AAC unchanged), the notices command; TS — the
       generator (edges, features, libopus, ONNX Runtime per target and version, release
@@ -6279,7 +6583,7 @@ ADR-0055.
 - [x] **A WhatsApp-style speech fixture** (`whatsapp-style-speech.opus`): Windows
       text-to-speech, encoded by ffmpeg with WhatsApp's settings, chosen by the user over
       committing a real note; decodes at ffmpeg's length and level.
-- [ ] **Work `user_test.md` / `mobile_test.md` § v0.33.1** on the test desktop and phone, and
+- [ ] **Work `user_test.md` / `mobile_test.md` § v0.36.1** on the test desktop and phone, and
       check the list in a real installer build.
 
 Suite: 638 cargo, 420 bun, 584 jest; all passing. Typecheck and lint pass (the 13 existing

@@ -109,8 +109,19 @@ export function useMenuFit(x: number, y: number): {
   const [fit, setFit] = useState<MenuFit | null>(null);
 
   useLayoutEffect(() => {
-    if (!el) return;
+    // v0.34: a closed menu forgets its fit. `TextContextMenu` stays mounted and only
+    // its menu element comes and goes, so a kept fit was applied to the *next* menu
+    // before it was measured: its stale `maxHeight` capped the new menu, which then
+    // measured back to the cap and stayed there.
+    if (!el) {
+      setFit(null);
+      return;
+    }
     const measure = () => {
+      // v0.34: the observer also fires when the menu is removed, and a detached
+      // element measures 0×0 — that fit (`maxHeight: 0`) is what drew the empty
+      // thin bar on the next right-click in a note. Only measure a live element.
+      if (!el.isConnected) return;
       const r = el.getBoundingClientRect();
       const next = fitMenu(
         { x, y },

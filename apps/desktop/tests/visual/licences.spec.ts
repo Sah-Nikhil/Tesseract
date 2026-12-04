@@ -1,7 +1,7 @@
 import { expect, open, rail, test, unhandledCommands, type Page } from "./fixtures";
 
 /**
- * v0.33.1 (ADR-0055): Settings → About → Third-party licences, in both themes. The row on
+ * v0.36.1 (ADR-0056): Settings → About → Third-party licences, in both themes. The row on
  * About, the list it opens, a search for libopus with its row expanded onto the BSD-3
  * text, and the message a build without the notices file shows instead of a list.
  *
@@ -21,18 +21,18 @@ for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}`, () => {
     test.use({ theme });
 
-    test(`v0_33_1 the licence list opens from About, searches and expands (${theme})`, async ({ page }) => {
+    test(`v0_36_1 the licence list opens from About, searches and expands (${theme})`, async ({ page }) => {
       await openAbout(page);
       const row = page.getByText("Third-party licences", { exact: true });
       await expect(row).toBeVisible();
       await page.waitForTimeout(300);
-      await page.screenshot({ path: shot(`v0331-licences-about-row-${theme}`) });
+      await page.screenshot({ path: shot(`v0361-licences-about-row-${theme}`) });
 
       await page.getByRole("button", { name: "View third-party licences" }).click();
       await expect(page.getByRole("heading", { name: "Third-party licences" })).toBeVisible();
       await expect(page.getByRole("status")).toHaveText("6 components");
       await page.waitForTimeout(300);
-      await page.screenshot({ path: shot(`v0331-licences-list-${theme}`) });
+      await page.screenshot({ path: shot(`v0361-licences-list-${theme}`) });
 
       await page.getByLabel("Search components and licences").fill("libopus");
       await expect(page.getByRole("status")).toHaveText("1 of 6");
@@ -43,14 +43,14 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByText(/Redistributions in binary form must reproduce/)).toBeVisible();
       await page.mouse.move(0, 0);
       await page.waitForTimeout(300);
-      await page.screenshot({ path: shot(`v0331-licences-libopus-expanded-${theme}`) });
+      await page.screenshot({ path: shot(`v0361-licences-libopus-expanded-${theme}`) });
 
       await page.getByRole("button", { name: "About", exact: true }).last().click();
       await expect(page.getByText("Third-party licences", { exact: true })).toBeVisible();
       expect(await unhandledCommands(page)).toEqual([]);
     });
 
-    test(`v0_33_1 a build without the notices file shows why, not an empty list (${theme})`, async ({ page }) => {
+    test(`v0_36_1 a build without the notices file shows why, not an empty list (${theme})`, async ({ page }) => {
       await openAbout(page);
       const reason =
         "The licence list is not in this build. Builds made without the installer (test builds) leave it out; reinstalling Tesseract restores it.";
@@ -71,7 +71,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.locator("[data-sonner-toast]").filter({ hasText: reason })).toBeVisible();
       await expect(page.getByLabel("Search components and licences")).toBeDisabled();
       await page.waitForTimeout(300);
-      await page.screenshot({ path: shot(`v0331-licences-missing-${theme}`) });
+      await page.screenshot({ path: shot(`v0361-licences-missing-${theme}`) });
     });
   });
 }
