@@ -41,6 +41,71 @@ export const FIELD_CANVAS_ID = "cnv-field";
 /** Host Object of the Custom Canvas — referenced from the board, the route and Trash. */
 export const FIELD_CANVAS_OBJECT_ID = "obj-canvas-field";
 
+// --- Drawings (v0.39) ------------------------------------------------------
+
+/** "Sync, drawn": the fields Excalidraw needs; it fills in the rest when it loads the scene. */
+const DRAWING_SYNC_SCENE = [
+  { id: "el-box", type: "rectangle", x: 40, y: 60, width: 220, height: 110, angle: 0, roundness: { type: 3 } },
+  {
+    id: "el-word",
+    type: "text",
+    x: 100,
+    y: 98,
+    width: 100,
+    height: 35,
+    angle: 0,
+    text: "sync",
+    originalText: "sync",
+    fontSize: 28,
+    fontFamily: 5,
+    textAlign: "center",
+    verticalAlign: "middle",
+  },
+  {
+    id: "el-arrow",
+    type: "arrow",
+    x: 270,
+    y: 115,
+    width: 110,
+    height: 0,
+    angle: 0,
+    points: [
+      [0, 0],
+      [110, 0],
+    ],
+  },
+  {
+    id: "el-photo",
+    type: "image",
+    x: 390,
+    y: 40,
+    width: 240,
+    height: 150,
+    angle: 0,
+    fileId: "file-desk-photo",
+    status: "saved",
+    scale: [1, 1],
+  },
+];
+
+/** What `drawing_files` lists: a drawing's photos, each a file in the Vault. */
+export const DRAWING_FILES: { drawingId: string; fileId: string; mimeType: string; filePath: string }[] = [
+  {
+    drawingId: "obj-draw-sync",
+    fileId: "file-desk-photo",
+    mimeType: "image/svg+xml",
+    filePath: "C:/Vault/attachments/drawing-desk-photo.svg",
+  },
+];
+
+/** What the vision model read in a drawing's picture, as Rust stores it (`drawingReading`). */
+export const DRAWING_READINGS: Record<string, { reading: string | null; pending: boolean }> = {
+  "obj-draw-sync": {
+    reading: "Words:\nsync\n\nShows: A box labelled sync with an arrow pointing to a photo of a desk.",
+    pending: false,
+  },
+};
+
 // --- Objects ---------------------------------------------------------------
 
 type ObjectSeed = Partial<CanvasObject> & Pick<TesseractObject, "id" | "type">;
@@ -176,7 +241,9 @@ export const OBJECTS: CanvasObject[] = [
     id: "obj-draw-sync",
     type: "canvas_drawing",
     title: "Sync, drawn",
-    content: "[]",
+    // v0.39: a box with a word in it, an arrow, and a photo dropped in (its pixels are a
+    // drawing file, `DRAWING_FILES`, not part of the scene).
+    content: JSON.stringify(DRAWING_SYNC_SCENE),
     canvasId: INBOX_CANVAS_ID,
     canvasX: 330,
     canvasY: 470,

@@ -222,8 +222,17 @@ pub fn failed_jobs_for_object(
 /// until the job actually succeeds, so the Job queue can still say what it is
 /// retrying, and a retry that fails the same way doesn't look like a fresh mystery.
 #[tauri::command]
-pub fn retry_failed_jobs(state: State<AppState>) -> Result<usize, String> {
-    let guard = state.db.lock().unwrap();
-    let conn = guard.as_ref().ok_or("vault not initialized")?;
-    crate::jobs::retry_failed(conn).map_err(|e| e.to_string())
+pub fn retry_failed_jobs(app: tauri::AppHandle, state: State<AppState>) -> Result<usize, String> {
+    // v0.39 fix round 3 (contract A): an open drawing showing "Couldn't read" hears that its
+    // caption is pending again.
+    let (n, drawings) = {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        let drawings = crate::commands::drawings::drawings_with_failed_captions(conn).map_err(|e| e.to_string())?;
+        (crate::jobs::retry_failed(conn).map_err(|e| e.to_string())?, drawings)
+    };
+    for id in drawings {
+        crate::commands::drawings::emit_reading_changed(&app, &id);
+    }
+    Ok(n)
 }

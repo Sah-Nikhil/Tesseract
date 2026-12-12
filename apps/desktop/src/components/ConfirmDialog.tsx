@@ -14,7 +14,8 @@ import { cn } from "@/lib/utils";
 import { currentConfirm, settleConfirm, subscribeConfirm, type PendingConfirm } from "../lib/confirm";
 
 /**
- * Draws every `confirmAction()` question (`lib/confirm.ts`). Mounted once in `main.tsx`.
+ * Draws every `confirmAction()` and `chooseAction()` question (`lib/confirm.ts`). Mounted
+ * once in `main.tsx`.
  * Replaced the dialog plugin's native message box on 2026-09-25, which ignored the
  * app's theme, font and colours.
  *
@@ -44,7 +45,8 @@ export default function ConfirmDialog() {
           // No description: drop Radix's dangling aria-describedby (and its console warning).
           {...(request.description ? {} : { "aria-describedby": undefined })}
           onOpenAutoFocus={(e) => {
-            if (request.danger) return;
+            // A three-way question (`chooseAction`) leaves the focus on Cancel too.
+            if (request.danger || request.altLabel) return;
             e.preventDefault();
             actionRef.current?.focus();
           }}
@@ -57,6 +59,20 @@ export default function ConfirmDialog() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{request.cancelLabel ?? "Cancel"}</AlertDialogCancel>
+            {request.altLabel && (
+              // Drawn like Cancel, but a plain button: a second Radix Cancel would take the
+              // dialog's opening focus from the real one. Answering empties the queue, which
+              // closes the (controlled) dialog.
+              <button
+                type="button"
+                className={buttonVariants({ variant: "outline" })}
+                onClick={() => {
+                  if (current) settleConfirm(current, "alt");
+                }}
+              >
+                {request.altLabel}
+              </button>
+            )}
             <AlertDialogAction
               ref={actionRef}
               className={cn(request.danger && buttonVariants({ variant: "destructive" }))}

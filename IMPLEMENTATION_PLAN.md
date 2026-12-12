@@ -148,6 +148,26 @@ CREATE TABLE attachments (
   extracted_text TEXT,               -- OCR/caption output for inline Note images (v0.5, ADR-0001): concatenated into the parent Note's search/embedding input; the image never becomes an independent Object
   created_at     INTEGER NOT NULL
 );
+-- v0.39 (ADR-0057), migration 0026 (`0026_drawing_attachments.sql`): two nullable columns, NULL on
+-- every attachment that isn't a Canvas Drawing's. Desktop only; no HTTP route returns them.
+--   rendered_from   TEXT  -- set only on a drawing's PICTURE (PNG rendered by the desktop frontend with
+--                         -- Excalidraw's export): the shape fingerprint (`drawing::drawing_fingerprint`) it
+--                         -- was made from. Its `extracted_text` is the captioning model's reading of it
+--                         -- ("Words:" then "Shows:", stored as returned). One per drawing: a new picture
+--                         -- replaces the old row and file.
+--   drawing_file_id TEXT  -- set only on a PHOTO dropped into a drawing: Excalidraw's `fileId`. The bytes live
+--                         -- here, never as base64 in the drawing's `content`.
+-- CREATE UNIQUE INDEX idx_attachments_drawing_file    ON attachments(object_id, drawing_file_id) WHERE drawing_file_id IS NOT NULL;
+-- CREATE UNIQUE INDEX idx_attachments_drawing_picture ON attachments(object_id) WHERE rendered_from IS NOT NULL;
+-- Same migration (fix rounds 2 and 4): objects.ai_source TEXT NULL — what a drawing's AI
+-- title/summary were made from: `reading:<fingerprint>` (the picture reading of that scene),
+-- `words` (the drawing's typed words, no reading), or NULL (neither: the title alone; every other
+-- type). Desktop only, never in the phone's pull.
+-- Same migration (fix round 3): sync_jobs.attempt_rev TEXT NULL — the revision a job's `attempts`
+-- were spent on (hash of an embed_text/title_summary input; a drawing caption's picture id); and
+-- CREATE INDEX idx_objects_live_drawings ON objects(id) WHERE type = 'canvas_drawing' AND deleted_at IS NULL;
+-- One final 0026 (user, 2026-12-08): it never shipped, so there is no repair step for a Vault
+-- that ran an earlier draft of it; a test desktop starts from a fresh copy of the Vault.
 
 CREATE TABLE tags (
   id   TEXT PRIMARY KEY,
@@ -1328,3 +1348,175 @@ pull's rows carry `transcriptSegments`. No new route.
     editor's own parser (`wikilinkTargets(markdownToDoc(…))` → `reconcile_wikilinks`), the same
     best-effort path as every autosave, because a Rust scanner disagreed with that grammar (code
     spans, fences, malformed labels). `versions::wikilink_targets` returns `None` for markdown.
+
+### v0.39 — Drawings are read from their picture, not from their coordinates (desktop, ADR-0057)
+
+- **Schema:** desktop migration 0026 (`0026_drawing_attachments.sql`): `attachments.rendered_from`
+  and `attachments.drawing_file_id` with their two partial unique indexes (above); user_version 26.
+  The phone has no schema change.
+- **Embedding / search / summary input** (`jobs::embed_input_for`): `canvas_drawing` has its own arm
+  (it shared `image`/`pdf`'s, which passed the scene JSON through). Lines, each only when non-empty:
+  the title; `drawing::drawing_text(content)` (live `text` elements' `originalText`, else `text`,
+  including text bound in shapes and arrows, and live frames' `name`, top to bottom then left to
+  right, one per line); the picture's reading with its `Words:`/`Shows:` labels and a "none"
+  removed (`drawing::reading_text`). The same string is `content_text` (FTS) and `title_summary`'s
+  input, so no scene JSON reaches the embedding, the search index or a summary.
+- **Oversized embedding input** (`models_host::embed_via`, called by
+  `TextEmbedder::embed_with_prefix`): when llama-server refuses a batch with "too large to process",
+  its inputs are re-sent one at a time; one still refused is re-sent with its character cut halved
+  (from `EMBED_MAX_CHARS` 4000) down to `EMBED_MIN_CHARS` (500), then the refusal is the error. Any
+  other failure is returned at once, as before.
+- **Fingerprint** (`drawing::drawing_fingerprint(content) -> Option<String>`): SHA-256 of the live
+  elements' canonical forms, sorted (z-order ignored). Per element: type; x/y relative to the live
+  elements' top-left (origins and points), width/height and `points`, all on a 4 px grid (after
+  rounding to 1e-6 px); `angle` in whole degrees; `originalText` else `text`; `strokeColor`,
+  `backgroundColor`, `fillStyle`, `strokeWidth`, `strokeStyle`, `opacity`; an image's `fileId`.
+  Nothing else (so `id`, `seed`, `version`, `versionNonce`, `updated`, `index`, `groupIds`,
+  `frameId`, `boundElements`, `link`, `locked` are ignored). `None` when no element is live or
+  `content` isn't an element array. Fix round 1: also a frame's `name`, and for each live
+  `image` element whether its `fileId` is stored for the drawing (`attachments.drawing_file_id`),
+  so a picture rendered before the photo arrived is redone once it is stored. Every caller goes
+  through `drawings::fingerprint_in(conn, id, content)`.
+- **Tauri commands** (`commands::drawings`; arguments camelCase from JS):
+  - `drawings_needing_picture() -> { id: string, fingerprint: string }[]`: live drawings whose
+    fingerprint is not `None` and differs from their picture's `rendered_from`, or that have no
+    picture. Fix round 2: async, off the UI thread, read in id order a page of
+    `PICTURE_LIST_PAGE` (16) drawings per hold of the database lock.
+  - `drawing_needs_picture(id) -> string | null`: the fingerprint to render with, when that one
+    drawing needs a picture.
+  - `drawing_picture_source(id) -> { fingerprint: string, content: string } | null` (fix round
+    1): the same rule, with the stored scene the fingerprint was computed from, both read under
+    one database lock, so a render never pairs one version's scene with another's fingerprint.
+  - `save_drawing_picture(id, fingerprint, bytes: number[]) -> boolean`: `false`, writing nothing,
+    when the stored content's fingerprint isn't `fingerprint` (checked before and again after the
+    file is written). Otherwise, in one transaction: the old picture row is deleted, the new one
+    inserted (`mime_type = 'image/png'`, `rendered_from = fingerprint`, `extracted_text` NULL) and
+    `caption` queued; the old file is deleted after the commit. Bytes must start with the PNG
+    signature. Errors for a missing, trashed or non-drawing Object.
+  - `save_drawing_file(drawingId, fileId, mimeType, bytes: number[]) -> void`: stores one photo of a
+    live drawing; a `fileId` already stored for it is a no-op. `fileId`: letters, digits, `_`, `-`,
+    at most 128; `mimeType` must be `image/*` (parameters dropped, as for uploads).
+  - `drawing_files(drawingId) -> { fileId, mimeType, filePath }[]`: the drawing's photos,
+    `filePath` absolute (for `convertFileSrc`).
+  - `read_dropped_photo(path) -> ArrayBuffer` (fix round 5): the raw bytes of an image file dropped
+    on the Drawing editor from the OS. With `dragDropEnabled` on, Windows hands such a drop to
+    Tauri as paths, so the editor reads each image here and then stores it with
+    `save_drawing_file` (stored first, then placed). Reads only an absolute path to a regular file
+    whose extension is png, jpg, jpeg, gif, webp, bmp, svg, ico or avif, at most 64 MiB
+    (`DROPPED_PHOTO_MAX_BYTES`); anything else is an error naming the file. Writes nothing.
+  - Both writes stage the bytes in `attachments/<id>.<uuid>.part` with no database lock and rename
+    them into place inside the transaction that writes the row (the v0.33 import pattern).
+- **`get_object`** now returns the Object plus three reading fields; `null`/`false`/`false` for
+  other types and for a drawing with nothing live. Only this command carries them;
+  `TesseractObject`, every list and the phone's pull are unchanged. As of fix round 2:
+  - `drawingReading: string | null` — the picture's `extracted_text` (raw) only when the picture's
+    `rendered_from` equals the drawing's current fingerprint.
+  - `drawingReadingPending: boolean` — a reading of the current scene is expected and not stored:
+    live scene and (no picture, or a picture of another fingerprint, or an unread current picture
+    whose caption hasn't failed for good), and the captioning model installed.
+  - `drawingReadingFailed: boolean` — the current picture is unread, a `caption` job for the drawing
+    is `failed` and none is `pending` (pending is then `false`; "Retry failed" makes it pending).
+- **Reading** (`caption` job): `enqueue_enrichment` queues `caption` for a drawing whose picture has
+  no `extracted_text`. `caption_one`'s drawing branch reads only the picture (never the photos) with
+  `ai::prompts::drawing_read_prompt(title)` (`DRAWING_READ_PROMPT`, the title as context like an
+  image's, v0.14 D9), stores the reply in the picture's `extracted_text`, then `enqueue_embed` and
+  `enqueue_enrichment`. Image Objects and note images keep `caption_prompt` unchanged.
+- **Where a drawing's attachments don't show:** a canvas card's `attachmentPath`
+  (`list_canvas_objects_core`) and list thumbnails (`thumbnails_for_objects`) skip rows with
+  `rendered_from` or `drawing_file_id` set. `GET /objects/:id/attachments` and `list_attachments`
+  list them like any attachment.
+- **One-time pass** (`drawings::resummarise_drawings`, fix round 1: run by
+  `db::apply_migration` inside migration 26's transaction, so it commits with the version or not
+  at all): every live drawing not `ai_enriched_by = 'user'` gets `ai_title`/`ai_summary` cleared
+  (with `synced_at` moved) and `title_summary` queued.
+- **Fix round 1 (review of 2026-12-07):**
+  - A live drawing with no embedding input (no title, no typed words, no reading) has
+    `content_text`, `embedded_hash` and its `object_embeddings_text` row cleared
+    (`jobs::clear_drawing_text`, from `enqueue_embed`).
+  - A drawing with nothing live (all erased) shows no reading (`drawingReading` null, not
+    pending) and its reading leaves the embedding/search input; the picture row stays, so an undo
+    brings both back.
+  - Every newly stored drawing reading queues `title_summary` (unless `ai_enriched_by = 'user'`),
+    whatever its AI title; only `ai_title`/`ai_summary` are written, never `title`. A drawing's
+    summary answer is applied only if `embed_input_for` (clipped to 12,000 chars) still equals the
+    input it was made from; otherwise it is dropped, its job finished and a new one queued.
+  - The caption, its re-embed and its enrichment commit in one transaction; a failure fails the
+    job and leaves the attachment unread. A failed picture lookup fails the job. After a caption
+    job succeeds, a drawing whose current picture is still unread gets a new `caption` job (the
+    old job held the pending slot while the picture was replaced).
+  - The `embed_text` drain takes one outcome per input (`TextEmbedder::embed_each`): an input
+    still refused at `EMBED_MIN_CHARS` fails its own job; the others in the batch are stored.
+- **Fix round 2 (re-review of 2026-12-07):**
+  - A drawing's reading counts (embedding/search input, `drawingReading`) only for the scene it was
+    rendered from (`drawings::current_reading`): an Undo back to it brings it back, a different
+    redraw doesn't.
+  - `jobs::sync_drawing_summary` (from `enqueue_enrichment`): when `ai_source` (then
+    `ai_read_from`, renamed in fix round 4) names a reading that is no longer the current one, `ai_title`/`ai_summary` are cleared (never `title`),
+    `synced_at` moves, and `title_summary` is queued; when a current reading exists and the summary
+    wasn't made from it, `title_summary` is queued. Applying a drawing's summary writes the title,
+    summary, `ai_source` and the job's `done` in one transaction.
+  - A claimed job whose work changed while the model ran (a drawing's picture replaced, a drawing's
+    summary input changed) is **superseded**: it stays `pending` with `attempts = 0`, and no
+    successor row is inserted. Each drain attempts a `title_summary` job at most once (`seen`).
+  - The `embed_text` writer re-reads the Object's input before writing: changed → nothing written,
+    job left pending for the next drain; nothing to embed → kept cleared, job done. All types.
+- **Fix round 3 (re-review 2, 2026-12-07):**
+  - **Job attempts are per revision** (`embed_text`, `title_summary`, `caption`): at claim,
+    `jobs::begin_attempt` keeps `attempts` only if `attempt_rev` equals the revision being claimed
+    (else resets to 0 and stores it); at finish, `jobs::settle` leaves the row untouched (pending,
+    uncharged) when the revision changed while the attempt ran, and otherwise marks it through
+    `jobs::try_mark` (the fallible form of `mark`). No successor rows. A drawing summary's title,
+    summary, `ai_source` and `done`, and an embedding's vector, hash and `done`, each commit in
+    one transaction; a failed end leaves the claim pending with the error recorded.
+  - Summary and caption drains claim with an id cursor (`claim_after`, UUIDv7 order): each job at
+    most once per drain; no-input and unreadable Objects are finished/failed individually and the
+    claim continues.
+  - A drawing's machine title/summary are also cleared when the drawing has nothing left to
+    summarise (no title, no typed words, no current reading), whatever their source. Text edited
+    but not emptied keeps its summary, like a note.
+  - A photo stored late refreshes the drawing's search text, embedding queue and summary state in
+    the photo's own transaction (`save_drawing_file`).
+  - A plain scene save never re-arms a caption that already failed for good on the same picture
+    (`attempt_rev` = picture id); "Retry failed" and a new picture do. `drawingReadingFailed` looks
+    at the current picture's job only.
+  - The fingerprint fills Excalidraw 0.18's defaults for missing styling fields (stroke
+    `#1e1e1e`, background `transparent`, fill/stroke style `solid`, width 2, opacity 100), so a
+    sparse element equals its filled-out form. Shared corpus:
+    `apps/desktop/src-tauri/fixtures/drawings/fingerprint-equivalence.json`
+    (`{ cases: [{ name, a, b, storedFilesA?, storedFilesB?, same }] }`), run by Rust and the browser
+    mock.
+  - `drawings_needing_picture` pages with `INDEXED BY idx_objects_live_drawings` (range seek on
+    `id`, no temp sort).
+  - `embed_text`: an Object of any type left with nothing to embed has its `content_text`, hash and
+    vector cleared.
+- **Fix round 4 (re-review 3, 2026-12-08):**
+  - The repair step for earlier drafts of 0026 (`db::upgrade_earlier_0026`) is removed (user
+    decision); one final 0026.
+  - `objects.ai_read_from` → `objects.ai_source`: `reading:<fingerprint>`, `words` or NULL. A
+    summary made from typed words is cleared (machine fields only; `title` stays, `synced_at`
+    moves, `title_summary` re-queued if there is input) once those words are erased and no
+    current reading exists, even when the user's title is kept.
+  - A late photo that retires the current reading also deletes the drawing's text vector and
+    clears `embedded_hash` in the same transaction (re-embedded from what is current).
+  - `caption`: a claim binds nothing. Each job is bound when dispatched
+    (`jobs::bind_caption_attempt`, under the same lock as the read of its target): its revision
+    (the drawing's current picture) and that revision's budget. A job no longer pending at
+    dispatch is not run; one whose attempt can't start is marked failed there (and a drawing's
+    event is sent).
+  - `embed_text` claims page by job id from a cursor (`jobs::claim_embed_batch`), so jobs left
+    pending in this drain don't hide those behind them; a failed embedding call ends the embed
+    phase only, and the later phases still run.
+  - `title_summary` claims look at one page of `CLAIM_PAGE` (8) jobs per hold of the database lock
+    and return whether more may follow; a page of only finished or failed claims is not the end
+    of the phase.
+  - A photo stored before the scene places it (decision (b), "stored first, then placed") is kept:
+    no sweep or purge of a live drawing removes it, it changes neither the fingerprint nor the
+    picture, and it counts as stored once a scene places it. A scene that never arrives leaves it
+    with the drawing until the drawing is purged.
+- **Tauri event `drawing-reading-changed`** (fix round 3), payload `{ id: string }` (the drawing):
+  sent after `save_drawing_picture` stores a picture, after `save_drawing_file` stores a new photo,
+  after each drawing `caption` job finishes (read, failed or superseded) or is marked failed at
+  dispatch, by `retry_failed_jobs` for every drawing whose failed caption it re-arms, and (fix
+  round 4) by `update_object` when a content patch of a drawing changes its reading state
+  (`drawingReading` / `drawingReadingPending` / `drawingReadingFailed`; e.g. an Undo back to a read
+  scene). A mounted editor re-reads `get_object` on it.

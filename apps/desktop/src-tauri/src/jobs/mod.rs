@@ -284,8 +284,28 @@ pub fn embed_input_for(conn: &Connection, object_id: &str) -> rusqlite::Result<O
         ),
         // v0.5: image captions and PDF extracted text land in `content`, unifying
         // these types into text space (D4/D12).
-        "image" | "canvas_drawing" | "pdf" => {
+        "image" | "pdf" => {
             format!("{t}\n{}", content.as_deref().unwrap_or("").trim())
+        }
+        // v0.39 (ADR-0057): a drawing's `content` is the Excalidraw element array, not
+        // words. Until v0.39 it sat in the arm above, so every drawing was embedded, indexed
+        // and summarised from coordinates, and a large one overflowed the embedder's batch
+        // for good (2026-12-06). Now: the title, the words typed into the drawing, and its
+        // picture's reading (the captioning model's words and description), each line only
+        // when it has something. The scene JSON never reaches this string.
+        "canvas_drawing" => {
+            let typed = content.as_deref().map(crate::drawing::drawing_text).unwrap_or_default();
+            // Fix rounds 1–2 (reviews P2-2, R5): only the reading of the scene as it is now. A
+            // drawing erased, or redrawn as something else, keeps its picture row (an Undo back
+            // to that scene brings the reading back) but is not searched by it.
+            let reading = crate::commands::drawings::current_reading(conn, object_id, content.as_deref())?
+                .map(|(_, r)| crate::drawing::reading_text(&r))
+                .unwrap_or_default();
+            [t.as_str(), typed.trim(), reading.trim()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
         }
         _ => return Ok(None),
     };
@@ -314,7 +334,7 @@ pub(crate) fn insert_job(conn: &Connection, object_id: &str, job_type: &str) -> 
 /// Object on every app start.
 pub fn enqueue_embed(conn: &Connection, object_id: &str) -> rusqlite::Result<()> {
     let Some(input) = embed_input_for(conn, object_id)? else {
-        return Ok(());
+        return clear_drawing_text(conn, object_id);
     };
     conn.execute(
         "UPDATE objects SET content_text = ?1 WHERE id = ?2",
@@ -332,6 +352,30 @@ pub fn enqueue_embed(conn: &Connection, object_id: &str) -> rusqlite::Result<()>
         return Ok(());
     }
     insert_job(conn, object_id, "embed_text")
+}
+
+/// v0.39 fix round 1 (review P2-1): a live drawing with nothing to embed — no title, no
+/// typed words, no reading — must not keep what was derived from an earlier input. Before
+/// v0.39 that was its scene JSON: `content_text` (searchable coordinates), the vector and the
+/// hash it was made from. All three are cleared, so search and Sync stop seeing the drawing
+/// until it has words. Fix round 3 (review F6): every live type, not only drawings — a note
+/// emptied of its title and body kept its old vector the same way.
+fn clear_drawing_text(conn: &Connection, object_id: &str) -> rusqlite::Result<()> {
+    let live: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM objects WHERE id = ?1 AND deleted_at IS NULL)",
+        [object_id],
+        |r| r.get(0),
+    )?;
+    if !live {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE objects SET content_text = NULL, embedded_hash = NULL \
+         WHERE id = ?1 AND (content_text IS NOT NULL OR embedded_hash IS NOT NULL)",
+        [object_id],
+    )?;
+    conn.execute("DELETE FROM object_embeddings_text WHERE object_id = ?1", [object_id])?;
+    Ok(())
 }
 
 /// v0.7.5 (v0.4 D2/D3): enqueue `embed_image` for image-type Objects that haven't
@@ -404,6 +448,12 @@ pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Resul
                 insert_job(conn, object_id, "caption")?;
             }
         }
+        // v0.39 (ADR-0057): a drawing's picture not read yet ⇒ caption it. Only the
+        // picture (`rendered_from`), never the photos dropped into the drawing.
+        "canvas_drawing" => {
+            queue_unread_picture(conn, object_id)?;
+            sync_drawing_summary(conn, object_id)?;
+        }
         _ => {}
     }
 
@@ -423,6 +473,373 @@ pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Resul
         insert_job(conn, object_id, "title_summary")?;
     }
     Ok(())
+}
+
+/// v0.39: queue `caption` when a drawing's picture has no reading yet. Only the picture
+/// (`rendered_from`), never the photos dropped into the drawing.
+///
+/// Fix round 3 (review F16): not when this very picture's caption already failed for good
+/// (`attempt_rev` is its id). A plain scene save calls this; re-arming the failed read on every
+/// save hid the failure and retried behind the user's back. A new picture has a new id, and
+/// "Retry failed" re-arms the failed job itself.
+pub(crate) fn queue_unread_picture(conn: &Connection, object_id: &str) -> rusqlite::Result<()> {
+    let unread: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM attachments a JOIN objects o ON o.id = a.object_id \
+         WHERE a.object_id = ?1 AND o.type = 'canvas_drawing' \
+         AND a.rendered_from IS NOT NULL AND a.extracted_text IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM sync_jobs j WHERE j.object_id = a.object_id \
+                         AND j.job_type = 'caption' AND j.status = 'failed' AND j.attempt_rev = a.id))",
+        [object_id],
+        |r| r.get(0),
+    )?;
+    if unread {
+        insert_job(conn, object_id, "caption")?;
+    }
+    Ok(())
+}
+
+/// Fix rounds 2–4 (reviews R5, F7): keep a drawing's AI title and summary in step with
+/// what it says now.
+///
+/// `objects.ai_source` records what the AI title and summary were made from:
+/// `reading:<fingerprint>` (a picture's reading, with the typed words), `words` (typed words,
+/// no reading) or NULL (the title alone, or nothing). The machine-made title and summary are
+/// cleared (never the user's `title`; `synced_at` moves, because the phone shows them) when
+/// - the reading they came from no longer belongs to the drawing as it is now (everything
+///   erased, or a different scene),
+/// - they came from typed words and the drawing now has neither typed words nor a reading —
+///   even if a user title remains (review F7: "Sketch" with its "House" label erased), or
+/// - the drawing has nothing to summarise at all.
+///
+/// A new summary is then queued if there is anything to summarise. When a reading of the
+/// current scene exists and the summary wasn't made from it (an Undo back to a read scene, or
+/// a summary that ran before the reading), a summary is queued. Never for
+/// `ai_enriched_by = 'user'` (reserved). A summary of typed words that were edited but not
+/// emptied is kept, like a note's.
+fn sync_drawing_summary(conn: &Connection, object_id: &str) -> rusqlite::Result<()> {
+    let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT content, ai_title, ai_summary, ai_source, ai_enriched_by FROM objects \
+             WHERE id = ?1 AND type = 'canvas_drawing' AND deleted_at IS NULL",
+            [object_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    let Some((content, ai_title, ai_summary, source, enriched_by)) = row else { return Ok(()) };
+    if enriched_by.as_deref() == Some("user") {
+        return Ok(());
+    }
+    let current = crate::commands::drawings::current_reading(conn, object_id, content.as_deref())?.map(|(fp, _)| fp);
+    let typed = content.as_deref().is_some_and(|c| !crate::drawing::drawing_text(c).trim().is_empty());
+    let has_input = embed_input_for(conn, object_id)?.is_some();
+    let source_retired = match source.as_deref() {
+        Some(s) if s.starts_with(SOURCE_READING) => current.as_deref() != Some(&s[SOURCE_READING.len()..]),
+        Some(SOURCE_WORDS) => !typed && current.is_none(),
+        _ => false,
+    };
+    let has_machine_fields = ai_title.is_some() || ai_summary.is_some();
+    if source_retired || (!has_input && has_machine_fields) {
+        if has_machine_fields {
+            let watermark = crate::commands::objects::next_watermark(conn)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+            conn.execute(
+                "UPDATE objects SET ai_title = NULL, ai_summary = NULL, ai_source = NULL, synced_at = ?2 \
+                 WHERE id = ?1",
+                params![object_id, watermark],
+            )?;
+        } else {
+            conn.execute("UPDATE objects SET ai_source = NULL WHERE id = ?1", [object_id])?;
+        }
+        if has_input {
+            insert_job(conn, object_id, "title_summary")?;
+        }
+        return Ok(());
+    }
+    if let Some(fp) = current {
+        if source.as_deref() != Some(format!("{SOURCE_READING}{fp}").as_str()) {
+            insert_job(conn, object_id, "title_summary")?;
+        }
+    }
+    Ok(())
+}
+
+/// `objects.ai_source` values (v0.39 fix round 4).
+const SOURCE_READING: &str = "reading:";
+const SOURCE_WORDS: &str = "words";
+
+/// What a drawing's summary is being made from now, as `objects.ai_source` records it.
+fn drawing_summary_source(conn: &Connection, obj_id: &str) -> rusqlite::Result<Option<String>> {
+    let content: Option<String> = conn.query_row("SELECT content FROM objects WHERE id = ?1", [obj_id], |r| r.get(0))?;
+    if let Some((fp, _)) = crate::commands::drawings::current_reading(conn, obj_id, content.as_deref())? {
+        return Ok(Some(format!("{SOURCE_READING}{fp}")));
+    }
+    let typed = content.as_deref().is_some_and(|c| !crate::drawing::drawing_text(c).trim().is_empty());
+    Ok(typed.then(|| SOURCE_WORDS.to_string()))
+}
+
+// ── A job's attempts and the revision they were spent on (v0.39 fix round 3) ─────────────
+//
+// A claimed job stays `pending` until it is finished. While the model runs, the Object can
+// change: a note is edited, a drawing gets a new picture. The newer work's own enqueue is then
+// swallowed by the claim (the pending dedup index), so the claim *is* the newer work. Three
+// rules keep that honest for `embed_text`, `title_summary` and `caption`:
+//
+// 1. `begin_attempt`, at claim: the attempts on the row count only if they were spent on the
+//    revision being claimed now (`sync_jobs.attempt_rev`); otherwise the budget starts again
+//    (reviews F6, F11: a replacement between attempts no longer inherits the old one's).
+// 2. `settle`, at finish: an attempt whose revision changed while it ran is neither charged
+//    nor finished — the row is left exactly as it is, still pending, so there is no second
+//    write that could fail or be cut off (reviews F10, R7). The next claim resets its budget.
+// 3. Every other finish goes through `try_mark`, the fallible form of `mark` (sole-finisher
+//    rule, src-tauri CLAUDE.md), so a write that can't be made leaves the claim pending and
+//    says so instead of reporting success.
+//
+// Drains claim summaries and captions with a cursor (`claim_after`): each job is tried at
+// most once per drain, a superseded one included, so the drain always reaches its later
+// phases (reviews R10, F13, F19).
+
+/// The revision of the work a job of `job_type` would do for `obj_id` now: the hash of an
+/// `embed_text` or `title_summary` input, a drawing's current picture id for `caption` (the
+/// same for every other type's caption). `None`: nothing to do.
+pub(crate) fn job_revision(conn: &Connection, job_type: &str, obj_id: &str) -> rusqlite::Result<Option<String>> {
+    match job_type {
+        "embed_text" => Ok(embed_input_for(conn, obj_id)?.map(|i| hash_input(&i))),
+        "title_summary" => Ok(summary_input(conn, obj_id)?.map(|i| hash_input(&i))),
+        "caption" => {
+            let drawing: bool = conn
+                .query_row("SELECT type = 'canvas_drawing' FROM objects WHERE id = ?1", [obj_id], |r| r.get(0))
+                .optional()?
+                .unwrap_or(false);
+            if drawing {
+                Ok(crate::commands::drawings::picture_of(conn, obj_id)?.map(|p| p.0))
+            } else {
+                Ok(Some(String::new()))
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Start an attempt at `rev`: keep the attempt count only if it was spent on `rev`.
+fn begin_attempt(conn: &Connection, job_id: &str, rev: Option<&str>) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE sync_jobs SET attempts = CASE WHEN attempt_rev IS ?2 THEN attempts ELSE 0 END, attempt_rev = ?2 \
+         WHERE id = ?1",
+        params![job_id, rev],
+    )?;
+    Ok(())
+}
+
+/// How an attempt ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Settled {
+    /// Marked with its outcome.
+    Marked,
+    /// The work changed while the attempt ran: left pending, uncharged.
+    Superseded,
+}
+
+/// Finish an attempt made at revision `attempted`. `Err`: the revision couldn't be read or
+/// the job couldn't be marked; the row is then unchanged (still pending).
+pub(crate) fn settle(
+    conn: &Connection,
+    job_id: &str,
+    job_type: &str,
+    obj_id: &str,
+    attempted: Option<&str>,
+    outcome: Result<(), String>,
+) -> rusqlite::Result<Settled> {
+    if job_revision(conn, job_type, obj_id)?.as_deref() != attempted {
+        return Ok(Settled::Superseded);
+    }
+    try_mark(conn, job_id, outcome)?;
+    Ok(Settled::Marked)
+}
+
+/// `settle` for a drain: a failure to settle is recorded as the job's failure if it can be
+/// (a revision that can't be read is this job's problem, review F14), and logged if not —
+/// either way the drain goes on.
+fn settle_or_fail(
+    conn: &Connection,
+    job_id: &str,
+    job_type: &str,
+    obj_id: &str,
+    attempted: Option<&str>,
+    outcome: Result<(), String>,
+) -> Option<Settled> {
+    match settle(conn, job_id, job_type, obj_id, attempted, outcome) {
+        Ok(settled) => Some(settled),
+        Err(e) => {
+            if let Err(e2) = try_mark(conn, job_id, Err(format!("finishing the job failed: {e}"))) {
+                eprintln!("[tesseract] could not finish job {job_id}: {e}; nor record it: {e2}");
+            }
+            None
+        }
+    }
+}
+
+/// Pending jobs of `job_type` with an id after `cursor`, in id order, at most `limit`: one
+/// page of a drain's claims. Job ids are UUIDv7, so new work sorts after the cursor and is
+/// reached in the same drain, while a job already tried in it is not tried again.
+fn claim_after(conn: &Connection, job_type: &str, cursor: &str, limit: usize) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT j.id, j.object_id FROM sync_jobs j JOIN objects o ON o.id = j.object_id \
+         WHERE j.job_type = ?1 AND j.status = 'pending' AND o.deleted_at IS NULL \
+         AND j.attempts < ?2 AND j.id > ?3 ORDER BY j.id LIMIT ?4",
+    )?;
+    let rows = stmt.query_map(params![job_type, config::MAX_ATTEMPTS, cursor, limit as i64], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    rows.collect()
+}
+
+/// What `title_summary` sends the model for an Object: its embedding input, clipped.
+fn summary_input(conn: &Connection, obj_id: &str) -> rusqlite::Result<Option<String>> {
+    Ok(embed_input_for(conn, obj_id)?.map(|input| input.chars().take(12_000).collect()))
+}
+
+/// Apply one `title_summary` answer and finish its job. Never `?` out of the drain: a failed
+/// write is this job's failure.
+///
+/// The answer is applied only if the input it was made from is still the input now (fix
+/// rounds 1–3, reviews P2-4, R7, F10): otherwise it is dropped and the claim left pending for
+/// the newer input. The title, the summary, a drawing's `ai_source` (review R5) and the
+/// job's end commit in one transaction, so none of them can land without the others.
+fn apply_summary_answer(conn: &Connection, job_id: &str, obj_id: &str, sent: &str, title: &str, summary: &str) {
+    if let Err(e) = try_apply_summary(conn, job_id, obj_id, sent, title, summary) {
+        mark(conn, job_id, Err(e));
+    }
+}
+
+/// `apply_summary_answer`'s work; settles the job itself on every `Ok` path.
+fn try_apply_summary(conn: &Connection, job_id: &str, obj_id: &str, sent: &str, title: &str, summary: &str) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let rev = hash_input(sent);
+    if job_revision(&tx, "title_summary", obj_id).map_err(|e| e.to_string())?.as_deref() != Some(rev.as_str()) {
+        return Ok(()); // superseded: nothing written, the claim stays pending
+    }
+    apply_title_summary(&tx, obj_id, title, summary)?;
+    if is_drawing(&tx, obj_id)? {
+        let source = drawing_summary_source(&tx, obj_id).map_err(|e| e.to_string())?;
+        tx.execute("UPDATE objects SET ai_source = ?2 WHERE id = ?1", params![obj_id, source])
+            .map_err(|e| e.to_string())?;
+    }
+    try_mark(&tx, job_id, Ok(())).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn is_drawing(conn: &Connection, obj_id: &str) -> Result<bool, String> {
+    conn.query_row("SELECT type = 'canvas_drawing' FROM objects WHERE id = ?1", [obj_id], |r| r.get::<_, bool>(0))
+        .optional()
+        .map(|t| t.unwrap_or(false))
+        .map_err(|e| e.to_string())
+}
+
+/// A failed `title_summary` call: charged only if its input is still the input now.
+fn fail_summary(conn: &Connection, job_id: &str, obj_id: &str, sent: &str, error: String) {
+    let rev = hash_input(sent);
+    settle_or_fail(conn, job_id, "title_summary", obj_id, Some(&rev), Err(error));
+}
+
+/// How many pending jobs one claim looks at, under one hold of the database lock (fix round
+/// 4, review G9): a long run of jobs with nothing to do is worked through a page at a time,
+/// with the lock released between pages, never in one hold.
+const CLAIM_PAGE: usize = 8;
+
+/// The next `title_summary` batch after `cursor`: up to four claimed jobs with their inputs,
+/// from **one** page of at most `CLAIM_PAGE` jobs, and whether more may follow the cursor.
+/// A job with nothing to summarise is finished here, and one whose input can't be read is
+/// failed here with that error (review F14); either way the claim goes on to the next job
+/// rather than ending the phase (review F19): an empty batch with `more` means "claim again",
+/// not "the phase is done". The cursor advances past every job looked at.
+fn claim_summary_batch(conn: &Connection, cursor: &mut String) -> Result<(Vec<(String, String, String)>, bool), String> {
+    let mut out = Vec::new();
+    let page = claim_after(conn, "title_summary", cursor, CLAIM_PAGE).map_err(|e| e.to_string())?;
+    let full = page.len() == CLAIM_PAGE;
+    for (job_id, obj_id) in page {
+        cursor.clone_from(&job_id);
+        match summary_input(conn, &obj_id) {
+            Err(e) => mark(conn, &job_id, Err(format!("reading the Object to summarise failed: {e}"))),
+            Ok(None) => mark(conn, &job_id, Ok(())),
+            Ok(Some(input)) => match begin_attempt(conn, &job_id, Some(&hash_input(&input))) {
+                Err(e) => mark(conn, &job_id, Err(format!("starting the job failed: {e}"))),
+                Ok(()) => out.push((job_id, obj_id, input)),
+            },
+        }
+        if out.len() == 4 {
+            return Ok((out, true));
+        }
+    }
+    Ok((out, full))
+}
+
+/// The next `embed_text` batch after `cursor` (fix round 4, review G7): one page of at most
+/// `limit` pending jobs, each bound to its input's revision, and whether more may follow.
+/// Paging by id, not by "the first pending jobs", reaches the jobs behind ones already tried
+/// in this drain (superseded attempts stay pending and would otherwise fill every page).
+fn claim_embed_batch(conn: &Connection, cursor: &mut String, limit: usize) -> Result<(Vec<(String, String, String)>, bool), String> {
+    let page = claim_after(conn, "embed_text", cursor, limit).map_err(|e| e.to_string())?;
+    let full = page.len() == limit;
+    let mut out = Vec::new();
+    for (job_id, obj_id) in page {
+        cursor.clone_from(&job_id);
+        // v0.39 fix round 3 (review F14): one Object that can't be read fails its own job;
+        // the batch and the drain go on.
+        match embed_input_for(conn, &obj_id) {
+            Err(e) => mark(conn, &job_id, Err(format!("reading the Object to embed failed: {e}"))),
+            Ok(None) => mark(conn, &job_id, Ok(())),
+            Ok(Some(input)) => match begin_attempt(conn, &job_id, Some(&hash_input(&input))) {
+                Err(e) => mark(conn, &job_id, Err(format!("starting the job failed: {e}"))),
+                Ok(()) => out.push((job_id, obj_id, input)),
+            },
+        }
+    }
+    Ok((out, full))
+}
+
+/// The next `caption` batch after `cursor`: up to four claimed `(job id, object id)` pairs.
+/// Nothing is bound here (fix round 4, reviews F11/G6): a drawing's picture can change while
+/// earlier slots of the batch are read, so each job's revision and budget are bound when it
+/// is dispatched, by `bind_caption_attempt`. A claim reads no Object, so a page of claims
+/// can't be all errors (review G8).
+fn claim_caption_batch(conn: &Connection, cursor: &mut String) -> Result<Vec<(String, String)>, String> {
+    let batch = claim_after(conn, "caption", cursor, 4).map_err(|e| e.to_string())?;
+    if let Some((last, _)) = batch.last() {
+        cursor.clone_from(last);
+    }
+    Ok(batch)
+}
+
+/// Bind a claimed `caption` job to the work as it stands at dispatch (fix round 4, reviews
+/// F11/G6): its revision (a drawing's current picture) and the budget spent on that revision.
+/// This runs in its own hold of the lock; `caption_one` releases it before reading the target
+/// (`caption_target`), so the picture can change in between. That is safe because
+/// `caption_target` checks the bound revision against the current one, and `settle` leaves a
+/// mismatched job pending and uncharged for the next drain. `Ok(None)`: the job is no longer pending
+/// (finished, retried or removed since the claim), so it isn't run. `Err`: the attempt
+/// couldn't start; the caller marks the job with it.
+fn bind_caption_attempt(conn: &Connection, job_id: &str, obj_id: &str) -> Result<Option<Option<String>>, String> {
+    let pending: bool = conn
+        .query_row("SELECT status = 'pending' FROM sync_jobs WHERE id = ?1", [job_id], |r| r.get(0))
+        .optional()
+        .map_err(|e| format!("starting the job failed: {e}"))?
+        .unwrap_or(false);
+    if !pending {
+        return Ok(None);
+    }
+    let rev = job_revision(conn, "caption", obj_id).map_err(|e| format!("starting the job failed: {e}"))?;
+    begin_attempt(conn, job_id, rev.as_deref()).map_err(|e| format!("starting the job failed: {e}"))?;
+    Ok(Some(rev))
+}
+
+/// What `caption_one` did with a claimed job.
+enum CaptionRun {
+    /// Not run: no longer pending at dispatch.
+    Skipped,
+    /// The attempt couldn't start; the job was marked with the reason.
+    Failed,
+    /// Run at the revision bound at dispatch; settle it with this outcome.
+    Ran(Result<(), String>),
 }
 
 /// Write a generated title and summary.
@@ -947,23 +1364,33 @@ pub(crate) const ERROR_MAX_CHARS: usize = 500;
 /// it there would blank the badge and leave the Job queue unable to say what it was
 /// retrying, which is most of what this phase exists to fix.
 pub(crate) fn mark(conn: &Connection, job_id: &str, outcome: Result<(), String>) {
+    if let Err(e) = try_mark(conn, job_id, outcome) {
+        eprintln!("[tesseract] could not record the end of job {job_id}: {e}");
+    }
+}
+
+/// `mark`, reporting a write that failed (v0.39 fix round 3, review F10). The job is then
+/// unchanged: still pending, to be claimed again. Callers that commit a job's end with other
+/// writes use this inside their transaction.
+pub(crate) fn try_mark(conn: &Connection, job_id: &str, outcome: Result<(), String>) -> rusqlite::Result<()> {
     match outcome {
         Ok(()) => {
-            let _ = conn.execute(
+            conn.execute(
                 "UPDATE sync_jobs SET status='done', last_error=NULL WHERE id=?1",
                 [job_id],
-            );
+            )?;
         }
         Err(e) => {
             let msg: String = e.chars().take(ERROR_MAX_CHARS).collect();
-            let _ = conn.execute(
+            conn.execute(
                 "UPDATE sync_jobs SET attempts = attempts + 1, \
                  status = CASE WHEN attempts + 1 >= ?2 THEN 'failed' ELSE 'pending' END, \
                  last_error = ?3, last_failed_at = ?4 WHERE id = ?1",
                 params![job_id, config::MAX_ATTEMPTS, msg, now_ms()],
-            );
+            )?;
         }
     }
+    Ok(())
 }
 
 /// v0.31.1: the user did this job's work by hand (a manual "Fetch preview" that
@@ -1209,6 +1636,74 @@ struct JobsFailedEvent {
     notified: bool,
 }
 
+/// Store one `embed_text` batch's answers and finish each job; returns how many embedded.
+///
+/// v0.19.5: **one job's failure is that job's failure.** These writes used to be `?`, so a
+/// single un-writable row aborted the whole drain — leaving the other 14 jobs in the batch
+/// unmarked and un-embedded, and phases 1b–5 unrun, on every pass forever. The job is
+/// marked failed and the loop moves on; three strikes and `claim` stops offering it.
+///
+/// v0.39 fix round 1 (review P2-9): the same for the model's answer. An input the server
+/// refused even at `EMBED_MIN_CHARS` fails its own job only; the vectors of the inputs
+/// beside it are stored and their jobs finished. `outcomes` is `Err` when the whole call
+/// failed; each job then settles that error on its own.
+///
+/// Fix rounds 2–3 (reviews R4, F6): each job settles at the input it was sent. If the Object
+/// changed while the model ran, nothing is written and nothing charged — the claim is the
+/// newer input's work (an Object emptied of text was already cleared by the edit itself).
+/// A vector, its hash and the job's end commit together.
+fn apply_embed_outcomes(
+    conn: &Connection,
+    batch: &[(String, String, String)],
+    outcomes: Result<Vec<Result<Vec<f32>, String>>, String>,
+) -> usize {
+    let mut total = 0usize;
+    let mut each = match &outcomes {
+        Ok(v) => v.clone().into_iter().map(Some).collect::<Vec<_>>(),
+        Err(_) => Vec::new(),
+    }
+    .into_iter();
+    for (job_id, obj_id, input) in batch {
+        let outcome: Result<Vec<f32>, String> = match &outcomes {
+            Err(e) => Err(format!("embedding failed: {e}")),
+            Ok(_) => match each.next().flatten() {
+                Some(Ok(vec)) => Ok(vec),
+                Some(Err(e)) => Err(format!("embedding failed: {e}")),
+                None => Err("embedding response was short".to_string()),
+            },
+        };
+        let rev = hash_input(input);
+        let vec = match outcome {
+            Err(e) => {
+                settle_or_fail(conn, job_id, "embed_text", obj_id, Some(&rev), Err(e));
+                continue;
+            }
+            Ok(vec) => vec,
+        };
+        let stored = (|| -> Result<Settled, String> {
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            if job_revision(&tx, "embed_text", obj_id).map_err(|e| e.to_string())?.as_deref() != Some(rev.as_str()) {
+                return Ok(Settled::Superseded);
+            }
+            write_embedding(&tx, obj_id, &vec)?;
+            tx.execute("UPDATE objects SET embedded_hash = ?1 WHERE id = ?2", params![rev, obj_id])
+                .map_err(|e| e.to_string())?;
+            try_mark(&tx, job_id, Ok(())).map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+            Ok(Settled::Marked)
+        })();
+        match stored {
+            Ok(Settled::Marked) => total += 1,
+            Ok(Settled::Superseded) => {}
+            Err(e) => {
+                eprintln!("[tesseract] embed write failed for {obj_id}: {e}");
+                mark(conn, job_id, Err(format!("storing the embedding failed: {e}")));
+            }
+        }
+    }
+    total
+}
+
 /// Emitted whenever a drain leaves *new* permanently-failed jobs behind.
 pub const JOBS_FAILED_EVENT: &str = "tesseract://jobs-failed";
 
@@ -1353,80 +1848,45 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
 
     // Phase 1 — embed_text.
     //
-    // v0.19.5: `seen` closes a head-of-line hole. A job that fails stays `pending`
-    // until it burns MAX_ATTEMPTS, so re-claiming within the same pass would hand
-    // back the same failing job forever. The old code avoided that only by aborting
-    // the entire drain on the first failure — which is exactly what let one
-    // un-writable embedding starve every job behind it and every later phase.
+    // v0.19.5 closed a head-of-line hole: a job that fails stays `pending` until it burns
+    // MAX_ATTEMPTS, so re-claiming within the same pass would hand back the same failing job
+    // forever. Since fix round 4 (review G7) the claim pages by job id from a cursor, so a
+    // job tried once in this drain is behind the cursor, and the jobs after it are reached
+    // however many tried ones are still pending.
     let mut total = 0usize;
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut cursor = String::new();
     if ensure_embedder(app).await {
         loop {
-            let batch: Vec<(String, String, String)> = {
+            let (batch, more) = {
                 let guard = state.db.lock().unwrap();
                 let conn = guard.as_ref().ok_or("vault not initialized")?;
-                let claimed = claim(conn, "embed_text", config::EMBED_BATCH)?;
-                let mut out = Vec::new();
-                for (job_id, obj_id) in claimed {
-                    if !seen.insert(job_id.clone()) {
-                        continue; // already attempted this pass — leave it for the next drain
-                    }
-                    match embed_input_for(conn, &obj_id).map_err(|e| e.to_string())? {
-                        Some(input) => out.push((job_id, obj_id, input)),
-                        None => mark(conn, &job_id, Ok(())),
-                    }
-                }
-                out
+                claim_embed_batch(conn, &mut cursor, config::EMBED_BATCH)?
             };
             if batch.is_empty() {
+                if more {
+                    continue;
+                }
                 break;
             }
             let inputs: Vec<String> = batch.iter().map(|(_, _, i)| i.clone()).collect();
             let vectors = {
                 let g = state.embedder.lock().await;
-                let emb = g.as_ref().ok_or("embedder gone")?;
-                emb.embed(&inputs).await
+                match g.as_ref() {
+                    Some(emb) => emb.embed_each(&inputs).await,
+                    None => Err("the embedding model was unloaded".to_string()),
+                }
             };
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
-            match vectors {
-                Ok(vs) => {
-                    for ((job_id, obj_id, input), vec) in batch.iter().zip(vs.iter()) {
-                        // v0.19.5: **one job's failure is that job's failure.** These
-                        // writes used to be `?`, so a single un-writable row aborted
-                        // the whole drain — leaving the other 14 jobs in the batch
-                        // unmarked and un-embedded, and phases 1b–5 unrun, on every
-                        // pass forever. The job is marked failed and the loop moves
-                        // on; three strikes and `claim` stops offering it.
-                        let written = write_embedding(conn, obj_id, vec).and_then(|()| {
-                            conn.execute(
-                                "UPDATE objects SET embedded_hash = ?1 WHERE id = ?2",
-                                params![hash_input(input), obj_id],
-                            )
-                            .map(|_| ())
-                            .map_err(|e| e.to_string())
-                        });
-                        match written {
-                            Ok(()) => {
-                                mark(conn, job_id, Ok(()));
-                                total += 1;
-                            }
-                            Err(e) => {
-                                eprintln!("[tesseract] embed write failed for {obj_id}: {e}");
-                                mark(conn, job_id, Err(format!("storing the embedding failed: {e}")));
-                            }
-                        }
-                    }
-                }
-                // A failure of the embedding *call* is different: it takes out the
-                // whole batch at once and is almost always the model being down, so
-                // there is nothing to be gained by continuing this phase.
-                Err(e) => {
-                    for (job_id, _, _) in &batch {
-                        mark(conn, job_id, Err(format!("embedding failed: {e}")));
-                    }
-                    return Err(format!("embedding failed: {e}"));
-                }
+            // A failure of the embedding *call* takes out the whole batch at once and is
+            // almost always the model being down, so there is nothing to be gained by
+            // continuing this phase. Each job still settles it on its own (review F6), and
+            // only this phase ends: the phases after it still run (review G7).
+            let call_failed = vectors.as_ref().err().cloned();
+            total += apply_embed_outcomes(conn, &batch, vectors);
+            if let Some(e) = call_failed {
+                eprintln!("[tesseract] embedding failed, the embed phase ends for this drain: {e}");
+                break;
             }
         }
     }
@@ -1665,24 +2125,17 @@ async fn drain_title_summary(app: &AppHandle) -> Result<(), String> {
     }
     make_room_for(app, "generative").await;
 
+    let mut cursor = String::new();
     loop {
-        let batch: Vec<(String, String, String)> = {
+        let (batch, more): (Vec<(String, String, String)>, bool) = {
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
-            let claimed = claim(conn, "title_summary", 4)?;
-            let mut out = Vec::new();
-            for (job_id, obj_id) in claimed {
-                match embed_input_for(conn, &obj_id).map_err(|e| e.to_string())? {
-                    Some(input) => {
-                        let clipped: String = input.chars().take(12_000).collect();
-                        out.push((job_id, obj_id, clipped));
-                    }
-                    None => mark(conn, &job_id, Ok(())),
-                }
-            }
-            out
+            claim_summary_batch(conn, &mut cursor)?
         };
         if batch.is_empty() {
+            if more {
+                continue; // a page of finished or failed claims: the next page, lock released
+            }
             break;
         }
         // v0.21.5: the batch's calls run `GENERATIVE_PARALLEL` at a time under one guard
@@ -1702,10 +2155,10 @@ async fn drain_title_summary(app: &AppHandle) -> Result<(), String> {
                         crate::ai::prompts::TITLE_SUMMARY_SCHEMA,
                     )
                     .await;
-                (job_id, obj_id, result)
+                (job_id, obj_id, input, result)
             }
         ));
-        while let Some((job_id, obj_id, result)) = answers.next().await {
+        while let Some((job_id, obj_id, input, result)) = answers.next().await {
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
             match result {
@@ -1713,10 +2166,9 @@ async fn drain_title_summary(app: &AppHandle) -> Result<(), String> {
                     let title = v.get("title").and_then(|t| t.as_str()).unwrap_or("");
                     let summary = v.get("summary").and_then(|s| s.as_str()).unwrap_or("");
                     // D11: ai_title only — never touches the user-owned `title`.
-                    apply_title_summary(conn, &obj_id, title, summary)?;
-                    mark(conn, &job_id, Ok(()));
+                    apply_summary_answer(conn, &job_id, &obj_id, &input, title, summary);
                 }
-                Err(e) => mark(conn, &job_id, Err(format!("the generative model failed: {e}"))),
+                Err(e) => fail_summary(conn, &job_id, &obj_id, &input, format!("the generative model failed: {e}")),
             }
         }
     }
@@ -1986,23 +2438,136 @@ async fn drain_captions(app: &AppHandle) -> Result<(), String> {
     }
     make_room_for(app, "captioning").await;
 
+    let mut cursor = String::new();
     loop {
         let batch = {
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
-            claim(conn, "caption", 4)?
+            claim_caption_batch(conn, &mut cursor)?
         };
         if batch.is_empty() {
             break;
         }
         for (job_id, obj_id) in batch {
-            let outcome = caption_one(app, &obj_id).await;
-            let guard = state.db.lock().unwrap();
-            let conn = guard.as_ref().ok_or("vault not initialized")?;
-            mark(conn, &job_id, outcome);
+            let mut attempted: Option<String> = None;
+            let run = caption_one(app, &job_id, &obj_id, &mut attempted).await;
+            let drawing = {
+                let guard = state.db.lock().unwrap();
+                let conn = guard.as_ref().ok_or("vault not initialized")?;
+                match run {
+                    CaptionRun::Skipped => continue,
+                    CaptionRun::Failed => {}
+                    CaptionRun::Ran(outcome) => {
+                        finish_caption_job(conn, &job_id, &obj_id, attempted.as_deref(), outcome);
+                    }
+                }
+                is_drawing(conn, &obj_id).unwrap_or(false)
+            };
+            // A terminal failure at dispatch is an event too (review G8): the open drawing
+            // stops saying "Reading…".
+            if drawing {
+                crate::commands::drawings::emit_reading_changed(app, &obj_id);
+            }
         }
     }
     Ok(())
+}
+
+/// Finish one `caption` job at the picture it read (`attempted`; for other types a constant
+/// revision). A drawing picture replaced while the model read the old one leaves the claim
+/// pending, uncharged, for the new picture (reviews P2-3, R8, F10, F11): see `settle`.
+fn finish_caption_job(conn: &Connection, job_id: &str, obj_id: &str, attempted: Option<&str>, outcome: Result<(), String>) -> Option<Settled> {
+    settle_or_fail(conn, job_id, "caption", obj_id, attempted, outcome)
+}
+
+/// The drawing picture `caption_one` reads: `(attachment id, file path, mime)`. A lookup
+/// error is the job's error (fix round 1, review P2-8): swallowed, it read as "nothing to
+/// caption" and the job finished as done.
+fn drawing_caption_target(conn: &Connection, obj_id: &str) -> Result<Option<(String, String, String)>, String> {
+    conn.query_row(
+        "SELECT id, file_path, COALESCE(mime_type,'image/png') FROM attachments \
+         WHERE object_id = ?1 AND rendered_from IS NOT NULL AND extracted_text IS NULL",
+        [obj_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+    )
+    .optional()
+    .map_err(|e| format!("could not read the drawing's picture: {e}"))
+}
+
+/// The captioning prompt for one target of `caption_one`.
+///
+/// v0.14 D9: image Object ⇒ context is its title (= original filename); inline note
+/// attachment ⇒ context names the note it's embedded in. v0.39 (ADR-0057): a drawing's
+/// picture gets the drawing prompt, with the drawing's title as context the same way.
+fn prompt_for(type_: &str, title: Option<&str>, is_attachment: bool) -> String {
+    let title = title.map(str::trim).filter(|t| !t.is_empty());
+    if type_ == "canvas_drawing" {
+        return crate::ai::prompts::drawing_read_prompt(title);
+    }
+    let context: Option<String> = if is_attachment {
+        title.map(|t| format!("appears in a note titled \"{t}\""))
+    } else {
+        title.map(str::to_string)
+    };
+    crate::ai::prompts::caption_prompt(context.as_deref())
+}
+
+/// Store one caption and queue what follows from it.
+///
+/// An inline note image (`att_id` set) keeps it in `extracted_text` only — never an
+/// Object (ADR-0001); an image Object's caption becomes its `content` and joins the text
+/// space (D4). v0.39: a drawing's picture is an attachment too, so its reading lands in the
+/// picture's `extracted_text`; if the picture was replaced while the model read it, the
+/// write touches nothing and the new picture's own job reads that one. An image or a drawing
+/// then re-runs enrichment (the title and summary, when the Object has none yet).
+///
+/// v0.39 fix round 1:
+/// - The caption and the work it queues commit together (review P2-8). Before, a failed
+///   re-embed or enrichment insert was ignored and the job finished as done; a retry would
+///   then skip the image, its text already stored. Now any failure rolls the caption back and
+///   fails the job, and the retry finds it unread.
+/// - **Every new reading of a drawing re-queues its summary** (review P2-4, the parent's
+///   decision): the summary would otherwise keep whatever it was first made from (often the
+///   title alone), because `enqueue_enrichment` only titles an Object with no AI title. Only
+///   the AI fields are rewritten; the user's `title` never is. Not for `ai_enriched_by =
+///   'user'` (reserved). A summary still in flight from the older input is dropped when it
+///   lands (`apply_summary_answer`).
+fn store_caption(
+    conn: &Connection,
+    type_: &str,
+    obj_id: &str,
+    att_id: Option<&str>,
+    text: &str,
+) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| format!("storing the caption failed: {e}"))?;
+    let written = match att_id {
+        Some(aid) => tx.execute(
+            "UPDATE attachments SET extracted_text = ?1 WHERE id = ?2",
+            params![text, aid],
+        ),
+        None => tx.execute(
+            "UPDATE objects SET content = ?1 WHERE id = ?2",
+            params![text, obj_id],
+        ),
+    }
+    .map_err(|e| format!("storing the caption failed: {e}"))?;
+    let follow_up = (|| -> rusqlite::Result<()> {
+        enqueue_embed(&tx, obj_id)?;
+        if type_ == "image" || type_ == "canvas_drawing" {
+            enqueue_enrichment(&tx, obj_id)?; // now has content ⇒ title/summary
+        }
+        if type_ == "canvas_drawing" && written > 0 {
+            tx.execute(
+                "INSERT OR IGNORE INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) \
+                 SELECT ?1, id, 'title_summary', 'pending', 0, ?2 FROM objects \
+                 WHERE id = ?3 AND deleted_at IS NULL AND ai_enriched_by IS NOT 'user'",
+                params![Uuid::now_v7().to_string(), now_ms(), obj_id],
+            )?;
+        }
+        Ok(())
+    })();
+    follow_up.map_err(|e| format!("queueing the work after the caption failed: {e}"))?;
+    tx.commit().map_err(|e| format!("storing the caption failed: {e}"))
 }
 
 /// Caption an image Object (→ content, D4) or a Note's image attachments
@@ -2010,7 +2575,30 @@ async fn drain_captions(app: &AppHandle) -> Result<(), String> {
 ///
 /// v0.14 D9: also fetches `objects.title` so the captioner gets filename/note-title
 /// context — otherwise the model never sees a name like `hackerhut.png` at all.
-async fn caption_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
+/// Caption one claimed job: bind it (`bind_caption_attempt`, setting `attempted`) under the
+/// database lock, release the lock, then read its target and call the model
+/// (`caption_target`). The picture can change between the bind and the read; `caption_target`
+/// checks the bound revision and `settle` leaves a superseded attempt pending and uncharged.
+async fn caption_one(app: &AppHandle, job_id: &str, obj_id: &str, attempted: &mut Option<String>) -> CaptionRun {
+    let state = app.state::<AppState>();
+    {
+        let guard = state.db.lock().unwrap();
+        let Some(conn) = guard.as_ref() else { return CaptionRun::Ran(Err("no Vault is open".to_string())) };
+        match bind_caption_attempt(conn, job_id, obj_id) {
+            Ok(None) => return CaptionRun::Skipped,
+            Ok(Some(rev)) => *attempted = rev,
+            Err(e) => {
+                mark(conn, job_id, Err(e));
+                return CaptionRun::Failed;
+            }
+        }
+    }
+    CaptionRun::Ran(caption_target(app, obj_id, attempted.as_deref()).await)
+}
+
+/// Read and caption `obj_id`'s target. For a drawing, the picture read must be the one the
+/// attempt was bound to (`bound`); a newer one leaves the attempt to `settle` as superseded.
+async fn caption_target(app: &AppHandle, obj_id: &str, bound: Option<&str>) -> Result<(), String> {
     let state = app.state::<AppState>();
 
     // Gather targets: (attachment_id or None, abs path, mime)
@@ -2045,6 +2633,16 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
             {
                 targets.push((None, p, m));
             }
+        } else if type_ == "canvas_drawing" {
+            // v0.39 (ADR-0057): the drawing's picture, never its photos. Its reading goes to
+            // the picture's `extracted_text` (the `Some(aid)` write below).
+            if let Some((id, p, m)) = drawing_caption_target(conn, obj_id)? {
+                if Some(id.as_str()) != bound {
+                    // Published between the bind and this read: not this attempt's picture.
+                    return Err("the drawing's picture changed before it was read".to_string());
+                }
+                targets.push((Some(id), p, m));
+            }
         } else {
             let Ok(mut stmt) = conn.prepare(
                 "SELECT id, file_path, COALESCE(mime_type,'image/png') FROM attachments \
@@ -2074,17 +2672,7 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
         let Ok(bytes) = std::fs::read(&abs) else {
             return Err(format!("the image file is missing from the Vault: {rel_path}"));
         };
-        // v0.14 D9: image Object ⇒ context is its title (= original filename);
-        // inline note attachment ⇒ context names the note it's embedded in.
-        let context: Option<String> = match &att_id {
-            None => title.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string),
-            Some(_) => title
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(|t| format!("appears in a note titled \"{t}\"")),
-        };
-        let prompt = crate::ai::prompts::caption_prompt(context.as_deref());
+        let prompt = prompt_for(&type_, title.as_deref(), att_id.is_some());
         let caption = {
             let c = state.captioner.lock().await;
             let Some(cap) = c.as_ref() else {
@@ -2096,29 +2684,7 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
 
         let guard = state.db.lock().unwrap();
         let Some(conn) = guard.as_ref() else { return Err("no Vault is open".to_string()) };
-        let ok = match &att_id {
-            // Inline note image: extracted_text only — never an Object (ADR-0001).
-            Some(aid) => conn
-                .execute(
-                    "UPDATE attachments SET extracted_text = ?1 WHERE id = ?2",
-                    params![text, aid],
-                )
-                .is_ok(),
-            // Image Object: caption becomes content → joins text space (D4).
-            None => conn
-                .execute(
-                    "UPDATE objects SET content = ?1 WHERE id = ?2",
-                    params![text, obj_id],
-                )
-                .is_ok(),
-        };
-        if !ok {
-            return Err("storing the caption failed".to_string());
-        }
-        let _ = enqueue_embed(conn, obj_id);
-        if type_ == "image" {
-            let _ = enqueue_enrichment(conn, obj_id); // now has content ⇒ title/summary
-        }
+        store_caption(conn, &type_, obj_id, att_id.as_deref(), &text)?;
     }
     Ok(())
 }
@@ -3646,5 +4212,899 @@ mod tests {
         finish_transcribe_job(&v.conn, &job_id, &same, outcome);
         assert_eq!(segments_of(&v.conn, &same).as_deref(), Some(kept), "same words, same timings");
         assert!(timing_jobs(&v.conn, &same).is_empty(), "nothing left to time");
+    }
+    // ── v0.39 (ADR-0057): a drawing is read, not its coordinates ─────────────────────
+
+    use crate::test_support::make_drawing;
+
+    #[test]
+    fn v0_39_a_drawings_embed_input_has_its_words_not_its_json() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "House plan", crate::test_support::DRAWING_SCENE);
+        let input = embed_input_for(&v.conn, &id).unwrap().unwrap();
+        assert_eq!(input, "House plan
+Ground floor
+Fridge goes here
+to sink
+Kitchen layout plan");
+        for json in ["\"points\"", "\"seed\"", "strokeColor", "isDeleted", "OLD LABEL ERASED", "{", "["] {
+            assert!(!input.contains(json), "{json} reached the input: {input}");
+        }
+        let digits = input.chars().filter(|c| c.is_ascii_digit()).count();
+        assert_eq!(digits, 0, "no coordinates");
+        assert!(input.chars().count() < crate::sync::config::EMBED_MAX_CHARS, "the oversized scene's input fits the cut");
+
+        // `content_text` (the search index) is the same string.
+        enqueue_embed(&v.conn, &id).unwrap();
+        let fts: String = v.conn.query_row("SELECT content_text FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(fts, input);
+
+        // An untitled sketch with no words has nothing to embed until its picture is read.
+        let sketch = make_drawing(&v.conn, "", r#"[{"type":"freedraw","x":0,"y":0,"points":[[0,0],[1.5,2.25]]}]"#);
+        assert_eq!(embed_input_for(&v.conn, &sketch).unwrap(), None);
+    }
+
+    #[test]
+    fn v0_39_a_drawings_reading_joins_its_text_and_queues_the_rest() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "", r#"[{"type":"freedraw","x":0,"y":0,"points":[[0,0],[1,2]]}]"#);
+        v.conn.execute("UPDATE objects SET ai_title = NULL WHERE id = ?1", [&id]).unwrap();
+        add_picture(&v.conn, &id, "pic", None);
+        // A photo in the same drawing, never captioned.
+        v.conn
+            .execute(
+                "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at, drawing_file_id)                  VALUES ('photo', ?1, 'attachments/photo.jpg', 'image/jpeg', 0, 'f1')",
+                [&id],
+            )
+            .unwrap();
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        enqueue_enrichment(&v.conn, &id).unwrap();
+        let pending = |t: &str| -> i64 {
+            v.conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = ?2 AND status = 'pending'",
+                    params![id, t],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(pending("caption"), 1, "an unread picture queues its reading");
+
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        store_caption(&v.conn, "canvas_drawing", &id, Some("pic"), "Words:
+hello world
+Shows: A cell with a nucleus.").unwrap();
+        let (pic, photo): (Option<String>, Option<String>) = v
+            .conn
+            .query_row(
+                "SELECT (SELECT extracted_text FROM attachments WHERE id = 'pic'),                         (SELECT extracted_text FROM attachments WHERE id = 'photo')",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(pic.as_deref(), Some("Words:
+hello world
+Shows: A cell with a nucleus."), "stored as returned");
+        assert_eq!(photo, None);
+        let content: String = v.conn.query_row("SELECT content FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert!(content.starts_with('['), "a drawing's content is never overwritten by its reading");
+
+        assert_eq!(
+            embed_input_for(&v.conn, &id).unwrap().as_deref(),
+            Some("hello world
+A cell with a nucleus."),
+            "the reading, labels stripped"
+        );
+        assert_eq!(pending("embed_text"), 1);
+        assert_eq!(pending("title_summary"), 1, "an untitled drawing is titled from its reading");
+        assert_eq!(pending("caption"), 0, "read, so no new caption job");
+    }
+
+    #[test]
+    fn v0_39_image_and_note_prompts_are_unchanged() {
+        use crate::ai::prompts::{caption_prompt, drawing_read_prompt};
+        assert_eq!(prompt_for("image", Some(" photo.png "), false), caption_prompt(Some("photo.png")));
+        assert_eq!(prompt_for("image", None, false), caption_prompt(None));
+        assert_eq!(
+            prompt_for("note", Some("Trip"), true),
+            caption_prompt(Some("appears in a note titled \"Trip\""))
+        );
+        assert_eq!(prompt_for("note", Some("  "), true), caption_prompt(None));
+        assert_eq!(prompt_for("canvas_drawing", Some("House"), true), drawing_read_prompt(Some("House")));
+        assert_eq!(prompt_for("canvas_drawing", None, true), drawing_read_prompt(None));
+    }
+
+    // ── v0.39 fix round 1 ─────────────────────────────────────────────────────────────
+
+    fn job_count(conn: &Connection, id: &str, job_type: &str, status: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = ?2 AND status = ?3",
+            params![id, job_type, status],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    /// A picture of the drawing as it is now (rendered from its current fingerprint).
+    fn add_picture(conn: &Connection, drawing: &str, att: &str, reading: Option<&str>) {
+        let content: Option<String> = conn.query_row("SELECT content FROM objects WHERE id = ?1", [drawing], |r| r.get(0)).unwrap();
+        let fp = crate::commands::drawings::fingerprint_in(conn, drawing, content.as_deref()).unwrap().unwrap();
+        conn.execute(
+            "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at, rendered_from, extracted_text) \
+             VALUES (?1, ?2, ?3, 'image/png', 0, ?4, ?5)",
+            params![att, drawing, format!("attachments/{att}.png"), fp, reading],
+        )
+        .unwrap();
+    }
+
+    fn attempts_of(conn: &Connection, job: &str) -> (String, i64) {
+        conn.query_row("SELECT status, attempts FROM sync_jobs WHERE id = ?1", [job], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+    }
+
+    const SKETCH: &str = r#"[{"type":"freedraw","x":0,"y":0,"points":[[0,0],[1.5,2.25]]}]"#;
+
+    /// Review P2-1: an untitled sketch upgraded from v0.38 has no words to embed; the
+    /// coordinates it was indexed and embedded from must go, not linger.
+    #[test]
+    fn v0_39_a_drawing_with_nothing_to_embed_loses_its_old_json_text_and_vector() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "", SKETCH);
+        v.conn
+            .execute(
+                "UPDATE objects SET title = NULL, content_text = ?1, embedded_hash = 'old' WHERE id = ?2",
+                params![format!("{SKETCH} strokeColor"), id],
+            )
+            .unwrap();
+        write_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)])).unwrap();
+
+        enqueue_backlog(&v.conn).unwrap();
+
+        let (text, hash): (Option<String>, Option<String>) = v
+            .conn
+            .query_row("SELECT content_text, embedded_hash FROM objects WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((text, hash), (None, None));
+        let vectors: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM object_embeddings_text WHERE object_id = ?1", [&id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(vectors, 0, "no coordinate vector left for search or Sync");
+        let hits: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM fts_objects WHERE fts_objects MATCH 'strokeColor'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(hits, 0);
+    }
+
+    /// Review P2-3: the picture is replaced while the model reads the old one. The old job
+    /// still holds the pending slot, so the new picture's `caption` is swallowed; finishing
+    /// the old job must leave work for the new picture (fix round 2: the same job, kept
+    /// pending with a fresh budget, rather than done plus a successor).
+    #[test]
+    fn v0_39_a_picture_replaced_mid_read_still_gets_read() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "d", SKETCH);
+        add_picture(&v.conn, &id, "a", None);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        enqueue_enrichment(&v.conn, &id).unwrap();
+        let job: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1 AND job_type = 'caption'", [&id], |r| r.get(0))
+            .unwrap();
+        // Claimed (still pending) when the editor saves picture B over A.
+        v.conn.execute("DELETE FROM attachments WHERE id = 'a'", []).unwrap();
+        add_picture(&v.conn, &id, "b", None);
+        enqueue_enrichment(&v.conn, &id).unwrap();
+        assert_eq!(job_count(&v.conn, &id, "caption", "pending"), 1, "B's job was swallowed by A's");
+
+        store_caption(&v.conn, "canvas_drawing", &id, Some("a"), "Shows: the old picture.").unwrap();
+        finish_caption_job(&v.conn, &job, &id, Some("a"), Ok(()));
+
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 0), "kept for picture B");
+        assert_eq!(job_count(&v.conn, &id, "caption", "done"), 0);
+        // A failed read of the current picture is charged to it, and queues no twin.
+        finish_caption_job(&v.conn, &job, &id, Some("b"), Err("model failed".to_string()));
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 1), "the same job, retried");
+        assert_eq!(v.conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM sync_jobs WHERE job_type = 'caption'", [], |r| r.get(0)).unwrap(), 1);
+    }
+
+    /// Review P2-4: every new reading re-queues the summary, even when the drawing already
+    /// has an AI title; the user's title is never touched.
+    #[test]
+    fn v0_39_a_new_reading_requeues_the_summary() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "My sketch", SKETCH);
+        v.conn
+            .execute("UPDATE objects SET ai_title = 'Drawing', ai_summary = 'A drawing.', ai_enriched_by = 'desktop' WHERE id = ?1", [&id])
+            .unwrap();
+        add_picture(&v.conn, &id, "p", None);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+
+        store_caption(&v.conn, "canvas_drawing", &id, Some("p"), "Words: none\nShows: A cell with a nucleus.").unwrap();
+        assert_eq!(job_count(&v.conn, &id, "title_summary", "pending"), 1);
+        let input = summary_input(&v.conn, &id).unwrap().unwrap();
+        assert!(input.contains("A cell with a nucleus."), "the next summary reads the picture: {input}");
+
+        // Applying it keeps the user's title.
+        let job: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE job_type = 'title_summary'", [], |r| r.get(0))
+            .unwrap();
+        apply_summary_answer(&v.conn, &job, &id, &input, "Cell sketch", "A cell with a nucleus.");
+        let (title, ai_title): (Option<String>, Option<String>) = v
+            .conn
+            .query_row("SELECT title, ai_title FROM objects WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(title.as_deref(), Some("My sketch"));
+        assert_eq!(ai_title.as_deref(), Some("Cell sketch"));
+    }
+
+    /// Review P2-4: a summary made from the old reading lands after a newer reading. It is
+    /// dropped, and the newer input gets its own summary.
+    #[test]
+    fn v0_39_a_summary_of_an_older_reading_is_not_applied() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "", SKETCH);
+        add_picture(&v.conn, &id, "p1", None);
+        store_caption(&v.conn, "canvas_drawing", &id, Some("p1"), "Shows: A house.").unwrap();
+        v.conn.execute("UPDATE objects SET ai_title = 'House', ai_enriched_by = 'desktop' WHERE id = ?1", [&id]).unwrap();
+        let job: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1 AND job_type = 'title_summary' AND status = 'pending'", [&id], |r| r.get(0))
+            .unwrap();
+        let sent = summary_input(&v.conn, &id).unwrap().unwrap(); // claimed with "A house."
+        // The drawing is redrawn and read again while that answer is in flight.
+        v.conn.execute("DELETE FROM attachments WHERE id = 'p1'", []).unwrap();
+        add_picture(&v.conn, &id, "p2", None);
+        store_caption(&v.conn, "canvas_drawing", &id, Some("p2"), "Shows: A boat.").unwrap();
+        assert_eq!(job_count(&v.conn, &id, "title_summary", "pending"), 1, "swallowed by the claimed job");
+
+        apply_summary_answer(&v.conn, &job, &id, &sent, "Small house", "A house.");
+        let ai_title: Option<String> = v.conn.query_row("SELECT ai_title FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(ai_title.as_deref(), Some("House"), "the stale answer is dropped");
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 0), "the job stays for the boat");
+        assert_eq!(job_count(&v.conn, &id, "title_summary", "done"), 0);
+    }
+
+    /// Review P2-8: a caption whose follow-up work fails is rolled back and fails its job,
+    /// so the retry reads it again.
+    #[test]
+    fn v0_39_a_caption_commits_with_its_follow_up_work() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "d", SKETCH);
+        add_picture(&v.conn, &id, "p", None);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        v.conn
+            .execute_batch("CREATE TEMP TRIGGER no_jobs BEFORE INSERT ON sync_jobs BEGIN SELECT RAISE(ABORT, 'disk full'); END;")
+            .unwrap();
+        assert!(store_caption(&v.conn, "canvas_drawing", &id, Some("p"), "Shows: A tree.").is_err());
+        let reading: Option<String> = v.conn.query_row("SELECT extracted_text FROM attachments WHERE id = 'p'", [], |r| r.get(0)).unwrap();
+        assert_eq!(reading, None, "rolled back, so the retry isn't skipped");
+
+        v.conn.execute_batch("DROP TRIGGER temp.no_jobs").unwrap();
+        store_caption(&v.conn, "canvas_drawing", &id, Some("p"), "Shows: A tree.").unwrap();
+        let reading: Option<String> = v.conn.query_row("SELECT extracted_text FROM attachments WHERE id = 'p'", [], |r| r.get(0)).unwrap();
+        assert_eq!(reading.as_deref(), Some("Shows: A tree."));
+        assert_eq!(job_count(&v.conn, &id, "embed_text", "pending"), 1);
+    }
+
+    /// Review P2-8: a failed lookup of the picture is the job's error, not "nothing to do".
+    #[test]
+    fn v0_39_a_failed_picture_lookup_fails_the_caption_job() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "d", SKETCH);
+        add_picture(&v.conn, &id, "p", None);
+        assert_eq!(drawing_caption_target(&v.conn, &id).unwrap().map(|t| t.0).as_deref(), Some("p"));
+        v.conn.execute_batch("ALTER TABLE attachments RENAME COLUMN rendered_from TO gone").unwrap();
+        assert!(drawing_caption_target(&v.conn, &id).is_err());
+    }
+
+    /// Review P2-9: short, permanently refused, short in one batch, through to the jobs.
+    #[test]
+    fn v0_39_a_refused_input_fails_only_its_own_job() {
+        let v = TestVault::new();
+        let ids: Vec<String> = (0..3).map(|i| make_note(&v.conn, &format!("n{i}"), "words")).collect();
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        let mut batch = Vec::new();
+        for id in &ids {
+            insert_job(&v.conn, id, "embed_text").unwrap();
+            let job: String = v.conn.query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [id], |r| r.get(0)).unwrap();
+            batch.push((job, id.clone(), embed_input_for(&v.conn, id).unwrap().unwrap()));
+        }
+        let outcomes = vec![
+            Ok(embedding_vec(&[(0, 1.0)])),
+            Err("llama-server /v1/embeddings returned 500: too large to process".to_string()),
+            Ok(embedding_vec(&[(1, 1.0)])),
+        ];
+        assert_eq!(apply_embed_outcomes(&v.conn, &batch, Ok(outcomes)), 2);
+
+        assert_eq!(job_count(&v.conn, &ids[0], "embed_text", "done"), 1);
+        assert_eq!(job_count(&v.conn, &ids[2], "embed_text", "done"), 1);
+        let (status, attempts, err): (String, i64, Option<String>) = v
+            .conn
+            .query_row("SELECT status, attempts, last_error FROM sync_jobs WHERE object_id = ?1", [&ids[1]], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!((status.as_str(), attempts), ("pending", 1));
+        assert!(err.unwrap().contains("too large"));
+        for (i, id) in ids.iter().enumerate() {
+            let n: i64 = v
+                .conn
+                .query_row("SELECT COUNT(*) FROM object_embeddings_text WHERE object_id = ?1", [id], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, if i == 1 { 0 } else { 1 });
+        }
+    }
+
+    // ── v0.39 fix round 2 ─────────────────────────────────────────────────────────────
+
+    fn house() -> String {
+        serde_json::json!([{"id":"h","type":"rectangle","x":0,"y":0,"width":40,"height":40,"strokeColor":"#000"}]).to_string()
+    }
+
+    fn set_content(conn: &Connection, id: &str, content: &str) {
+        conn.execute("UPDATE objects SET content = ?1 WHERE id = ?2", params![content, id]).unwrap();
+        enqueue_embed(conn, id).unwrap();
+        enqueue_enrichment(conn, id).unwrap();
+    }
+
+    fn ai_fields(conn: &Connection, id: &str) -> (Option<String>, Option<String>, Option<String>, i64) {
+        conn.query_row(
+            "SELECT ai_title, ai_summary, ai_source, synced_at FROM objects WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<i64>>(3)?.unwrap_or(0))),
+        )
+        .unwrap()
+    }
+
+    fn fts_hits(conn: &Connection, word: &str) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM fts_objects WHERE fts_objects MATCH ?1", [word], |r| r.get(0)).unwrap()
+    }
+
+    /// Settle the pending `title_summary` as if the model answered.
+    fn run_summary(conn: &Connection, id: &str, title: &str, summary: &str) {
+        let job: String = conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1 AND job_type = 'title_summary' AND status = 'pending'", [id], |r| r.get(0))
+            .unwrap();
+        let input = summary_input(conn, id).unwrap().unwrap();
+        apply_summary_answer(conn, &job, id, &input, title, summary);
+    }
+
+    /// Review R5: a captioned and summarised house; erase it, Undo, then draw something else.
+    #[test]
+    fn v0_39_retiring_a_reading_retires_the_summary_made_from_it() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "", &house());
+        v.conn.execute("UPDATE objects SET title = NULL WHERE id = ?1", [&id]).unwrap();
+        add_picture(&v.conn, &id, "p", None);
+        store_caption(&v.conn, "canvas_drawing", &id, Some("p"), "Words: none\nShows: A house.").unwrap();
+        run_summary(&v.conn, &id, "House sketch", "A small house.");
+        let (title, _, from, _) = ai_fields(&v.conn, &id);
+        assert_eq!(title.as_deref(), Some("House sketch"));
+        assert!(from.is_some(), "made from the reading");
+        assert!(fts_hits(&v.conn, "house") > 0);
+
+        // Erase everything.
+        let before = ai_fields(&v.conn, &id).3;
+        set_content(&v.conn, &id, &serde_json::json!([{"id":"h","type":"rectangle","x":0,"y":0,"isDeleted":true}]).to_string());
+        let (title, summary, from, synced) = ai_fields(&v.conn, &id);
+        assert_eq!((title, summary, from), (None, None, None), "the machine title and summary go");
+        assert!(synced > before, "and the phone hears it");
+        assert_eq!(fts_hits(&v.conn, "house"), 0, "nothing searchable says house");
+
+        // Undo: the same scene, so the same reading, and a summary from it is queued.
+        set_content(&v.conn, &id, &house());
+        assert!(summary_input(&v.conn, &id).unwrap().unwrap().contains("A house."));
+        assert_eq!(job_count(&v.conn, &id, "title_summary", "pending"), 1);
+        run_summary(&v.conn, &id, "House sketch", "A small house.");
+        assert!(ai_fields(&v.conn, &id).2.is_some());
+
+        // A different drawing: the house reading is not reused, and its summary goes.
+        let boat = serde_json::json!([{"id":"b","type":"ellipse","x":0,"y":0,"width":90,"height":30,"strokeColor":"#00f"}]).to_string();
+        set_content(&v.conn, &id, &boat);
+        assert_eq!(embed_input_for(&v.conn, &id).unwrap(), None, "no reading of the boat yet");
+        assert_eq!(ai_fields(&v.conn, &id).0, None);
+        assert_eq!(fts_hits(&v.conn, "house"), 0);
+        // The user's own title is never touched.
+        v.conn.execute("UPDATE objects SET title = 'Mine' WHERE id = ?1", [&id]).unwrap();
+        set_content(&v.conn, &id, &house());
+        let title: Option<String> = v.conn.query_row("SELECT title FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(title.as_deref(), Some("Mine"));
+    }
+
+    /// Review R4: the embedding of an input that changed while the model ran is not written.
+    #[test]
+    fn v0_39_an_embedding_of_an_outdated_input_is_not_written() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "Kitchen", SKETCH);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &id, "embed_text").unwrap();
+        let job: String = v.conn.query_row("SELECT id FROM sync_jobs", [], |r| r.get(0)).unwrap();
+        let sent = embed_input_for(&v.conn, &id).unwrap().unwrap();
+        let vectors = |c: &Connection| -> i64 {
+            c.query_row("SELECT COUNT(*) FROM object_embeddings_text WHERE object_id = ?1", [&id], |r| r.get(0)).unwrap()
+        };
+
+        // Renamed while the model ran: nothing written, the job kept for the new input.
+        v.conn.execute("UPDATE objects SET title = 'Pantry' WHERE id = ?1", [&id]).unwrap();
+        enqueue_embed(&v.conn, &id).unwrap(); // swallowed by the claimed job
+        let batch = vec![(job.clone(), id.clone(), sent.clone())];
+        assert_eq!(apply_embed_outcomes(&v.conn, &batch, Ok(vec![Ok(embedding_vec(&[(0, 1.0)]))])), 0);
+        assert_eq!(vectors(&v.conn), 0);
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 0));
+
+        // Emptied while the model ran (untitled, no words): stays cleared, job finished.
+        v.conn.execute("UPDATE objects SET title = NULL WHERE id = ?1", [&id]).unwrap();
+        enqueue_embed(&v.conn, &id).unwrap();
+        assert_eq!(apply_embed_outcomes(&v.conn, &batch, Ok(vec![Ok(embedding_vec(&[(0, 1.0)]))])), 0);
+        assert_eq!(vectors(&v.conn), 0);
+        let hash: Option<String> = v.conn.query_row("SELECT embedded_hash FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(hash, None, "the edit's clear stands");
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 0), "superseded: the next drain finds nothing to do");
+    }
+
+    /// Review R7: a stale summary answer leaves its claim pending — no successor insert to
+    /// fail — and the work survives closing and reopening the Vault.
+    #[test]
+    fn v0_39_a_superseded_summary_survives_a_failed_insert_and_a_reopen() {
+        let mut v = TestVault::new();
+        let id = make_drawing(&v.conn, "House", &house());
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &id, "title_summary").unwrap();
+        let job: String = v.conn.query_row("SELECT id FROM sync_jobs", [], |r| r.get(0)).unwrap();
+        let sent = summary_input(&v.conn, &id).unwrap().unwrap();
+        v.conn.execute("UPDATE objects SET title = 'Cottage' WHERE id = ?1", [&id]).unwrap();
+        // Any new job row would fail, as a full disk or an exit between commits would.
+        v.conn
+            .execute_batch("CREATE TEMP TRIGGER no_jobs BEFORE INSERT ON sync_jobs BEGIN SELECT RAISE(ABORT, 'disk full'); END;")
+            .unwrap();
+        apply_summary_answer(&v.conn, &job, &id, &sent, "House", "A house.");
+
+        let path = v.vault_path().join("test.db");
+        drop(std::mem::replace(&mut v.conn, Connection::open_in_memory().unwrap()));
+        v.conn = crate::db::open(&path).unwrap();
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 0), "the claim is still the work");
+        let input = summary_input(&v.conn, &id).unwrap().unwrap();
+        apply_summary_answer(&v.conn, &job, &id, &input, "Cottage", "A cottage.");
+        assert_eq!(attempts_of(&v.conn, &job).0, "done");
+        assert_eq!(ai_fields(&v.conn, &id).0.as_deref(), Some("Cottage"));
+    }
+
+    /// Review R8: picture A's third failed read lands after B replaced it. B gets its own
+    /// budget instead of inheriting A's spent one.
+    #[test]
+    fn v0_39_a_replacement_picture_gets_its_own_retry_budget() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "d", SKETCH);
+        add_picture(&v.conn, &id, "a", None);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &id, "caption").unwrap();
+        let job: String = v.conn.query_row("SELECT id FROM sync_jobs", [], |r| r.get(0)).unwrap();
+        v.conn.execute("UPDATE sync_jobs SET attempts = 2 WHERE id = ?1", [&job]).unwrap();
+        // B replaces A during the third call, which then fails.
+        v.conn.execute("DELETE FROM attachments WHERE id = 'a'", []).unwrap();
+        add_picture(&v.conn, &id, "b", None);
+        finish_caption_job(&v.conn, &job, &id, Some("a"), Err("model failed".to_string()));
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 2), "superseded: not charged, not finished");
+        let batch = claim_bound(&v.conn, &mut String::new());
+        assert_eq!(batch[0].2.as_deref(), Some("b"));
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 0), "B runs, with all its attempts");
+
+        // The same for a summary whose input changed while its third call failed.
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &id, "title_summary").unwrap();
+        let job: String = v.conn.query_row("SELECT id FROM sync_jobs", [], |r| r.get(0)).unwrap();
+        v.conn.execute("UPDATE sync_jobs SET attempts = 2 WHERE id = ?1", [&job]).unwrap();
+        let sent = summary_input(&v.conn, &id).unwrap().unwrap();
+        v.conn.execute("UPDATE objects SET title = 'renamed' WHERE id = ?1", [&id]).unwrap();
+        fail_summary(&v.conn, &job, &id, &sent, "model failed".to_string());
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 2), "not charged");
+        let batch = claim_summary_batch(&v.conn, &mut String::new()).unwrap().0;
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 0), "the renamed input's own budget");
+        // An unchanged input's failure is charged as before.
+        let sent = batch[0].2.clone();
+        fail_summary(&v.conn, &job, &id, &sent, "model failed".to_string());
+        assert_eq!(attempts_of(&v.conn, &job), ("pending".to_string(), 1));
+    }
+
+    /// Review R10: a summary already attempted in this drain is not claimed again, however
+    /// often its drawing changes, so the phase ends and captions run.
+    #[test]
+    fn v0_39_an_attempted_summary_waits_for_the_next_drain() {
+        let v = TestVault::new();
+        let busy = make_drawing(&v.conn, "Busy", &house());
+        let other = make_drawing(&v.conn, "Other", &house());
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &busy, "title_summary").unwrap();
+        add_picture(&v.conn, &other, "p", None);
+        insert_job(&v.conn, &other, "caption").unwrap();
+
+        let mut seen = String::new();
+        let first = claim_summary_batch(&v.conn, &mut seen).unwrap().0;
+        assert_eq!(first.len(), 1);
+        let (job, _, sent) = first[0].clone();
+        // The drawing keeps changing while each answer is in flight.
+        for n in 0..3 {
+            v.conn.execute("UPDATE objects SET title = ?1 WHERE id = ?2", params![format!("Busy {n}"), busy]).unwrap();
+            apply_summary_answer(&v.conn, &job, &busy, &sent, "x", "y");
+            assert!(claim_summary_batch(&v.conn, &mut seen).unwrap().0.is_empty(), "not again in this drain");
+        }
+        assert_eq!(attempts_of(&v.conn, &job).0, "pending", "kept for the next drain");
+        assert_eq!(job_count(&v.conn, &other, "caption", "pending"), 1, "the caption phase has its work");
+        // The next drain starts with an empty set and picks it up.
+        assert_eq!(claim_summary_batch(&v.conn, &mut String::new()).unwrap().0.len(), 1);
+    }
+
+    // ── v0.39 fix round 3 ─────────────────────────────────────────────────────────────
+
+    fn job_row(conn: &Connection, job: &str) -> (String, i64, Option<String>) {
+        conn.query_row("SELECT status, attempts, last_error FROM sync_jobs WHERE id = ?1", [job], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+    }
+
+    /// Claim a caption batch and bind each job as the drain does at dispatch.
+    fn claim_bound(conn: &Connection, cursor: &mut String) -> Vec<(String, String, Option<String>)> {
+        claim_caption_batch(conn, cursor)
+            .unwrap()
+            .into_iter()
+            .filter_map(|(job, obj)| bind_caption_attempt(conn, &job, &obj).unwrap().map(|rev| (job, obj, rev)))
+            .collect()
+    }
+
+    fn only_job(conn: &Connection, id: &str, job_type: &str) -> String {
+        conn.query_row("SELECT id FROM sync_jobs WHERE object_id = ?1 AND job_type = ?2", params![id, job_type], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// Review F6: a note edited during its third failed embed call isn't charged for the old
+    /// text, its new text gets a full budget, and its neighbour is charged normally.
+    #[test]
+    fn v0_39_a_failed_embed_call_charges_only_unchanged_inputs() {
+        let v = TestVault::new();
+        let edited = make_note(&v.conn, "draft", "first words");
+        let steady = make_note(&v.conn, "steady", "same words");
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        let mut batch = Vec::new();
+        for id in [&edited, &steady] {
+            insert_job(&v.conn, id, "embed_text").unwrap();
+            let job = only_job(&v.conn, id, "embed_text");
+            let input = embed_input_for(&v.conn, id).unwrap().unwrap();
+            begin_attempt(&v.conn, &job, Some(&hash_input(&input))).unwrap();
+            v.conn.execute("UPDATE sync_jobs SET attempts = 2 WHERE id = ?1", [&job]).unwrap();
+            batch.push((job, id.clone(), input));
+        }
+        v.conn.execute("UPDATE objects SET content = 'second words' WHERE id = ?1", [&edited]).unwrap();
+
+        apply_embed_outcomes(&v.conn, &batch, Err("llama-server unreachable".to_string()));
+
+        assert_eq!(job_row(&v.conn, &batch[0].0).0, "pending", "the edited note's job waits for its new text");
+        assert_eq!(job_row(&v.conn, &batch[0].0).1, 2, "uncharged");
+        assert_eq!(job_row(&v.conn, &batch[1].0).0, "failed", "the steady note used its third attempt");
+        let input = embed_input_for(&v.conn, &edited).unwrap().unwrap();
+        begin_attempt(&v.conn, &batch[0].0, Some(&hash_input(&input))).unwrap();
+        assert_eq!(job_row(&v.conn, &batch[0].0).1, 0, "the new text's own budget");
+    }
+
+    /// Review F6 (the second half): an Object of any type left with nothing to embed loses
+    /// its old vector, not only a drawing.
+    #[test]
+    fn v0_39_an_emptied_note_loses_its_old_vector() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "", "");
+        v.conn.execute("UPDATE objects SET title = NULL, content = NULL, content_text = 'old', embedded_hash = 'h' WHERE id = ?1", [&id]).unwrap();
+        write_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)])).unwrap();
+        enqueue_embed(&v.conn, &id).unwrap();
+        let n: i64 = v.conn.query_row("SELECT COUNT(*) FROM object_embeddings_text WHERE object_id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+    }
+
+    /// Review F7: a summary of typed words (no reading behind it) goes when the words are
+    /// erased.
+    #[test]
+    fn v0_39_a_typed_only_summary_goes_when_the_drawing_is_emptied() {
+        let v = TestVault::new();
+        let label = serde_json::json!([{"id":"t","type":"text","x":0,"y":0,"text":"House","originalText":"House"}]).to_string();
+        let id = make_drawing(&v.conn, "", &label);
+        v.conn.execute("UPDATE objects SET title = NULL WHERE id = ?1", [&id]).unwrap();
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &id, "title_summary").unwrap();
+        run_summary(&v.conn, &id, "House", "A house label.");
+        assert_eq!(ai_fields(&v.conn, &id).2.as_deref(), Some("words"), "made from typed words");
+        assert!(fts_hits(&v.conn, "house") > 0);
+
+        set_content(&v.conn, &id, &serde_json::json!([{"id":"t","type":"text","x":0,"y":0,"text":"House","isDeleted":true}]).to_string());
+        let (title, summary, _, _) = ai_fields(&v.conn, &id);
+        assert_eq!((title, summary), (None, None));
+        assert_eq!(fts_hits(&v.conn, "house"), 0);
+    }
+
+    /// Review F10: when the job's end can't be written, the claim is not reported done: the
+    /// row stays pending with the reason, and the work runs again after a reopen.
+    #[test]
+    fn v0_39_a_finish_that_cannot_be_written_leaves_the_claim_pending() {
+        let mut v = TestVault::new();
+        let id = make_drawing(&v.conn, "House", &house());
+        add_picture(&v.conn, &id, "p", None);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &id, "caption").unwrap();
+        insert_job(&v.conn, &id, "title_summary").unwrap();
+        let caption = only_job(&v.conn, &id, "caption");
+        let summary = only_job(&v.conn, &id, "title_summary");
+        v.conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER no_done BEFORE UPDATE OF status ON sync_jobs WHEN NEW.status = 'done' \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .unwrap();
+        assert_eq!(finish_caption_job(&v.conn, &caption, &id, Some("p"), Ok(())), None, "surfaced, not success");
+        let (status, _, error) = job_row(&v.conn, &caption);
+        assert_eq!(status, "pending");
+        assert!(error.unwrap().contains("disk full"));
+
+        let input = summary_input(&v.conn, &id).unwrap().unwrap();
+        apply_summary_answer(&v.conn, &summary, &id, &input, "Title", "Summary");
+        assert_eq!(job_row(&v.conn, &summary).0, "pending");
+        assert_eq!(ai_fields(&v.conn, &id).0, None, "the summary rolled back with its job's end");
+
+        let path = v.vault_path().join("test.db");
+        drop(std::mem::replace(&mut v.conn, Connection::open_in_memory().unwrap()));
+        v.conn = crate::db::open(&path).unwrap();
+        assert_eq!(finish_caption_job(&v.conn, &caption, &id, Some("p"), Ok(())), Some(Settled::Marked));
+        apply_summary_answer(&v.conn, &summary, &id, &input, "Title", "Summary");
+        assert_eq!(job_row(&v.conn, &caption).0, "done");
+        assert_eq!(job_row(&v.conn, &summary).0, "done");
+    }
+
+    /// Review F11: picture A fails twice, then B replaces it **between** attempts. B's claim
+    /// starts a fresh budget, so B's first failure is its first, not A's third.
+    #[test]
+    fn v0_39_a_replacement_between_attempts_starts_a_fresh_budget() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "d", SKETCH);
+        add_picture(&v.conn, &id, "a", None);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &id, "caption").unwrap();
+        let job = only_job(&v.conn, &id, "caption");
+        for _ in 0..2 {
+            let batch = claim_bound(&v.conn, &mut String::new());
+            finish_caption_job(&v.conn, &job, &id, batch[0].2.as_deref(), Err("model failed".to_string()));
+        }
+        assert_eq!(job_row(&v.conn, &job).1, 2);
+        v.conn.execute("DELETE FROM attachments WHERE id = 'a'", []).unwrap();
+        add_picture(&v.conn, &id, "b", None);
+        enqueue_enrichment(&v.conn, &id).unwrap(); // swallowed by the pending job
+        let batch = claim_bound(&v.conn, &mut String::new());
+        assert_eq!(batch[0].2.as_deref(), Some("b"));
+        finish_caption_job(&v.conn, &job, &id, Some("b"), Err("model failed".to_string()));
+        assert_eq!(job_row(&v.conn, &job), ("pending".to_string(), 1, Some("model failed".to_string())));
+        // The same budget kept for an unchanged picture.
+        let batch = claim_bound(&v.conn, &mut String::new());
+        finish_caption_job(&v.conn, &job, &id, batch[0].2.as_deref(), Err("model failed".to_string()));
+        assert_eq!(job_row(&v.conn, &job).1, 2);
+    }
+
+    /// Review F13: a caption superseded in a drain isn't claimed again in it, so the phase
+    /// ends (and the phases after it run) while other captions are still read.
+    #[test]
+    fn v0_39_a_superseded_caption_waits_for_the_next_drain() {
+        let v = TestVault::new();
+        let busy = make_drawing(&v.conn, "busy", SKETCH);
+        let other = make_drawing(&v.conn, "other", &house());
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        add_picture(&v.conn, &busy, "b1", None);
+        add_picture(&v.conn, &other, "o1", None);
+        insert_job(&v.conn, &busy, "caption").unwrap();
+        insert_job(&v.conn, &other, "caption").unwrap();
+        let mut cursor = String::new();
+        let batch = claim_bound(&v.conn, &mut cursor);
+        assert_eq!(batch.len(), 2);
+        for (job, obj, rev) in batch {
+            if obj == busy {
+                // Re-rendered while the model read it.
+                v.conn.execute("DELETE FROM attachments WHERE id = 'b1'", []).unwrap();
+                add_picture(&v.conn, &busy, "b2", None);
+                assert_eq!(finish_caption_job(&v.conn, &job, &obj, rev.as_deref(), Ok(())), Some(Settled::Superseded));
+            } else {
+                assert_eq!(finish_caption_job(&v.conn, &job, &obj, rev.as_deref(), Ok(())), Some(Settled::Marked));
+            }
+        }
+        assert!(claim_bound(&v.conn, &mut cursor).is_empty(), "the phase ends");
+        assert_eq!(job_count(&v.conn, &busy, "caption", "pending"), 1, "kept for the next drain");
+        assert_eq!(claim_bound(&v.conn, &mut String::new()).len(), 1);
+    }
+
+    /// Review F14: one drawing that can't be read fails its own summary job; the healthy
+    /// summary is still claimed and the drain goes on.
+    #[test]
+    fn v0_39_an_unreadable_object_fails_only_its_own_summary() {
+        let v = TestVault::new();
+        let bad = make_drawing(&v.conn, "bad", SKETCH);
+        let good = make_drawing(&v.conn, "good", SKETCH);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &bad, "title_summary").unwrap();
+        insert_job(&v.conn, &good, "title_summary").unwrap();
+        v.conn.execute("UPDATE objects SET content = X'00FF' WHERE id = ?1", [&bad]).unwrap();
+        let batch = claim_summary_batch(&v.conn, &mut String::new()).expect("the claim survives").0;
+        assert_eq!(batch.iter().map(|b| b.1.clone()).collect::<Vec<_>>(), vec![good.clone()]);
+        let (status, attempts, error) = job_row(&v.conn, &only_job(&v.conn, &bad, "title_summary"));
+        assert_eq!((status.as_str(), attempts), ("pending", 1));
+        assert!(error.unwrap().contains("reading the Object"));
+    }
+
+    /// Review F19: leading jobs with nothing to summarise are finished and skipped in the same
+    /// claim; a fifth with input is still returned.
+    #[test]
+    fn v0_39_empty_summaries_dont_end_the_phase() {
+        let v = TestVault::new();
+        let mut empties = Vec::new();
+        for _ in 0..4 {
+            let id = make_drawing(&v.conn, "", SKETCH);
+            v.conn.execute("UPDATE objects SET title = NULL WHERE id = ?1", [&id]).unwrap();
+            empties.push(id);
+        }
+        let healthy = make_drawing(&v.conn, "Kitchen", SKETCH);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        for id in empties.iter().chain([&healthy]) {
+            insert_job(&v.conn, id, "title_summary").unwrap();
+        }
+        let batch = claim_summary_batch(&v.conn, &mut String::new()).unwrap().0;
+        assert_eq!(batch.iter().map(|b| b.1.clone()).collect::<Vec<_>>(), vec![healthy]);
+        for id in &empties {
+            assert_eq!(job_count(&v.conn, id, "title_summary", "done"), 1);
+        }
+    }
+
+    // ── v0.39 fix round 4 ─────────────────────────────────────────────────────────────
+
+    /// Review F7 (round 4): a summary made from typed words goes when the words are erased,
+    /// even though the user's title is kept and still gives the drawing an input.
+    #[test]
+    fn v0_39_an_erased_word_takes_its_summary_with_it_under_a_kept_title() {
+        let v = TestVault::new();
+        let label = serde_json::json!([{"id":"t","type":"text","x":0,"y":0,"text":"House","originalText":"House"}]).to_string();
+        let id = make_drawing(&v.conn, "Sketch", &label);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &id, "title_summary").unwrap();
+        run_summary(&v.conn, &id, "House", "A house label.");
+        assert_eq!(ai_fields(&v.conn, &id).2.as_deref(), Some("words"));
+
+        set_content(&v.conn, &id, &serde_json::json!([{"id":"t","type":"text","x":0,"y":0,"text":"House","isDeleted":true}]).to_string());
+        let (ai_title, ai_summary, source, _) = ai_fields(&v.conn, &id);
+        assert_eq!((ai_title, ai_summary, source), (None, None, None), "the summary of the erased word goes");
+        let title: Option<String> = v.conn.query_row("SELECT title FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(title.as_deref(), Some("Sketch"));
+        assert_eq!(fts_hits(&v.conn, "house"), 0);
+        assert_eq!(job_count(&v.conn, &id, "title_summary", "pending"), 1, "summarised again from the title");
+    }
+
+    /// Reviews F11/G6: a caption job's picture and budget are bound when it is dispatched, not
+    /// when its batch was claimed. A picture published while an earlier slot is read is the
+    /// one the later slot reads, on that picture's own budget; a claim finished meanwhile is
+    /// not run.
+    #[test]
+    fn v0_39_a_later_slot_binds_the_picture_it_is_dispatched_with() {
+        let v = TestVault::new();
+        let x = make_drawing(&v.conn, "x", SKETCH);
+        let y = make_drawing(&v.conn, "y", &house());
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        add_picture(&v.conn, &x, "xa", None);
+        add_picture(&v.conn, &y, "ya", None);
+        insert_job(&v.conn, &x, "caption").unwrap();
+        insert_job(&v.conn, &y, "caption").unwrap();
+        let jy = only_job(&v.conn, &y, "caption");
+        v.conn.execute("UPDATE sync_jobs SET attempts = 2, attempt_rev = 'ya' WHERE id = ?1", [&jy]).unwrap();
+
+        let batch = claim_caption_batch(&v.conn, &mut String::new()).unwrap();
+        assert_eq!(batch.iter().map(|b| b.1.clone()).collect::<Vec<_>>(), vec![x.clone(), y.clone()]);
+        // Slot 1 is read; meanwhile y is rendered again.
+        let rx = bind_caption_attempt(&v.conn, &batch[0].0, &x).unwrap().unwrap();
+        v.conn.execute("DELETE FROM attachments WHERE id = 'ya'", []).unwrap();
+        add_picture(&v.conn, &y, "yb", None);
+        finish_caption_job(&v.conn, &batch[0].0, &x, rx.as_deref(), Ok(()));
+
+        let ry = bind_caption_attempt(&v.conn, &jy, &y).unwrap().unwrap();
+        assert_eq!(ry.as_deref(), Some("yb"), "bound to the picture it will read");
+        let bound: (Option<String>, i64) =
+            v.conn.query_row("SELECT attempt_rev, attempts FROM sync_jobs WHERE id = ?1", [&jy], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(bound, (Some("yb".to_string()), 0), "with yb's own budget");
+        finish_caption_job(&v.conn, &jy, &y, ry.as_deref(), Err("model failed".to_string()));
+        assert_eq!(job_row(&v.conn, &jy), ("pending".to_string(), 1, Some("model failed".to_string())));
+        let object = crate::commands::objects::fetch_one(&v.conn, &y).unwrap();
+        let state = crate::commands::drawings::reading_of(&v.conn, &object).unwrap();
+        assert!(state.pending && !state.failed, "still being read, not failed");
+
+        // A claim finished elsewhere before its dispatch is not run.
+        v.conn.execute("UPDATE sync_jobs SET status = 'done' WHERE id = ?1", [&jy]).unwrap();
+        assert_eq!(bind_caption_attempt(&v.conn, &jy, &y).unwrap(), None);
+    }
+
+    /// Review G7: the embed claim pages by job id, so jobs tried in this drain and left
+    /// pending (superseded) don't hide the jobs behind them.
+    #[test]
+    fn v0_39_the_embed_claim_pages_past_jobs_already_tried() {
+        let v = TestVault::new();
+        let ids: Vec<String> = ["one", "two", "three"].iter().map(|t| make_note(&v.conn, t, &format!("{t} words"))).collect();
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        for id in &ids {
+            insert_job(&v.conn, id, "embed_text").unwrap();
+        }
+        let mut cursor = String::new();
+        let (first, more) = claim_embed_batch(&v.conn, &mut cursor, 2).unwrap();
+        assert_eq!(first.len(), 2);
+        assert!(more);
+        // Both attempts are superseded: left pending, uncharged.
+        for (job, _, _) in &first {
+            assert_eq!(attempts_of(&v.conn, job), ("pending".to_string(), 0));
+        }
+        let (second, more) = claim_embed_batch(&v.conn, &mut cursor, 2).unwrap();
+        assert_eq!(second.iter().map(|b| b.1.clone()).collect::<Vec<_>>(), vec![ids[2].clone()]);
+        assert!(!more);
+        assert!(claim_embed_batch(&v.conn, &mut cursor, 2).unwrap().0.is_empty(), "the phase ends");
+        assert_eq!(claim_embed_batch(&v.conn, &mut String::new(), 2).unwrap().0.len(), 2, "the next drain starts over");
+    }
+
+    /// Review G9: one summary claim works through one page under one hold of the lock; a
+    /// writer that gets the lock between pages is seen by the next claim of the same drain.
+    #[test]
+    fn v0_39_a_summary_claim_holds_the_lock_for_one_page_only() {
+        let v = TestVault::new();
+        let mut empties = Vec::new();
+        for _ in 0..(CLAIM_PAGE + 2) {
+            let id = make_drawing(&v.conn, "", SKETCH);
+            v.conn.execute("UPDATE objects SET title = NULL WHERE id = ?1", [&id]).unwrap();
+            empties.push(id);
+        }
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        for id in &empties {
+            insert_job(&v.conn, id, "title_summary").unwrap();
+        }
+        let finished = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM sync_jobs WHERE job_type = 'title_summary' AND status = 'done'", [], |r| r.get(0)).unwrap()
+        };
+        let mut cursor = String::new();
+        let (batch, more) = claim_summary_batch(&v.conn, &mut cursor).unwrap();
+        assert!(batch.is_empty());
+        assert!(more, "a page of finished claims means claim again");
+        assert_eq!(finished(&v.conn), CLAIM_PAGE as i64, "one page, not the whole run");
+
+        // A writer between pages.
+        let healthy = make_drawing(&v.conn, "Kitchen", SKETCH);
+        insert_job(&v.conn, &healthy, "title_summary").unwrap();
+        let (batch, more) = claim_summary_batch(&v.conn, &mut cursor).unwrap();
+        assert_eq!(batch.iter().map(|b| b.1.clone()).collect::<Vec<_>>(), vec![healthy]);
+        assert!(!more);
+        assert_eq!(finished(&v.conn), (CLAIM_PAGE + 2) as i64);
+    }
+
+    /// Review F16: a plain scene save doesn't re-arm this picture's failed caption; "Retry
+    /// failed" does, and a new picture gets its own job.
+    #[test]
+    fn v0_39_a_failed_caption_is_rearmed_only_by_retry_or_a_new_picture() {
+        let v = TestVault::new();
+        let id = make_drawing(&v.conn, "d", &house());
+        add_picture(&v.conn, &id, "p", None);
+        v.conn.execute("DELETE FROM sync_jobs", []).unwrap();
+        insert_job(&v.conn, &id, "caption").unwrap();
+        let job = only_job(&v.conn, &id, "caption");
+        for _ in 0..3 {
+            let batch = claim_bound(&v.conn, &mut String::new());
+            finish_caption_job(&v.conn, &job, &id, batch[0].2.as_deref(), Err("model failed".to_string()));
+        }
+        assert_eq!(job_row(&v.conn, &job).0, "failed");
+
+        set_content(&v.conn, &id, &house()); // the editor's first save on reopening
+        assert_eq!(job_count(&v.conn, &id, "caption", "pending"), 0, "no silent re-arm");
+
+        assert_eq!(crate::commands::drawings::drawings_with_failed_captions(&v.conn).unwrap(), vec![id.clone()]);
+        retry_failed(&v.conn).unwrap();
+        assert_eq!(job_row(&v.conn, &job).0, "pending", "Retry failed re-arms it");
+
+        v.conn.execute("UPDATE sync_jobs SET status = 'failed' WHERE id = ?1", [&job]).unwrap();
+        v.conn.execute("DELETE FROM attachments WHERE id = 'p'", []).unwrap();
+        add_picture(&v.conn, &id, "q", None);
+        enqueue_enrichment(&v.conn, &id).unwrap();
+        assert_eq!(job_count(&v.conn, &id, "caption", "pending"), 1, "a new picture is read");
     }
 }

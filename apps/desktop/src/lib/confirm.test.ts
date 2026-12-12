@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { confirmAction, currentConfirm, settleConfirm, subscribeConfirm } from "./confirm";
+import { chooseAction, confirmAction, currentConfirm, settleConfirm, subscribeConfirm } from "./confirm";
 
 // v0.30.8. The queue behind `components/ConfirmDialog.tsx`. The dialog itself is
 // checked in `tests/visual/confirm.spec.ts`; these cover the order of answers, which a
@@ -62,5 +62,34 @@ describe("v0_30_8 confirmAction", () => {
     void ask("Delete?");
     settleConfirm(currentConfirm()!, false);
     expect(renders).toBe(2);
+  });
+});
+
+describe("v0_39 chooseAction (a question with a second action)", () => {
+  const choose = (title: string) => chooseAction({ title, okLabel: "Replace", altLabel: "Add as photo" });
+
+  test("v0_39 each button gives its own answer; Escape or close is Cancel", async () => {
+    unsubscribe = subscribeConfirm(() => {});
+    const a = choose("A?");
+    const b = choose("B?");
+    const c = choose("C?");
+    expect(currentConfirm()?.altLabel).toBe("Add as photo");
+    settleConfirm(currentConfirm()!, true);
+    settleConfirm(currentConfirm()!, "alt");
+    settleConfirm(currentConfirm()!, false);
+    expect([await a, await b, await c]).toEqual(["ok", "alt", "cancel"]);
+  });
+
+  test("v0_39 a plain confirm never sees the second action as yes", async () => {
+    unsubscribe = subscribeConfirm(() => {});
+    const plain = ask("Delete?");
+    settleConfirm(currentConfirm()!, "alt");
+    expect(await plain).toBe(false);
+  });
+
+  test("v0_39 with no ConfirmDialog mounted the answer is Cancel", async () => {
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    expect(await choose("Replace?")).toBe("cancel");
+    error.mockRestore();
   });
 });

@@ -224,6 +224,7 @@ pub(crate) fn thumbnails_for_objects(
     let sql = format!(
         "SELECT object_id, file_path FROM attachments \
          WHERE object_id IN ({placeholders}) AND mime_type LIKE 'image/%' \
+         AND rendered_from IS NULL AND drawing_file_id IS NULL \
          ORDER BY created_at"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -349,8 +350,28 @@ pub fn create_object(
 }
 
 #[tauri::command]
-pub fn get_object(state: State<AppState>, id: String) -> Result<TesseractObject, String> {
-    with_conn!(state, conn => { fetch_one(conn, &id) })
+/// v0.39 (ADR-0057): with a drawing's reading (`drawingReading`, `drawingReadingPending`),
+/// which only this command carries; `fetch_one` and every other read path are unchanged.
+pub fn get_object(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    id: String,
+) -> Result<crate::commands::drawings::ObjectWithReading, String> {
+    // A reading can only arrive when the captioning model is installed; without it the
+    // caption job waits forever, and "Not read yet" would never go away (plan § Part 2
+    // step 7: show nothing then). Checked outside the DB lock: it only looks at files.
+    let captioner_installed =
+        crate::ai::installed_model(&app, crate::ai::slots::Slot::Captioning).is_some();
+    with_conn!(state, conn => {
+        let object = fetch_one(conn, &id)?;
+        let state = crate::commands::drawings::reading_of(conn, &object)?;
+        Ok(crate::commands::drawings::ObjectWithReading {
+            object,
+            drawing_reading: state.reading,
+            drawing_reading_pending: state.pending && captioner_installed,
+            drawing_reading_failed: state.failed,
+        })
+    })
 }
 
 /// Shared by the desktop IPC command and (future) list endpoints. Trash exclusion
@@ -539,12 +560,34 @@ pub(crate) fn patch_object_core_based(
 
 #[tauri::command]
 pub fn update_object(
+    app: tauri::AppHandle,
     state: State<AppState>,
     id: String,
     patch: ObjectPatch,
     base: Option<String>,
 ) -> Result<TesseractObject, String> {
-    with_conn!(state, conn => { patch_object_core_based(conn, &id, &patch, base.as_deref()) })
+    let (object, reading_changed) = with_conn!(state, conn => { update_object_core(conn, &id, &patch, base.as_deref())? });
+    // After the database lock is released.
+    if reading_changed {
+        crate::commands::drawings::emit_reading_changed(&app, &id);
+    }
+    Ok(object)
+}
+
+/// `update_object` without the event: the patched Object, and whether the patch changed a
+/// drawing's reading state. v0.39 fix round 4: a drawing's scene save can change which
+/// reading is current (an Undo back to a read scene, or away from it); an open editor hears
+/// it like any other change to its reading (`drawing-reading-changed`).
+pub(crate) fn update_object_core(
+    conn: &Connection,
+    id: &str,
+    patch: &ObjectPatch,
+    base: Option<&str>,
+) -> Result<(TesseractObject, bool), String> {
+    let before = if patch.content.is_some() { crate::commands::drawings::reading_snapshot(conn, id)? } else { None };
+    let object = patch_object_core_based(conn, id, patch, base)?;
+    let changed = before.is_some() && crate::commands::drawings::reading_snapshot(conn, id)? != before;
+    Ok((object, changed))
 }
 
 /// v0.15 Part A2: batched tag lookup for the sync pull — one query for a whole

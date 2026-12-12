@@ -3,6 +3,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { toast } from "sonner";
 import type { CanvasObject } from "@tesseract/shared";
 import * as api from "./api";
+import { canvasTakesOsDrop } from "./drawingDrop";
 
 /**
  * v0.17 Commit A: the OS file-drop listener, lifted out of `screens/Board.tsx`
@@ -48,7 +49,9 @@ export function useFileDrop({
         if (p.type !== "drop") return;
         const { canvasId: target, clientToWorld: toWorld, onImported: done } = cfg.current;
         const paths = p.paths;
-        if (paths.length === 0 || !target) return;
+        // v0.39 fix round 5: never while a Drawing editor is open — that drop is the editor's
+        // (`lib/drawingDrop.ts`), and the Canvas would import the same files behind it.
+        if (!canvasTakesOsDrop(target, paths) || !target) return;
         // position is PhysicalPosition (physical px, window-relative); ÷ dpr gives
         // CSS px == client coords, which clientToWorld maps into board space.
         const dpr = window.devicePixelRatio || 1;

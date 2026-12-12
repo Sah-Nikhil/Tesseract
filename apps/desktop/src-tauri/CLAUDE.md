@@ -50,7 +50,13 @@ success while doing nothing. The rules below are the ones that have already caus
   `finish_transcribe_job` queues one on success (`memo_timings::enqueue_after_transcript`,
   `sync_jobs.auto = 1`). Such a job is **no run's**: every run query (`current_run_start`,
   `progress_core`, `cancel_core`) filters `auto = 0`; the drain and the loop go by
-  `jobs_waiting`. A rebuild of `sync_jobs` must carry `auto`.
+  `jobs_waiting`. A rebuild of `sync_jobs` must carry `auto` (and `attempt_rev`, v0.39).
+- **A job's attempts belong to a revision** (v0.39 fix round 3): `embed_text`, `title_summary` and
+  `caption` start through `begin_attempt`, which resets attempts when the input or picture changed
+  since they were spent (`caption` binds at dispatch, `bind_caption_attempt`, never at claim: a
+  picture can change while earlier slots of its batch are read), and finish through `settle` (an attempt whose revision changed meanwhile is left
+  pending, uncharged; anything else goes to `try_mark`). Never "mark done, then insert a
+  successor": two commits that can split.
 - **A re-tag job (`suggest_tags`, v0.31.23, `sync/retag.rs`) replaces an Object's AI tags in the
   step that writes the new ones** (`apply_tag_picks`), never strip-first: a strip before the model
   answers leaves the Object bare when the model fails or the drain is cut short. The phase never

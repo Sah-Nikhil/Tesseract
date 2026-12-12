@@ -142,3 +142,32 @@ pub(crate) fn embedding_vec(entries: &[(usize, f32)]) -> Vec<f32> {
     }
     v
 }
+
+/// v0.39: a synthetic drawing shaped like Excalidraw 0.18's element array (made for the
+/// tests, no real drawing's content): a named frame, a rectangle with a bound label, a free
+/// label, an erased label, a 260-point freedraw stroke with long decimals, an arrow with a
+/// bound label, a photo (`image` with a `fileId`), an ellipse and an erased stroke. 18,165
+/// characters, like the real "Clevani Hero Flow" (17,578) that overflowed the embedder on
+/// 2026-12-06.
+pub(crate) const DRAWING_SCENE: &str = include_str!("../fixtures/drawings/v0_39_scene.json");
+
+/// v0.39: a PNG as far as `save_drawing_picture` checks: the signature, then anything.
+pub(crate) const FAKE_PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really pixels";
+
+/// v0.39: insert a `canvas_drawing` Object whose `content` is an Excalidraw element array.
+pub(crate) fn make_drawing(conn: &Connection, title: &str, content: &str) -> String {
+    insert_object(
+        conn,
+        &NewObject {
+            r#type: "canvas_drawing".to_string(),
+            title: Some(title.to_string()),
+            content: Some(content.to_string()),
+            source: "test".to_string(),
+            canvas_id: None,
+            canvas_x: None,
+            canvas_y: None,
+            content_format: None,
+        },
+    )
+    .unwrap()
+}

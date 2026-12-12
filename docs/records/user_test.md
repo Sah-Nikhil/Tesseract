@@ -4629,3 +4629,47 @@ voice notes you can share from the phone.
       expands to its texts. No `@types/` rows. Light and dark both read.
 - [ ] **The installer still carries its resources.** The built installer still includes
       `resources/bin/README.md` (the bundle config repeats the base `resources` list).
+
+## v0.39 — Drawings are read from their picture, not from their coordinates
+
+Test desktop only (`TesseractTest`, a copy of the real Vault; never the real install). The
+captioning model (SmolVLM2) must be installed in the test AI folder. Plan:
+`docs/plans/v0.39-drawings-are-read-not-their-coordinates.md`.
+
+- [x] **The failing drawing embeds.** After the first start, Insights → Background work shows no
+      failed "Text embeddings" job for "Clevani Hero Flow"; no Retry needed.
+- [x] **Search reads typed text, not coordinates.** A word typed in a drawing finds it; searching
+      `strokeColor` or `coordinates` finds no drawing.
+- [x] **An unlabeled sketch is read.** Draw a cell (or a house) with no words, leave the editor,
+      wait for Background work to finish: reopening shows "What Tesseract read" with a
+      description, and searching `cell` (or `house`) ranks it.
+- [x] **Handwriting is read.** Write a word with the pen neatly, and another messily; leave. The
+      reading lists the neat one; note whether the messy one came through.
+- [x] **Moving everything doesn't re-read.** Select all and move the whole drawing, leave: no new
+      caption job. Move one shape away from the rest, leave: a new one.
+- [x] **Summaries are rewritten.** The six existing drawings' AI summaries no longer mention
+      coordinates or styling properties.
+- [ ] **A photo survives.** Drop a photo into a drawing **from Explorer**, leave, reopen: it's
+      there, where it was let go; the card thumbnail shows it; restart the app: still there. The
+      browser-mock screen tests can't see a real OS drop, so this is the only check of it.
+- [ ] **A mixed drop.** Drop two photos and a PDF onto a drawing together: both photos land, the
+      PDF is named in a toast, and nothing is added to the Inbox or the Canvas.
+- [ ] **Paste and Add photo.** Paste a copied image into a drawing, and add one with the editor's
+      "Add photo" button: both land and survive a reopen. A GIF or SVG over 4 MB shows "Couldn't
+      add photo" and nothing changes (other photos are scaled down to 1440 px first, so a large
+      JPEG is added normally). A `.jfif` from Explorer lands like a JPEG.
+- [ ] **A drawing image over shapes asks first.** Export a drawing from Excalidraw as a PNG with
+      "Embed scene", then drop it **from Explorer** onto a drawing that has shapes: "Replace this
+      drawing?" appears, with Cancel focused. Cancel: nothing changes. Add as photo: the image
+      lands as a photo and the shapes stay; reopen: still there. Replace: the dropped drawing's
+      shapes replace the old ones. Drop the same PNG on a new, empty drawing: it loads at once,
+      no question. Check the dialog in light and dark.
+- [x] **Merging two drawings.** If Insights offers to merge two drawings, Merge works (no error),
+      and the merged-away drawing, restored from the Trash, still shows its photos.
+- [ ] **A missing old photo doesn't lock.** Open "Aetrix" (its photo was never saved): the editor
+      opens, leaving and quitting work normally.
+- [ ] **The last stroke survives a quit.** Draw a stroke and press tray Quit at once; restart: the
+      stroke is there. Same with ✕ when close-to-tray is off.
+- [ ] **Light and dark.** The reading panel reads in both themes. A photo in a drawing keeps its
+      real colours in dark mode (in the browser mock's dark screenshot the sample photo looks
+      colour-inverted; check whether a real photo does too).

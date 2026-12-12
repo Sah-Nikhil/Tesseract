@@ -135,6 +135,19 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `Timeline.tsx`, `Search.tsx`, `Folders.tsx`, and `App.tsx`'s `openFromPopup` (Ctrl+K). A new
   openable type must be added to all six, before each screen's fallback, or it silently
   opens the wrong way.
+- **The Drawing editor (v0.39, ADR-0057)** is `screens/DrawingEditor.tsx`, a full-screen route
+  (no Canvas is mounted behind it). Photos are **stored first, then placed**
+  (`lib/drawingPhotos.ts`): Excalidraw's image tool is off, and every photo — dropped, pasted or
+  chosen with "Add photo" — is read, capped at 4 MiB after resizing, stored with
+  `save_drawing_file`, and only then added as an `image` element. **OS file drops arrive only as
+  Tauri's `onDragDropEvent`** (`dragDropEnabled` is on for the Canvas import), so the editor
+  listens on the WebviewWindow too and reads the images through `read_dropped_photo`
+  (`lib/drawingDrop.ts`); while it is mounted it claims OS drops, and `use-file-drop.ts` must
+  stand aside (`canvasTakesOsDrop`). Keep the HTML drop handler: the browser mock and the visual
+  tests only reach that one. A PNG or SVG carrying an Excalidraw scene is loaded by the editor
+  (`loadFromBlob`), tracked by the saver, never handed back to Excalidraw. The editor reads only
+  the photos its scene refers to. Its saver is `lib/drawingSave.ts`; a left editor's saver is
+  kept by `lib/drawingOwners.ts` until Rust has everything.
 - **Single click inspects, double click opens.** `Timeline.tsx`'s `Row` still opens on one
   click — the last exception.
 - **Where a new card lands:** on a canvas, `useSpawnPoint` (`lib/spawn.ts`) finds the nearest
@@ -301,7 +314,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `registerCloseFlush` — its flush must **reject** when the text isn't stored, and it should pass
   `unsavedText` (`{ noteId, title, text }`) for "Copy text and quit" — never listen for
   `close-requested` itself (a second listener would call `finish_close` before the other editors
-  finish saving). The Drawing editor doesn't yet.
+  finish saving). The Drawing editor does too (v0.39): it has no text to copy, so its failure
+  offers "Quit without saving" instead.
 - `tauri-plugin-single-instance` **must stay the first plugin**, so a second launch hands over
   and exits before touching the database.
 - `--minimized` only means "started at login". Whether the window stays hidden is

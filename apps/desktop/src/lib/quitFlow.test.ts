@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { registerCloseFlush } from "./closeFlush";
+import { DrawingSaver, drawingCloseFlusher } from "./drawingSave";
 import { forgetNoteWritesForTests, trackNoteWrite } from "./noteWrites";
 import { answerQuit, quitState, quitWithSaves, type QuitChoice, type QuitDeps } from "./quitFlow";
 import { clipboardClaim, failedRescues, forgetHeldForTests, heldCount, holdUnsaved, rescueText, writeRescue } from "./unsaved";
@@ -451,5 +452,46 @@ describe("v0_36 a quit that needs the user shows the window (fix round 16)", () 
     land();
     expect(await quitting).toBe("quit");
     expect(reveals).toHaveLength(1);
+  });
+});
+
+// v0.39 Part 4: the Drawing editor joins the close flush. A drawing has no text to copy, so the
+// question says which drawing wasn't saved and still offers Try again and Don't quit; its third
+// button is "Quit without saving" (`canCopy` false), the same choice as "Copy text and quit".
+describe("v0_39 a drawing that didn't save stops the quit", () => {
+  test("v0_39 the question names the drawing, has nothing to copy, and Try again then saves", async () => {
+    let fail = true;
+    const saver = new DrawingSaver({
+      saveContent: () => (fail ? Promise.reject(new Error("disk full")) : Promise.resolve()),
+      saveFile: () => Promise.resolve(),
+    });
+    cleanups.push(registerCloseFlush(drawingCloseFlusher(() => saver, () => "Cell")));
+    cleanups.push(() => saver.dispose());
+    saver.change([{ id: "s", type: "freedraw" }], {});
+    const { log, deps: d } = deps({ waitMs: 2000 });
+    const quitting = quitWithSaves("quit", d);
+    const s = await asked();
+    expect(s.phase === "asking" && s.reason).toContain('the drawing "Cell" wasn\'t saved (disk full)');
+    expect(s.phase === "asking" && s.canCopy).toBe(false);
+    fail = false;
+    await pick("retry");
+    expect(await quitting).toBe("quit");
+    expect(log).toEqual(["finish"]);
+  });
+
+  test("v0_39 Don't quit keeps the app open with the drawing unsaved", async () => {
+    const saver = new DrawingSaver({
+      saveContent: () => Promise.reject(new Error("disk full")),
+      saveFile: () => Promise.resolve(),
+    });
+    cleanups.push(registerCloseFlush(drawingCloseFlusher(() => saver, () => "Cell")));
+    cleanups.push(() => saver.dispose());
+    saver.change([{ id: "s", type: "freedraw" }], {});
+    const { log, deps: d } = deps({ waitMs: 2000 });
+    const quitting = quitWithSaves("quit", d);
+    await pick("stay");
+    expect(await quitting).toBe("stayed");
+    expect(log).toEqual(["cancel"]);
+    expect(saver.hasUnsaved()).toBe(true);
   });
 });

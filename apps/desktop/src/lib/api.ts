@@ -181,6 +181,81 @@ export const listAttachments = (objectId: string) =>
 export const copyImageToClipboard = (path: string) =>
   invoke<void>("copy_image_to_clipboard", { path });
 
+// --- Drawings: their picture, its reading, and their photos (v0.39, ADR-0057) ---
+
+/** v0.39: what `get_object` adds for a Canvas Drawing (fix round 2 contract, reviews R6/R15):
+ *  - `drawingReading`: the vision model's raw reply (`Words:` … `Shows:` …), only when the stored
+ *    picture was drawn from the current scene; null otherwise.
+ *  - `drawingReadingPending`: a reading of the current scene is expected but not stored yet (no
+ *    picture, an outdated one, or one not read yet). False when the captioning model isn't
+ *    installed, or the reading failed.
+ *  - `drawingReadingFailed`: reading the current picture failed for good (pending is then false).
+ *  All absent (or null/false) for every other Object Type. */
+export interface DrawingReadingFields {
+  drawingReading?: string | null;
+  drawingReadingPending?: boolean;
+  drawingReadingFailed?: boolean;
+}
+export type DrawingObject = TesseractObject & DrawingReadingFields;
+
+/** v0.39 fix round 3 (contract A, reviews r2 F9/F16): Rust emits this whenever a drawing's
+ *  reading may have changed — a picture stored, a caption done or failed, a failed caption
+ *  queued again, a late photo stored. An open Drawing editor asks for its reading again. */
+export const DRAWING_READING_CHANGED = "drawing-reading-changed";
+export interface DrawingReadingChangedEvent {
+  id: string;
+}
+
+/** The same `get_object`, typed with the drawing's reading (v0.39). */
+export const getDrawing = (id: string) => invoke<DrawingObject>("get_object", { id });
+
+/** A drawing that needs a new picture, with the shape fingerprint the picture must carry. */
+export interface DrawingNeedingPicture {
+  id: string;
+  fingerprint: string;
+}
+
+/** v0.39: every live drawing whose picture is missing or older than its shapes. */
+export const drawingsNeedingPicture = () => invoke<DrawingNeedingPicture[]>("drawings_needing_picture");
+
+/** v0.39: the fingerprint to render for, or null when the stored picture is current (or the
+ *  drawing has nothing live to read). */
+export const drawingNeedsPicture = (id: string) => invoke<string | null>("drawing_needs_picture", { id });
+
+/** v0.39 fix round 1 (review P2-7): what to draw — the stored scene and the fingerprint Rust
+ *  took from it, in one DB snapshot — or null when the stored picture is current (or the drawing
+ *  has nothing live to read). The picture is drawn from exactly this `content` and saved under
+ *  exactly this `fingerprint`. */
+export const drawingPictureSource = (id: string) =>
+  invoke<{ fingerprint: string; content: string } | null>("drawing_picture_source", { id });
+
+/** v0.39: store a rendered picture. `false`: the drawing changed since `fingerprint` was
+ *  taken, nothing was written (the next leave or startup pass renders it again). */
+export const saveDrawingPicture = (id: string, fingerprint: string, bytes: number[]) =>
+  invoke<boolean>("save_drawing_picture", { id, fingerprint, bytes });
+
+/** v0.39: store one photo dropped into a drawing (Excalidraw's `fileId`); a `fileId` already
+ *  stored is a no-op. Tracked like a body write, so a quit waits for it even after the editor
+ *  has gone. */
+export const saveDrawingFile = (drawingId: string, fileId: string, mimeType: string, bytes: number[]) =>
+  trackNoteWrite(drawingId, invoke<void>("save_drawing_file", { drawingId, fileId, mimeType, bytes }), {
+    command: true,
+  });
+
+/** A stored drawing photo; `filePath` is absolute (read it through `convertFileSrc`). */
+export interface DrawingFile {
+  fileId: string;
+  mimeType: string;
+  filePath: string;
+}
+
+/** v0.39: a drawing's stored photos. */
+export const drawingFiles = (drawingId: string) => invoke<DrawingFile[]>("drawing_files", { drawingId });
+
+/** v0.39 fix round 5: the bytes of an image file dropped on the Drawing editor from the OS
+ *  (Tauri hands such a drop over as paths). Rust reads only an image file of at most 64 MB. */
+export const readDroppedPhoto = (path: string) => invoke<ArrayBuffer>("read_dropped_photo", { path });
+
 // --- Canvas (v0.3) ---
 
 export const getInbox = () => invoke<Canvas>("get_inbox");

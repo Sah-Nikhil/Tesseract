@@ -34,8 +34,10 @@ export const QUIT_WAIT_MS = 10_000;
 export type QuitState =
   | { phase: "idle" }
   | { phase: "saving" }
-  /** `busy`: a button's work is running (the clipboard write, the finish); buttons are off. */
-  | { phase: "asking"; reason: string; copyError: string | null; busy: boolean };
+  /** `busy`: a button's work is running (the clipboard write, the finish); buttons are off.
+   *  `canCopy` (v0.39): there is text to copy. A drawing that failed to save has none, so the
+   *  prompt offers "Quit without saving" in place of "Copy text and quit" (same choice). */
+  | { phase: "asking"; reason: string; copyError: string | null; busy: boolean; canCopy: boolean };
 export type QuitChoice = "retry" | "copy" | "stay";
 /** `stale`: Rust no longer had this close (nothing happened); the editors are unlocked. */
 export type QuitOutcome = "quit" | "stayed" | "stale";
@@ -163,14 +165,15 @@ async function run(mode: Exclude<CloseMode, "hide">, deps: QuitDeps, waitMs: num
     let copyError: string | null = null;
     reveal(); // the question needs its buttons seen
     for (;;) {
-      set({ phase: "asking", reason, copyError, busy: false });
+      const canCopy = unsavedTexts().length > 0 || heldCount() > 0;
+      set({ phase: "asking", reason, copyError, busy: false, canCopy });
       const choice = await new Promise<QuitChoice>((r) => (answer = r));
       if (choice === "retry") {
         retrying = retryHeld(); // not awaited here: `attempt` bounds it
         break;
       }
       if (choice === "stay") {
-        set({ phase: "asking", reason, copyError, busy: true });
+        set({ phase: "asking", reason, copyError, busy: true, canCopy });
         releaseCloseLocks();
         await deps.cancel().catch(() => undefined);
         return "stayed";
@@ -178,7 +181,7 @@ async function run(mode: Exclude<CloseMode, "hide">, deps: QuitDeps, waitMs: num
       // "Copy text and quit": the clipboard first, in one write, and only then the quit. Fix round
       // 14 (review r13, P2-1): the write waits behind every earlier rescue write and computes its
       // text when its turn comes; no rescue written after it can shrink it.
-      set({ phase: "asking", reason, copyError, busy: true });
+      set({ phase: "asking", reason, copyError, busy: true, canCopy });
       const copied = await writeRescue("quit", deps.copy, unsavedTexts);
       if (!copied.ok) {
         const e = copied.error;

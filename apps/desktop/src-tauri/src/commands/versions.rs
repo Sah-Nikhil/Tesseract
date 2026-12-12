@@ -2545,12 +2545,14 @@ mod tests {
         }
         // Writers whose rows are never Notes: a voice memo's transcript (the desktop's and
         // the user's correction), a PDF's extracted text (`extract_text` jobs, phase 0 of
-        // `drain_inner`) and an image's caption.
-        const NOT_NOTES: [&str; 4] = [
+        // `drain_inner`) and an image's caption (`store_caption` since v0.39, which writes
+        // `content` only for an `image` Object; a drawing's reading goes to its picture).
+        const NOT_NOTES: [&str; 5] = [
             "fn set_memo_transcript_core(",
             "fn write_desktop_transcript(",
             "fn drain_inner(",
             "fn caption_one(",
+            "fn store_caption(",
         ];
 
         let mut files = Vec::new();

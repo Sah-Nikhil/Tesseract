@@ -233,6 +233,17 @@ impl TextEmbedder {
         self.embed_with_prefix(texts, config::DOC_PREFIX).await
     }
 
+    /// v0.39 fix round 1 (review P2-9): like [`Self::embed`], with one outcome per input, so
+    /// the `embed_text` drain fails only the job whose input the server refused for good and
+    /// stores its neighbours' vectors. The outer `Err` is a failure of the whole call (the
+    /// server down, a bad response), as before.
+    pub async fn embed_each(&self, texts: &[String]) -> Result<Vec<Result<Vec<f32>, String>>, String> {
+        let base = self.server.endpoint().await?;
+        self.server.touch().await;
+        let url = format!("{base}/v1/embeddings");
+        embed_each_via(&self.client, &url, texts, config::DOC_PREFIX).await
+    }
+
     /// v0.9 D3: embed a search query with the *query* prefix, not the document one —
     /// the doc/query asymmetry the model family expects. v0.31.1: together with the
     /// empty query (the prefix alone) in one request, for search's
@@ -255,46 +266,7 @@ impl TextEmbedder {
         self.server.touch().await;
 
         let url = format!("{base}/v1/embeddings");
-        let mut out = Vec::with_capacity(texts.len());
-        for chunk in texts.chunks(config::EMBED_BATCH) {
-            let inputs: Vec<String> = chunk
-                .iter()
-                .map(|t| format!("{prefix}{}", truncate_chars(t, config::EMBED_MAX_CHARS)))
-                .collect();
-            let body = serde_json::json!({ "input": inputs, "model": "embeddinggemma" });
-            let resp = self
-                .client
-                .post(&url)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            if !resp.status().is_success() {
-                // v0.20.3: carry the body, not just the code. llama-server says
-                // exactly what went wrong ("input (3983 tokens) is too large to
-                // process…") and dropping it is why a permanently-failing embed job
-                // took a database dig to diagnose instead of reading one log line.
-                let status = resp.status();
-                let detail = resp.text().await.unwrap_or_default();
-                return Err(format!(
-                    "llama-server /v1/embeddings returned {status}: {}",
-                    detail.trim()
-                ));
-            }
-            let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            let data = val
-                .get("data")
-                .and_then(|d| d.as_array())
-                .ok_or("bad embeddings response (no data[])")?;
-            for item in data {
-                let emb = item
-                    .get("embedding")
-                    .and_then(|e| e.as_array())
-                    .ok_or("embeddings response item missing embedding[]")?;
-                out.push(emb.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect());
-            }
-        }
-        Ok(out)
+        embed_via(&self.client, &url, texts, prefix).await
     }
 
     pub async fn kill_if_idle(&self) {
@@ -307,6 +279,132 @@ impl TextEmbedder {
     // cover a normal exit: the process ends through `process::exit`, with no drops.
     pub async fn shutdown(&self) {
         self.server.shutdown().await;
+    }
+}
+
+/// What llama-server says when one input needs more tokens than its physical batch
+/// (`EMBED_UBATCH`): "input (2646 tokens) is too large to process. increase the physical
+/// batch size (current batch size: 2048)".
+const TOO_LARGE_TO_PROCESS: &str = "too large to process";
+
+enum EmbedFailure {
+    /// The server refused an input as longer than its batch; a shorter cut can succeed.
+    TooLarge(String),
+    Other(String),
+}
+
+/// One `/v1/embeddings` request.
+async fn post_embeddings(
+    client: &reqwest::Client,
+    url: &str,
+    inputs: Vec<String>,
+) -> Result<Vec<Vec<f32>>, EmbedFailure> {
+    let body = serde_json::json!({ "input": inputs, "model": "embeddinggemma" });
+    let resp = client
+        .post(url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| EmbedFailure::Other(e.to_string()))?;
+    if !resp.status().is_success() {
+        // v0.20.3: carry the body, not just the code. llama-server says
+        // exactly what went wrong ("input (3983 tokens) is too large to
+        // process…") and dropping it is why a permanently-failing embed job
+        // took a database dig to diagnose instead of reading one log line.
+        let status = resp.status();
+        let detail = resp.text().await.unwrap_or_default();
+        let message = format!("llama-server /v1/embeddings returned {status}: {}", detail.trim());
+        return Err(if detail.contains(TOO_LARGE_TO_PROCESS) {
+            EmbedFailure::TooLarge(message)
+        } else {
+            EmbedFailure::Other(message)
+        });
+    }
+    let val: serde_json::Value = resp.json().await.map_err(|e| EmbedFailure::Other(e.to_string()))?;
+    let data = val
+        .get("data")
+        .and_then(|d| d.as_array())
+        .ok_or_else(|| EmbedFailure::Other("bad embeddings response (no data[])".to_string()))?;
+    let mut out = Vec::with_capacity(data.len());
+    for item in data {
+        let emb = item
+            .get("embedding")
+            .and_then(|e| e.as_array())
+            .ok_or_else(|| EmbedFailure::Other("embeddings response item missing embedding[]".to_string()))?;
+        out.push(emb.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect());
+    }
+    Ok(out)
+}
+
+/// Embed `texts` in batches of `EMBED_BATCH`, each cut to `EMBED_MAX_CHARS` and prefixed.
+///
+/// v0.39: **an input the server refuses as too large shrinks instead of failing.**
+/// `EMBED_MAX_CHARS` assumes at least ~2 characters per token, and JSON, code or long
+/// decimals tokenise at ~1.5: a drawing's scene JSON came to 2,646 tokens in 4000
+/// characters and failed every attempt (2026-12-06). When a batch is refused that way,
+/// its inputs are re-sent one at a time, and one that is still refused is re-sent with its
+/// cut halved, down to `EMBED_MIN_CHARS`, before the refusal is returned. Any other
+/// failure is returned at once, as before.
+pub(crate) async fn embed_via(
+    client: &reqwest::Client,
+    url: &str,
+    texts: &[String],
+    prefix: &str,
+) -> Result<Vec<Vec<f32>>, String> {
+    embed_each_via(client, url, texts, prefix).await?.into_iter().collect()
+}
+
+/// [`embed_via`] with one outcome per input (fix round 1, review P2-9). An input still
+/// refused as too large at `EMBED_MIN_CHARS` is that input's `Err`; the inputs around it
+/// keep their vectors. Any other failure, even while recovering, is the whole call's `Err`:
+/// it means the server is down or broken, not that one input is bad.
+pub(crate) async fn embed_each_via(
+    client: &reqwest::Client,
+    url: &str,
+    texts: &[String],
+    prefix: &str,
+) -> Result<Vec<Result<Vec<f32>, String>>, String> {
+    let mut out = Vec::with_capacity(texts.len());
+    for chunk in texts.chunks(config::EMBED_BATCH) {
+        let inputs: Vec<String> = chunk
+            .iter()
+            .map(|t| format!("{prefix}{}", truncate_chars(t, config::EMBED_MAX_CHARS)))
+            .collect();
+        match post_embeddings(client, url, inputs).await {
+            Ok(vs) => out.extend(vs.into_iter().map(Ok)),
+            Err(EmbedFailure::Other(e)) => return Err(e),
+            Err(EmbedFailure::TooLarge(_)) => {
+                for t in chunk {
+                    out.push(embed_one_shrinking(client, url, t, prefix).await?);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// One input, cut shorter each time the server refuses it as too large. The inner `Err` is
+/// a refusal at the floor (this input's failure); the outer one any other failure.
+async fn embed_one_shrinking(
+    client: &reqwest::Client,
+    url: &str,
+    text: &str,
+    prefix: &str,
+) -> Result<Result<Vec<f32>, String>, String> {
+    let mut cut = config::EMBED_MAX_CHARS;
+    loop {
+        let input = truncate_chars(text, cut);
+        match post_embeddings(client, url, vec![format!("{prefix}{input}")]).await {
+            Ok(mut vs) => return vs.pop().map(Ok).ok_or_else(|| "embedding response was short".to_string()),
+            Err(EmbedFailure::Other(e)) => return Err(e),
+            Err(EmbedFailure::TooLarge(e)) => {
+                let sent = input.chars().count();
+                if sent <= config::EMBED_MIN_CHARS {
+                    return Ok(Err(e));
+                }
+                cut = (sent / 2).max(config::EMBED_MIN_CHARS);
+            }
+        }
     }
 }
 
@@ -464,6 +562,112 @@ mod tests {
             truncate_chars(&long, config::EMBED_MAX_CHARS).chars().count(),
             config::EMBED_MAX_CHARS
         );
+    }
+
+    /// A stand-in for llama-server's `/v1/embeddings` that refuses, with its real 500 and
+    /// wording, any request holding an input longer than `limit` characters, and answers
+    /// every other input with a one-number "embedding": its length. Records the length of
+    /// every input of every request.
+    async fn stub_embedder(limit: usize, refusal: &'static str) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Vec<usize>>>>) {
+        use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<usize>>::new()));
+        let log = seen.clone();
+        let app = Router::new().route(
+            "/v1/embeddings",
+            post(move |Json(body): Json<serde_json::Value>| {
+                let log = log.clone();
+                async move {
+                    let lens: Vec<usize> = body["input"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|s| s.as_str().unwrap().chars().count())
+                        .collect();
+                    log.lock().unwrap().push(lens.clone());
+                    if let Some(too_long) = lens.iter().find(|&&n| n > limit) {
+                        let msg = refusal.replace("{n}", &(too_long * 2 / 3).to_string());
+                        return (StatusCode::INTERNAL_SERVER_ERROR, msg).into_response();
+                    }
+                    let data: Vec<serde_json::Value> =
+                        lens.iter().map(|n| serde_json::json!({ "embedding": [*n as f64] })).collect();
+                    Json(serde_json::json!({ "data": data })).into_response()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}/v1/embeddings"), seen)
+    }
+
+    const REFUSAL: &str = r#"{"error":{"code":500,"message":"input ({n} tokens) is too large to process. increase the physical batch size (current batch size: 2048)","type":"server_error"}}"#;
+
+    /// v0.39: a batch refused as too large is re-sent one input at a time, and the input
+    /// that is still refused is cut in half until it fits — the other inputs keep their
+    /// full text and every input keeps its place in the answer.
+    #[tokio::test]
+    async fn v0_39_an_oversized_input_shrinks_instead_of_failing() {
+        let prefix = "p: ";
+        let (url, seen) = stub_embedder(1500, REFUSAL).await;
+        let client = reqwest::Client::new();
+        let texts = vec!["a".repeat(100), "b".repeat(5000), "c".repeat(200)];
+        let vs = embed_via(&client, &url, &texts, prefix).await.expect("the oversized input shrinks and succeeds");
+        let p = prefix.len();
+        assert_eq!(
+            vs,
+            vec![vec![(100 + p) as f32], vec![(1000 + p) as f32], vec![(200 + p) as f32]],
+            "in order; only the long one was cut (4000 -> 2000 -> 1000)"
+        );
+        let requests = seen.lock().unwrap().clone();
+        assert_eq!(
+            requests,
+            vec![
+                vec![100 + p, 4000 + p, 200 + p], // the batch, refused
+                vec![100 + p],
+                vec![4000 + p],
+                vec![2000 + p],
+                vec![1000 + p],
+                vec![200 + p],
+            ]
+        );
+    }
+
+    /// Below `EMBED_MIN_CHARS` there is nothing left to try: the server's own refusal is
+    /// the job's error, as before.
+    #[tokio::test]
+    async fn v0_39_the_shrinking_stops_at_the_floor() {
+        let (url, seen) = stub_embedder(300, REFUSAL).await;
+        let client = reqwest::Client::new();
+        let err = embed_via(&client, &url, &["x".repeat(9000)], "").await.unwrap_err();
+        assert!(err.contains("returned 500") && err.contains("too large to process"), "{err}");
+        let lens: Vec<usize> = seen.lock().unwrap().iter().map(|r| r[0]).collect();
+        assert_eq!(lens, vec![4000, 4000, 2000, 1000, config::EMBED_MIN_CHARS]);
+    }
+
+    /// Fix round 1 (review P2-9): a refusal at the floor is that input's failure only; the
+    /// inputs on either side of it keep their vectors.
+    #[tokio::test]
+    async fn v0_39_a_refused_input_fails_alone() {
+        let (url, _) = stub_embedder(300, REFUSAL).await;
+        let client = reqwest::Client::new();
+        let texts = vec!["a".repeat(50), "b".repeat(9000), "c".repeat(60)];
+        let outcomes = embed_each_via(&client, &url, &texts, "").await.expect("the call as a whole succeeds");
+        assert_eq!(outcomes.len(), 3);
+        assert_eq!(outcomes[0].as_ref().unwrap(), &vec![50.0]);
+        assert!(outcomes[1].as_ref().unwrap_err().contains("too large to process"));
+        assert_eq!(outcomes[2].as_ref().unwrap(), &vec![60.0]);
+        // The all-or-nothing form still reports the refusal.
+        assert!(embed_via(&client, &url, &texts, "").await.is_err());
+    }
+
+    /// Any other failure is returned at once, with no retries.
+    #[tokio::test]
+    async fn v0_39_other_failures_are_not_retried() {
+        let (url, seen) = stub_embedder(10, "model crashed").await;
+        let client = reqwest::Client::new();
+        let err = embed_via(&client, &url, &["y".repeat(50)], "").await.unwrap_err();
+        assert!(err.contains("model crashed"), "{err}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     /// The reason this is `char_indices` and not `&s[..max]`: a note body is

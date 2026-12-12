@@ -768,4 +768,70 @@ mod tests {
         let list = list_objects_core(&v.conn, None).unwrap();
         assert!(list.iter().all(|o| o.id != id), "list_objects_core must exclude soft-deleted rows (ADR-0014)");
     }
+    /// v0.39 fix round 4, decision (b): the editor stores a photo first and places it in the
+    /// scene after. A stored photo the saved scene doesn't use yet is kept (sweep and purge
+    /// of live Objects leave it), changes nothing about the drawing's picture, and counts as
+    /// stored once a scene places it. A scene that never arrives leaves the photo with its
+    /// drawing until the drawing itself is purged.
+    #[test]
+    fn v0_39_a_photo_stored_before_its_scene_places_it_is_kept() {
+        use crate::commands::drawings::{drawing_files_core, fingerprint_in, needs_picture_core, reading_snapshot, save_file_core, save_picture_core};
+        use crate::test_support::{make_drawing, FAKE_PNG};
+        let shapes = r#"[{"id":"r","type":"rectangle","x":0,"y":0,"width":40,"height":40}]"#;
+        let placed = r#"[{"id":"r","type":"rectangle","x":0,"y":0,"width":40,"height":40},{"id":"i","type":"image","x":60,"y":0,"width":40,"height":40,"fileId":"f1"}]"#;
+        let mut v = TestVault::new();
+        let id = make_drawing(&v.conn, "early photo", shapes);
+        let vault = v.vault_path().to_path_buf();
+        let db = std::sync::Mutex::new(Some(std::mem::replace(&mut v.conn, Connection::open_in_memory().unwrap())));
+        let fp = needs_picture_core(db.lock().unwrap().as_ref().unwrap(), &id).unwrap().unwrap();
+        assert!(save_picture_core(&db, &vault, &id, &fp, FAKE_PNG).unwrap());
+        let reading_before = reading_snapshot(db.lock().unwrap().as_ref().unwrap(), &id).unwrap();
+
+        assert!(save_file_core(&db, &vault, &id, "f1", "image/png", FAKE_PNG).unwrap(), "stored ahead of its scene");
+        let mut conn = db.into_inner().unwrap().unwrap();
+        assert_eq!(fingerprint_in(&conn, &id, Some(shapes)).unwrap(), Some(fp), "the picture still matches");
+        assert_eq!(needs_picture_core(&conn, &id).unwrap(), None);
+        assert_eq!(reading_snapshot(&conn, &id).unwrap(), reading_before);
+        assert_eq!(drawing_files_core(&conn, &vault, &id).unwrap().len(), 1);
+        let files = |vault: &Path| std::fs::read_dir(vault.join("attachments")).unwrap().count();
+        assert_eq!(sweep_orphans(&conn, &vault), 0);
+        run_purge_pass(&mut conn, &vault).unwrap();
+        assert_eq!(files(&vault), 2, "the photo and the picture are kept");
+
+        // The scene that places it arrives: the photo counts as stored.
+        conn.execute("UPDATE objects SET content = ?1 WHERE id = ?2", params![placed, id]).unwrap();
+        let unstored = crate::drawing::drawing_fingerprint(placed, &std::collections::HashSet::new());
+        assert_ne!(fingerprint_in(&conn, &id, Some(placed)).unwrap(), unstored);
+
+        conn.execute("UPDATE objects SET deleted_at = ?1 WHERE id = ?2", params![now_ms() - 20 * DAY_MS, id]).unwrap();
+        run_purge_pass(&mut conn, &vault).unwrap();
+        assert_eq!(files(&vault), 0, "it goes with its drawing");
+        v.conn = conn;
+    }
+
+    /// v0.39: a photo dropped into a drawing is an attachment like any other: the orphan
+    /// sweep keeps its file (it has a row), and purging the drawing deletes it.
+    #[test]
+    fn v0_39_a_drawing_photo_survives_the_sweep_and_goes_with_the_purge() {
+        use crate::commands::drawings::save_file_core;
+        use crate::test_support::{make_drawing, FAKE_PNG};
+        let mut v = TestVault::new();
+        let id = make_drawing(&v.conn, "with photo", r#"[{"type":"image","x":0,"y":0,"fileId":"f1"}]"#);
+        let vault = v.vault_path().to_path_buf();
+        let db = std::sync::Mutex::new(Some(std::mem::replace(&mut v.conn, Connection::open_in_memory().unwrap())));
+        save_file_core(&db, &vault, &id, "f1", "image/png", FAKE_PNG).unwrap();
+        let fp = crate::commands::drawings::fingerprint_in(db.lock().unwrap().as_ref().unwrap(), &id, Some(r#"[{"type":"image","x":0,"y":0,"fileId":"f1"}]"#)).unwrap().unwrap();
+        assert!(crate::commands::drawings::save_picture_core(&db, &vault, &id, &fp, FAKE_PNG).unwrap());
+        let mut conn = db.into_inner().unwrap().unwrap();
+        let files = |vault: &Path| std::fs::read_dir(vault.join("attachments")).unwrap().count();
+        assert_eq!(files(&vault), 2, "the photo and the picture");
+
+        assert_eq!(sweep_orphans(&conn, &vault), 0, "both have rows");
+        assert_eq!(files(&vault), 2);
+
+        conn.execute("UPDATE objects SET deleted_at = ?1 WHERE id = ?2", params![now_ms() - 20 * DAY_MS, id]).unwrap();
+        run_purge_pass(&mut conn, &vault).unwrap();
+        assert_eq!(files(&vault), 0, "purging the drawing removes its photo and picture files");
+        v.conn = conn;
+    }
 }

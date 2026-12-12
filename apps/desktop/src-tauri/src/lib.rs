@@ -11,6 +11,7 @@ mod backup;
 mod close;
 mod commands;
 mod db;
+mod drawing;
 mod insights;
 mod jobs;
 mod link_preview;
@@ -280,6 +281,13 @@ pub fn run() {
             commands::attachments::save_attachment,
             commands::attachments::list_attachments,
             commands::attachments::copy_image_to_clipboard,
+            commands::drawings::drawings_needing_picture,
+            commands::drawings::drawing_needs_picture,
+            commands::drawings::drawing_picture_source,
+            commands::drawings::save_drawing_picture,
+            commands::drawings::save_drawing_file,
+            commands::drawings::drawing_files,
+            commands::drawings::read_dropped_photo,
             commands::canvas::get_inbox,
             commands::canvas::next_spawn_spot,
             commands::canvas::list_canvas_objects,

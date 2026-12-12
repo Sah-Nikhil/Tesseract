@@ -59,6 +59,8 @@ import { useRetagRunWatcher } from "./components/RetagProgress";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "./lib/utils";
 import { restoreBusyNoteId } from "./lib/restoreBusy";
+import { PICTURE_PASS_DELAY_MS, startPicturePass } from "./lib/drawingPicture";
+import { popIfTop } from "./lib/routeStack";
 import { configureLinkDrain, drainPendingLinks, startLinkDrainTriggers } from "./lib/linkDrain";
 
 // The left navigation rail. Was `rail.css`, whose four rules were `.rail`,
@@ -148,6 +150,16 @@ export default function App() {
   useEffect(() => {
     if (configTheme && configTheme !== getThemePref()) applyThemePref(configTheme);
   }, [configTheme]);
+
+  // v0.39 (ADR-0057): once the Vault is ready, draw the pictures of drawings that have none or
+  // an outdated one, one at a time in the background (`lib/drawingPicture.ts`). A short wait
+  // keeps it off the first screen's own loading. Once per app run.
+  const vaultReady = !!vault.data;
+  useEffect(() => {
+    if (!vaultReady) return;
+    const t = setTimeout(startPicturePass, PICTURE_PASS_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [vaultReady]);
 
   // ADR-0018: silent auto-update check once on launch — surfaces a prompt only
   // if a signed newer release exists on GitHub. No-op in dev (no updater config).
@@ -609,8 +621,20 @@ export default function App() {
   // The drawing editor is a full-screen surface (no rail). v0.17: Back now pops the
   // stack instead of hardcoding the Inbox — opening a drawing from Folders (or from
   // a Custom Canvas) used to dump you on the Board.
+  // v0.39: with the quit question and the toasts, which the main layout below mounts. Since the
+  // Drawing editor joined the close flush, a quit from here can wait and ask; without its prompt
+  // the question was invisible (and its save-failure toasts never showed).
   if (route.kind === "drawing")
-    return <DrawingEditor drawingId={route.drawingId} onBack={pop} />;
+    return (
+      <>
+        {/* Fix round 1 (review P1-3): keyed, so opening another drawing from this one mounts a
+            new editor (and a new saver) instead of pointing the old one at the new id. */}
+        {/* Fix round 3 (review r2 F5): its Back pops this route only, checked in the updater. */}
+        <DrawingEditor key={route.drawingId} drawingId={route.drawingId} onBack={() => setStack(popIfTop<Route>(route))} />
+        <QuitPrompt />
+        <Toaster position="bottom-center" />
+      </>
+    );
 
   return (
     // overflow:hidden — the app shell is a fixed 100vh viewport (screens own their

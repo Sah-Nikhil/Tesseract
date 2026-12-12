@@ -6588,3 +6588,29 @@ ADR-0056.
 
 Suite: 638 cargo, 420 bun, 584 jest; all passing. Typecheck and lint pass (the 13 existing
 mobile lint warnings). Nothing was run on the test desktop or a phone.
+
+## v0.39 — Drawings are read from their picture, not from their coordinates (2026-12-07, desktop)
+
+**Being built on branch `t3/embedding-input-exceeds-batch-size`; not merged; test desktop checks
+pending.** Found on the real desktop: one drawing's embedding failed for good (`input (2646
+tokens) is too large to process`) because a drawing's Excalidraw scene JSON was its embedding,
+search and summary input. Plan: `docs/plans/v0.39-drawings-are-read-not-their-coordinates.md`;
+ADR-0057.
+
+- [x] **Part 1:** a drawing's typed text, not its JSON, is its input; drawing summaries re-run
+      once; an oversized embed input shrinks and retries instead of failing.
+- [x] **Part 2:** the drawing's picture is rendered when the editor is left (and at startup),
+      read by the captioning model (words, then what it shows), re-read only when its shape
+      fingerprint changes; the reading is shown read-only in the Drawing editor.
+- [x] **Part 3:** photos in a drawing are saved as attachments and loaded back. Since
+      2026-12-08 (user's decision after review round 3) a photo is stored first, then placed:
+      Tesseract handles drop (from Explorer through Tauri's drop event), paste and an "Add
+      photo" button, so a photo is never on the canvas without its file.
+- [x] **Part 4:** the Drawing editor joins the close flush, so the last strokes survive a quit.
+- [x] Independent review: six fix rounds (Astra high reviewed rounds 0–3, Opus high round 4,
+      Sonnet xhigh round 5; round 6 fixed Insights Merge on drawings and added the user's
+      "Replace this drawing?" question). Reports in `tmp/v0.39-review-*.md` (gitignored).
+- [ ] `user_test.md` § v0.39 worked through on the test desktop (fresh Vault copy: earlier
+      drafts of migration 0026 aren't repaired).
+
+**Suite:** cargo 804, bun 668, jest 758; 257 Playwright specs (browser mock).
