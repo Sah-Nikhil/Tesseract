@@ -4649,16 +4649,17 @@ captioning model (SmolVLM2) must be installed in the test AI folder. Plan:
       caption job. Move one shape away from the rest, leave: a new one.
 - [x] **Summaries are rewritten.** The six existing drawings' AI summaries no longer mention
       coordinates or styling properties.
-- [ ] **A photo survives.** Drop a photo into a drawing **from Explorer**, leave, reopen: it's
+- [x] **A photo survives.** Drop a photo into a drawing **from Explorer**, leave, reopen: it's
       there, where it was let go; the card thumbnail shows it; restart the app: still there. The
       browser-mock screen tests can't see a real OS drop, so this is the only check of it.
-- [ ] **A mixed drop.** Drop two photos and a PDF onto a drawing together: both photos land, the
+- [x] **A mixed drop.** Drop two photos and a PDF onto a drawing together: both photos land, the
       PDF is named in a toast, and nothing is added to the Inbox or the Canvas.
-- [ ] **Paste and Add photo.** Paste a copied image into a drawing, and add one with the editor's
+- [x] **Paste and Add photo.** Paste a copied image into a drawing, and add one with the editor's
       "Add photo" button: both land and survive a reopen. A GIF or SVG over 4 MB shows "Couldn't
       add photo" and nothing changes (other photos are scaled down to 1440 px first, so a large
-      JPEG is added normally). A `.jfif` from Explorer lands like a JPEG.
-- [ ] **A drawing image over shapes asks first.** Export a drawing from Excalidraw as a PNG with
+      JPEG is added normally). A `.jfif` from Explorer lands like a JPEG. Paste was exercised
+      with a clipboard event in the real WebView. The `.jfif` was dropped from Explorer.
+- [x] **A drawing image over shapes asks first.** Export a drawing from Excalidraw as a PNG with
       "Embed scene", then drop it **from Explorer** onto a drawing that has shapes: "Replace this
       drawing?" appears, with Cancel focused. Cancel: nothing changes. Add as photo: the image
       lands as a photo and the shapes stay; reopen: still there. Replace: the dropped drawing's
@@ -4666,10 +4667,14 @@ captioning model (SmolVLM2) must be installed in the test AI folder. Plan:
       no question. Check the dialog in light and dark.
 - [x] **Merging two drawings.** If Insights offers to merge two drawings, Merge works (no error),
       and the merged-away drawing, restored from the Trash, still shows its photos.
-- [ ] **A missing old photo doesn't lock.** Open "Aetrix" (its photo was never saved): the editor
+- [x] **A missing old photo doesn't lock.** Open "Aetrix" (its photo was never saved): the editor
       opens, leaving and quitting work normally.
-- [ ] **The last stroke survives a quit.** Draw a stroke and press tray Quit at once; restart: the
-      stroke is there. Same with ✕ when close-to-tray is off.
+- [x] **The last stroke survives a quit.** Draw a stroke and press tray Quit at once. After
+      restart, confirm the stroke is still there. Repeat with ✕ when close-to-tray is off.
+      Native ✕ passed on TesseractTest. The automated Quit check used the same native menu item
+      and handler from a test window menu. Quit waited for a held save, and the stroke rendered
+      after restart. The Windows notification-area click itself was outside this test.
 - [ ] **Light and dark.** The reading panel reads in both themes. A photo in a drawing keeps its
-      real colours in dark mode (in the browser mock's dark screenshot the sample photo looks
-      colour-inverted; check whether a real photo does too).
+      real colours in dark mode. TesseractTest reproduced a colour shift in imported PNG and SVG
+      images. Retest after adopting the stable Excalidraw release that includes the fix.
+      See the [v0.39 known issues](KNOWN_ISSUES.md#v039--drawings-are-read-not-their-coordinates-desktop).
