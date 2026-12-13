@@ -1,4 +1,4 @@
-import { Folder as FolderIcon } from "lucide-react";
+import { RefreshCw, User as UserIcon } from "lucide-react";
 import type { CollectionSummary } from "@tesseract/shared";
 import { objectTypeCount } from "../lib/objectTypeLabel";
 import {
@@ -11,6 +11,33 @@ import {
 
 /** How many types a card names before the rest become "N more". */
 const MAX_TYPES = 2;
+
+/** Who made the folder. Sync's mark is its own glyph, not sparkles: `createdBy` says the
+ *  Sync process made it, not that a model did. Words match the Folder header. */
+const ORIGIN = {
+  user: { Icon: UserIcon, label: "Created by you" },
+  sync: { Icon: RefreshCw, label: "Created by Sync" },
+} as const;
+
+/** Furthest the folder leans toward the pointer, in degrees. */
+const LEAN_DEG = 6;
+
+/** Writes the lean straight onto the element's CSS variables: a pointer move must not
+ *  re-render the card, and the drag handlers on it read no React state from this. */
+function lean(e: React.PointerEvent<HTMLElement>) {
+  if (e.pointerType !== "mouse") return;
+  const el = e.currentTarget;
+  const r = el.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width - 0.5;
+  const y = (e.clientY - r.top) / r.height - 0.5;
+  el.style.setProperty("--lean-y", `${(x * 2 * LEAN_DEG).toFixed(2)}deg`);
+  el.style.setProperty("--lean-x", `${(-y * 2 * LEAN_DEG).toFixed(2)}deg`);
+}
+
+function unlean(e: React.PointerEvent<HTMLElement>) {
+  e.currentTarget.style.removeProperty("--lean-x");
+  e.currentTarget.style.removeProperty("--lean-y");
+}
 
 export type CollectionCardActions = {
   toggleQuickOpen: () => void;
@@ -69,6 +96,11 @@ export default function CollectionCard({
     ...(rest > 0 ? [`${rest} more`] : []),
   ].join(" · ");
 
+  // Same face as the phone's tile (`apps/mobile/src/components/ui/collection-tile.tsx`):
+  // the name's initial, and who made the folder in the corner.
+  const initial = Array.from(collection.name.trim())[0]?.toUpperCase() ?? "";
+  const origin = collection.createdBy === "user" ? ORIGIN.user : ORIGIN.sync;
+
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -93,14 +125,31 @@ export default function CollectionCard({
           onDragOver={onDragOver}
           onDragLeave={onDragLeave}
           onDrop={onDrop}
+          onPointerMove={lean}
+          onPointerLeave={unlean}
+          aria-label={`${collection.name}, ${origin.label}, ${collection.memberCount} object${
+            collection.memberCount === 1 ? "" : "s"
+          }`}
           title={
             draggable
               ? "Click to open · drag to reorder · drop an item here to file it"
               : "Click to open · drop an item here to file it"
           }
         >
-          <span className="collection-card-art">
-            <FolderIcon size={18} />
+          {/* The drawn folder: tab and back panel, two sheets inside, and a frosted front
+              that the sheets show through. Hover (and an Object dragged over it) tips the
+              front open; the whole folder leans a little toward the pointer. */}
+          <span className="collection-card-art" aria-hidden>
+            <span className="collection-card-tab" />
+            <span className="collection-card-back" />
+            <span className="collection-card-sheet" />
+            <span className="collection-card-sheet" />
+            <span className="collection-card-body">
+              <span className="collection-card-initial">{initial}</span>
+              <span className="collection-card-origin" title={origin.label}>
+                <origin.Icon size={13} />
+              </span>
+            </span>
           </span>
 
           <div className="collection-card-name" title={collection.name}>

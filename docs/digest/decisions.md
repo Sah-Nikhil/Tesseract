@@ -41,7 +41,7 @@ default was wrong.
 | 0030 | **A failed background job must say why, and say it unprompted.** `mark` takes a `Result`, not a `bool`. |
 | 0031 | **A Collection stamps its name as a Tag** when it takes an Object. User filing writes it; Sync must ask first. (Amended by 0035: un-filing now removes that stamp.) |
 | 0032 | **The pairing code is not the token.** A paired phone is a revocable Device, not a shared secret. |
-| 0036 | **One warm light** — the mobile surface system. Cream light on near-black; one bloom per screen; `--primary` is a light, not a fill. |
+| 0036 | **One warm light** — the mobile surface system. Cream light on near-black; one bloom per screen; `--primary` is a light, not a fill. Warmth by role since v0.35. |
 | 0037 | **The phone sends a query, not a corpus.** Semantic search runs on the desktop and returns ranked ids. |
 | 0035 | **A tag you wrote outranks similarity; a drag outranks a tag.** Three-way filing precedence — a drag, then a `source <> 'ai'` tag naming a Collection, then centroid similarity. The AI's own tags never file. Amends 0031: un-filing drops that Collection's stamp. (Built v0.21.4; written 2026-09-15.) |
 | 0038 | **A locked box is not a pinned Object.** `collections.layout_locked` is a claim on the layout engine, not on Sync — locked stops the automatic arrange step and nothing the user does by hand. |

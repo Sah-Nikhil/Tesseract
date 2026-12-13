@@ -12,6 +12,7 @@ import { getObject, patchLocalObject, setBookmarkComment } from '@/db/queries';
 import { flattenTiptap } from '@/db/flatten';
 import { Bloom } from '@/components/ui/bloom';
 import { ScreenHeader } from '@/components/ui/screen-header';
+import { shortDate } from '@/components/ui/object-row';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { TYPE_META, hasNoMobileViewer } from '@/lib/object-display';
@@ -186,6 +187,7 @@ export default function NoteDetailScreen() {
   // the field exists only while editing. A long press shows the whole title.
   const [editingTitle, setEditingTitle] = useState(false);
   const [showFullTitle, setShowFullTitle] = useState(false);
+  const [thisYear] = useState(() => new Date().getFullYear());
 
   const { data: note } = useQuery({
     queryKey: ['note', id],
@@ -253,7 +255,7 @@ export default function NoteDetailScreen() {
           ScreenHeader. The title is NOT passed to it — this screen's title is an
           editable field, so the header carries only the back affordance and the
           type, and the field below stays the thing you tap. */}
-      <ScreenHeader title="" eyebrow={TYPE_META[note.type].label} onBack={() => router.back()} />
+      <ScreenHeader title="" className="pb-0" eyebrow={TYPE_META[note.type].label} onBack={() => router.back()} />
       <View className="px-4 pb-2">
         {/* A Custom Canvas's name lives in TWO places on the desktop (`objects.title`
             and `canvases.name`, written together by `rename_custom_canvas`). Mobile
@@ -320,6 +322,9 @@ export default function NoteDetailScreen() {
                 </Text>
               </Pressable>
             ) : null}
+            <Text variant="caption" className="mt-1">
+              Edited {shortDate(note.modifiedAt, thisYear)}
+            </Text>
           </View>
         )}
       </View>

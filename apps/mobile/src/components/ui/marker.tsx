@@ -36,9 +36,9 @@ export function Marker({
   }
   return (
     <View className={cn('flex-row items-center gap-3 py-3', className)}>
-      <View className="h-px flex-1 bg-hairline-bottom" />
+      <View className="h-px flex-1 bg-border" />
       {content}
-      <View className="h-px flex-1 bg-hairline-bottom" />
+      <View className="h-px flex-1 bg-border" />
     </View>
   );
 }

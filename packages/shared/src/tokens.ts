@@ -76,6 +76,10 @@ export interface Palette {
   'accent-subtle': string;
   'accent-text': string;
   'accent-border': string;
+  /** A screen's one main action on the phone (v0.35): warmer than `accent-subtle`. */
+  'accent-soft': string;
+  /** Red text on `danger-subtle` or the ground, where `destructive` misses 4.5:1. */
+  'danger-text': string;
   'danger-subtle': string;
   'code-bg': string;
   'code-text': string;
@@ -166,9 +170,14 @@ export const LIGHT: Palette = {
   warn: 'oklch(0.5300 0.1100 65)',
   success: 'oklch(0.5500 0.1100 155)',
   info: 'oklch(0.5500 0.1200 250)', // same L/C band as success, blue hue
-  'accent-subtle': 'oklch(0.9420 0.0140 72)', // a paler secondary
+  // A pale tan. Was C 0.014 at L 0.942 (#f2ebe2), which on the phone's white folders,
+  // captures and active tab read as washed-out grey rather than brown; this keeps it a
+  // quiet fill but lets the hue show (2026-12-14).
+  'accent-subtle': 'oklch(0.9300 0.0260 70)',
   'accent-text': 'oklch(0.4341 0.0392 41.9938)', // == primary, for text-on-subtle
   'accent-border': 'oklch(0.7600 0.0350 60)',
+  'accent-soft': 'oklch(0.9200 0.0651 74.3695)',
+  'danger-text': 'oklch(0.4900 0.1700 33)',
   'danger-subtle': 'oklch(0.9500 0.0250 33.3390)',
   'code-bg': 'oklch(0.2000 0 0)', // code blocks stay dark in the light theme
   'code-text': 'oklch(0.9300 0 0)',
@@ -236,6 +245,8 @@ export const DARK: Palette = {
   'accent-subtle': 'oklch(0.2850 0.0130 66)', // == dark secondary
   'accent-text': 'oklch(0.9247 0.0524 66.1732)', // == dark primary
   'accent-border': 'oklch(0.5200 0.0300 66)',
+  'accent-soft': 'oklch(0.3163 0.0190 63.6992)',
+  'danger-text': 'oklch(0.7600 0.1300 35)',
   'danger-subtle': 'oklch(0.2700 0.0500 33.3390)',
   'code-bg': 'oklch(0.2134 0 0)',
   'code-text': 'oklch(0.9300 0 0)',

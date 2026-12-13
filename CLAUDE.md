@@ -66,7 +66,7 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-11-04:** newest phase **v0.34** (UI polish overhaul on `t3/ui-polish-overhaul`, browser mock only; `user_test.md` and `mobile_test.md` § v0.34 pending), after **v0.33** (desktop import copies without the database
+- **Snapshot, 2026-11-07:** newest phase **v0.35** (mobile UI polish on `t3/mobile-ui-polish`, stacked on v0.34; invented data on a real phone; `mobile_test.md` § v0.35 pending), after **v0.34** (UI polish overhaul on `t3/ui-polish-overhaul`, browser mock only; `user_test.md` and `mobile_test.md` § v0.34 pending), after **v0.33** (desktop import copies without the database
   lock; test desktop checks pending; merged ahead of the unmerged v0.32 iroh branch, whose docs
   will conflict, see `docs/plans/v0.33-import-without-db-lock.md`), after v0.32.1 (Android
   backup and device transfer off; APK and phone checks pending) and v0.32.2 (OTA removed; APK and phone checks pending;

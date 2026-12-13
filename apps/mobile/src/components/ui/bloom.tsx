@@ -35,23 +35,30 @@ export interface BloomProps {
 
 /** Peak alpha at the center of the bloom.
  *
- *  These are small on purpose and were chosen against the ground they sit on, not
- *  in the abstract. In dark, cream at 9% over #111111 is a warm lift you read as
- *  atmosphere; at 20% it reads as a coloured overlay and the screen stops looking
- *  black. In light there is almost nothing to light — the ground is already
- *  #f9f9f9 — so the bloom is a barely-there warm wash whose whole job is to stop
- *  the light theme from being clinically grey. */
-const PEAK = { dark: 0.09, light: 0.05 } as const;
+ *  Small on purpose, and chosen against the ground it sits on: cream at 9% over #111111
+ *  is a warm lift you read as atmosphere; at 20% it reads as a coloured overlay and the
+ *  screen stops looking black.
+ *
+ *  Dark only since v0.35 (ADR-0036's amendment). In light the ground is already warm and
+ *  there's almost nothing to light: a wash this faint spans a few 8-bit levels, so the
+ *  only thing anyone could see of it was the steps between them, as faint rings. */
+const PEAK = 0.09;
 
 /**
  * Absolutely positioned and non-interactive — drop it as the first child of a
- * screen's root View and lay content over it normally. It never affects layout.
+ * screen's root View. It never affects layout.
+ *
+ * v0.35: it draws ABOVE the screen's content, by `zIndex`. Under it, anything opaque (the
+ * note editor's WebView, a sticky Timeline heading, `EdgeFade`) cut the light off in a
+ * straight line across the screen. At these opacities it barely tints what it lands on.
  */
 export function Bloom({ height = 0.42, cx = 0.42, intensity = 1 }: BloomProps) {
   const tokens = useTokens();
   const isDark = useIsDark();
 
-  const peak = (isDark ? PEAK.dark : PEAK.light) * intensity;
+  if (!isDark) return null;
+
+  const peak = PEAK * intensity;
 
   return (
     <View
@@ -61,6 +68,7 @@ export function Bloom({ height = 0.42, cx = 0.42, intensity = 1 }: BloomProps) {
         top: 0,
         left: 0,
         right: 0,
+        zIndex: 1,
         height: `${Math.round(height * 100)}%`,
       }}
     >

@@ -29,12 +29,16 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Combine classes with `lib/cn.ts`**, never string templates — otherwise a caller's override
   can silently lose.
 - **The look is `components/ui/` (ADR-0036).** Use a `text.tsx` variant, never a hand-picked
-  size. One `bloom.tsx` per screen. `screen-header.tsx` is the only header.
+  size. One `bloom.tsx` per screen, drawn only in dark (v0.35). `screen-header.tsx` is the only header.
   **`--primary` (cream) is a light, not a fill:** cream fills only small targets (send button,
-  sync dot, tab indicator); a wide button uses `secondary` with cream text.
+  sync dot); a wide button uses `secondary` with `accent-text` and an `accent-border` edge.
+  **Warmth goes by role (v0.35):** `accent-subtle` for content and selected states (captures,
+  folders, the active tab), and `<Button variant="lead">` (`accent-soft`) for a screen's one
+  main action, never two on a screen.
 - A folder tile is `components/ui/collection-tile.tsx` and must match the desktop's
   `CollectionCard`: drawn, never a photo; width from `useWindowDimensions`, never `flex: 1`.
-  Its type-count chips sort `count desc, type asc`, the same as Rust — a test pins it.
+  Its contents are in words (`coverSummary`), sorted `count desc, type asc`, the same as
+  Rust — a test pins it.
 - A list row is `components/ui/object-row.tsx`. Don't write a new one. (`TimelineRow` stays
   separate on purpose.)
 - **The note editor's native theme is `lib/editor-theme.ts`** (v0.31.29). tentap keeps every

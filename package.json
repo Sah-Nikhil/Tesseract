@@ -26,6 +26,7 @@
     "lint:ts": "bun run --filter=@tesseract/desktop lint && bun run --filter=@tesseract/shared lint && bun run --filter=@tesseract/mobile lint && bun run --filter=@tesseract/brand lint",
     "lint:rust": "cargo clippy --lib --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings",
     "tokens": "bun scripts/gen-tokens.ts",
+    "editor-font": "bun scripts/gen-editor-font.ts",
     "tokens:check": "bun scripts/gen-tokens.ts --check",
     "brand": "bun run --cwd brand build",
     "brand:check": "bun run --cwd brand check",
