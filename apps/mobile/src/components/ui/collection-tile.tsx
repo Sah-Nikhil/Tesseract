@@ -1,13 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 
 import { View } from '@/tw';
-import { coverGlyphs } from '@/db/collectionCounts';
+import { coverSummary } from '@/db/collectionCounts';
 import type { CollectionWithCount } from '@/db/queries';
+import { useIsDark } from '@/hooks/use-is-dark';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
-import { TYPE_META } from '@/lib/object-display';
-import { PressableSurface } from './pressable-surface';
 import type { IoniconName } from './primitives';
+import { PressableSurface } from './pressable-surface';
 import { RADIUS } from './surface';
 import { Text } from './text';
 
@@ -16,8 +16,8 @@ import { Text } from './text';
  *
  * This is the desktop's `components/CollectionCard.tsx` (v0.20 D16) on the phone, and
  * the two must stay the same object: a **drawn folder** — a back tab plus a front body —
- * with the name beneath it and type-count chips beneath that, where a file manager
- * prints "5 files". Don't hand-roll a second folder anywhere.
+ * with the name beneath it and its contents in words beneath that ("2 Notes · 1 PDF", since
+ * v0.35, as the desktop has said since v0.34). Don't hand-roll a second folder anywhere.
  *
  * Three things about it are decisions, not styling:
  *
@@ -26,37 +26,28 @@ import { Text } from './text';
  *    and never reaches the phone, so photo art would mean lazily downloading full-size
  *    ORIGINALS through `GET /attachments/:id`, one per tile. A drawn folder needs no
  *    bytes and can never be blank, stale or spinning.
- * 2. **The tab is `border` and the body is `secondary`** because `border` is darker than
- *    `secondary` in BOTH palettes, so the tab reads as *behind* the body either way.
- *    Same pairing as the desktop's CSS; the tokens are shared, so the two folders are
- *    literally the same colours.
- * 3. **The body carries the lit top edge** (ADR-0036) rather than being a `Surface`:
- *    `Surface`'s gradient ring is a padded container and would fight the absolutely
- *    positioned tab. This is the idiom `object-row.tsx`'s tint disc already uses.
+ * 2. **The tab and body are one colour, `accent-subtle`,** with the tab a step darker so it
+ *    reads as behind the body in both palettes.
+ * 3. **It stays folder-shaped, 1.6:1.** 4:3 left a lot of empty face, but 2.1:1 turned the
+ *    tile into a wide box with a sliver of tab, so don't shorten it further for density.
  *
- * There is deliberately no total-object count on the face of it — the chips sum to it by
- * construction, since both numbers share the `deleted_at IS NULL` guard. The desktop
- * parks the total in a `title` tooltip; a phone has no hover, so here it lives in the
- * accessibility label and nowhere else.
+ * There is deliberately no total-object count on the face of it. The desktop parks the
+ * total in a `title` tooltip; a phone has no hover, so here it lives in the accessibility
+ * label and nowhere else.
  */
 
-const MAX_GLYPHS = 3;
-
 /** Where the tab ends and the body begins, as a fraction of the art's height. Same
- *  proportions as `folders.css`'s `.collection-card-tab` / `.collection-card-body`. */
+ *  proportions as `folders.css`'s `.collection-card-tab` / `.collection-card-back` (the desktop's front panel sits lower,
+ *  over two drawn sheets, which the phone doesn't draw). */
 const TAB_W = '46%';
-const TAB_H = '26%';
+const TAB_H = '20%';
 const BODY_TOP = '13%';
 
-function Chip({ icon, label }: { icon: IoniconName; label: string }) {
-  const tokens = useTokens();
-  return (
-    <View className="flex-row items-center gap-1 rounded-full bg-muted px-1.5 py-0.5">
-      <Ionicons name={icon} size={11} color={tokens['muted-foreground']} />
-      <Text variant="caption">{label}</Text>
-    </View>
-  );
-}
+/** The origin glyph and the words a screen reader hears for it. */
+const ORIGIN = {
+  user: { icon: 'person-outline', label: 'created by you' },
+  sync: { icon: 'sync-outline', label: 'created by Sync' },
+} as const satisfies Record<string, { icon: IoniconName; label: string }>;
 
 export function CollectionTile({
   collection,
@@ -76,29 +67,31 @@ export function CollectionTile({
   unfiled?: boolean;
 }) {
   const tokens = useTokens();
-  const cover = coverGlyphs(collection.typeCounts, MAX_GLYPHS);
+  const isDark = useIsDark();
 
-  const originIcon: IoniconName = unfiled
-    ? // The literal in-tray. Not `tray-outline`, which this Ionicons version does not
-      // have — typing this as `IoniconName` is what turns that into a typecheck error
-      // rather than a glyph that silently fails to draw.
-      'file-tray-outline'
-    : // A Collection the user made vs one Sync proposed — the distinction is worth
-      // keeping visible, it's the difference between your filing and the machine's
-      // guess (ADR-0024). Same mapping the list row carried before this phase.
-      collection.createdBy === 'user'
-      ? 'person-outline'
-      : 'sparkles-outline';
+  // An initial tells folders apart; the same icon on each said nothing, and none at all
+  // looked unfinished. Unfiled isn't a folder anyone named, so it keeps its tray.
+  const initial = Array.from(collection.name.trim())[0]?.toUpperCase() ?? '';
+  // Who made it, on every folder rather than only Sync's (ADR-0024): a mark on some tiles
+  // and nothing on the rest read as decoration. Sync's mark is the sync glyph, not sparkles:
+  // `createdBy` says only that the Sync process made it (CONTEXT.md), not that a model
+  // did, so sparkles overclaimed. The words match the desktop's Folder header
+  // ("Created by you" / "Created by Sync").
+  const origin = unfiled ? null : collection.createdBy === 'user' ? ORIGIN.user : ORIGIN.sync;
 
   return (
     <PressableSurface
       onPress={onPress}
-      accessibilityLabel={`${collection.name}, ${collection.memberCount} ${
-        collection.memberCount === 1 ? 'object' : 'objects'
-      }`}
+      accessibilityLabel={[
+        collection.name,
+        origin?.label,
+        `${collection.memberCount} ${collection.memberCount === 1 ? 'object' : 'objects'}`,
+      ]
+        .filter(Boolean)
+        .join(', ')}
       style={{ width }}
     >
-      <View style={{ width: '100%', aspectRatio: 4 / 3 }}>
+      <View style={{ width: '100%', aspectRatio: 1.6 }}>
         <View
           style={{
             position: 'absolute',
@@ -106,11 +99,22 @@ export function CollectionTile({
             top: 0,
             width: TAB_W,
             height: TAB_H,
-            backgroundColor: tokens.border,
+            backgroundColor: tokens['accent-subtle'],
             borderTopLeftRadius: 8,
             borderTopRightRadius: 8,
+            overflow: 'hidden',
           }}
-        />
+        >
+          {/* The body's own colour a step darker, behind it. In light that's `hairline-bottom`,
+              a translucent black. In dark, black took it almost down to the ground and the
+              folder lost its tab, so it's a step toward the ground instead. */}
+          <View
+            style={{
+              flex: 1,
+              backgroundColor: isDark ? withAlpha(tokens.background, 0.35) : tokens['hairline-bottom'],
+            }}
+          />
+        </View>
         <View
           className="items-center justify-center"
           style={{
@@ -119,13 +123,32 @@ export function CollectionTile({
             right: 0,
             top: BODY_TOP,
             bottom: 0,
-            backgroundColor: tokens.secondary,
+            backgroundColor: tokens['accent-subtle'],
             borderRadius: RADIUS.md,
-            borderTopWidth: 1,
-            borderColor: withAlpha(tokens['tint-foreground'], 0.18),
+            // Square under the tab, so the tab and body read as one folder. A rounded
+            // corner here left the tab poking out beside it as a notch.
+            borderTopLeftRadius: 0,
           }}
         >
-          <Ionicons name={originIcon} size={22} color={tokens['secondary-foreground']} />
+          {unfiled ? (
+            // The literal in-tray. Not `tray-outline`, which this Ionicons version does not
+            // have: the icon's type turns that into a typecheck error.
+            <Ionicons name="file-tray-outline" size={22} color={tokens['secondary-foreground']} />
+          ) : (
+            <Text variant="heading" className="text-accent-text">
+              {initial}
+            </Text>
+          )}
+          {origin ? (
+            // Decorative to a screen reader: the tile's own label already says it.
+            <View
+              style={{ position: 'absolute', top: 8, right: 8 }}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
+              <Ionicons name={origin.icon} size={14} color={tokens['accent-text']} />
+            </View>
+          ) : null}
         </View>
       </View>
 
@@ -133,15 +156,9 @@ export function CollectionTile({
         {collection.name}
       </Text>
 
-      <View className="mt-1 flex-row flex-wrap items-center gap-1">
-        {cover.glyphs.map((t) => (
-          <Chip key={t.type} icon={TYPE_META[t.type].icon} label={String(t.count)} />
-        ))}
-        {cover.rest > 0 ? <Chip icon="ellipsis-horizontal" label={`+${cover.rest}`} /> : null}
-        {/* Not the tray glyph the Unfiled tile uses — an empty folder and the unfiled
-            pile are different things and must not share a symbol. */}
-        {cover.glyphs.length === 0 ? <Chip icon="remove-outline" label="empty" /> : null}
-      </View>
+      <Text variant="caption" className="mt-1" numberOfLines={1}>
+        {coverSummary(collection.typeCounts)}
+      </Text>
     </PressableSurface>
   );
 }

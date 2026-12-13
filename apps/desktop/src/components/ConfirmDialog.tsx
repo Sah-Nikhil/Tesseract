@@ -42,6 +42,7 @@ export default function ConfirmDialog() {
     >
       {request && (
         <AlertDialogContent
+          className="sm:max-w-[420px]"
           // No description: drop Radix's dangling aria-describedby (and its console warning).
           {...(request.description ? {} : { "aria-describedby": undefined })}
           onOpenAutoFocus={(e) => {

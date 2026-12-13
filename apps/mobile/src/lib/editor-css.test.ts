@@ -9,6 +9,25 @@ function rule(css: string, selector: string): string {
   return css.slice(start, css.indexOf('}', start));
 }
 
+describe('v0_35 the note editor uses the app font', () => {
+  const css = editorCss(HEX.dark);
+
+  it('v0_35 sets Switzer at the body text size on the editor', () => {
+    const body = rule(css, '.ProseMirror');
+    expect(body).toContain('font-family: Switzer');
+    expect(body).toContain('font-size: 15px');
+    expect(body).toContain('line-height: 21px');
+  });
+
+  it('v0_35 carries both weights inside the CSS rather than pointing at a file', () => {
+    const faces = css.split('@font-face').slice(1);
+    expect(faces.length).toBe(2);
+    for (const face of faces) expect(face).toContain('url(data:font/ttf;base64,');
+    expect(faces[0]).toContain('font-weight: 400');
+    expect(faces[1]).toContain('font-weight: 600');
+  });
+});
+
 describe('v0_31_17 the note editor CSS follows the app', () => {
   for (const scheme of ['light', 'dark'] as const) {
     const t = HEX[scheme];

@@ -6,24 +6,24 @@
 :root {
   --radius: 0.5rem;
 
-  --background: #f9f9f9;
-  --foreground: #202020;
-  --card: #fcfcfc;
-  --card-foreground: #202020;
-  --popover: #fcfcfc;
-  --popover-foreground: #202020;
+  --background: #fbfaf9;
+  --foreground: #232120;
+  --card: #ffffff;
+  --card-foreground: #232120;
+  --popover: #ffffff;
+  --popover-foreground: #232120;
   --primary: #644a40;
   --primary-foreground: #ffffff;
-  --secondary: #ffdfb5;
-  --secondary-foreground: #582d1d;
-  --muted: #efefef;
-  --muted-foreground: #646464;
-  --accent: #e8e8e8;
-  --accent-foreground: #202020;
+  --secondary: #f1efeb;
+  --secondary-foreground: #3e332c;
+  --muted: #f3f2f0;
+  --muted-foreground: #5c5956;
+  --accent: #eceae7;
+  --accent-foreground: #232120;
   --destructive: #e54d2e;
   --destructive-foreground: #ffffff;
-  --border: #d8d8d8;
-  --input: #d8d8d8;
+  --border: #e1dfdd;
+  --input: #d7d5d3;
   --ring: #644a40;
   --chart-1: #644a40;
   --chart-2: #ffdfb5;
@@ -38,18 +38,20 @@
   --sidebar-accent-foreground: #343434;
   --sidebar-border: #ebebeb;
   --sidebar-ring: #b5b5b5;
-  --warn: #a36d24;
+  --warn: #975c16;
   --success: #318454;
   --info: #3275b4;
-  --accent-subtle: #feefdc;
+  --accent-subtle: #f4e5d6;
   --accent-text: #644a40;
-  --accent-border: #ead0ad;
+  --accent-border: #c2ac9b;
+  --accent-soft: #ffdfb5;
+  --danger-text: #ac2a0f;
   --danger-subtle: #ffe9e4;
   --code-bg: #161616;
   --code-text: #e8e8e8;
-  --board-dot: #d4d4d4;
-  --box-fill: #8080800d;
-  --overlay: #00000059;
+  --board-dot: #e5e4e2;
+  --box-fill: #67625d09;
+  --overlay: #322c283d;
   --tint-foreground: #f5f5f5;
   --surface-raised: #fcfcfc;
   --surface-floating: #ffffff;
@@ -57,9 +59,9 @@
   --hairline-bottom: #0000001a;
   --bloom: #ffdfb5;
   --glow-primary: #644a40;
-  --shadow-sm: 0 1px 3px 0px #0000001a, 0 1px 2px -1px #0000001a;
-  --shadow-md: 0 1px 3px 0px #0000001a, 0 2px 4px -1px #0000001a;
-  --shadow-lg: 0 1px 3px 0px #0000001a, 0 4px 6px -1px #0000001a;
+  --shadow-sm: 0 1px 2px 0px #25211d0d, 0 1px 3px -1px #25211d0f;
+  --shadow-md: 0 2px 6px -1px #25211d12, 0 8px 20px -8px #25211d1a;
+  --shadow-lg: 0 4px 10px -2px #25211d14, 0 16px 40px -12px #25211d2e;
 }
 
 /* Mobile has no <html> to put a class on — the app forces the device scheme via
@@ -67,23 +69,23 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --background: #111111;
-    --foreground: #eeeeee;
-    --card: #191919;
-    --card-foreground: #eeeeee;
-    --popover: #191919;
-    --popover-foreground: #eeeeee;
+    --foreground: #e5e2de;
+    --card: #1a1918;
+    --card-foreground: #e5e2de;
+    --popover: #232120;
+    --popover-foreground: #e5e2de;
     --primary: #ffe0c2;
-    --primary-foreground: #081a1b;
-    --secondary: #393028;
-    --secondary-foreground: #ffe0c2;
-    --muted: #222222;
-    --muted-foreground: #b4b4b4;
-    --accent: #2a2a2a;
-    --accent-foreground: #eeeeee;
+    --primary-foreground: #1b1612;
+    --secondary: #292624;
+    --secondary-foreground: #e0d6ca;
+    --muted: #232221;
+    --muted-foreground: #a4a19d;
+    --accent: #272523;
+    --accent-foreground: #e5e2de;
     --destructive: #e54d2e;
     --destructive-foreground: #ffffff;
-    --border: #201e18;
-    --input: #484848;
+    --border: #272624;
+    --input: #363432;
     --ring: #ffe0c2;
     --chart-1: #ffe0c2;
     --chart-2: #393028;
@@ -101,15 +103,17 @@
     --warn: #e4b572;
     --success: #62c689;
     --info: #70b3f7;
-    --accent-subtle: #393028;
+    --accent-subtle: #2f2923;
     --accent-text: #ffe0c2;
-    --accent-border: #534537;
+    --accent-border: #756657;
+    --accent-soft: #393028;
+    --danger-text: #f89177;
     --danger-subtle: #3b1d16;
     --code-bg: #191919;
     --code-text: #e8e8e8;
-    --board-dot: #2a2a2a;
-    --box-fill: #ffffff08;
-    --overlay: #00000099;
+    --board-dot: #201e1d;
+    --box-fill: #ffffff05;
+    --overlay: #00000080;
     --tint-foreground: #f5f5f5;
     --surface-raised: #1b1a18;
     --surface-floating: #23211f;
@@ -117,9 +121,9 @@
     --hairline-bottom: #00000066;
     --bloom: #ffe0c2;
     --glow-primary: #ffe0c2;
-    --shadow-sm: 0 1px 3px 0px #00000066, 0 1px 2px -1px #00000066;
-    --shadow-md: 0 1px 3px 0px #00000073, 0 2px 4px -1px #00000073;
-    --shadow-lg: 0 1px 3px 0px #00000099, 0 4px 6px -1px #00000099;
+    --shadow-sm: 0 1px 2px 0px #0000004d, 0 1px 3px -1px #00000040;
+    --shadow-md: 0 2px 6px -1px #00000059, 0 8px 20px -8px #00000073;
+    --shadow-lg: 0 4px 10px -2px #00000066, 0 16px 40px -12px #000000a6;
   }
 }
 
@@ -162,6 +166,8 @@
   --color-accent-subtle: var(--accent-subtle);
   --color-accent-text: var(--accent-text);
   --color-accent-border: var(--accent-border);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger-text: var(--danger-text);
   --color-danger-subtle: var(--danger-subtle);
   --color-code-bg: var(--code-bg);
   --color-code-text: var(--code-text);

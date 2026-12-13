@@ -8,9 +8,11 @@ import { invalidateObjectViews, usePurgeObjectNow, useRestoreObject, useTrash } 
 import * as api from "../lib/api";
 import { summarize } from "../lib/tiptap";
 import { titleFor } from "../lib/objectTitle";
+import { shortDate } from "../lib/shortDate";
 import TypeIcon from "../components/TypeIcon";
 import TrashCanvasChildren from "../components/TrashCanvasChildren";
 import { confirmAction } from "../lib/confirm";
+import { objectTypeLabel } from "../lib/objectTypeLabel";
 
 const TRASH_RETENTION_DAYS = 15; // D1 — mirrors trash::TRASH_RETENTION_DAYS
 const DAY_MS = 86_400_000;
@@ -57,8 +59,11 @@ export default function Trash() {
   const doPurge = async (o: TesseractObject) => {
     // v0.30.3: this guard used to be `window.confirm`, which never stopped anything in
     // the app (see lib/confirm.ts). It is the one confirm here that guards data loss.
+    // Without its full stop, or a note's first sentence ends the title in `.”?`. A note
+    // named only "..." keeps its name: this dialog must always say what it deletes.
+    const name = titleFor(o);
     const ok = await confirmAction({
-      title: `Permanently delete “${titleFor(o)}”?`,
+      title: `Permanently delete “${name.replace(/\.+$/, "") || name}”?`,
       description: "This cannot be undone.",
       okLabel: "Delete forever",
       danger: true,
@@ -109,8 +114,8 @@ export default function Trash() {
       >
         <div style={{ padding: "14px 16px 10px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <h2 style={{ fontSize: 16, fontWeight: 600, margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
-              <Trash2 size={16} strokeWidth={1.75} /> Trash
+            <h2 style={{ fontSize: 15, fontWeight: "var(--font-weight-semibold)", margin: 0, display: "flex", alignItems: "center", gap: 7 }}>
+              <Trash2 size={15} /> Trash
             </h2>
             {items.length > 0 && (
               <Button
@@ -149,12 +154,15 @@ export default function Trash() {
                 background: selectedId === o.id ? "var(--accent-subtle)" : "transparent",
               }}
             >
-              <TypeIcon type={o.type} />
+              <span style={{ color: "var(--muted-foreground)", display: "inline-flex" }}>
+                <TypeIcon type={o.type} />
+              </span>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
                   style={{
-                    fontWeight: 600,
-                    fontSize: 13,
+                    fontWeight: "var(--font-weight-medium)",
+                    fontSize: 13.5,
+                    lineHeight: "19px",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
@@ -162,8 +170,8 @@ export default function Trash() {
                 >
                   {titleFor(o)}
                 </div>
-                <div style={{ fontSize: 11, color: "var(--muted-foreground)" }}>
-                  Deleted {fmtDate(o.deletedAt ?? 0)} · {daysRemainingLabel(o.deletedAt ?? 0)}
+                <div style={{ fontSize: 12.5, lineHeight: "18px", color: "var(--muted-foreground)" }}>
+                  Deleted {shortDate(o.deletedAt ?? 0)} · {daysRemainingLabel(o.deletedAt ?? 0)}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
@@ -202,11 +210,11 @@ export default function Trash() {
       <main style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 24 }}>
         {selected ? (
           <div style={{ maxWidth: 640 }}>
-            <div style={{ fontSize: 18, fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ fontSize: 18, fontWeight: "var(--font-weight-semibold)", display: "flex", alignItems: "center", gap: 8 }}>
               <TypeIcon type={selected.type} size={18} color="var(--foreground)" /> {titleFor(selected)}
             </div>
             <div style={{ fontSize: 12, color: "var(--muted-foreground)", margin: "6px 0 16px" }}>
-              {selected.type.replace("_", " ")} · Created {fmtDate(selected.createdAt)} · Deleted{" "}
+              {objectTypeLabel(selected.type)} · Created {fmtDate(selected.createdAt)} · Deleted{" "}
               {fmtDate(selected.deletedAt ?? 0)} · {daysRemainingLabel(selected.deletedAt ?? 0)}
             </div>
             {snippetFor(selected) && (
@@ -230,7 +238,9 @@ export default function Trash() {
             </p>
           </div>
         ) : (
-          <div style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Select an item to preview.</div>
+          <div style={{ height: "100%", display: "grid", placeItems: "center", color: "var(--muted-foreground)", fontSize: 13 }}>
+            Select an item to preview.
+          </div>
         )}
       </main>
     </div>

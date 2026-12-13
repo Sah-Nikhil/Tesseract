@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useWindowDimensions } from 'react-native';
-import { formatDuration, type ObjectType, type TesseractObject } from '@tesseract/shared';
+import { type ObjectType, type TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable, useCSSVariable } from '@/tw';
 import { AudioPlayer } from '@/components/ui/audio-player';
@@ -14,9 +13,9 @@ import {
   WAITING_FOR_DESKTOP_LABEL,
   type MemoStatus,
 } from '@/lib/memo-bubble';
+import { cn } from '@/lib/cn';
 import { TYPE_META } from '@/lib/object-display';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
-import { digitRunMinWidth } from '@/lib/digit-width';
 import { Attachment } from '@/components/ui/attachment';
 import { Bubble, BubbleContent, BubbleGroup } from '@/components/ui/bubble';
 import { useIconMuted } from '@/components/ui/primitives';
@@ -43,37 +42,9 @@ function bubbleText(object: TesseractObject): string {
   return flat || '(empty)';
 }
 
-/** "🎙️ Voice memo" header row, now an icon + label (matches the bubble's text color).
- *  v0.16.1: carries the recorded length — this is the "duration + pending-transcript
- *  state" the v0.11 D6 bubble spec asked for, which until now only existed as a
- *  string baked into the Object's title. */
-function VoiceMemoLabel({ durationMs }: { durationMs?: number | null }) {
-  const color = useCSSVariable('--foreground');
-  const { fontScale } = useWindowDimensions();
-  const duration = formatDuration(durationMs);
-  return (
-    <View className="flex-row items-center gap-1.5">
-      <Ionicons name="mic" size={16} color={color} />
-      <Text className="text-foreground">Voice memo</Text>
-      {/* v0.30.3: 3-second memos drew "0:0" here. The box came back 54 px where the
-          text needs 55.01, and Android wrapped the last digit out of sight. A floor on
-          the width, from the font's own metrics, is what stops it (lib/digit-width.ts).
-          12 is `text-xs`. */}
-      {duration && (
-        <Text
-          className="text-muted-foreground text-xs shrink-0"
-          style={{ minWidth: digitRunMinWidth(duration, 12, fontScale) }}
-        >
-          {duration}
-        </Text>
-      )}
-    </View>
-  );
-}
-
-/** Same idiom as VoiceMemoLabel above — a note bubble otherwise looks identical to
- * a plain chat message (default case just prints text), so it needs its own marker
- * too. Icon matches the Notes tab's own icon (_layout.tsx's 'document-text'). */
+/** A note bubble otherwise looks identical to a plain chat message (default case just
+ * prints text), so it needs its own marker too. Icon matches the Notes tab's own icon
+ * (_layout.tsx's 'document-text'). */
 function NoteLabel() {
   return <TypeLabel type="note" />;
 }
@@ -109,7 +80,7 @@ function MemoStatusLine({
   if (status.kind === 'failed') {
     return (
       <Pressable onPress={onRetry} hitSlop={8} accessibilityRole="button" accessibilityLabel="Retry" className="mt-1">
-        <Text className="text-destructive text-xs">{stageLabel(status.step)} failed — Tap to retry</Text>
+        <Text className="text-danger-text text-xs">{stageLabel(status.step)} failed — Tap to retry</Text>
         {/* v0.26 (ADR-0030 applied to mobile): the reason is the whole difference
             between a message a person can act on and one they can only be annoyed
             by — and the fallback says "not recorded", never "no reason", because a
@@ -177,7 +148,8 @@ function VoiceMemoBubble({
 
   return (
     <BubbleContent>
-      <VoiceMemoLabel durationMs={object.durationMs} />
+      {/* The same label as every other type. The length is the player's, right below. */}
+      <TypeLabel type="voice_memo" />
       <AudioPlayer memoId={object.id} uri={audioUri} durationMs={object.durationMs} />
       {/* v0.28 (ADR-0043): "No transcript", not 'Transcription pending…', when no
           stage is queued — nothing on this phone is going to transcribe it. That is
@@ -199,7 +171,15 @@ function VoiceMemoBubble({
       {/* v0.31.11 (ADR-0050): a memo captured in `desktop` mode says who it is waiting
           on. It has no stage, so there is no status line and nothing to tap. */}
       {view.body !== 'hidden' && (
-        <Text className="text-muted-foreground text-xs mt-1">
+        // A transcript is for reading, so it's a step stronger than the status lines.
+        <Text
+          className={cn(
+            'mt-1',
+            view.body === 'transcript'
+              ? 'text-[13px] leading-[18px] text-secondary-foreground'
+              : 'text-xs text-muted-foreground',
+          )}
+        >
           {view.body === 'transcript'
             ? transcript
             : view.body === 'waitingForDesktop'
@@ -210,7 +190,7 @@ function VoiceMemoBubble({
       {view.tags.length > 0 && (
         <View className="flex-row flex-wrap gap-1 mt-1">
           {view.tags.map((tag) => (
-            <View key={tag} className="flex-row items-center gap-1 bg-muted rounded-full px-2 py-0.5">
+            <View key={tag} className="flex-row items-center gap-1 bg-background rounded-full px-2 py-0.5">
               {/* D7/§5.4: a subtle "draft" dot while ai_enriched_by is still mobile_draft
                   — legibility of the two-pass design, gone once desktop refines it.
                   bg-primary (not bg-accent — accent ≈ muted, invisible on this chip). */}
@@ -331,6 +311,8 @@ function SyncGlyph({ state }: { state: SyncState }) {
  * signal is present; no animation infra this phase (flagged simplification). */
 function ReplyBubble({ object }: { object: TesseractObject }) {
   if (!object.primaryCollectionId && !object.aiTitle) return null;
+  // Filing alone isn't a turn in the conversation: `CaptureBubble` says it inside the card.
+  if (!object.aiTitle) return null;
   return (
     <Bubble align="start" variant="tinted">
       {/* Labelled, because an unlabelled bubble on the other side is only
@@ -378,6 +360,11 @@ export function CaptureBubble({
             syncState={syncState}
             onRetryPipeline={onRetryPipeline}
           />
+          {object.primaryCollectionId && !object.aiTitle ? (
+            <UIText variant="caption" className="mt-1 self-end">
+              Filed
+            </UIText>
+          ) : null}
         </Bubble>
       </View>
       <ReplyBubble object={object} />

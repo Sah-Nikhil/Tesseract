@@ -37,6 +37,7 @@ test("Notes — a note open in the editor", async ({ page }) => {
   // `titleFor` derives a note's row label from its first line, not from
   // `objects.title` — so the text on screen is the note's opening sentence.
   await page.getByText("Cosine similarity over raw").first().click();
+  await page.mouse.move(700, 600); // Row actions show on hover; this is the row at rest.
   await page.waitForTimeout(600); // TipTap mounts and parses the doc
   await expect(page).toHaveScreenshot("notes-editor.png");
 });
@@ -48,6 +49,7 @@ test("Notes — a markdown note", async ({ page }) => {
   // v0.13/ADR-0016: stored as raw markdown, edited live through the same editor via
   // the load/save codec. It is a different code path, so it gets its own picture.
   await page.getByText("0.11.0", { exact: true }).first().click();
+  await page.mouse.move(700, 600);
   await page.waitForTimeout(600);
   await expect(page).toHaveScreenshot("notes-editor-markdown.png");
 });
@@ -164,11 +166,33 @@ test("Search — the results board", async ({ page }) => {
   await open(page);
   await page.locator("body").press("Control+k");
   await page.waitForTimeout(300);
-  await page.keyboard.type("note");
+  await page.keyboard.type("the");
   await page.waitForTimeout(600);
   await page.keyboard.press("Enter");
   await page.waitForTimeout(900);
   await expect(page).toHaveScreenshot("search-results.png");
+});
+
+test("v0_34 a Search card fits a two-line title and a two-line snippet", async ({ page }) => {
+  await open(page);
+  await page.locator("body").press("Control+k");
+  await page.waitForTimeout(300);
+  await page.keyboard.type("the");
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(900);
+
+  const heights = await page.evaluate(() => {
+    const snippet = document.querySelector<HTMLElement>("p.line-clamp-2")!;
+    const title = snippet.previousElementSibling as HTMLElement;
+    title.textContent = "A title long enough to wrap onto a second line and then some ".repeat(3);
+    snippet.textContent = "A snippet long enough to wrap onto a second line and then some ".repeat(3);
+    // Layout heights, not `clientHeight`, which would round a clipped pixel away.
+    return [title, snippet].map((el) => parseFloat(getComputedStyle(el).height));
+  });
+
+  // Two whole lines each: `leading-[18px]` and `leading-[17px]`.
+  expect(heights).toEqual([36, 34]);
 });
 
 test("the keyboard shortcuts sheet", async ({ page }) => {

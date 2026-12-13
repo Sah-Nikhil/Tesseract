@@ -648,7 +648,7 @@ export default function DrawingEditor({
               Custom Canvas it returns to that canvas. */}
           <ArrowLeft size={13} /> Back
         </button>
-        <strong style={{ fontSize: 13 }}>Drawing</strong>
+        <strong style={{ fontSize: 13, fontWeight: "var(--font-weight-medium)" }}>Drawing</strong>
         <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
           {saving ? "Saving…" : "Sketch here — saved automatically."}
         </span>

@@ -12,7 +12,7 @@ import {
   ListTodo,
   Strikethrough,
   Table,
-  TextQuote,
+  Quote,
   Underline,
 } from "lucide-react";
 
@@ -65,7 +65,7 @@ export default function Toolbar({ editor }: { editor: Editor }) {
       { key: "task", title: "Checklist", icon: <ListTodo size={15} />, active: s.task, run: () => chain().toggleTaskList().run() },
     ],
     [
-      { key: "quote", title: "Blockquote", icon: <TextQuote size={15} />, active: s.quote, run: () => chain().toggleBlockquote().run() },
+      { key: "quote", title: "Blockquote", icon: <Quote size={15} />, active: s.quote, run: () => chain().toggleBlockquote().run() },
       { key: "code", title: "Code block", icon: <Code size={15} />, active: s.code, run: () => chain().toggleCodeBlock().run() },
     ],
   ];
@@ -82,9 +82,8 @@ export default function Toolbar({ editor }: { editor: Editor }) {
     return (
       <ToggleGroup
         type="multiple"
-        variant="outline"
         size="sm"
-        spacing={2}
+        spacing={0.5}
         value={value}
         onValueChange={onValueChange}
       >
@@ -94,6 +93,7 @@ export default function Toolbar({ editor }: { editor: Editor }) {
             value={it.key}
             title={it.title}
             aria-label={it.title}
+            className="text-foreground/75"
             onMouseDown={(e) => e.preventDefault()}
           >
             {it.icon}
@@ -116,6 +116,7 @@ export default function Toolbar({ editor }: { editor: Editor }) {
       <Button
         variant="ghost"
         size="icon-sm"
+        className="text-foreground/75"
         title="Insert 3×3 table"
         aria-label="Insert 3×3 table"
         onMouseDown={(e) => e.preventDefault()}

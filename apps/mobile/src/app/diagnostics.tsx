@@ -5,6 +5,7 @@ import { View, ScrollView } from '@/tw';
 import { Bloom } from '@/components/ui/bloom';
 import { Button } from '@/components/ui/button';
 import { Group, GroupRow } from '@/components/ui/group';
+import { EmptyState } from '@/components/ui/primitives';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Text } from '@/components/ui/text';
 import { formatMs, formatTimingLine, isTimedStep, memoTotalMs } from '@/ai/pipelineTimings';
@@ -46,16 +47,19 @@ export default function DiagnosticsScreen() {
         contentContainerClassName="px-4 pb-16 pt-1"
         showsVerticalScrollIndicator={false}
       >
-        <Group
-          label="Pipeline timings"
-          footnote="Load: reading the model into memory. Compute: running it."
-          className="mb-6"
-        >
-          {timings.length === 0 ? (
-            <GroupRow>
-              <Text variant="caption">Nothing recorded yet. Transcribe a voice memo.</Text>
-            </GroupRow>
-          ) : (
+        {timings.length === 0 ? (
+          <EmptyState
+            icon="speedometer-outline"
+            message="No timings yet"
+            hint="Transcribe a voice memo to see how long each step took."
+            className="pt-[72px]"
+          />
+        ) : (
+          <Group
+            label="Pipeline timings"
+            footnote="Load: reading the model into memory. Compute: running it."
+            className="mb-6"
+          >
             <GroupRow>
               {/* The headline number, at display weight. This readout exists to
                   answer one question — how long did the last memo take — and an
@@ -82,8 +86,8 @@ export default function DiagnosticsScreen() {
                 className="mt-3"
               />
             </GroupRow>
-          )}
-        </Group>
+          </Group>
+        )}
       </ScrollView>
     </View>
   );

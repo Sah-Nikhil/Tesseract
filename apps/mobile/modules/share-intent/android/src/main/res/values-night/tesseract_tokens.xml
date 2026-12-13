@@ -3,15 +3,15 @@
      Source of truth: packages/shared/src/tokens.ts (DARK)
      Regenerate: bun run tokens -->
 <resources>
-  <color name="tesseract_overlay">#99000000</color>
+  <color name="tesseract_overlay">#80000000</color>
   <color name="tesseract_surface_floating">#23211f</color>
-  <color name="tesseract_foreground">#eeeeee</color>
-  <color name="tesseract_muted_foreground">#b4b4b4</color>
-  <color name="tesseract_accent">#2a2a2a</color>
-  <color name="tesseract_input">#484848</color>
+  <color name="tesseract_foreground">#e5e2de</color>
+  <color name="tesseract_muted_foreground">#a4a19d</color>
+  <color name="tesseract_accent">#272523</color>
+  <color name="tesseract_input">#363432</color>
   <color name="tesseract_primary">#ffe0c2</color>
-  <color name="tesseract_secondary">#393028</color>
-  <color name="tesseract_secondary_foreground">#ffe0c2</color>
+  <color name="tesseract_secondary">#292624</color>
+  <color name="tesseract_secondary_foreground">#e0d6ca</color>
   <color name="tesseract_accent_text">#ffe0c2</color>
   <color name="tesseract_destructive">#e54d2e</color>
 </resources>

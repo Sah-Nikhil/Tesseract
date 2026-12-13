@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CalendarIcon, Check, ChevronsUpDown, X } from "lucide-react";
+import { Check, ChevronDown, X } from "lucide-react";
 import type { DateRange } from "react-day-picker";
 import { format } from "date-fns";
 import type { FilterSpec, ObjectType } from "@tesseract/shared";
@@ -51,23 +51,23 @@ function MultiSelect<T extends string>({
           size="sm"
           role="combobox"
           aria-expanded={open}
-          className="h-8 gap-1.5 border-dashed font-normal"
+          className="gap-1.5 font-normal text-muted-foreground"
         >
           {label}
           {selected.length > 0 && (
             <Badge
               variant="secondary"
-              className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
+              className="ml-0.5 h-4.5 rounded-sm px-1 text-[11px] tabular-nums"
             >
               {selected.length}
             </Badge>
           )}
-          <ChevronsUpDown className="ml-0.5 size-3.5 opacity-50" />
+          <ChevronDown className="ml-0.5 size-3.5 opacity-60" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-56 p-0">
         <Command>
-          <CommandInput placeholder={`Filter ${label.toLowerCase()}…`} className="h-9" />
+          <CommandInput placeholder={`Filter ${label.toLowerCase()}…`} />
           <CommandList>
             <CommandEmpty>None found.</CommandEmpty>
             <CommandGroup>
@@ -128,12 +128,12 @@ function DateRangeFilter({
           variant="outline"
           size="sm"
           className={cn(
-            "h-8 gap-1.5 border-dashed font-normal",
+            "gap-1.5 font-normal",
             !from && "text-muted-foreground",
           )}
         >
-          <CalendarIcon className="size-3.5 opacity-70" />
           {label}
+          <ChevronDown className="ml-0.5 size-3.5 opacity-60" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto p-0">
@@ -203,7 +203,7 @@ export default function FilterBar({
         <Button
           variant="ghost"
           size="sm"
-          className="h-8 px-2 text-muted-foreground"
+          className="px-2 text-muted-foreground"
           onClick={() => onChange({})}
         >
           Clear

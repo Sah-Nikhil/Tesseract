@@ -189,4 +189,3 @@ describe("v0_39 an open drawing's reading is asked for until it arrives", () => 
     expect(asked).toBe(3);
   });
 });
-

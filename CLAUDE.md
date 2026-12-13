@@ -70,12 +70,19 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-12-05:** newest phase **v0.36.1** (WhatsApp voice notes upload and are
+- **Snapshot, 2026-12-14:** newest phase **v0.36.1** (WhatsApp voice notes upload and are
   transcribed by the desktop via libopus, ADR-0056, desktop builds need CMake; Settings → About →
   Third-party licences; test desktop and phone checks pending), after **v0.34–v0.36**
   (Obsidian-like note editor, note version history on the desktop and phone, the desktop hearing
   phone edits; PR #53, through ADR-0055 Amendment 8; device rows still partly unticked in
-  `user_test.md` § v0.34–v0.36 and `mobile_test.md` § v0.35), after **v0.33** (desktop import
+  `user_test.md` § v0.34–v0.36 and `mobile_test.md` § v0.35). **Phase numbers v0.34 and v0.35
+  were used twice:** the UI polish branches (PR #48 `t3/ui-polish-overhaul`, PR #49
+  `t3/mobile-ui-polish`) also call themselves **v0.34** (UI polish overhaul, browser mock only;
+  `user_test.md` § "v0.34 — UI polish overhaul" and `mobile_test.md` § "v0.34 — The shared
+  colours changed" pending) and **v0.35**
+  (mobile UI polish, invented data on a real phone; `mobile_test.md` § "v0.35 — mobile UI
+  polish" pending); their plans are `docs/plans/v0.34-ui-polish-overhaul.md` and
+  `docs/plans/v0.35-mobile-ui-polish.md`. Before that, **v0.33** (desktop import
   copies without the database
   lock; test desktop checks pending; merged ahead of the unmerged v0.32 iroh branch, whose docs
   will conflict, see `docs/plans/v0.33-import-without-db-lock.md`), and v0.32.1 (Android

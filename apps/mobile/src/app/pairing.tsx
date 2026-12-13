@@ -297,7 +297,7 @@ export default function PairingScreen() {
                   className="mt-3 rounded-xl p-3"
                   style={{ backgroundColor: tokens['danger-subtle'] }}
                 >
-                  <Text variant="caption" className="text-center text-destructive">
+                  <Text variant="caption" className="text-center text-danger-text">
                     {state.message}
                   </Text>
                 </View>

@@ -22,12 +22,13 @@ type MockWindow = Window & {
 };
 
 const DRAWING_ID = "obj-draw-sync";
+const reopen = (page: Page) => page.locator(`.board-card[data-card-id="${DRAWING_ID}"]`).dblclick();
 
 async function openDrawing(page: Page) {
   await open(page);
   await page.locator(".board-card").first().waitFor();
   await page.waitForTimeout(600);
-  await page.locator(".board-card").filter({ hasText: "canvas drawing" }).first().dblclick();
+  await reopen(page);
   await page.locator(".excalidraw").first().waitFor();
   // Excalidraw is a large lazy chunk; the photo decodes after the first frame.
   await page.waitForTimeout(2000);
@@ -130,7 +131,7 @@ test("v0_39 leaving a changed drawing draws its picture; the reading then waits"
     .toBe(true);
   expect(await storedRectangles(page)).toBe(2);
   // Open it again: the new picture waits for its reading.
-  await page.locator(".board-card").filter({ hasText: "canvas drawing" }).first().dblclick();
+  await reopen(page);
   await expect(page.getByRole("region", { name: "What Tesseract read" })).toContainText("Not read yet");
   expect(await unhandledCommands(page)).toEqual([]);
 });
@@ -328,8 +329,6 @@ const argsOf = (page: Page, cmd: string, id: string) =>
 /** Focus the canvas (Excalidraw's keys only work with focus inside it). */
 const focusCanvas = (page: Page) => page.locator(".excalidraw").click({ position: { x: 950, y: 430 } });
 const strip = (page: Page) => page.getByRole("region", { name: "What Tesseract read" });
-/** Open the fixture drawing again from the Inbox (a new drawing B may have its own card). */
-const reopen = (page: Page) => page.locator(`.board-card[data-card-id="${DRAWING_ID}"]`).dblclick();
 
 /** A generated PNG (a flat colour), as a File inside the page. Distinct colours are distinct
  *  photos (distinct ids). */
@@ -1023,7 +1022,7 @@ test("v0_39 opening a drawing reads only the photos its scene refers to", async 
     const real = w.__TAURI_INTERNALS__.convertFileSrc;
     w.__TAURI_INTERNALS__.convertFileSrc = (p, protocol) => (w.__read.push(p), real(p, protocol));
   }, DRAWING_ID);
-  await page.locator(".board-card").filter({ hasText: "canvas drawing" }).first().dblclick();
+  await reopen(page);
   await page.locator(".excalidraw").first().waitFor();
   await page.waitForTimeout(2000);
   const read = await page.evaluate(() => (window as unknown as { __read: string[] }).__read.slice());

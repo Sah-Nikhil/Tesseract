@@ -30,11 +30,10 @@ import { AnimatedInspector } from "../components/Inspector";
 import FilterBar from "../components/FilterBar";
 import TypeIcon from "../components/TypeIcon";
 import { useRetagObjects } from "../components/RetagProgress";
-import { cn } from "@/lib/utils";
+import { cn, segmentedGroup, segmentedItem } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Empty,
@@ -52,21 +51,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { objectTypeLabel } from "../lib/objectTypeLabel";
 
 const BOARD_CAP = 50; // D9
 const POOL_CAP = 300; // "complete ranked set" bound (List view), personal-vault scale
 
-const CARD_W = 200;
-const CARD_H = 138;
+const CARD_W = 236;
+const CARD_H = 124; // fits a two-line title, a two-line snippet and the type row
 const GAP = 16;
-const COLS = 5;
+const COLS = 4;
 
 function snippetFor(o: TesseractObject): string {
   if (o.type === "note") return summarize(o.content, o.contentFormat).snippet;
   return o.aiSummary ?? "";
 }
 function typeLabel(o: TesseractObject): string {
-  return o.type.replace(/_/g, " ");
+  return objectTypeLabel(o.type);
 }
 function gridPos(rank: number): { x: number; y: number } {
   const col = rank % COLS;
@@ -453,7 +453,7 @@ export default function Search({
     <div className="flex h-screen">
       <div className="flex min-w-0 flex-1 flex-col">
         {/* ---------------------------------------------------------- header */}
-        <header className="border-b px-5 py-3.5">
+        <header className="border-b px-5 pt-3.5 pb-3">
           <div className="flex items-center gap-2">
             <div ref={searchBoxRef} className="relative min-w-0 flex-1">
               <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -481,7 +481,7 @@ export default function Search({
                 aria-activedescendant={
                   historyVisible && historyIndex >= 0 ? `search-history-${historyIndex}` : undefined
                 }
-                className="h-10 pr-9 pl-9 text-sm"
+                className="h-9 pr-9 pl-9 text-sm"
               />
               {query && (
                 <Button
@@ -516,9 +516,9 @@ export default function Search({
                   id="search-history"
                   role="listbox"
                   aria-label="Recent searches"
-                  className="absolute top-[calc(100%+6px)] right-0 left-0 z-40 overflow-hidden rounded-md border bg-popover p-1 shadow-md animate-in fade-in-0 zoom-in-95 duration-150"
+                  className="absolute top-[calc(100%+6px)] right-0 left-0 z-40 overflow-hidden rounded-lg border bg-popover p-1 shadow-lg animate-in fade-in-0 zoom-in-95 duration-150"
                 >
-                  <div className="px-2 pt-1 pb-1.5 text-[11px] font-medium text-muted-foreground">
+                  <div className="px-2 pt-1 pb-1.5 text-[12px] font-medium text-muted-foreground">
                     Recent searches
                   </div>
                   {historyItems.map((q, i) => (
@@ -545,7 +545,13 @@ export default function Search({
               )}
             </div>
 
-            <Button onClick={() => runQuery(query)} disabled={searching} className="h-10 px-5">
+            <Button
+              // Once the results on screen are for this query, there is nothing to press.
+              variant={hasSearched && query.trim() === ranQuery ? "outline" : "default"}
+              onClick={() => runQuery(query)}
+              disabled={searching}
+              className="h-9 px-4"
+            >
               {searching ? (
                 <>
                   <Loader2 className="animate-spin" /> Searching…
@@ -562,20 +568,58 @@ export default function Search({
             <div className="ml-auto flex items-center gap-2">
               <ToggleGroup
                 type="single"
-                variant="outline"
-                size="sm"
+                  size="sm"
+                  spacing={0.5}
+                  className={segmentedGroup}
                 value={view}
                 onValueChange={(v) => v && setView(v as "board" | "list")}
                 aria-label="Result layout"
               >
-                <ToggleGroupItem value="board" aria-label="Board view">
+                <ToggleGroupItem className={segmentedItem} value="board" aria-label="Board view">
                   <LayoutGrid className="size-3.5" /> Board
                 </ToggleGroupItem>
-                <ToggleGroupItem value="list" aria-label="List view">
+                <ToggleGroupItem className={segmentedItem} value="list" aria-label="List view">
                   <List className="size-3.5" /> List
                 </ToggleGroupItem>
               </ToggleGroup>
-              <Separator orientation="vertical" className="h-5" />
+            </div>
+          </div>
+
+          {/* what the result set actually is — the old header said nothing at all */}
+          {hasSearched && (
+            <div
+              aria-live="polite"
+              className="mt-2.5 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted-foreground"
+            >
+              <span>
+                <span className="text-foreground">{results.length}</span>{" "}
+                {results.length === 1 ? "result" : "results"}
+                {ranQuery && (
+                  <>
+                    {" for "}
+                    <span className="text-foreground">“{ranQuery}”</span>
+                  </>
+                )}
+              </span>
+              {view === "board" && results.length > BOARD_CAP && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span>top {BOARD_CAP} staged</span>
+                </>
+              )}
+              {results.length > 0 && showListPicks && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span>{filingCount} selected</span>
+                </>
+              )}
+              {results.length >= POOL_CAP && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span>capped at {POOL_CAP}</span>
+                </>
+              )}
+              <div className="ml-auto flex items-center gap-2">
               {view === "list" && !listSelecting ? (
                 <Button
                   variant="outline"
@@ -609,7 +653,7 @@ export default function Search({
                     {filingCount > 0 && (
                       <Badge
                         variant="secondary"
-                        className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
+                        className="ml-0.5 h-4.5 rounded-sm px-1 text-[11px] tabular-nums"
                       >
                         {filingCount}
                       </Badge>
@@ -620,7 +664,7 @@ export default function Search({
                     {filingCount > 0 && (
                       <Badge
                         variant="secondary"
-                        className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
+                        className="ml-0.5 h-4.5 rounded-sm px-1 text-[11px] tabular-nums"
                       >
                         {filingCount}
                       </Badge>
@@ -628,48 +672,12 @@ export default function Search({
                   </Button>
                 </>
               )}
-            </div>
-          </div>
-
-          {/* what the result set actually is — the old header said nothing at all */}
-          {hasSearched && (
-            <div
-              aria-live="polite"
-              className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground"
-            >
-              <span>
-                <span className="font-medium text-foreground">{results.length}</span>{" "}
-                {results.length === 1 ? "result" : "results"}
-                {ranQuery && (
-                  <>
-                    {" for "}
-                    <span className="text-foreground">“{ranQuery}”</span>
-                  </>
-                )}
-              </span>
-              {view === "board" && results.length > BOARD_CAP && (
-                <>
-                  <span aria-hidden>·</span>
-                  <span>top {BOARD_CAP} staged</span>
-                </>
-              )}
-              {results.length > 0 && showListPicks && (
-                <>
-                  <span aria-hidden>·</span>
-                  <span>{filingCount} selected</span>
-                </>
-              )}
-              {results.length >= POOL_CAP && (
-                <>
-                  <span aria-hidden>·</span>
-                  <span>capped at {POOL_CAP}</span>
-                </>
-              )}
+              </div>
             </div>
           )}
 
           {!vectorUsed && results.length > 0 && (
-            <div className="mt-2.5 flex items-start gap-2 rounded-md border border-warn/30 bg-warn/10 px-2.5 py-1.5 text-[11px] leading-relaxed">
+            <div className="mt-2.5 flex items-start gap-2 rounded-md border border-warn/30 bg-warn/10 px-2.5 py-1.5 text-[12px] leading-relaxed">
               <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" />
               <span className="text-foreground/85">
                 Keyword results only — no text embedding model is installed, so nothing here is ranked
@@ -681,7 +689,7 @@ export default function Search({
 
         {/* ---------------------------------------------------------- results */}
         {view === "board" ? (
-          <div className="relative m-3 mt-2.5 flex-1 overflow-auto rounded-xl border border-dashed bg-box-fill">
+          <div className="relative flex-1 overflow-auto">
             {board.length === 0 ? (
               <div className="flex h-full items-center justify-center p-6">
                 <ResultsState
@@ -693,8 +701,8 @@ export default function Search({
               </div>
             ) : (
               <div className="p-5">
-                <p className="mb-3 text-[11px] text-muted-foreground">
-                  Drag to arrange · tick a card to keep it · double-click to open
+                <p className="mb-3 text-[12px] text-muted-foreground">
+                  Drag to arrange · Re-tag and File as Collection use the ticked cards · double-click to open
                 </p>
                 <div
                   className={cn(
@@ -739,12 +747,12 @@ export default function Search({
                           animationDuration: "300ms",
                         }}
                         className={cn(
-                          "absolute flex flex-col overflow-hidden rounded-xl border p-3 select-none",
+                          "absolute flex flex-col overflow-hidden rounded-lg border p-3 select-none",
                           "transition-[box-shadow,border-color,opacity]",
                           "animate-in fade-in-0 slide-in-from-bottom-1 fill-mode-both",
                           isIncluded
                             ? "bg-card shadow-sm hover:shadow-md"
-                            : "border-dashed bg-transparent opacity-55 hover:opacity-80",
+                            : "bg-transparent opacity-55 hover:opacity-80",
                           isDragging ? "cursor-grabbing shadow-lg" : "cursor-grab",
                         )}
                       >
@@ -762,24 +770,23 @@ export default function Search({
                           // second time (net zero) or opens the Object behind the tick.
                           onKeyDown={(e) => e.stopPropagation()}
                           className={cn(
-                            "absolute top-2.5 right-2.5 flex size-4 items-center justify-center rounded-[4px] border transition-colors",
+                            "absolute top-3 right-3 flex size-4 items-center justify-center rounded-[4px] border transition-colors",
                             isIncluded
-                              ? "border-primary bg-primary text-primary-foreground"
+                              ? "border-input bg-accent-subtle text-accent-text"
                               : "border-input bg-background text-transparent hover:border-primary/60",
                           )}
                         >
                           <Check className="size-3" />
                         </button>
 
-                        <span className="font-mono text-[10px] text-muted-foreground">#{i + 1}</span>
-                        <div className="mt-1 flex items-center gap-1.5 pr-5">
+                        <span className="line-clamp-2 pr-6 text-[13.5px] leading-[18px] font-medium">{title}</span>
+                        {snippetFor(o) && (
+                          <p className="mt-1 mb-0 line-clamp-2 text-[12px] leading-[17px] text-muted-foreground">
+                            {snippetFor(o)}
+                          </p>
+                        )}
+                        <span className="mt-auto flex items-center gap-[5px] pt-2 text-[12px] leading-[15px] text-muted-foreground">
                           <TypeIcon type={o.type} size={13} />
-                          <span className="truncate text-[12px] font-semibold">{title}</span>
-                        </div>
-                        <p className="mt-1.5 line-clamp-3 text-[11px] leading-relaxed text-muted-foreground">
-                          {snippetFor(o)}
-                        </p>
-                        <span className="mt-auto text-[10px] tracking-wide text-muted-foreground capitalize">
                           {typeLabel(o)}
                         </span>
                       </div>
@@ -819,7 +826,7 @@ export default function Search({
                           className="size-3.5 shrink-0 cursor-pointer"
                         />
                       )}
-                      <span className="w-7 shrink-0 font-mono text-[11px] text-muted-foreground">
+                      <span className="w-7 shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
                         #{i + 1}
                       </span>
                       <TypeIcon type={o.type} size={15} />
@@ -836,7 +843,7 @@ export default function Search({
                           </span>
                         )}
                       </button>
-                      <span className="shrink-0 text-[11px] text-muted-foreground capitalize">
+                      <span className="shrink-0 text-[12px] text-muted-foreground">
                         {typeLabel(o)}
                       </span>
                     </li>

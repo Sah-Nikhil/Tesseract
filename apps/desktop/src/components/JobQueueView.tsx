@@ -24,10 +24,10 @@
  * Nothing in it may assume width: a row that fits type, title and time on one line at
  * 700px leaves only the time at 280px.
  */
-import { AlertTriangle, Clock, Loader2, RefreshCw } from "lucide-react";
+import { CheckCircle2, AlertTriangle, Clock, Loader2, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { SectionHeading, settingsCard } from "@/components/settings-ui";
+import { settingsCard } from "@/components/settings-ui";
 import { jobLabel } from "@/lib/jobs";
 import { cn } from "@/lib/utils";
 import type { FailedJob, QueueRow } from "@/lib/api";
@@ -59,7 +59,7 @@ function Zone({
 }) {
   return (
     <section>
-      <h4 className={cn("m-0 flex items-center gap-1.5 text-[12px] font-semibold", tone)}>
+      <h4 className={cn("m-0 flex items-center gap-1.5 text-[12.5px] font-medium", tone)}>
         {icon}
         <span>{title}</span>
         <span className="ml-auto tabular-nums text-muted-foreground">{count}</span>
@@ -80,7 +80,7 @@ function Line({
   muted?: boolean;
 }) {
   return (
-    <li className="flex items-baseline gap-3 text-[13px]">
+    <li className="flex items-baseline gap-3 text-[12.5px]">
       <span className={cn("min-w-0 flex-1 truncate", muted && "text-muted-foreground")}>
         {label}
       </span>
@@ -146,13 +146,13 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
                 count={failedCount || failed.length}
                 tone="text-warn"
               >
-                <p className="m-0 mt-1 text-[11.5px] text-muted-foreground">
+                <p className="m-0 mt-1 text-[12px] leading-[1.45] text-muted-foreground">
                   These gave up after repeated attempts. Tesseract retries them once
                   automatically the next time it starts.
                 </p>
                 <ul className="m-0 mt-2 list-none space-y-2 p-0">
                   {failed.map((j) => (
-                    <li key={j.id} className="text-[13px]">
+                    <li key={j.id} className="text-[12.5px]">
                       <div className="flex items-baseline gap-2">
                         <span className="min-w-0 flex-1 truncate font-medium">
                           {jobLabel(j.jobType)}
@@ -162,7 +162,7 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
                             drains failed" is the question this answers. Date-only
                             would have quietly dropped that. */}
                         {j.lastFailedAt && (
-                          <span className="shrink-0 text-[11px] text-muted-foreground">
+                          <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
                             {new Date(j.lastFailedAt).toLocaleString(undefined, {
                               month: "short",
                               day: "numeric",
@@ -184,7 +184,7 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
                       )}
                       {/* A pre-v0.20.5 failure genuinely has no recorded reason. Say
                           that rather than inventing one. */}
-                      <p className="m-0 mt-0.5 text-[11.5px] leading-[1.45] break-words text-warn">
+                      <p className="m-0 mt-0.5 text-[12px] leading-[1.45] break-words text-warn first-letter:uppercase">
                         {j.lastError ??
                           "Reason not recorded — this job failed before Tesseract kept them."}
                       </p>
@@ -204,29 +204,27 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
             )}
           </div>
         )}
-      </div>
 
-      {!!done.length && (
-        <div className="rounded-xl border border-dashed border-border px-4 py-3.5">
-          <div className="mb-2 flex items-baseline gap-2">
-            <SectionHeading className="mb-0 text-muted-foreground">Completed</SectionHeading>
-            <span className="ml-auto text-[12px] tabular-nums text-muted-foreground">
-              {sum("done")}
-            </span>
+        {!!done.length && (
+          <div className="mt-4 border-t border-border pt-3.5">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] font-medium">
+              <CheckCircle2 size={13} /> Completed
+              <span className="ml-auto font-normal tabular-nums text-muted-foreground">{sum("done")}</span>
+            </div>
+            <ul className="m-0 list-none space-y-1 p-0">
+              {done.map((r) => (
+                <li
+                  key={r.jobType}
+                  className="flex items-baseline gap-3 text-[12.5px] text-muted-foreground"
+                >
+                  <span className="min-w-0 flex-1 truncate">{jobLabel(r.jobType)}</span>
+                  <span className="shrink-0 tabular-nums">{r.count}</span>
+                </li>
+              ))}
+            </ul>
           </div>
-          <ul className="m-0 list-none space-y-1 p-0">
-            {done.map((r) => (
-              <li
-                key={r.jobType}
-                className="flex items-baseline gap-3 text-[12.5px] text-muted-foreground"
-              >
-                <span className="min-w-0 flex-1 truncate">{jobLabel(r.jobType)}</span>
-                <span className="shrink-0 tabular-nums">{r.count}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

@@ -12,6 +12,7 @@ import {
   contentInView,
   DEFAULT_ZOOM_RANGE,
   fitView,
+  TOOLBAR_INSET,
   zoomAtCursor,
   zoomTo,
   type Rect,
@@ -325,6 +326,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     const next = fitView(contentRects(), viewportSize(), {
       range: zoomRange,
       minZoom: fitMinZoom,
+      topInset: TOOLBAR_INSET,
     });
     if (!next) return;
     viewRef.current = next;
@@ -392,7 +394,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
   /** v0.30.7, the pill's "Fit all": everything on screen, ignoring the readable
    *  floor. A deliberate choice, so it counts as the user's view: a resize keeps it. */
   const fitAll = useCallback(() => {
-    const next = fitView(contentRects(), viewportSize(), { range: zoomRange });
+    const next = fitView(contentRects(), viewportSize(), { range: zoomRange, topInset: TOOLBAR_INSET });
     if (!next) return;
     viewRef.current = next;
     applyTransform();

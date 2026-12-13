@@ -6,6 +6,7 @@ import {
   BOX_CLAIM_FRACTION,
   fitView,
   FIT_PADDING,
+  TOOLBAR_INSET,
   hitTestBox,
   hitTestBoxByOverlap,
   worldToClient,
@@ -395,5 +396,33 @@ describe("v0_30_7 readable fit", () => {
     const after = clientToWorld(next, anchor.x, anchor.y);
     expect(after.x).toBeCloseTo(before.x);
     expect(after.y).toBeCloseTo(before.y);
+  });
+});
+
+describe("v0_34 fitView topInset", () => {
+  const VIEWPORT = { w: 1000, h: 700 };
+
+  test("v0_34 a fitted view opens below the floating toolbar", () => {
+    const rects = [{ x: 0, y: 0, w: 400, h: 200 }];
+    const plain = fitView(rects, VIEWPORT, { maxZoom: 1 })!;
+    const inset = fitView(rects, VIEWPORT, { maxZoom: 1, topInset: TOOLBAR_INSET })!;
+    // Same zoom when the content fits either way, moved down by half the inset so it
+    // stays centred in the space the toolbar leaves.
+    expect(inset.zoom).toBe(plain.zoom);
+    expect(inset.y - plain.y).toBe(TOOLBAR_INSET / 2);
+  });
+
+  test("v0_34 content too tall to fit starts below the inset, not behind the toolbar", () => {
+    // Taller than the window at the floor, so `busiestWindowCentre` picks the window:
+    // the three cards at the top, not the one far below.
+    const rects = [
+      { x: 0, y: 0, w: 400, h: 100 },
+      { x: 0, y: 120, w: 400, h: 100 },
+      { x: 0, y: 240, w: 400, h: 100 },
+      { x: 0, y: 3000, w: 400, h: 100 },
+    ];
+    const v = fitView(rects, VIEWPORT, { minZoom: 1, topInset: TOOLBAR_INSET })!;
+    expect(v.zoom).toBe(1);
+    expect(v.y).toBe(FIT_PADDING + TOOLBAR_INSET);
   });
 });

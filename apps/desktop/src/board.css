@@ -12,28 +12,26 @@
 /* Collection boxes (behind cards) */
 .board-box {
   position: absolute;
-  border: 1.5px dashed var(--border);
-  border-radius: var(--radius);
-  background: var(--box-fill);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in oklch, var(--card) 40%, var(--background));
   cursor: grab;
 }
 .board-box .box-label {
   position: absolute;
-  top: -10px;
-  left: 12px;
-  /* must track the board background — it masks the dashed border behind it */
-  background: var(--background);
-  padding: 0 8px;
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--muted-foreground);
+  /* The fill is opaque, so a box dragged over this one would hide its name. `.board-card`
+     shares this layer and comes later in the markup, so cards still cover names. */
+  z-index: 1;
+  /* On the same left edge as the cards inside (`BOX_PAD`, 24), and above them. */
+  top: 22px;
+  left: 24px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: var(--font-weight-medium);
+  color: color-mix(in oklch, var(--foreground) 82%, transparent);
 }
 /* v0.24.9: the label carries a glyph when the box is locked, so it needs to be a
-   row rather than a text node. `inline-flex` keeps it hugging its own width — the
-   label masks the dashed border behind it, so a full-width box would erase the
-   whole top edge. */
+   row rather than a text node. */
 .board-box .box-label {
   display: inline-flex;
   align-items: center;
@@ -93,24 +91,20 @@
   align-items: center;
   gap: 7px;
   max-width: 280px;
-  padding: 6px 11px;
+  height: 28px;
+  padding: 0 11px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--card);
+  background: var(--popover);
   box-shadow: var(--shadow-sm);
   cursor: pointer;
   font-size: 12px;
+  font-weight: var(--font-weight-medium);
   color: var(--muted-foreground);
+  transition: background-color 100ms ease;
 }
 .board-pill:hover {
-  background: var(--secondary);
-}
-/* v0.30: the failed state, and the only colour either pill takes on its frame. The
-   glyph carries `--warn` too; the border is what makes it legible at a glance from
-   across the canvas, where a 14px glyph is not. */
-.board-pill-warn {
-  border-color: var(--warn);
-  color: var(--foreground);
+  background: var(--accent);
 }
 .board-pill-label {
   white-space: nowrap;

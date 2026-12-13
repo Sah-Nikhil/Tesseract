@@ -6,7 +6,7 @@ import {
   History,
   Inbox,
   Lightbulb,
-  NotebookPen,
+  FileText,
   Search as SearchIcon,
   Settings as SettingsIcon,
   Trash2,
@@ -70,7 +70,7 @@ import { configureLinkDrain, drainPendingLinks, startLinkDrainTriggers } from ".
 // `rounded-md` is not an approximation: tokens.css defines `--radius-md` as exactly
 // the `calc(var(--radius) - 2px)` the old rule used.
 const railButton =
-  "flex cursor-pointer flex-col items-center gap-[3px] rounded-md border-none bg-transparent px-0 py-2 mx-1.5 text-muted-foreground";
+  "flex cursor-pointer flex-col items-center gap-1 rounded-lg border-none bg-transparent px-0 pt-2 pb-1.5 mx-1.5 text-muted-foreground transition-colors duration-100";
 
 // Hover lives on the INACTIVE branch only, and that is load-bearing. In the old
 // CSS, `.rail button:hover` and `.rail button.active` had equal specificity, so the
@@ -79,10 +79,10 @@ const railButton =
 // invert that and grey out the highlighted entry under the cursor. Same trap as
 // Settings' sidebar in Phase 2.
 const railButtonActive = "bg-accent-subtle text-accent-text";
-const railButtonIdle = "hover:bg-secondary hover:text-foreground";
+const railButtonIdle = "hover:bg-accent hover:text-foreground";
 
-/** The 10px caption under each rail icon. Was `.rail button span`. */
-const railLabel = "text-[10px]";
+/** The caption under each rail icon. Was `.rail button span`. */
+const railLabel = "text-[10.5px] leading-[13px] font-medium";
 
 /** v0.31.1: `aria-current` for a rail entry — colour alone doesn't say it's open. */
 const current = (active: boolean) => (active ? ("page" as const) : undefined);
@@ -125,6 +125,11 @@ export default function App() {
     setStackRaw(next);
   }, []);
   const route = stack[stack.length - 1];
+  // A memo has no rail entry of its own, so the screen it was opened from stays lit.
+  const railKind =
+    route.kind === "memo"
+      ? ([...stack].reverse().find((r) => r.kind !== "memo")?.kind ?? route.kind)
+      : route.kind;
   // Opening something *from* a surface pushes, so Back is meaningful...
   const push = (r: Route) => setStack((s) => [...s, r]);
   const pop = () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
@@ -646,7 +651,7 @@ export default function App() {
       {/* data-tip-side: TooltipLayer opens the rail's tooltips to the right, where they
           cover the canvas instead of the next rail entry. */}
       <nav
-        className="flex w-[68px] shrink-0 flex-col gap-1 border-r border-border bg-background px-0 py-2"
+        className="flex w-[68px] shrink-0 flex-col gap-0.5 border-r border-border bg-background px-0 py-2"
         data-tip-side="right"
       >
         {/* v0.17: a Custom Canvas is reached from the Inbox and lives "inside" it,
@@ -654,57 +659,57 @@ export default function App() {
         <button
           className={cn(
             railButton,
-            route.kind === "board" || route.kind === "canvas" ? railButtonActive : railButtonIdle,
+            railKind === "board" || railKind === "canvas" ? railButtonActive : railButtonIdle,
           )}
           onClick={() => reset({ kind: "board" })}
           // v0.31.1: say which screen is open, not only show it in colour.
-          aria-current={current(route.kind === "board" || route.kind === "canvas")}
+          aria-current={current(railKind === "board" || railKind === "canvas")}
           title="Inbox (bulletin board)"
         >
-          <Inbox size={20} strokeWidth={1.75} />
+          <Inbox size={18} />
           <span className={railLabel}>Inbox</span>
         </button>
         <button
-          className={cn(railButton, route.kind === "notes" ? railButtonActive : railButtonIdle)}
+          className={cn(railButton, railKind === "notes" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "notes", noteId: null })}
-          aria-current={current(route.kind === "notes")}
+          aria-current={current(railKind === "notes")}
           title="Notes"
         >
-          <NotebookPen size={20} strokeWidth={1.75} />
+          <FileText size={18} />
           <span className={railLabel}>Notes</span>
         </button>
         <button
-          className={cn(railButton, route.kind === "folders" ? railButtonActive : railButtonIdle)}
+          className={cn(railButton, railKind === "folders" ? railButtonActive : railButtonIdle)}
           onClick={openFoldersRoot}
-          aria-current={current(route.kind === "folders")}
+          aria-current={current(railKind === "folders")}
           title="Folders & Tags"
         >
-          <Folder size={20} strokeWidth={1.75} />
+          <Folder size={18} />
           <span className={railLabel}>Folders</span>
         </button>
         <button
-          className={cn(railButton, route.kind === "timeline" ? railButtonActive : railButtonIdle)}
+          className={cn(railButton, railKind === "timeline" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "timeline" })}
-          aria-current={current(route.kind === "timeline")}
+          aria-current={current(railKind === "timeline")}
           title="Timeline"
         >
-          <History size={20} strokeWidth={1.75} />
+          <History size={18} />
           <span className={railLabel}>Timeline</span>
         </button>
-        {/* Search opens a popup and is never a route, so it has no active state. */}
+        {/* The button opens the popup; Enter in the popup leads to the results screen. */}
         <button
-          className={cn(railButton, railButtonIdle)}
+          className={cn(railButton, railKind === "search" ? railButtonActive : railButtonIdle)}
           onClick={() => setSearchOpen(true)}
           title={`Search (${keymap["search.open"]})`}
         >
-          <SearchIcon size={20} strokeWidth={1.75} />
+          <SearchIcon size={18} />
           <span className={railLabel}>Search</span>
         </button>
         <button
-          className={cn(railButton, route.kind === "insights" ? railButtonActive : railButtonIdle)}
+          className={cn(railButton, railKind === "insights" ? railButtonActive : railButtonIdle)}
           // nav click ⇒ full feed, not a stale filter
           onClick={() => reset({ kind: "insights", filterObjectId: null })}
-          aria-current={current(route.kind === "insights")}
+          aria-current={current(railKind === "insights")}
           title={
             failedJobs.data
               ? `Insights — ${failedJobs.data} background job${failedJobs.data === 1 ? "" : "s"} failed`
@@ -712,7 +717,7 @@ export default function App() {
           }
           style={{ position: "relative" }}
         >
-          <Lightbulb size={20} strokeWidth={1.75} />
+          <Lightbulb size={18} />
           <span className={railLabel}>Insights</span>
           {/* v0.7 D9: pending-count badge, no toasts/popups.
 
@@ -731,16 +736,19 @@ export default function App() {
               title={String(failedJobs.data || pendingInsights.data)}
               style={{
                 position: "absolute",
-                top: 2,
-                right: 8,
+                top: 1,
+                right: 6,
                 background: failedJobs.data ? "var(--warn)" : "var(--primary)",
                 color: "var(--primary-foreground)",
                 borderRadius: 999,
-                fontSize: 10,
+                fontSize: 9.5,
+                fontWeight: 600,
+                fontVariantNumeric: "tabular-nums",
                 lineHeight: "14px",
                 minWidth: 14,
                 height: 14,
                 padding: "0 3px",
+                boxShadow: "0 0 0 1.5px var(--background)",
                 textAlign: "center",
               }}
             >
@@ -749,12 +757,12 @@ export default function App() {
           )}
         </button>
         <button
-          className={cn(railButton, route.kind === "settings" ? railButtonActive : railButtonIdle)}
+          className={cn(railButton, railKind === "settings" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "settings" })}
-          aria-current={current(route.kind === "settings")}
+          aria-current={current(railKind === "settings")}
           title="Settings"
         >
-          <SettingsIcon size={20} strokeWidth={1.75} />
+          <SettingsIcon size={18} />
           <span className={railLabel}>Settings</span>
           {/* v0.30 (D5): the failed-job badge that sat here is gone, and so is the
               `position: relative` that anchored it. v0.20.5 put it on the gear
@@ -765,13 +773,13 @@ export default function App() {
         {/* v0.8.5 §5.2: small, bottom of the rail. `marginTop: auto` stays inline —
             it is this button's own position in the flex column, not rail chrome. */}
         <button
-          className={cn(railButton, route.kind === "trash" ? railButtonActive : railButtonIdle)}
+          className={cn(railButton, railKind === "trash" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "trash" })}
-          aria-current={current(route.kind === "trash")}
+          aria-current={current(railKind === "trash")}
           title="Trash"
-          style={{ marginTop: "auto", opacity: 0.75 }}
+          style={{ marginTop: "auto" }}
         >
-          <Trash2 size={18} strokeWidth={1.75} />
+          <Trash2 size={18} />
           <span className={railLabel}>Trash</span>
         </button>
       </nav>

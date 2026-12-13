@@ -23,6 +23,7 @@ import { flattenTiptap } from '@/db/flatten';
 import { Bloom } from '@/components/ui/bloom';
 import { IconButton } from '@/components/ui/primitives';
 import { ScreenHeader } from '@/components/ui/screen-header';
+import { shortDate } from '@/components/ui/object-row';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { TYPE_META, hasNoMobileViewer } from '@/lib/object-display';
@@ -336,6 +337,7 @@ function NoteBody({ note }: { note: TesseractObject }) {
   // the field exists only while editing. A long press shows the whole title.
   const [editingTitle, setEditingTitle] = useState(false);
   const [showFullTitle, setShowFullTitle] = useState(false);
+  const [thisYear] = useState(() => new Date().getFullYear());
   // Round 11: the phone's own version kept after "Take the desktop's version", from the
   // database (it survives a restart), offered whether or not this screen can edit the note.
   const { data: phoneCopies } = useQuery({
@@ -487,7 +489,7 @@ function NoteBody({ note }: { note: TesseractObject }) {
           ScreenHeader. The title is NOT passed to it — this screen's title is an
           editable field, so the header carries only the back affordance and the
           type, and the field below stays the thing you tap. */}
-      <ScreenHeader title="" eyebrow={TYPE_META[note.type].label} onBack={() => router.back()} />
+      <ScreenHeader title="" className="pb-0" eyebrow={TYPE_META[note.type].label} onBack={() => router.back()} />
       {/* v0.35 (ADR-0055): History sits beside the title rather than in the header's
           `right` slot. This header passes `title=""`, and a `right` would bring back
           the empty title row between the eyebrow and the name that v0.30.4 removed. */}
@@ -562,6 +564,9 @@ function NoteBody({ note }: { note: TesseractObject }) {
                   </Text>
                 </Pressable>
               ) : null}
+              <Text variant="caption" className="mt-1">
+                Edited {shortDate(note.modifiedAt, thisYear)}
+              </Text>
             </View>
           )}
         </View>

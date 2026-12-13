@@ -27,8 +27,9 @@ The first run of any working copy writes the baselines and reports each one as a
 failure (`A snapshot doesn't exist … writing actual`). That is normal. Run it again
 and it passes.
 
-Output lands in `screenshots/desktop/` at the repo root — 41 PNGs plus, after a
-`tour`, `desktop-tour.webm`.
+Output lands in `screenshots/desktop/` at the repo root — 48 PNGs plus, after a
+`tour`, `desktop-tour.webm`. Output is 1x: `toHaveScreenshot` defaults to `scale: "css"`, which
+ignores `deviceScaleFactor`, so a sharper capture must set `scale: "device"` as well.
 
 ### How it runs without Tauri
 
@@ -154,6 +155,41 @@ route has one and by tapping a node found in a live `uiautomator dump` where it 
 not — never by hardcoded coordinates, because the next phone has a different density.
 
 Output lands in `screenshots/mobile/`, and the video beside it.
+
+### Mobile review screenshots
+
+For screenshots that go to outside review models (v0.35). `--fixture` drives only "Tesseract Test",
+built with an invented Vault, so no real note is on the screen.
+
+```
+bun scripts/ui-fixture-request.ts before --main    # origin/main plus only the fixture
+bun scripts/ui-fixture-request.ts round-1          # this checkout, edits included
+
+# Builds what's queued, then exits. Without --once it keeps watching until Ctrl+C.
+wsl -d Ubuntu-24.04 bash /mnt/c/<this checkout>/scripts/build-ui-fixture-apk.sh --once
+# tmp/mobile-polish/out/<label>.status says "done", and <label>.apk is beside it
+adb install -r tmp/mobile-polish/out/round-1.apk
+
+bun run screens:mobile -- --fixture --theme dark --out <dir>
+bun run screens:mobile -- --fixture --theme light --out <dir>
+```
+
+What `--fixture` adds, all of it from the safety rules in `paired-test-runs.md`:
+
+- It refuses any app but the test one, because it clears that app's data first. That reseeds the
+  Vault, so "2 hours ago" reads the same every round.
+- Before every tap, key, swipe and link, the test app must be focused and on top, the phone unlocked,
+  and no notification posted in the last 12 seconds. It waits up to 10 minutes, then stops. It never
+  dismisses the lock screen. The gate reads notification times only, never their text.
+- The status bar is cropped from `screencap`'s raw pixels, so its icons never reach this machine's disk.
+  The gate runs again after each shot, and the shot is retaken if a notification arrived.
+
+It refuses `--video`, because a recording can't be cropped before it reaches this PC. A query may use only
+letters, digits, spaces, dots, dashes and underscores, because `adb shell` hands it to a shell on the phone.
+
+Do Not Disturb on the phone keeps the gate from waiting. Look at each shot before it goes anywhere: the
+gate can't see an app drawing over the screen on its own. In v0.35 that caught a screen-time overlay
+in three rounds and a live sports score in another.
 
 ### Search is two machines
 

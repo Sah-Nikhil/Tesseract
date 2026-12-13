@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { exportToSvg } from "@excalidraw/excalidraw";
-import { Pin } from "lucide-react";
+import { PencilLine, Pin } from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
 import type { CanvasObject } from "@tesseract/shared";
 import { summarize } from "../lib/tiptap";
@@ -9,6 +9,7 @@ import { drawingFilesForThumb, liveFileIds, type DrawingFilesMap } from "../lib/
 import { titleFor } from "../lib/objectTitle";
 import TypeIcon from "./TypeIcon";
 import "./object-card.css";
+import { objectTypeLabel } from "../lib/objectTypeLabel";
 
 /**
  * v0.17 Commit A: the *contents* of an Object card, extracted out of
@@ -77,10 +78,10 @@ export function DrawingThumb({ content, drawingId }: { content: string | null; d
       alive = false;
     };
   }, [content, drawingId]);
-  return src ? <img src={src} alt="" /> : <span style={{ fontSize: 28 }}>✏️</span>;
+  return src ? <img src={src} alt="" /> : <PencilLine size={22} style={{ color: "var(--muted-foreground)" }} />;
 }
 
-/* eslint-enable @typescript-eslint/no-explicit-any */
+/* eslint-enable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument */
 
 export default function ObjectCard({
   object: o,
@@ -106,7 +107,7 @@ export default function ObjectCard({
           {snippetFor(o) && <div className="card-snippet">{snippetFor(o)}</div>}
         </div>
       )}
-      <div className="card-kind">
+      {!(body && o.type === "custom_canvas") && <div className="card-kind">
         {/* v0.19.1: inside a box, the pin glyph marks a card the box is HOLDING
             (`boxPlaced`), not one that is merely filed — every filed card is
             `pinned` (membership, ADR-0002/D7), so showing that would put a pin on
@@ -114,11 +115,11 @@ export default function ObjectCard({
         {(o.primaryCollectionId ? o.boxPlaced : o.pinned) && (
           <Pin size={11} style={{ flexShrink: 0, color: "var(--accent-text)" }} />
         )}
-        <TypeIcon type={o.type} size={12} /> {o.type.replace("_", " ")}
+        <TypeIcon type={o.type} size={13} /> {objectTypeLabel(o.type)}
         {/* v0.16.1: voice memos only — formatDuration is null for every
             other type, so the meta row is unchanged elsewhere. */}
         {formatDuration(o.durationMs) && <span>· {formatDuration(o.durationMs)}</span>}
-      </div>
+      </div>}
     </>
   );
 }

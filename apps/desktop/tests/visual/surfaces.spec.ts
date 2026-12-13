@@ -27,7 +27,7 @@ test("a Custom Canvas", async ({ page }) => {
 test("the drawing editor", async ({ page }) => {
   await open(page);
   await boardReady(page);
-  await page.locator(".board-card").filter({ hasText: "canvas drawing" }).first().dblclick();
+  await page.locator(".board-card").filter({ hasText: "Drawing" }).first().dblclick();
   // Excalidraw is a large lazy chunk and mounts its own canvas element.
   await page.waitForTimeout(2500);
   await expect(page).toHaveScreenshot("drawing-editor.png");

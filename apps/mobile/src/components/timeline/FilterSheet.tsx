@@ -271,7 +271,7 @@ function DayCell({
           flex: 1,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: banded ? tokens.secondary : 'transparent',
+          backgroundColor: banded ? tokens['accent-subtle'] : 'transparent',
           borderTopLeftRadius: state === 'start' ? RADIUS.pill : 0,
           borderBottomLeftRadius: state === 'start' ? RADIUS.pill : 0,
           borderTopRightRadius: state === 'end' ? RADIUS.pill : 0,

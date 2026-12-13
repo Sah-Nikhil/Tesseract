@@ -39,7 +39,7 @@ export function Group({ label, footnote, className, children }: GroupProps) {
   return (
     <View className={className}>
       {label ? (
-        <Text variant="overline" className="mb-2 ml-1">
+        <Text variant="overline" className="mb-2">
           {label}
         </Text>
       ) : null}
@@ -54,7 +54,7 @@ export function Group({ label, footnote, className, children }: GroupProps) {
       </Surface>
 
       {footnote ? (
-        <Text variant="caption" className="mt-2 ml-1 mr-1">
+        <Text variant="caption" className="mt-2">
           {footnote}
         </Text>
       ) : null}
