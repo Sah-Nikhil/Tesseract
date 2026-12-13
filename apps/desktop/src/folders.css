@@ -316,40 +316,50 @@
 
 .collection-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  /* Capped columns: with `1fr` a shelf of two folders stretched each to half the pane,
+     and a drawn folder that wide reads as a banner, not a folder. */
+  grid-template-columns: repeat(auto-fill, minmax(164px, 208px));
   justify-content: start;
-  gap: 8px;
-  /* Top pad: nothing sits above the shelf grid, so it would otherwise be flush
-     against the content header. */
-  padding: 0;
+  gap: 22px 18px;
+  /* Room for the folders' lean and open flap, which reach a few px past their box. */
+  padding: 6px 2px 4px;
 }
 
-/* A compact card: the small drawn folder on the left, the name and the counts stacked
-   beside it. It says the same as the big tile did in a third of the height. */
+/* A Quick Open folder (2026-12-14): a drawn folder — tab and back panel, two sheets
+   inside, and a frosted front the sheets show through — with the name and contents in
+   words beneath. The same object as the phone's `collection-tile.tsx`: tab 46% x 20%,
+   body from 13%, 1.6:1. Hover or an Object dragged over it tips the front open; the
+   folder leans slightly toward the pointer (`--lean-*`, set from CollectionCard.tsx). */
 .collection-card {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  column-gap: 11px;
-  align-items: center;
-  padding: 9px 12px 9px 11px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  --lean-x: 0deg;
+  --lean-y: 0deg;
+  --folder-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --folder-back: color-mix(in oklch, var(--accent-subtle) 84%, var(--foreground));
+  --folder-sheet: var(--card);
+  --folder-front: color-mix(in oklch, var(--accent-subtle) 72%, transparent);
+  --folder-edge: color-mix(in oklch, var(--card) 85%, transparent);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 12px;
   cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
 }
-.collection-card:hover {
-  background: var(--accent);
+.dark .collection-card {
+  /* Dark: the back steps toward the ground (black took the tab with it), the sheets are
+     a lit grey, and the front's edge catches the warm light like every raised surface. */
+  --folder-back: color-mix(in oklch, var(--accent-subtle) 70%, var(--background));
+  --folder-sheet: color-mix(in oklch, var(--foreground) 18%, var(--card));
+  --folder-front: color-mix(in oklch, var(--accent-subtle) 80%, transparent);
+  --folder-edge: var(--hairline-top);
 }
 .collection-card:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: 4px;
 }
 /* Drop an Object here to file it — the same affordance the tree rows use. */
 .collection-card.drag-over {
   outline: 2px dashed var(--primary);
-  outline-offset: -2px;
+  outline-offset: 4px;
 }
 /* The card being dragged along the shelf; the others shift under it. */
 .collection-card.dragging {
@@ -357,35 +367,126 @@
 }
 
 .collection-card-art {
-  grid-row: 1 / span 2;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: var(--muted);
-  color: var(--muted-foreground);
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.6;
+  transform: perspective(700px) rotateX(var(--lean-x)) rotateY(var(--lean-y));
+  transition: transform 260ms var(--folder-ease);
+}
+.collection-card-tab,
+.collection-card-back {
+  position: absolute;
+  background: var(--folder-back);
+}
+.collection-card-tab {
+  left: 0;
+  top: 0;
+  width: 46%;
+  height: 20%;
+  border-radius: 8px 8px 0 0;
+}
+.collection-card-back {
+  inset: 13% 0 0 0;
+  /* Square under the tab, so the two read as one piece. */
+  border-radius: 0 10px 10px 10px;
 }
 
-.collection-card-chips {
-  grid-column: 2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-  line-height: 18px;
-  color: var(--muted-foreground);
+.collection-card-sheet {
+  position: absolute;
+  inset: 21% 9% 14% 7%;
+  border-radius: 6px;
+  background: var(--folder-sheet);
+  box-shadow: var(--shadow-sm);
+  transform: rotate(-2.5deg);
+  transition: transform 320ms var(--folder-ease);
 }
+.collection-card-sheet + .collection-card-sheet {
+  inset: 25% 6% 14% 13%;
+  transform: rotate(2deg);
+}
+
+/* The front. Frosted rather than solid so the sheets behind it show as shapes. */
+.collection-card-body {
+  position: absolute;
+  inset: 34% 0 0 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 0 11px 9px 12px;
+  border-radius: 10px;
+  background: var(--folder-front);
+  backdrop-filter: blur(10px) saturate(1.25);
+  box-shadow: inset 0 1px 0 var(--folder-edge), var(--shadow-sm);
+  transform-origin: 50% 100%;
+  transform: perspective(600px) rotateX(0deg);
+  transition:
+    transform 320ms var(--folder-ease),
+    box-shadow 320ms var(--folder-ease);
+}
+.collection-card-initial {
+  font-size: 22px;
+  line-height: 1;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: -0.02em;
+  color: var(--accent-text);
+}
+.collection-card-origin {
+  align-self: flex-end;
+  display: grid;
+  place-items: center;
+  color: var(--accent-text);
+  opacity: 0.75;
+}
+
+/* Open: the front tips toward you and the sheets rise. Also while an Object is dragged
+   over it, so filing reads as dropping into the folder. Not while this card is the one
+   being dragged along the shelf. */
+.collection-card:hover:not(.dragging) .collection-card-body,
+.collection-card.drag-over .collection-card-body {
+  transform: perspective(600px) rotateX(-24deg);
+  box-shadow: inset 0 1px 0 var(--folder-edge), var(--shadow-md);
+}
+.collection-card:hover:not(.dragging) .collection-card-sheet,
+.collection-card.drag-over .collection-card-sheet {
+  transform: translateY(-16%) rotate(-4deg);
+}
+.collection-card:hover:not(.dragging) .collection-card-sheet + .collection-card-sheet,
+.collection-card.drag-over .collection-card-sheet + .collection-card-sheet {
+  transform: translateY(-10%) rotate(3.5deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collection-card-art,
+  .collection-card-sheet,
+  .collection-card-body {
+    transition: none;
+  }
+  .collection-card-art {
+    transform: none;
+  }
+}
+
 .collection-card-name {
   /* min-width:0 is what actually lets the clamp happen — a flex item's default
      min-width:auto refuses to shrink below its text and would widen the card. */
-  grid-column: 2;
-  width: 100%;
   min-width: 0;
+  margin-top: 10px;
+  padding: 0 2px;
   font-size: 13.5px;
   font-weight: var(--font-weight-medium);
   line-height: 19px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.collection-card-chips {
+  min-width: 0;
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--muted-foreground);
 }

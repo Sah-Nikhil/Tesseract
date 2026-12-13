@@ -170,7 +170,10 @@ export const LIGHT: Palette = {
   warn: 'oklch(0.5300 0.1100 65)',
   success: 'oklch(0.5500 0.1100 155)',
   info: 'oklch(0.5500 0.1200 250)', // same L/C band as success, blue hue
-  'accent-subtle': 'oklch(0.9420 0.0140 72)', // a paler secondary
+  // A pale tan. Was C 0.014 at L 0.942 (#f2ebe2), which on the phone's white folders,
+  // captures and active tab read as washed-out grey rather than brown; this keeps it a
+  // quiet fill but lets the hue show (2026-12-14).
+  'accent-subtle': 'oklch(0.9300 0.0260 70)',
   'accent-text': 'oklch(0.4341 0.0392 41.9938)', // == primary, for text-on-subtle
   'accent-border': 'oklch(0.7600 0.0350 60)',
   'accent-soft': 'oklch(0.9200 0.0651 74.3695)',

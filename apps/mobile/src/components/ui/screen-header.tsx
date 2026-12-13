@@ -48,6 +48,10 @@ export interface ScreenHeaderProps {
    *  to one line put "…re-transcriptio…" on the one screen meant to show all of
    *  it while the Timeline row above it wrapped to two. */
   titleLines?: number;
+  /** Where a one-line title is cut. Folder and tag names often share a long prefix
+   *  ("Research - 2025 Q1", "Research - 2025 Q2"), so their screens cut the middle and
+   *  keep the end that tells them apart. Android honours `middle` only on one line. */
+  titleEllipsize?: 'tail' | 'middle';
   className?: string;
 }
 
@@ -59,6 +63,7 @@ export function ScreenHeader({
   onBack,
   variant = 'default',
   titleLines = 1,
+  titleEllipsize = 'tail',
   className,
 }: ScreenHeaderProps) {
   const insets = useSafeAreaInsets();
@@ -114,6 +119,7 @@ export function ScreenHeader({
             <Text
               variant={variant === 'hero' ? 'display' : 'title'}
               numberOfLines={titleLines}
+              ellipsizeMode={titleLines === 1 ? titleEllipsize : 'tail'}
               className="flex-shrink"
             >
               {title}
@@ -122,7 +128,15 @@ export function ScreenHeader({
           </View>
 
           {right ? (
-            <View className="ml-2 flex-row items-center gap-1">{right}</View>
+            // Optical, not geometric: a hero title is one capital and then lowercase, so its
+            // ink sits lower than its cap height's centre, and an action centred on the line
+            // box read as high. 3dp is the gap between the two centres, measured on Notes.
+            <View
+              className="ml-2 flex-row items-center gap-1"
+              style={variant === 'hero' ? { transform: [{ translateY: 3 }] } : undefined}
+            >
+              {right}
+            </View>
           ) : null}
         </View>
       ) : null}

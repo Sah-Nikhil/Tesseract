@@ -67,7 +67,10 @@ function NoteRow({
           )}
         >
       <div
-        className="group-focus-within/row:pr-14 group-hover/row:pr-14"
+        // Dark: a step heavier and full foreground, against a dimmer snippet below. With
+        // light text on a dark ground the two lines sat 0.2 L apart at weights 470 and 380,
+        // and the title stopped reading as the row's name. Light keeps its values.
+        className="font-medium text-foreground group-focus-within/row:pr-14 group-hover/row:pr-14 dark:font-semibold"
         style={{
           // minWidth:0 — a flex child's default `min-width:auto` refuses to shrink
           // below its content, so the ellipsis never engaged and a long title
@@ -81,7 +84,6 @@ function NoteRow({
           gap: 5,
           fontSize: 13.5,
           lineHeight: "19px",
-          fontWeight: "var(--font-weight-medium)",
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{title || "New note"}</span>
@@ -126,10 +128,12 @@ function NoteRow({
           can't wrap, sets the row's intrinsic width, and the sidebar grows a
           horizontal scrollbar. Clamped to two lines so one link doesn't eat the row. */}
       <div
+        // Dark only: muted-foreground pulled 10% toward the ground. 4.5:1 still holds on the
+        // selected row's `accent-subtle`, the darkest-contrast ground this line sits on.
+        className="text-muted-foreground dark:text-[color:color-mix(in_oklch,var(--muted-foreground)_90%,var(--background))]"
         style={{
           fontSize: 12.5,
           lineHeight: "18px",
-          color: "var(--muted-foreground)",
           marginTop: 1,
           overflowWrap: "anywhere",
           display: "-webkit-box",

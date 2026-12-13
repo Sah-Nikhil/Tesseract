@@ -232,7 +232,12 @@ export default function BrowseScreen() {
     return (
       <View className="flex-1 bg-background">
         <Bloom />
-        <ScreenHeader eyebrow="Tag" title={openTag.name} onBack={() => setOpenTag(null)} />
+        <ScreenHeader
+          eyebrow="Tag"
+          title={openTag.name}
+          titleEllipsize="middle"
+          onBack={() => setOpenTag(null)}
+        />
         <MemberList objects={tagMembers} empty={EMPTY_TAG} />
       </View>
     );
@@ -248,6 +253,7 @@ export default function BrowseScreen() {
         <ScreenHeader
           eyebrow="Collection"
           title={openCollection.name}
+          titleEllipsize="middle"
           onBack={() => setOpenCollection(null)}
         />
         <MemberList objects={members} empty={EMPTY_COLLECTION} />

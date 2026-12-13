@@ -6,6 +6,7 @@ import type { CollectionWithCount } from '@/db/queries';
 import { useIsDark } from '@/hooks/use-is-dark';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
+import type { IoniconName } from './primitives';
 import { PressableSurface } from './pressable-surface';
 import { RADIUS } from './surface';
 import { Text } from './text';
@@ -36,10 +37,17 @@ import { Text } from './text';
  */
 
 /** Where the tab ends and the body begins, as a fraction of the art's height. Same
- *  proportions as `folders.css`'s `.collection-card-tab` / `.collection-card-body`. */
+ *  proportions as `folders.css`'s `.collection-card-tab` / `.collection-card-back` (the desktop's front panel sits lower,
+ *  over two drawn sheets, which the phone doesn't draw). */
 const TAB_W = '46%';
 const TAB_H = '20%';
 const BODY_TOP = '13%';
+
+/** The origin glyph and the words a screen reader hears for it. */
+const ORIGIN = {
+  user: { icon: 'person-outline', label: 'created by you' },
+  sync: { icon: 'sync-outline', label: 'created by Sync' },
+} as const satisfies Record<string, { icon: IoniconName; label: string }>;
 
 export function CollectionTile({
   collection,
@@ -62,17 +70,25 @@ export function CollectionTile({
   const isDark = useIsDark();
 
   // An initial tells folders apart; the same icon on each said nothing, and none at all
-  // looked unfinished. Unfiled isn't a folder anyone named, so it keeps its tray. Sparkles
-  // still mark a Collection Sync proposed rather than one you made (ADR-0024).
+  // looked unfinished. Unfiled isn't a folder anyone named, so it keeps its tray.
   const initial = Array.from(collection.name.trim())[0]?.toUpperCase() ?? '';
-  const proposedBySync = !unfiled && collection.createdBy !== 'user';
+  // Who made it, on every folder rather than only Sync's (ADR-0024): a mark on some tiles
+  // and nothing on the rest read as decoration. Sync's mark is the sync glyph, not sparkles:
+  // `createdBy` says only that the Sync process made it (CONTEXT.md), not that a model
+  // did, so sparkles overclaimed. The words match the desktop's Folder header
+  // ("Created by you" / "Created by Sync").
+  const origin = unfiled ? null : collection.createdBy === 'user' ? ORIGIN.user : ORIGIN.sync;
 
   return (
     <PressableSurface
       onPress={onPress}
-      accessibilityLabel={`${collection.name}, ${collection.memberCount} ${
-        collection.memberCount === 1 ? 'object' : 'objects'
-      }`}
+      accessibilityLabel={[
+        collection.name,
+        origin?.label,
+        `${collection.memberCount} ${collection.memberCount === 1 ? 'object' : 'objects'}`,
+      ]
+        .filter(Boolean)
+        .join(', ')}
       style={{ width }}
     >
       <View style={{ width: '100%', aspectRatio: 1.6 }}>
@@ -123,9 +139,14 @@ export function CollectionTile({
               {initial}
             </Text>
           )}
-          {proposedBySync ? (
-            <View style={{ position: 'absolute', top: 8, right: 8 }}>
-              <Ionicons name="sparkles-outline" size={13} color={tokens['accent-text']} />
+          {origin ? (
+            // Decorative to a screen reader: the tile's own label already says it.
+            <View
+              style={{ position: 'absolute', top: 8, right: 8 }}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
+              <Ionicons name={origin.icon} size={14} color={tokens['accent-text']} />
             </View>
           ) : null}
         </View>
