@@ -13,6 +13,8 @@ import { textSelectionColors } from '@/lib/text-selection'
 import { getDb } from '@/db'
 import { patchLocalObject } from '@/db/queries'
 import { runSync } from '@/api/sync'
+import { NoteRestoringError } from '@/lib/note-session'
+import { showToast } from '@/lib/toast'
 
 /** Every query that renders an Object's title. A rename touches one row but shows
  *  on several surfaces, and mobile has no shared invalidator like desktop's
@@ -67,7 +69,17 @@ function RenameModal({ target, onClose }: { target: RenameTarget; onClose: () =>
     const next = value.trim() || null
     onClose()
     const db = await getDb()
-    await patchLocalObject(db, target.id, { title: next })
+    try {
+      await patchLocalObject(db, target.id, { title: next })
+    } catch (e) {
+      // v0.35 (ADR-0055 amendment 2): a phone restore of this note holds its row; the
+      // rename is refused rather than written around the restore.
+      if (e instanceof NoteRestoringError) {
+        showToast('This note is being restored. Rename it again when that finishes.')
+        return
+      }
+      throw e
+    }
     await Promise.all(TITLE_QUERY_KEYS.map((key) => qc.invalidateQueries({ queryKey: key })))
     void qc.invalidateQueries({ queryKey: ['note', target.id] })
     // Best-effort: the row is already flagged needs_push, so a failure here only

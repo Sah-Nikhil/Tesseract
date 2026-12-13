@@ -23,6 +23,8 @@ import {
   useSearchHistory,
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
+import { getObject, isNotFound } from "../lib/api";
+import { onObjectsChanged } from "../lib/objectsChanged";
 import { titleFor } from "../lib/objectTitle";
 import { AnimatedInspector } from "../components/Inspector";
 import FilterBar from "../components/FilterBar";
@@ -194,6 +196,64 @@ export default function Search({
 
   const historyItems = historyQ.data ?? [];
   const historyVisible = historyOpen && historyItems.length > 0;
+
+  // v0.36 fix round 5 (review: results stayed stale after a phone edit). The results are
+  // this screen's own state, not a query, so `objects-changed` reaches them here: each shown
+  // result the phone changed is re-read in place (order, picks and board positions kept);
+  // one moved to the Trash or gone drops out. An event with no ids (a phone Sync) re-reads
+  // them all. The ranking itself isn't re-run; run the search again for that.
+  const resultsRef = useRef<TesseractObject[]>([]);
+  useEffect(() => {
+    resultsRef.current = results;
+  }, [results]);
+  // Fix round 7 (review r6, P2-3): reads can finish out of order. Each refresh of an object
+  // takes a number; only the newest refresh of it may change its result, and only while the
+  // same search is shown (`searchSeq`), so a slow older read never overwrites a newer one and
+  // a read started for one search never edits (or removes from) the next.
+  const refreshGen = useRef(new Map<string, number>());
+  useEffect(
+    () =>
+      onObjectsChanged((ids) => {
+        const shown = resultsRef.current;
+        const stale = ids.length === 0 ? shown.map((o) => o.id) : shown.filter((o) => ids.includes(o.id)).map((o) => o.id);
+        if (stale.length === 0) return;
+        const seq = searchSeq.current;
+        const gens = new Map(stale.map((id) => [id, (refreshGen.current.get(id) ?? 0) + 1] as const));
+        for (const [id, gen] of gens) refreshGen.current.set(id, gen);
+        // Fix round 6 (review r5, P2-4): only a confirmed "not found" (or a row in the Trash)
+        // drops a result; any other failure keeps it as it was and says the refresh failed.
+        type Read = { kind: "row"; row: TesseractObject | null } | { kind: "missing" } | { kind: "failed"; why: string };
+        void Promise.all(
+          stale.map((id) =>
+            getObject(id).then(
+              (row): [string, Read] => [id, { kind: "row", row }],
+              (e: unknown): [string, Read] => (isNotFound(e) ? [id, { kind: "missing" }] : [id, { kind: "failed", why: String(e) }]),
+            ),
+          ),
+        ).then((rows) => {
+          if (seq !== searchSeq.current) return;
+          const current = rows.filter(([id]) => refreshGen.current.get(id) === gens.get(id));
+          if (current.length === 0) return;
+          const fresh = new Map(current);
+          const failed = current.filter(([, r]) => r.kind === "failed");
+          if (failed.length > 0) {
+            const why = (failed[0][1] as { why: string }).why;
+            toast.error(
+              `Couldn't refresh ${failed.length === 1 ? "a search result" : `${failed.length} search results`} after a phone change: ${why}`,
+            );
+          }
+          setResults((cur) =>
+            cur.flatMap((o) => {
+              const r = fresh.get(o.id);
+              if (!r || r.kind === "failed") return [o];
+              if (r.kind === "missing" || !r.row || r.row.deletedAt != null) return [];
+              return [{ ...o, ...r.row }];
+            }),
+          );
+        });
+      }),
+    [],
+  );
 
   const hasFilters = Boolean(
     filter.types?.length ||

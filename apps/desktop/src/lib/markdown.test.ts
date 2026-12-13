@@ -173,3 +173,78 @@ describe("v0_13 markdown codec", () => {
     expect(doc.content?.length).toBeGreaterThan(0);
   });
 });
+
+// v0.34: what the new editor rules create must survive a markdown note's save and
+// reload — a lettered list typed as `a. `, nested lists, and a table made from a
+// `| a | b |` line (a header row plus an empty body row).
+describe("v0_34 markdown codec", () => {
+  test("v0_34 a lettered list keeps its letters through save and reload", () => {
+    const { doc, back } = roundTrips("a. one\nb. two");
+    const list = doc.content?.[0] as TiptapJSONDoc;
+    expect(list.type).toBe("orderedList");
+    expect((list.attrs as { type?: string }).type).toBe("a");
+    expect(back).toContain("a. one");
+    expect(back).toContain("b. two");
+  });
+
+  test("v0_34 the doc the a. input rule builds serializes as a lettered list", () => {
+    const doc: TiptapJSONDoc = {
+      type: "doc",
+      content: [
+        {
+          type: "orderedList",
+          attrs: { type: "a", start: 1 },
+          content: [
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "first" }] }] },
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "second" }] }] },
+          ],
+        },
+      ],
+    };
+    const md = docToMarkdown(doc);
+    expect(md).toContain("a. first");
+    expect(md).toContain("b. second");
+    const again = markdownToDoc(md, noAttachments).content?.[0] as TiptapJSONDoc;
+    expect((again.attrs as { type?: string }).type).toBe("a");
+  });
+
+  test("v0_34 nested bullet and numbered lists keep their nesting", () => {
+    const { doc } = roundTrips("- top\n  - inner\n    - deepest\n\n1. one\n   1. one-one");
+    const bullets = doc.content?.[0] as TiptapJSONDoc;
+    expect(bullets.type).toBe("bulletList");
+    const inner = bullets.content?.[0]?.content?.[1] as TiptapJSONDoc;
+    expect(inner.type).toBe("bulletList");
+    expect(inner.content?.[0]?.content?.[1]?.type).toBe("bulletList");
+    const ordered = doc.content?.[1] as TiptapJSONDoc;
+    expect(ordered.type).toBe("orderedList");
+    expect(ordered.content?.[0]?.content?.[1]?.type).toBe("orderedList");
+  });
+
+  test("v0_34 a table made from | a | b | (empty body row) saves as GFM and reloads as a table", () => {
+    const cell = (type: string, text?: string): TiptapJSONDoc => ({
+      type,
+      content: [{ type: "paragraph", content: text ? [{ type: "text", text }] : [] }],
+    });
+    const doc: TiptapJSONDoc = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            { type: "tableRow", content: [cell("tableHeader", "a"), cell("tableHeader", "b")] },
+            { type: "tableRow", content: [cell("tableCell", "1"), cell("tableCell")] },
+          ],
+        },
+        { type: "paragraph" },
+      ],
+    };
+    const md = docToMarkdown(doc);
+    expect(md).toMatch(/\|\s*a\s*\|\s*b\s*\|/);
+    expect(md).toMatch(/\|\s*-+\s*\|\s*-+\s*\|/);
+    const table = markdownToDoc(md, noAttachments).content?.[0] as TiptapJSONDoc;
+    expect(table.type).toBe("table");
+    expect(table.content?.length).toBe(2);
+    expect(table.content?.[0]?.content?.[0]?.type).toBe("tableHeader");
+    expect(textOf(table)).toBe("ab1");
+  });
+});

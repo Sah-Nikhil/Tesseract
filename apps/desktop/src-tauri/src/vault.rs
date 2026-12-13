@@ -302,6 +302,61 @@ pub struct VaultConfig {
     /// until then, when `sync::config::RETAG_SECONDS_PER_OBJECT` is used. Not a setting.
     #[serde(default)]
     pub retag_seconds_per_object: Option<f64>,
+    /// v0.35 (ADR-0055): how many days of Note version history to keep — 7, 30, 90 or
+    /// 365, or `null` for forever. Default 30. The daily prune drops versions older than
+    /// this (`commands::versions::prune_versions_core`). A plain number, so a future plan
+    /// gate can cap it without a schema change.
+    ///
+    /// Missing reads as 30, not as forever (`null` is a choice the user made); anything
+    /// that isn't a positive whole number or `null` also reads as 30, because a strict
+    /// read failing the whole file would send the app to FirstRun.
+    #[serde(default = "default_version_history_days", deserialize_with = "lenient_version_history_days")]
+    pub version_history_days: Option<u32>,
+}
+
+/// v0.35: the choices Settings offers. `None` (forever) is the fifth.
+pub const VERSION_HISTORY_DAY_CHOICES: [u32; 4] = [7, 30, 90, 365];
+
+pub fn default_version_history_days() -> Option<u32> {
+    Some(30)
+}
+
+fn lenient_version_history_days<'de, D>(d: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v {
+        serde_json::Value::Null => None,
+        serde_json::Value::Number(n) => match n.as_u64() {
+            Some(days) if days > 0 => Some(u32::try_from(days).unwrap_or(u32::MAX)),
+            _ => default_version_history_days(),
+        },
+        _ => default_version_history_days(),
+    })
+}
+
+/// v0.35: a Settings write of `versionHistoryDays`. Refused unless it is one of the
+/// offered choices or forever: the setting will be capped by a plan one day, and a
+/// write path that stored any number would be the hole in that cap.
+fn apply_version_history_days(cfg: &mut VaultConfig, days: Option<u32>) -> Result<(), String> {
+    if let Some(d) = days {
+        if !VERSION_HISTORY_DAY_CHOICES.contains(&d) {
+            return Err(format!("unsupported version history length: {d} days"));
+        }
+    }
+    cfg.version_history_days = days;
+    Ok(())
+}
+
+/// `Option<Option<T>>` for a patch field where `null` is a value: absent → `None`,
+/// `null` → `Some(None)`.
+fn present_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 /// v0.31.11 (ADR-0050): the three values of `VaultConfig::transcription_mode`.
@@ -831,6 +886,9 @@ pub struct SettingsPatch {
     /// sentence instead of failing the whole patch inside serde.
     #[serde(default)]
     pub transcription_mode: Option<String>,
+    /// v0.35 (ADR-0055): 7, 30, 90, 365, or `null` for forever. Absent leaves it alone.
+    #[serde(default, deserialize_with = "present_option")]
+    pub version_history_days: Option<Option<u32>>,
 }
 
 /// v0.31.11: the patch's write of the mode, split out so it has a test without an
@@ -936,6 +994,9 @@ fn apply_settings_patch(
         if cfg.transcription_mode != before {
             cfg.transcription_mode_changed_at = crate::commands::objects::now_ms() as u64;
         }
+    }
+    if let Some(days) = patch.version_history_days {
+        apply_version_history_days(cfg, days)?;
     }
     Ok(effects)
 }
@@ -1150,6 +1211,7 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         transcription_mode: TranscriptionMode::default(),
         transcription_mode_changed_at: 0,
         retag_seconds_per_object: None,
+        version_history_days: default_version_history_days(),
     }
 }
 
@@ -1957,6 +2019,47 @@ mod tests {
         let patch: SettingsPatch = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         let effects = apply_settings_patch(&mut cfg, patch).unwrap();
         assert!(!effects.rebind_requested, "a theme change must not restart the server");
+    }
+
+    /// v0.35 (ADR-0055): `versionHistoryDays` defaults to 30 on an upgrading config,
+    /// keeps `null` as "forever", and reads anything else odd as 30 rather than failing
+    /// the whole file (which would send the app to FirstRun).
+    #[test]
+    fn v0_35_version_history_days_reads_leniently_and_defaults_to_30() {
+        let read = |extra: &str| -> Option<u32> {
+            let json = format!(r#"{{"vaultPath":"C:/vault"{extra}}}"#);
+            serde_json::from_str::<VaultConfig>(&json).unwrap().version_history_days
+        };
+        assert_eq!(read(""), Some(30), "missing is the default, not forever");
+        assert_eq!(read(r#","versionHistoryDays":null"#), None, "null is forever");
+        assert_eq!(read(r#","versionHistoryDays":90"#), Some(90));
+        assert_eq!(read(r#","versionHistoryDays":"lots""#), Some(30));
+        assert_eq!(read(r#","versionHistoryDays":-4"#), Some(30));
+        assert_eq!(read(r#","versionHistoryDays":0"#), Some(30));
+        let fresh = fresh_config(Path::new("C:/vault"), None);
+        assert_eq!(fresh.version_history_days, Some(30));
+        // Round trip: forever is written as null and read back as forever.
+        let mut cfg = fresh;
+        cfg.version_history_days = None;
+        let back: VaultConfig = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(back.version_history_days, None);
+    }
+
+    #[test]
+    fn v0_35_the_settings_patch_sets_version_history_to_a_choice_or_forever() {
+        let mut cfg = fresh_config(Path::new("C:/vault"), None);
+        let patch: SettingsPatch = serde_json::from_str(r#"{"versionHistoryDays":365}"#).unwrap();
+        apply_settings_patch(&mut cfg, patch).unwrap();
+        assert_eq!(cfg.version_history_days, Some(365));
+        let patch: SettingsPatch = serde_json::from_str(r#"{"versionHistoryDays":null}"#).unwrap();
+        apply_settings_patch(&mut cfg, patch).unwrap();
+        assert_eq!(cfg.version_history_days, None, "null in the patch means forever");
+        let patch: SettingsPatch = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        apply_settings_patch(&mut cfg, patch).unwrap();
+        assert_eq!(cfg.version_history_days, None, "a patch without the field leaves it alone");
+        let patch: SettingsPatch = serde_json::from_str(r#"{"versionHistoryDays":12}"#).unwrap();
+        assert!(apply_settings_patch(&mut cfg, patch).is_err(), "only the offered lengths are stored");
+        assert_eq!(cfg.version_history_days, None);
     }
 
     /// v0.31.22: a change made on the phone while the desktop was unreachable must not

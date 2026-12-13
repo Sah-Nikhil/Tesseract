@@ -103,26 +103,16 @@ export function liveDevices(devices: Device[]): Device[] {
 }
 
 /**
- * v0.30.3 — which rows Settings → Phone sync shows, as a set of ids.
+ * Which rows Settings → Phone sync shows, as a set of ids: only connected (live) phones.
  *
- * The list holds at most `maxDevices` rows (the user's rule, 2026-09-24). Every live
- * device is always shown. Disconnected (revoked) devices fill whatever room is left,
- * most recently disconnected first, and the rest fade out. So with a limit of 2, one
- * live phone and one disconnected one both show; pair a second phone and the
- * disconnected row goes. If the limit was lowered below the live count ("lowering this
- * revokes nothing"), every live row still shows and no revoked one does.
- *
- * This narrows CONTEXT.md's **Device** rule ("revoking leaves the Device listed"): a
- * revoked row still explains what happened, but only while there is room for it.
+ * 2026-11-22, the user's rule: a disconnected (revoked) phone is no longer listed at all.
+ * This replaces v0.30.3's "revoked rows fill the room left under `maxDevices`", which
+ * showed a struck-through row beside a single live phone and read as a second device.
+ * The revoked rows stay in the database (pairing history, `revoked_at` checks); the list
+ * just doesn't draw them. `maxDevices` is no longer an input.
  */
-export function visibleDeviceIds(devices: Device[], maxDevices: number): Set<string> {
-  const live = liveDevices(devices);
-  const room = Math.max(0, maxDevices - live.length);
-  const revoked = devices
-    .filter((d) => d.revokedAt !== null)
-    .sort((a, b) => (b.revokedAt ?? 0) - (a.revokedAt ?? 0))
-    .slice(0, room);
-  return new Set([...live, ...revoked].map((d) => d.id));
+export function visibleDeviceIds(devices: Device[]): Set<string> {
+  return new Set(liveDevices(devices).map((d) => d.id));
 }
 
 function pendingCount(d: Device): number {

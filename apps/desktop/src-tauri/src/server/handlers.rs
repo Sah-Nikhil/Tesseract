@@ -10,6 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -386,14 +387,27 @@ pub(crate) async fn list_objects(
     }))
 }
 
+/// v0.36: every write route below runs its write through `announce::write_announced`, so
+/// the desktop's screens hear about it (`objects-changed`) once the guard is released, and
+/// only when the Object really changed. The write itself is a plain function over the
+/// connection (`*_write`), which is what the `v0_36_` tests drive.
 pub(crate) async fn create_object(
     State(app): State<AppHandle>,
     Json(input): Json<IncomingObject>,
 ) -> Result<Json<TesseractObject>, ApiError> {
     let state = app.state::<AppState>();
-    let guard = state.db.lock().unwrap();
-    let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
-    Ok(Json(crate::commands::objects::upsert_object_core(conn, &input)?))
+    let ids = [input.id.clone()];
+    let obj = super::announce::write_announced(
+        &state.db,
+        &ids,
+        |conn| create_object_write(conn, &input),
+        super::announce::to_app(&app),
+    )?;
+    Ok(Json(obj))
+}
+
+pub(crate) fn create_object_write(conn: &Connection, input: &IncomingObject) -> Result<TesseractObject, ApiError> {
+    Ok(crate::commands::objects::upsert_object_core(conn, input)?)
 }
 
 /// D8: `Partial<TesseractObject>` plus the `modifiedAt` the client last saw, for the
@@ -413,14 +427,158 @@ pub(crate) async fn patch_object(
     Json(req): Json<PatchRequest>,
 ) -> Result<Response, ApiError> {
     let state = app.state::<AppState>();
+    let ids = [id.clone()];
+    super::announce::write_announced(
+        &state.db,
+        &ids,
+        |conn| patch_object_write(conn, &id, &req),
+        super::announce::to_app(&app),
+    )
+}
+
+pub(crate) fn patch_object_write(conn: &Connection, id: &str, req: &PatchRequest) -> Result<Response, ApiError> {
+    let current = crate::commands::objects::fetch_one(conn, id)?;
+    if current.modified_at > req.modified_at {
+        return Ok(conflict_response(&current));
+    }
+    // v0.35 (ADR-0055): a Note version recorded by this edit says it came from the phone.
+    let updated = crate::commands::objects::patch_object_core_from(
+        conn,
+        id,
+        &req.patch,
+        crate::commands::versions::VersionSource::Phone,
+    )?;
+    Ok(Json(updated).into_response())
+}
+
+// --- GET /objects/:id/versions, GET /objects/:id/versions/:versionId (v0.35, ADR-0055) ---
+
+/// ADR-0055 amendment: every history route answers 403 `lan-fallback-is-cleartext` while
+/// the unencrypted local-Wi-Fi fallback is on, exactly as `/search` does — same token
+/// (`NOTE_HISTORY_BLOCKED_BY_LAN_FALLBACK` = `REMOTE_SEARCH_BLOCKED_BY_LAN_FALLBACK` in
+/// `packages/shared`), checked before the database is touched.
+pub(crate) fn history_gate(allow_lan_fallback: bool) -> Result<(), ApiError> {
+    if crate::commands::versions::history_allowed(allow_lan_fallback) {
+        Ok(())
+    } else {
+        Err(cleartext_refusal())
+    }
+}
+
+/// The refusal `/search` and every history route send while the cleartext LAN fallback is
+/// on: 403, `application/json`, `{"error":"lan-fallback-is-cleartext"}`. The phone matches
+/// on this exact string (`REMOTE_SEARCH_BLOCKED_BY_LAN_FALLBACK` =
+/// `NOTE_HISTORY_BLOCKED_BY_LAN_FALLBACK` in `packages/shared`), so it is a stable token,
+/// not prose, built in one place so the routes can't drift apart. Both die with v0.22.
+pub(crate) const CLEARTEXT_REFUSED: &str = "lan-fallback-is-cleartext";
+
+pub(crate) fn cleartext_refusal() -> ApiError {
+    ApiError(StatusCode::FORBIDDEN, CLEARTEXT_REFUSED.into())
+}
+
+/// The 409 for a stale write, shared by `PATCH /objects/:id` and the version restore: the
+/// current row (the phone takes it, `ConflictError.current`) with the shared contract's
+/// `ConflictResponse.error` alongside, as `application/json`. One builder, so the phone's
+/// one 409 parser reads both routes the same way.
+pub(crate) fn conflict_response(current: &TesseractObject) -> Response {
+    let mut body = serde_json::to_value(current).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(map) = body.as_object_mut() {
+        map.insert(
+            "error".to_string(),
+            serde_json::Value::String("stale: the note changed since this device last saw it".to_string()),
+        );
+    }
+    (StatusCode::CONFLICT, Json(body)).into_response()
+}
+
+fn history_gate_for(app: &AppHandle) -> Result<(), ApiError> {
+    let cfg = crate::vault::read_config(app).ok_or("vault not initialized".to_string())?;
+    history_gate(cfg.allow_lan_fallback)
+}
+
+/// v0.35 amendment: Tauri event after a phone restore, with the Note's id, so an open
+/// History panel (and every Object view) refreshes at once instead of on its 15 s poll.
+/// Mirrored as `NOTE_VERSIONS_CHANGED_EVENT` in `apps/desktop/src/lib/api.ts`.
+pub(crate) const NOTE_VERSIONS_CHANGED_EVENT: &str = "note-versions-changed";
+
+/// The answer to a phone restore: 200 with the row, 409 with the current row (as PATCH
+/// answers a stale write), 410 for a Note in the Trash.
+pub(crate) fn restore_response(outcome: crate::commands::versions::PhoneRestore) -> Result<Response, ApiError> {
+    use crate::commands::versions::PhoneRestore;
+    match outcome {
+        PhoneRestore::Restored(row) => Ok(Json(row).into_response()),
+        PhoneRestore::Stale(current) => Ok(conflict_response(&current)),
+        PhoneRestore::Trashed => Err(ApiError(StatusCode::GONE, "this note is in the Trash".into())),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RestoreRequest {
+    pub(crate) modified_at: i64,
+}
+
+/// `POST /objects/:id/versions/:versionId/restore` (ADR-0055 amendment): the phone restores
+/// through the desktop's own restore (`versions::phone_restore_core`).
+pub(crate) async fn restore_object_version(
+    State(app): State<AppHandle>,
+    Path((id, version_id)): Path<(String, String)>,
+    Json(req): Json<RestoreRequest>,
+) -> Result<Response, ApiError> {
+    history_gate_for(&app)?;
+    let state = app.state::<AppState>();
+    let ids = [id.clone()];
+    let outcome = super::announce::write_announced(
+        &state.db,
+        &ids,
+        |conn| restore_object_version_write(conn, &id, &version_id, req.modified_at),
+        super::announce::to_app(&app),
+    )?;
+    if matches!(outcome, crate::commands::versions::PhoneRestore::Restored(_)) {
+        let _ = app.emit(NOTE_VERSIONS_CHANGED_EVENT, &id);
+    }
+    restore_response(outcome)
+}
+
+pub(crate) fn restore_object_version_write(
+    conn: &Connection,
+    id: &str,
+    version_id: &str,
+    client_modified_at: i64,
+) -> Result<crate::commands::versions::PhoneRestore, ApiError> {
+    Ok(crate::commands::versions::phone_restore_core(
+        conn,
+        id,
+        version_id,
+        client_modified_at,
+        crate::commands::objects::now_ms(),
+    )?)
+}
+
+/// A Note's history, newest first, without bodies. 404 for an unknown Object, a purged
+/// one, or one that isn't a Note (`list_versions_core` says `"not found"`).
+pub(crate) async fn list_object_versions(
+    State(app): State<AppHandle>,
+    Path(id): Path<String>,
+) -> Result<Json<crate::commands::versions::ObjectVersionsResponse>, ApiError> {
+    history_gate_for(&app)?;
+    let state = app.state::<AppState>();
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
-    let current = crate::commands::objects::fetch_one(conn, &id)?;
-    if current.modified_at > req.modified_at {
-        return Ok((StatusCode::CONFLICT, Json(current)).into_response());
-    }
-    let updated = crate::commands::objects::patch_object_core(conn, &id, &req.patch)?;
-    Ok(Json(updated).into_response())
+    let versions = crate::commands::versions::list_versions_core(conn, &id)?;
+    Ok(Json(crate::commands::versions::ObjectVersionsResponse { versions }))
+}
+
+/// One version with its body. 404 unless it belongs to that Note.
+pub(crate) async fn get_object_version(
+    State(app): State<AppHandle>,
+    Path((id, version_id)): Path<(String, String)>,
+) -> Result<Json<crate::commands::versions::ObjectVersion>, ApiError> {
+    history_gate_for(&app)?;
+    let state = app.state::<AppState>();
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
+    Ok(Json(crate::commands::versions::get_version_core(conn, &id, &version_id)?))
 }
 
 // --- GET /collections ---
@@ -451,9 +609,14 @@ pub(crate) async fn approve_insight(
     Json(options): Json<ApproveOptions>,
 ) -> Result<StatusCode, ApiError> {
     let state = app.state::<AppState>();
-    let mut guard = state.db.lock().unwrap();
-    let conn = guard.as_mut().ok_or("vault not initialized".to_string())?;
-    crate::insights::actions::approve_core(conn, &id, &options)?;
+    // v0.36: the Objects the insight names (and those carrying a Tag it names), read under
+    // the same guard as the approval.
+    super::announce::write_announced_with(
+        &state.db,
+        |conn| super::announce::insight_object_ids(conn, &id),
+        |conn| crate::insights::actions::approve_core(conn, &id, &options).map_err(ApiError::from),
+        super::announce::to_app(&app),
+    )?;
     Ok(StatusCode::OK)
 }
 
@@ -461,12 +624,21 @@ pub(crate) async fn dismiss_insight(
     State(app): State<AppHandle>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let state = app.state::<AppState>();
-    let guard = state.db.lock().unwrap();
-    let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
-    crate::insights::actions::dismiss_core(conn, &id)?;
+    {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
+        crate::insights::actions::dismiss_core(conn, &id)?;
+    }
+    // v0.36 review (P3-2): an open desktop Insights screen drops the card at once (it has no
+    // poll), and the rail badge recounts. After the guard, like every emit here.
+    let _ = app.emit(INSIGHTS_CHANGED_EVENT, &id);
     Ok(StatusCode::OK)
 }
+
+/// v0.36 review (P3-2): the phone dismissed an insight; payload is its id. Mirrored as
+/// `INSIGHTS_CHANGED_EVENT` in `apps/desktop/src/lib/api.ts`.
+pub(crate) const INSIGHTS_CHANGED_EVENT: &str = "insights-changed";
 
 // --- GET /search?q=&limit= (v0.25, ADR-0037) ---
 
@@ -498,13 +670,7 @@ pub(crate) async fn search(
     // touches the DB or the embedder — the point is that the query is not acted on.
     let cfg = crate::vault::read_config(&app).ok_or("vault not initialized".to_string())?;
     if !crate::search::remote_search_allowed(cfg.allow_lan_fallback) {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            // The phone matches on this exact string to pick its notice sentence, so
-            // it is a stable token (`REMOTE_SEARCH_BLOCKED_BY_LAN_FALLBACK` in
-            // `packages/shared`) rather than prose. Both halves die with v0.22.
-            "lan-fallback-is-cleartext".into(),
-        ));
+        return Err(cleartext_refusal());
     }
 
     let query = q.get("q").map(String::as_str).unwrap_or("").trim().to_string();
@@ -606,11 +772,12 @@ pub(crate) async fn put_attachment(
         .get("objectId")
         .cloned()
         .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "objectId query param required".into()))?;
-    let mime = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_string();
+    // v0.36.1: parameters dropped (`audio/ogg; codecs=opus` → `audio/ogg`): they are not
+    // part of the file's type, and left in they became the file extension and failed its
+    // check. `application/ogg` is stored as `audio/ogg` (see `upload_mime`).
+    let mime = crate::commands::attachments::upload_mime(
+        headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+    );
     let state = app.state::<AppState>();
     let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized".to_string())?;
     // Refused before anything is read: a bad id or content type must not cost 200 MB of
@@ -633,12 +800,17 @@ pub(crate) async fn put_attachment(
     }
 
     // The guard must not be held across an await, so the row is written after every
-    // await above has finished.
-    let attachment = {
-        let guard = state.db.lock().unwrap();
-        let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
-        crate::commands::attachments::record_attachment(conn, &id, &object_id, &rel, &abs, &mime)?
-    };
+    // await above has finished. v0.36: announced, so an open memo or note shows the file.
+    let ids = [object_id.clone()];
+    let attachment = super::announce::write_announced(
+        &state.db,
+        &ids,
+        |conn| {
+            crate::commands::attachments::record_attachment(conn, &id, &object_id, &rel, &abs, &mime)
+                .map_err(ApiError::from)
+        },
+        super::announce::to_app(&app),
+    )?;
     Ok(Json(attachment))
 }
 
@@ -699,7 +871,13 @@ pub(crate) async fn run_sync(
     // v0.13 D9: HTTP-triggered sync bypasses the unreviewed-import gate outright — a
     // phone hitting this endpoint has no UI to show the "review now / sync anyway"
     // dialog Board.tsx shows the desktop caller. No settings flag scoped for this yet.
-    crate::sync::run_sync(app, Some(true)).await.map(Json).map_err(ApiError::from)
+    let summary = crate::sync::run_sync(app.clone(), Some(true)).await.map_err(ApiError::from)?;
+    // v0.36: Sync re-files and re-tags without collecting ids, so it announces an empty
+    // list and the desktop refreshes its lists. No lock is held here.
+    if super::announce::sync_changed_objects(&summary) {
+        super::announce::emit(&app, super::announce::ObjectsChanged { ids: Vec::new() });
+    }
+    Ok(Json(summary))
 }
 
 // --- Tags / relationships (v0.11 D11 amendment — see docs/records/KNOWN_ISSUES.md §v0.10/§v0.11:
@@ -739,9 +917,14 @@ pub(crate) async fn add_tag(
     Json(body): Json<AddTagBody>,
 ) -> Result<Json<crate::models::Tag>, ApiError> {
     let state = app.state::<AppState>();
-    let guard = state.db.lock().unwrap();
-    let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
-    Ok(Json(crate::commands::tags::add_tag_core(conn, &object_id, &body.name)?))
+    let ids = [object_id.clone()];
+    let tag = super::announce::write_announced(
+        &state.db,
+        &ids,
+        |conn| crate::commands::tags::add_tag_core(conn, &object_id, &body.name).map_err(ApiError::from),
+        super::announce::to_app(&app),
+    )?;
+    Ok(Json(tag))
 }
 
 pub(crate) async fn remove_tag(
@@ -749,9 +932,13 @@ pub(crate) async fn remove_tag(
     Path((object_id, tag_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let state = app.state::<AppState>();
-    let guard = state.db.lock().unwrap();
-    let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
-    crate::commands::tags::remove_tag_core(conn, &object_id, &tag_id)?;
+    let ids = [object_id.clone()];
+    super::announce::write_announced(
+        &state.db,
+        &ids,
+        |conn| crate::commands::tags::remove_tag_core(conn, &object_id, &tag_id).map_err(ApiError::from),
+        super::announce::to_app(&app),
+    )?;
     Ok(StatusCode::OK)
 }
 

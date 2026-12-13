@@ -1,4 +1,7 @@
 .ProseMirror {
+  /* v0.34: table rules and image frames. `--border` alone nearly vanishes on the
+     dark card, so this mixes in the muted text colour — still tokens, no hex. */
+  --editor-rule: color-mix(in oklch, var(--muted-foreground) 35%, var(--border));
   outline: none;
   min-height: 300px;
   line-height: 1.62;
@@ -52,6 +55,66 @@
   padding-left: 1.4em;
 }
 
+/* v0.34: list markers. Tailwind's preflight sets `list-style: none` on every ul/ol
+   and nothing here restored it, so lists were created but showed no bullet or
+   number — which read as "the list didn't happen". Bullets change by depth like
+   Obsidian; ordered lists go decimal -> lower-alpha -> lower-roman, unless the list
+   carries its own `type` (a lettered list typed as `a. `, or imported markdown).
+   `type` matching is case-insensitive in HTML, so `[type="a"]` also catches "A". */
+.ProseMirror ul {
+  list-style-type: disc;
+}
+.ProseMirror ul ul {
+  list-style-type: circle;
+}
+.ProseMirror ul ul ul {
+  list-style-type: square;
+}
+.ProseMirror ol {
+  list-style-type: decimal;
+}
+.ProseMirror ol ol {
+  list-style-type: lower-alpha;
+}
+.ProseMirror ol ol ol {
+  list-style-type: lower-roman;
+}
+/* These match `type="A"` and `type="I"` too: Chromium compares `type` without case
+   and ignores the CSS `s` flag, so an imported upper-case list draws lower-case
+   markers (docs/records/KNOWN_ISSUES.md § v0.34). */
+.ProseMirror ol[type="a"] {
+  list-style-type: lower-alpha;
+}
+.ProseMirror ol[type="i"] {
+  list-style-type: lower-roman;
+}
+.ProseMirror ol[type="1"] {
+  list-style-type: decimal;
+}
+.ProseMirror li::marker {
+  color: var(--muted-foreground);
+}
+.ProseMirror li > p {
+  margin: 0;
+}
+.ProseMirror li + li,
+.ProseMirror li > ul,
+.ProseMirror li > ol {
+  margin-top: 0.2em;
+}
+
+/* v0.34: the active line's markdown markers (`editor/livePreview.ts`). Drawn, not
+   stored: a node decoration sets `data-md-marker` on the block the caret is in. The
+   marker takes the line's own font size, so `##` lines up with the heading text. */
+.ProseMirror .md-marker-line::before {
+  content: attr(data-md-marker);
+  color: var(--muted-foreground);
+  opacity: 0.7;
+  font-weight: 400;
+  white-space: pre;
+  pointer-events: none;
+}
+
 .ProseMirror blockquote {
   border-left: 2px solid var(--input);
   padding-left: 0.9em;
@@ -80,10 +143,21 @@
   padding: 0;
 }
 
+/* v0.34: an image gets a visible edge — a white screenshot on the light page (or a
+   dark one on the dark page) had none and read as part of the note. The selected
+   outline is what Backspace/Delete next to an image shows before a second press
+   deletes it (`selectAtomBefore`/`selectAtomAfter`). */
 .ProseMirror img {
+  display: block;
   max-width: 100%;
   height: auto;
-  border-radius: 4px;
+  border: 1px solid var(--editor-rule);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+.ProseMirror img.ProseMirror-selectednode {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 /* Task list */
@@ -112,13 +186,27 @@
 }
 .ProseMirror th,
 .ProseMirror td {
-  border: 1px solid var(--border);
+  border: 1px solid var(--editor-rule);
   padding: 6px 8px;
   vertical-align: top;
 }
 .ProseMirror th {
   background: var(--secondary);
   font-weight: var(--font-weight-semibold);
+  text-align: left;
+}
+.ProseMirror th > p,
+.ProseMirror td > p {
+  margin: 0;
+}
+/* v0.34: cells picked by a drag (prosemirror-tables' CellSelection) need a visible
+   fill, or "Delete row" seems to act on nothing. */
+.ProseMirror td.selectedCell,
+.ProseMirror th.selectedCell {
+  background: var(--accent-subtle);
+}
+.ProseMirror .tableWrapper {
+  overflow-x: auto;
 }
 
 /* Placeholder */
@@ -155,4 +243,22 @@
   width: 1px;
   background: var(--border);
   margin: 5px 4px;
+}
+
+/* v0.36: the open note reloaded with the phone's text — the changed text glows briefly
+   (`lib/phoneGlow.ts`). Same technique and look as T3 Code's quoted-text highlight
+   (github.com/pingdotgg/t3code, apps/web/src/index.css): a CSS Custom Highlight whose
+   strength is a registered property animated on the editor root. Colour from the token. */
+@property --tesseract-phone-edit-highlight-opacity {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+::highlight(tesseract-phone-edit) {
+  background-color: color-mix(
+    in oklab,
+    var(--primary) calc(var(--tesseract-phone-edit-highlight-opacity) * 100%),
+    transparent
+  );
 }

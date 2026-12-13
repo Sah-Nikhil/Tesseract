@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-version = "0.16.1"
+version = "0.17.0"
 description = "Tesseract - local-first knowledge canvas (desktop)"
 authors = ["Nikhil Sah <sah.nikhil11@gmail.com>"]
 edition = "2021"
@@ -69,7 +69,14 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # silently supports nothing, which is the failure this comment exists to prevent.
 # `default-features = false` keeps the other twenty-odd codecs out of the build.
 # Licence is MPL-2.0 (file-level copyleft; fine to link, unlike GPL).
-symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac"] }
+#
+# v0.36.1 (ADR-0056): `ogg` demuxes WhatsApp's Ogg Opus voice notes; symphonia 0.5 has no
+# Opus decoder, so the adapter below wraps libopus, built from bundled source (needs CMake
+# and a C compiler; on Windows set `CMAKE` to Visual Studio's cmake.exe). Pinned exactly:
+# the adapter's 0.3 series targets symphonia 0.6. libopus is BSD-3-Clause, so its notice
+# ships in THIRD_PARTY_NOTICES (Settings → About → Third-party licences).
+symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac", "ogg"] }
+symphonia-adapter-libopus = { version = "=0.2.9", features = ["bundled"] }
 # v0.10 Desktop backend/infra (ADR-0009): local HTTP API surface for the future
 # mobile client. axum inside the existing Tauri/tokio runtime (D1).
 axum = "0.7"

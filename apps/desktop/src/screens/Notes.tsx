@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ChevronDown, FileText, PanelRight, Pin, PinOff, Plus, Trash2, Search as SearchIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { ArrowLeft, ChevronDown, FileText, History, PanelRight, Pin, PinOff, Plus, Trash2, Search as SearchIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "../components/ui/input";
 import { cn } from "../lib/utils";
@@ -17,7 +20,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { ContentFormat, TesseractObject } from "@tesseract/shared";
+import type { ContentFormat, ObjectVersionResponse, TesseractObject } from "@tesseract/shared";
 import {
   useCreateObject,
   useDeleteObject,
@@ -25,11 +28,18 @@ import {
   useObjects,
   useUpdateObject,
 } from "../lib/queries";
+import { checkpointNoteVersion, isNoteChangedElsewhere } from "../lib/api";
+import { isRestoreStillRunning, restoreNoteVersionAnywhere } from "../lib/noteRestore";
+import { registerRestoreHost } from "../lib/noteEditors";
+import { versionTime, waitForMutationsIdle } from "../lib/noteHistory";
+import { heldNotesVersion, isNoteHeld, restoreBusyNoteId, subscribeRestoreBusy } from "../lib/restoreBusy";
+import type { NoteEditorControl } from "../lib/noteSave";
 import { EMPTY_DOC, summarize } from "../lib/tiptap";
 import { defaultSpot } from "../lib/inbox-paste";
 import { confirmAction } from "../lib/confirm";
 import NoteEditor from "../components/NoteEditor";
 import { AnimatedInspector } from "../components/Inspector";
+import { NoteHistoryPanel, NoteVersionPreview } from "../components/NoteHistoryPanel";
 
 function fmtDate(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, {
@@ -179,28 +189,89 @@ export default function Notes({
   const updateObject = useUpdateObject();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // v0.35 final review (F1): every selection goes through `selectNote`, which refuses while
+  // a restore runs — checked when the selection is committed, so a callback that started
+  // before the restore (a New note being created) can't swap the editor out from under it.
+  const selectNote = useCallback((id: string | null) => {
+    if (restoreBusyNoteId() !== null) return;
+    setSelectedId(id);
+  }, []);
+  // What is on screen *now*, for a restore that resumes after its confirm dialog.
+  const selectedIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
   const [query, setQuery] = useState("");
   const [inspectorId, setInspectorId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  // v0.35 (ADR-0055): the history panel, the version shown in the editor's place, and
+  // what a restore needs: the editor taken off screen, then remounted under a new key.
+  const qc = useQueryClient();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [previewVersionId, setPreviewVersionId] = useState<string | null>(null);
+  // Fix round 7: any restore (this screen's History, or the hide toast from anywhere) draws
+  // the modal busy layer below while it runs (`lib/noteRestore.ts` owns the busy state).
+  const restoring = useSyncExternalStore(subscribeRestoreBusy, () => restoreBusyNoteId() !== null);
+  // Fix round 8 (review r7, P2-1): a note held closed after a restore gave up waiting (a save
+  // or the restore command still running) shows a placeholder until that write settles.
+  useSyncExternalStore(subscribeRestoreBusy, heldNotesVersion);
+  // v0.35 re-check (R2): which Note's editor a restore has taken off screen, and a
+  // remount counter per Note — so a restore of A can never unmount or remount B's.
+  const [editorOffFor, setEditorOffFor] = useState<string | null>(null);
+  const [editorEpochs, setEditorEpochs] = useState<Record<string, number>>({});
+  const editorControl = useRef<NoteEditorControl | null>(null);
+  // While a restore runs, nothing may change the Note on screen (`lib/restoreBusy.ts`).
+  const busy = () => restoreBusyNoteId() !== null;
+
+  // v0.35: leaving a Note (another one opened, or this screen closed) keeps its latest
+  // text as a version if it changed, after the editor's unmount save has landed.
+  // NoteEditor flushes in its own cleanup, in the same commit as this cleanup, so
+  // `waitForMutationsIdle` (a macrotask, then no mutation in flight) is what orders the
+  // checkpoint after that save.
+  useEffect(() => {
+    setPreviewVersionId(null);
+    if (!selectedId) return;
+    const id = selectedId;
+    return () => {
+      void waitForMutationsIdle(qc)
+        .then(() => checkpointNoteVersion(id))
+        .then((recorded) => {
+          if (recorded) void qc.invalidateQueries({ queryKey: ["noteVersions", id] });
+        })
+        .catch((e) => console.warn("[tesseract] note checkpoint failed", e));
+    };
+  }, [selectedId, qc]);
 
   // Wikilink click (§5.2 D1): a note navigates the editor; any other type opens
   // the Inspector on it without leaving the current note.
+  // v0.36 re-check 2 (R7): the note the phone changed, even after a switch. Stable, so the
+  // editor's phone-edit effect doesn't re-run on every render of this screen (fix round 5).
+  const showHistoryFor = useCallback(
+    (id: string) => {
+      if (id !== selectedIdRef.current) selectNote(id);
+      setHistoryOpen(true);
+    },
+    [selectNote],
+  );
+
   const navigateFromWikilink = useCallback((object: TesseractObject) => {
-    if (object.type === "note") setSelectedId(object.id);
+    if (restoreBusyNoteId() !== null) return;
+    if (object.type === "note") selectNote(object.id);
     setInspectorId(object.id);
     setInspectorOpen(true);
-  }, []);
+  }, [selectNote]);
 
   // Inspector relationship-row click: same rule, driven by the peer summary alone.
   const navigateFromInspector = useCallback((peer: { id: string; type: string }) => {
-    if (peer.type === "note") setSelectedId(peer.id);
+    if (restoreBusyNoteId() !== null) return;
+    if (peer.type === "note") selectNote(peer.id);
     setInspectorId(peer.id);
-  }, []);
+  }, [selectNote]);
 
   // When navigated here from a Canvas card, select that note (v0.3).
   useEffect(() => {
-    if (openNoteId) setSelectedId(openNoteId);
-  }, [openNoteId]);
+    if (openNoteId) selectNote(openNoteId);
+  }, [openNoteId, selectNote]);
 
   // v0.13 D-user-3: format chosen at creation — plain "New note" (unchanged
   // default, Ctrl+N) stays a tiptap-format note with no contentFormat field
@@ -212,8 +283,10 @@ export default function Notes({
   // a 120px box for 240x160 cards, so every note made from this screen buried the
   // last one. `defaultSpot` reads the Inbox and spirals to a free slot instead.
   const newNote = async (format: ContentFormat = "tiptap") => {
+    if (busy()) return;
     const inboxId = inbox.data?.id ?? null;
     const spot = inboxId ? await defaultSpot(inboxId) : null;
+    if (busy()) return; // a restore began while the spot was looked up
     createObject.mutate(
       {
         type: "note",
@@ -225,7 +298,8 @@ export default function Notes({
         canvasY: spot?.y ?? 100,
         ...(format === "markdown" ? { contentFormat: format } : {}),
       },
-      { onSuccess: (o) => setSelectedId(o.id) },
+      // Refused if a restore began meanwhile: the new note is in the list, not on screen.
+      { onSuccess: (o) => selectNote(o.id) },
     );
   };
 
@@ -252,12 +326,78 @@ export default function Notes({
   const selected = all.find((n) => n.id === selectedId) ?? null;
 
   const remove = async (n: TesseractObject) => {
+    if (busy()) return;
     // v0.8.5: recoverable for 15 days (ADR-0014) — no more "can't be undone" tone.
     const title = summarize(n.content, n.contentFormat).title || "New note";
     if (!(await confirmAction({ title: `Move “${title}” to Trash?`, okLabel: "Move to Trash" }))) return;
     deleteObject.mutate(n.id);
-    if (selectedId === n.id) setSelectedId(null);
+    if (selectedId === n.id) selectNote(null);
   };
+
+  // v0.35 (ADR-0055): restore through `runRestore`, whose order is the guard against the
+  // editor's own save overwriting the restore (see its comment). v0.35 re-check (R2):
+  // everything is bound to the Note and the editor instance on screen when the user
+  // confirmed, and nothing can change them until the editor is back — the sidebar, New,
+  // wikilinks, the Inspector, the route stack and every shortcut are blocked by
+  // `restoreBusy` and the modal busy layer below.
+  const restoreVersion = async (version: ObjectVersionResponse) => {
+    if (!selected || restoring || busy()) return;
+    const ok = await confirmAction({
+      title: `Restore the version from ${versionTime(version.createdAt, Date.now())}?`,
+      description: "The note's current text stays in its history, marked Before restore.",
+      okLabel: "Restore",
+    });
+    if (!ok || busy()) return;
+    // Bound to the Note the version belongs to, checked against what is on screen now —
+    // not the pre-dialog closure: a New note finishing during the dialog may have
+    // replaced it (F1). The handle must be that Note's editor too.
+    const id = version.objectId;
+    if (selectedIdRef.current !== id || !editorControl.current || editorControl.current.noteId !== id) {
+      toast.error("Couldn't restore this version: another note is open now. Nothing changed.");
+      return;
+    }
+    try {
+      await restoreNoteVersionAnywhere(qc, id, version.id);
+      setPreviewVersionId(null);
+      toast.success("Version restored");
+    } catch (e) {
+      // Fix round 8: issued but not answered yet — not a failure.
+      if (isRestoreStillRunning(e)) {
+        setPreviewVersionId(null);
+        toast.warning(`Restoring this version: ${e.message}.`);
+        void e.late.then(
+          () => toast.success("Version restored"),
+          (err: unknown) => toast.error(`Couldn't restore this version: ${String(err)}. Your text is unchanged.`),
+        );
+        return;
+      }
+      // v0.36 re-check (N7): the base check's code in plain words.
+      const why = isNoteChangedElsewhere(e)
+        ? "the phone changed this note. Choose on the strip first, then restore again"
+        : e instanceof Error
+          ? e.message
+          : String(e);
+      toast.error(`Couldn't restore this version: ${why}. Your text is unchanged.`);
+    }
+  };
+
+  // Fix round 7 (review r6, P1-1): this screen renders a note's editor, so the restore
+  // engine (`lib/noteRestore.ts`) asks it to take that editor off screen — synchronously, so
+  // its unmount save is already sent — and to put a fresh one back, under a new key, reading
+  // the seeded caches.
+  useEffect(
+    () =>
+      registerRestoreHost({
+        unmount: (id) => {
+          if (selectedIdRef.current === id) flushSync(() => setEditorOffFor(id));
+        },
+        remount: (id) => {
+          setEditorEpochs((all) => ({ ...all, [id]: (all[id] ?? 0) + 1 }));
+          setEditorOffFor((cur) => (cur === id ? null : cur));
+        },
+      }),
+    [],
+  );
 
   const togglePin = (n: TesseractObject) =>
     updateObject.mutate({ id: n.id, patch: { listPinned: !n.listPinned } });
@@ -280,7 +420,8 @@ export default function Notes({
             note={n}
             selected={n.id === selectedId}
             onSelect={() => {
-              setSelectedId(n.id);
+              if (busy()) return;
+              selectNote(n.id);
               setInspectorId(n.id);
             }}
             onPin={() => togglePin(n)}
@@ -379,6 +520,19 @@ export default function Notes({
                 <Button
                   variant="ghost"
                   size="icon-sm"
+                  title={historyOpen ? "Hide version history" : "Version history"}
+                  aria-pressed={historyOpen}
+                  style={historyOpen ? { color: "var(--accent-text)", background: "var(--accent-subtle)" } : { color: "var(--muted-foreground)" }}
+                  onClick={() => {
+                    if (historyOpen) setPreviewVersionId(null);
+                    setHistoryOpen((o) => !o);
+                  }}
+                >
+                  <History />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
                   title={inspectorOpen ? "Hide Inspector" : "Show Inspector"}
                   aria-pressed={inspectorOpen}
                   style={inspectorOpen ? { color: "var(--accent-text)", background: "var(--accent-subtle)" } : { color: "var(--muted-foreground)" }}
@@ -406,11 +560,35 @@ export default function Notes({
                 scrolled right. Wide code/tables scroll inside their own boxes. */}
             <div style={{ flex: 1, overflowX: "hidden", overflowY: "auto", padding: "10px 24px 24px" }}>
               <div style={{ maxWidth: 660, margin: "0 auto" }}>
-                <NoteEditor
-                  key={selected.id}
-                  note={selected}
-                  onNavigateToObject={navigateFromWikilink}
-                />
+                {previewVersionId && (
+                  <NoteVersionPreview
+                    noteId={selected.id}
+                    versionId={previewVersionId}
+                    restoring={restoring}
+                    onRestore={(v) => void restoreVersion(v)}
+                    onBack={() => setPreviewVersionId(null)}
+                  />
+                )}
+                {/* Hidden, not unmounted, while a version is previewed: unmounting would
+                    save and remount it for nothing. Only a restore takes it off screen
+                    (`editorOff`), and the remount gets a new key so it starts from the
+                    restored text. */}
+                {isNoteHeld(selected.id) && !previewVersionId && (
+                  <div className="text-[13px] text-muted-foreground">
+                    Still saving this note. It opens again as soon as that finishes.
+                  </div>
+                )}
+                {editorOffFor !== selected.id && !isNoteHeld(selected.id) && (
+                  <div style={previewVersionId ? { display: "none" } : undefined}>
+                    <NoteEditor
+                      key={`${selected.id}:${editorEpochs[selected.id] ?? 0}`}
+                      note={selected}
+                      onNavigateToObject={navigateFromWikilink}
+                      controlRef={editorControl}
+                      onShowHistory={showHistoryFor}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </>
@@ -423,6 +601,35 @@ export default function Notes({
           </>
         )}
       </main>
+
+      {historyOpen && selected && (
+        <NoteHistoryPanel
+          noteId={selected.id}
+          selectedVersionId={previewVersionId}
+          onSelect={(v) => {
+            if (!busy()) setPreviewVersionId(v);
+          }}
+          onClose={() => {
+            setHistoryOpen(false);
+            setPreviewVersionId(null);
+          }}
+        />
+      )}
+
+      {/* v0.35 re-check (R2): modal while a restore saves and swaps the editor. Blocks
+          every click (the rail included), and as a `role="dialog"` with
+          `data-state="open"` it silences every global shortcut too. */}
+      {restoring && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-state="open"
+          aria-label="Restoring a version"
+          className="fixed inset-0 z-50 grid place-items-center bg-background/40"
+        >
+          <div className="rounded-lg border bg-card px-4 py-2.5 text-[13px] shadow-sm">Restoring version…</div>
+        </div>
+      )}
 
       <AnimatedInspector
         open={inspectorOpen && inspectorId !== null}

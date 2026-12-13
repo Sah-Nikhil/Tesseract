@@ -1,7 +1,12 @@
 // v0.31.15 (ADR-0051): what the phone's database does when it is paired with a Vault
 // other than the one its notes came from. Pure strings, so `scripts/lib/` can run them
 // against a real SQLite engine with the phone's foreign keys on (op-sqlite can't load
-// in jest). Applied in one transaction by `db/vault-switch.ts`.
+// in jest). Applied in one transaction by `db/vault-switch.ts`, through `applyVaultSwitch`
+// below, which the SQL test drives too.
+
+import { PHONE_COPY_KEY_PREFIX, PHONE_COPY_RESCUE_KEY_PREFIX } from './phoneCopySql';
+import { PUSH_REFUSAL_KEY_PREFIX } from './pushRefusalSql';
+import { rescuePhoneCopies, type SqlExec } from '../lib/phone-copy-rescue';
 
 /** The key in `sync_meta` naming the Vault this phone's notes came from. In the database,
  *  not in the pairing: a Disconnect or a revoke forgets the pairing, and the next pairing
@@ -42,6 +47,13 @@ export function droppedFilesSql(keepUnsent: boolean): string {
  *    (`db/pushSql.ts`). Every row that survives the delete above has a `local_path`;
  *  - everything else, and the old Vault's tags, Collections, relationships and Deletion
  *    Markers, is removed; the sync state is cleared so the next pull starts from zero.
+ * v0.35 round 13, the phone's own text kept in `sync_meta`:
+ *  - phone copies (`db/phoneCopySql.ts`): kept with a kept note; a copy whose note is
+ *    removed has already become a note of its own (`applyVaultSwitch` runs the rescue
+ *    first). Starting fresh removes them all, so no text of the old Vault stays hidden on
+ *    the phone; the question counted them (`localDataSummary`);
+ *  - refusal records go either way: they describe the old Vault's desktop;
+ *  - a rescue marker goes with its note.
  * Foreign keys are on: deleting an Object cascades to its ext rows, attachments and tag
  * links, and Objects are deleted before the Collections they point at.
  */
@@ -62,9 +74,37 @@ export function vaultSwitchStatements(keepUnsent: boolean): string[] {
     `DELETE FROM relationships`,
     `DELETE FROM stream_tombstones`,
     `DELETE FROM sync_meta WHERE key IN (${SYNC_STATE_KEYS.map((k) => `'${k}'`).join(', ')})`,
+    ...(keepUnsent ? [] : [metaPrefixDelete(PHONE_COPY_KEY_PREFIX)]),
+    metaPrefixDelete(PUSH_REFUSAL_KEY_PREFIX),
+    `${metaPrefixDelete(PHONE_COPY_RESCUE_KEY_PREFIX)} AND substr(key, ${PHONE_COPY_RESCUE_KEY_PREFIX.length + 1}) NOT IN (SELECT id FROM objects)`,
   ];
+}
+
+function metaPrefixDelete(prefix: string): string {
+  return `DELETE FROM sync_meta WHERE substr(key, 1, ${prefix.length}) = '${prefix}'`;
 }
 
 /** Records the Vault the phone's notes now belong to. */
 export const SET_DATA_VAULT_SQL =
   'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
+
+/**
+ * The whole switch, inside the caller's transaction: read the files to remove, turn the
+ * phone copies a kept switch would orphan into notes (round 13), run the statements and
+ * record the new Vault. Returns the files to delete after the commit.
+ */
+export async function applyVaultSwitch(
+  exec: SqlExec,
+  newVaultId: string,
+  keepUnsent: boolean,
+  opts: { now: number; newId: () => string },
+): Promise<string[]> {
+  const files: string[] = [];
+  for (const row of (await exec(droppedFilesSql(keepUnsent))).rows) {
+    if (typeof row.path === 'string') files.push(row.path);
+  }
+  if (keepUnsent) await rescuePhoneCopies(exec, { kind: 'vault-switch' }, { reason: 'vault-switch', ...opts });
+  for (const sql of vaultSwitchStatements(keepUnsent)) await exec(sql);
+  await exec(SET_DATA_VAULT_SQL, [DATA_VAULT_KEY, newVaultId]);
+  return files;
+}

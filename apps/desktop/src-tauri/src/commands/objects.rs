@@ -294,13 +294,19 @@ pub(crate) fn fetch_one(conn: &Connection, id: &str) -> Result<TesseractObject, 
 /// Insert one Object (id + timestamps owned here). Shared by `create_object` and
 /// the canvas-drop path. Returns the new id.
 pub(crate) fn insert_object(conn: &Connection, input: &NewObject) -> rusqlite::Result<String> {
+    // v0.35 review: the row and the Note version it starts with commit together.
+    crate::db::in_savepoint(conn, || insert_object_inner(conn, input))
+}
+
+fn insert_object_inner(conn: &Connection, input: &NewObject) -> rusqlite::Result<String> {
     validate_object_type(&input.r#type)?; // v0.17: was `objects.type`'s CHECK
     let id = Uuid::now_v7().to_string();
     let now = now_ms();
     let content_format = input.content_format.as_deref().unwrap_or("tiptap");
     conn.execute(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
-         canvas_id, canvas_x, canvas_y, content_format) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
+         canvas_id, canvas_x, canvas_y, content_format, content_source) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10, 'desktop')",
         params![
             id,
             input.r#type,
@@ -314,6 +320,9 @@ pub(crate) fn insert_object(conn: &Connection, input: &NewObject) -> rusqlite::R
             content_format
         ],
     )?;
+    // v0.35 (ADR-0055): a Note created with content starts its history with it, so the
+    // first edit can be undone too. Nothing for an empty Note or another type.
+    crate::commands::versions::record_version_if_due(conn, &id, crate::commands::versions::VersionSource::Desktop)?;
     crate::jobs::enqueue_embed(conn, &id)?; // v0.4: queue text embedding
     crate::jobs::enqueue_embed_image(conn, &id)?; // v0.7.5: queue image embedding
     crate::jobs::enqueue_enrichment(conn, &id)?; // v0.5: caption/extract/title jobs
@@ -384,13 +393,57 @@ pub(crate) fn patch_object_core(
     id: &str,
     patch: &ObjectPatch,
 ) -> Result<TesseractObject, String> {
+    patch_object_core_from(conn, id, patch, crate::commands::versions::VersionSource::Desktop)
+}
+
+/// v0.35 (ADR-0055): `patch_object_core` with the edit's origin named, for the Note
+/// version it may record. The HTTP `PATCH /objects/:id` handler passes `Phone`; every
+/// desktop caller goes through `patch_object_core` (`Desktop`).
+pub(crate) fn patch_object_core_from(
+    conn: &Connection,
+    id: &str,
+    patch: &ObjectPatch,
+    source: crate::commands::versions::VersionSource,
+) -> Result<TesseractObject, String> {
+    // v0.35 review (ADR-0055): the content write, `modified_at` and the Note version it
+    // records are one unit. Without this a failed version insert left the new content
+    // committed and the version missing for good.
+    crate::db::in_savepoint(conn, || patch_object_inner(conn, id, patch, source))
+}
+
+fn patch_object_inner(
+    conn: &Connection,
+    id: &str,
+    patch: &ObjectPatch,
+    source: crate::commands::versions::VersionSource,
+) -> Result<TesseractObject, String> {
+    // Review r24 (P3): whether a title-only patch really renamed the Note. A same-title patch
+    // records nothing, or a deferred phone rename would be recorded under the Desktop label.
+    let mut renamed = false;
     if let Some(title) = &patch.title {
+        // ADR-0055 Amendment 8 (review r23 P3): a rename on its own makes its writer the
+        // Note's latest writer, so a later checkpoint labels the renamed version by who renamed
+        // it (`content_source` is read only by `versions::writer_source`). Only a real change.
+        if patch.content.is_none() {
+            renamed = conn
+                .execute(
+                    "UPDATE objects SET content_source = ?1 WHERE id = ?2 AND title IS NOT ?3",
+                    params![source.content_source(), id, title],
+                )
+                .map_err(|e| e.to_string())?
+                > 0;
+        }
         conn.execute("UPDATE objects SET title = ?1 WHERE id = ?2", params![title, id])
             .map_err(|e| e.to_string())?;
     }
     if let Some(content) = &patch.content {
-        conn.execute("UPDATE objects SET content = ?1 WHERE id = ?2", params![content, id])
-            .map_err(|e| e.to_string())?;
+        // v0.35 review: `content_source` remembers who wrote this body, so a later
+        // checkpoint labels it by its writer, not by whoever left the Note.
+        conn.execute(
+            "UPDATE objects SET content = ?1, content_source = ?3 WHERE id = ?2",
+            params![content, id, source.content_source()],
+        )
+        .map_err(|e| e.to_string())?;
     }
     if let Some(list_pinned) = patch.list_pinned {
         conn.execute("UPDATE objects SET list_pinned = ?1 WHERE id = ?2", params![i64::from(list_pinned), id])
@@ -412,9 +465,76 @@ pub(crate) fn patch_object_core(
     }
     conn.execute("UPDATE objects SET modified_at = ?1 WHERE id = ?2", params![now_ms(), id])
         .map_err(|e| e.to_string())?;
+    // v0.35 (ADR-0055): a Note's content edit may leave a version (every 5 minutes).
+    if patch.content.is_some() {
+        crate::commands::versions::record_version_if_due(conn, id, source).map_err(|e| e.to_string())?;
+        // Keep the retry marker in the same transaction as a desktop body write. This covers
+        // failed editor reconciliation and saves made by keep_desktop_typing without an editor.
+        if source == crate::commands::versions::VersionSource::Phone {
+            crate::commands::relationships::queue_if_markdown(conn, id, now_ms()).map_err(|e| e.to_string())?;
+        } else {
+            crate::commands::relationships::queue_if_note(conn, id, now_ms()).map_err(|e| e.to_string())?;
+        }
+    } else if renamed {
+        // v0.36 (ADR-0055 Amendment 8): a rename on its own may leave a version too.
+        crate::commands::versions::record_version_if_due(conn, id, source).map_err(|e| e.to_string())?;
+    }
     crate::jobs::enqueue_embed(conn, id).map_err(|e| e.to_string())?; // re-embed if changed (D9)
     crate::jobs::enqueue_enrichment(conn, id).map_err(|e| e.to_string())?; // v0.5
     fetch_one(conn, id)
+}
+
+/// v0.36 review (P2-1): the error a based desktop save gets when the phone changed the body
+/// since the save's base. The note editors turn it into "Changed on your phone". Mirrored as
+/// `NOTE_CHANGED_ELSEWHERE` in `apps/desktop/src/lib/api.ts`.
+pub(crate) const NOTE_CHANGED_ELSEWHERE: &str = "note-changed-elsewhere";
+
+/// v0.36 review (P2-1): what a desktop save says its text was based on — lowercase hex
+/// SHA-256 of the stored body's UTF-8 bytes (`contentHash` in `lib/phoneEdits.ts`; an absent
+/// body hashes as the empty string).
+pub(crate) fn content_hash(content: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(content.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// v0.36 review (P2-1): `patch_object_core` for a desktop save that names its base. Refused
+/// with [`NOTE_CHANGED_ELSEWHERE`] (nothing written) when the patch writes content, the
+/// stored body is no longer the one the base names, and the new body differs from it. The
+/// check and the write share one savepoint, so no other write can land between them (the
+/// database lock is held across both anyway). `base: None` is the old behaviour (titles, pins,
+/// drawings).
+///
+/// Fix round 16 (full pass A2): a full compare-and-swap, whoever wrote the stored body. Before,
+/// only a phone-written body was protected, so a Canvas card's stale queued save could replace
+/// the typing a Notes editor had just kept with `keep_desktop_typing` (which leaves a desktop
+/// body), with no copy of it anywhere. Each editor's own saves still pass: every confirmed save
+/// moves the editor's base to the body it stored. The deliberate overwrites
+/// (`keep_desktop_typing`, restores) don't come through here; they checkpoint first.
+pub(crate) fn patch_object_core_based(
+    conn: &Connection,
+    id: &str,
+    patch: &ObjectPatch,
+    base: Option<&str>,
+) -> Result<TesseractObject, String> {
+    // No base, or no content written: exactly the old path.
+    if base.is_none() || patch.content.is_none() {
+        return patch_object_core(conn, id, patch);
+    }
+    crate::db::in_savepoint(conn, || {
+        if let (Some(base), Some(new)) = (base, patch.content.as_deref()) {
+            let stored: Option<String> = conn
+                .query_row("SELECT content FROM objects WHERE id = ?1", [id], |r| r.get(0))
+                .map_err(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => "not found".to_string(),
+                    e => e.to_string(),
+                })?;
+            let stored = stored.unwrap_or_default();
+            if stored != new && content_hash(&stored) != base {
+                return Err(NOTE_CHANGED_ELSEWHERE.to_string());
+            }
+        }
+        patch_object_inner(conn, id, patch, crate::commands::versions::VersionSource::Desktop)
+    })
 }
 
 #[tauri::command]
@@ -422,8 +542,9 @@ pub fn update_object(
     state: State<AppState>,
     id: String,
     patch: ObjectPatch,
+    base: Option<String>,
 ) -> Result<TesseractObject, String> {
-    with_conn!(state, conn => { patch_object_core(conn, &id, &patch) })
+    with_conn!(state, conn => { patch_object_core_based(conn, &id, &patch, base.as_deref()) })
 }
 
 /// v0.15 Part A2: batched tag lookup for the sync pull — one query for a whole
@@ -738,6 +859,13 @@ pub(crate) fn upsert_object_core(
     conn: &Connection,
     input: &IncomingObject,
 ) -> Result<TesseractObject, String> {
+    // v0.35 review (ADR-0055): the push and the Note version it records commit together.
+    // A version insert that failed after the content had committed made the phone's retry
+    // see unchanged content and skip recording for good.
+    crate::db::in_savepoint(conn, || upsert_object_inner(conn, input))
+}
+
+fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<TesseractObject, String> {
     // v0.17: the phone's push is the path that most needs this — `IncomingObject`
     // types `type` as a bare String, and until 0007 removed it, `objects.type`'s
     // CHECK was the only thing standing between arbitrary JSON and the table.
@@ -793,11 +921,12 @@ pub(crate) fn upsert_object_core(
         _ => None,
     };
     // v0.31.31: what the push replaces, to tell an applied phone edit (1b below).
-    let prior_content: Option<String> = conn
-        .query_row("SELECT content FROM objects WHERE id = ?1", [&input.id], |r| r.get(0))
+    // v0.36 (ADR-0055 Amendment 8): and its title, so a phone rename alone leaves a version.
+    let (prior_content, prior_title): (Option<String>, Option<String>) = conn
+        .query_row("SELECT content, title FROM objects WHERE id = ?1", [&input.id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
         .map_err(|e| e.to_string())?
-        .flatten();
+        .unwrap_or((None, None));
     let sql = format!(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
          canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by, content_format, duration_ms, \
@@ -850,6 +979,28 @@ pub(crate) fn upsert_object_core(
         ],
     )
     .map_err(|e| e.to_string())?;
+    // v0.35 (ADR-0055): a phone edit of a Note may leave a version. Only when the push
+    // really changed the stored content: a stale push the LWW `WHERE` refused must not
+    // record the desktop's own unrecorded edit under the phone's name.
+    let (stored_content, stored_title): (Option<String>, Option<String>) = conn
+        .query_row("SELECT content, title FROM objects WHERE id = ?1", [&input.id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?;
+    if stored_content != prior_content {
+        conn.execute("UPDATE objects SET content_source = 'phone' WHERE id = ?1", [&input.id])
+            .map_err(|e| e.to_string())?;
+        crate::commands::versions::record_version_if_due(conn, &input.id, crate::commands::versions::VersionSource::Phone)
+            .map_err(|e| e.to_string())?;
+        // Amendment 3: as for the phone's PATCH, a pushed markdown body's links wait for
+        // the desktop's drain.
+        crate::commands::relationships::queue_if_markdown(conn, &input.id, now_ms()).map_err(|e| e.to_string())?;
+    } else if stored_title != prior_title {
+        // v0.36 (ADR-0055 Amendment 8): a phone rename alone may leave a version too, and makes
+        // the phone the Note's latest writer, so a deferred checkpoint labels it Phone (r23 P3).
+        conn.execute("UPDATE objects SET content_source = 'phone' WHERE id = ?1", [&input.id])
+            .map_err(|e| e.to_string())?;
+        crate::commands::versions::record_version_if_due(conn, &input.id, crate::commands::versions::VersionSource::Phone)
+            .map_err(|e| e.to_string())?;
+    }
     // v0.31.31 (1b): a transcript the user edited on the phone, applied here, is
     // re-titled and re-summarised like a desktop edit (`set_memo_transcript_core`), so the
     // AI title and summary describe the corrected words. Only when the push changed the
@@ -2553,5 +2704,136 @@ mod tests {
         // The scan must be finding the writers it exists for, or it proves nothing.
         assert!(writers.len() >= 11, "found only {} tag-link writers: {writers:#?}", writers.len());
         assert!(missing.is_empty(), "tag-link writers that don't move `synced_at` (ADR-0053): {missing:#?}");
+    }
+}
+
+/// v0.36 review (P2-1): a desktop note save names the body it was based on, and the phone's
+/// newer body is never replaced by one written over an older base.
+#[cfg(test)]
+mod v0_36_base_tests {
+    use super::*;
+    use crate::models::IncomingObject;
+    use crate::test_support::{make_note, TestVault};
+
+    fn body(text: &str) -> String {
+        format!(r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#)
+    }
+
+    fn save(conn: &Connection, id: &str, text: &str, base: Option<&str>) -> Result<TesseractObject, String> {
+        let patch = ObjectPatch { content: Some(body(text)), ..Default::default() };
+        patch_object_core_based(conn, id, &patch, base)
+    }
+
+    fn phone_push(conn: &Connection, id: &str, text: &str) {
+        let modified_at = fetch_one(conn, id).unwrap().modified_at + 1;
+        upsert_object_core(
+            conn,
+            &IncomingObject {
+                id: id.to_string(),
+                r#type: "note".to_string(),
+                title: Some("n".to_string()),
+                content: Some(body(text)),
+                source: "capture_stream".to_string(),
+                created_at: 1,
+                modified_at,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    fn stored(conn: &Connection, id: &str) -> String {
+        fetch_one(conn, id).unwrap().content.unwrap_or_default()
+    }
+
+    #[test]
+    fn v0_36_the_content_hash_is_sha256_hex_of_the_utf8_bytes() {
+        // Pinned against `contentHash` in `lib/phoneEdits.ts` (same vectors there).
+        assert_eq!(content_hash(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(content_hash("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn v0_36_a_desktop_save_over_an_older_base_is_refused_after_a_phone_edit() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "n", &body("A"));
+        let base_a = content_hash(&body("A"));
+
+        // The desktop editor loaded A; the phone writes P; the editor's pending autosave
+        // (typed on top of A) arrives with base A.
+        phone_push(&v.conn, &id, "P");
+        let err = save(&v.conn, &id, "A typed", Some(&base_a)).unwrap_err();
+        assert_eq!(err, NOTE_CHANGED_ELSEWHERE);
+        assert_eq!(stored(&v.conn, &id), body("P"), "nothing written");
+
+        // "Keep mine": the editor now names the phone's body as its base, and wins.
+        let base_p = content_hash(&body("P"));
+        save(&v.conn, &id, "A typed", Some(&base_p)).unwrap();
+        assert_eq!(stored(&v.conn, &id), body("A typed"));
+    }
+
+    #[test]
+    fn v0_36_a_based_save_goes_through_when_nothing_foreign_changed() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "n", &body("A"));
+        // Its own base: fine, and the next save names the body it just saved.
+        save(&v.conn, &id, "B", Some(&content_hash(&body("A")))).unwrap();
+        save(&v.conn, &id, "C", Some(&content_hash(&body("B")))).unwrap();
+        save(&v.conn, &id, "D", Some(&content_hash(&body("C")))).unwrap();
+        assert_eq!(stored(&v.conn, &id), body("D"));
+        // No base: the old behaviour (titles, pins, drawings).
+        phone_push(&v.conn, &id, "P");
+        save(&v.conn, &id, "E", None).unwrap();
+        assert_eq!(stored(&v.conn, &id), body("E"));
+        // A save that writes exactly the stored body is no loss.
+        phone_push(&v.conn, &id, "Q");
+        save(&v.conn, &id, "Q", Some(&content_hash(&body("A")))).unwrap();
+        // A title-only patch never checks the base.
+        let title = ObjectPatch { title: Some(Some("t".to_string())), ..Default::default() };
+        patch_object_core_based(&v.conn, &id, &title, Some("whatever")).unwrap();
+    }
+
+    /// Fix round 16 (full pass A2): a full compare-and-swap. Two desktop editors of one note (a
+    /// Notes editor and a Canvas card) both start from A; one writes B; the other's save based on
+    /// A is refused — nothing written — instead of silently replacing B. It then names B (as its
+    /// strip or Keep mine does) and wins.
+    #[test]
+    fn v0_36_a_desktop_save_over_another_desktop_editors_write_is_refused() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "n", &body("A"));
+        let base_a = content_hash(&body("A"));
+        save(&v.conn, &id, "B from the card", Some(&base_a)).unwrap();
+        let err = save(&v.conn, &id, "A typed in Notes", Some(&base_a)).unwrap_err();
+        assert_eq!(err, NOTE_CHANGED_ELSEWHERE);
+        assert_eq!(stored(&v.conn, &id), body("B from the card"), "nothing written");
+        save(&v.conn, &id, "A typed in Notes", Some(&content_hash(&body("B from the card")))).unwrap();
+        assert_eq!(stored(&v.conn, &id), body("A typed in Notes"));
+    }
+
+    /// Fix round 16 (full pass A2, the reported sequence): a Canvas save C waits behind its first
+    /// save C1; the phone writes P; Notes leaves with typing D kept over P (`keep_desktop_typing`:
+    /// P checkpointed, D stored as a desktop body); then C arrives, based on C1. It is refused: D
+    /// stays the note and P stays in History.
+    #[test]
+    fn v0_36_a_stale_card_save_cant_replace_typing_kept_on_leaving_notes() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "n", &body("A"));
+        save(&v.conn, &id, "C1", Some(&content_hash(&body("A")))).unwrap();
+        phone_push(&v.conn, &id, "P");
+        let d = ObjectPatch { content: Some(body("D")), ..Default::default() };
+        crate::commands::versions::keep_typing_core(&v.conn, &id, &d, None, now_ms()).unwrap();
+        assert_eq!(stored(&v.conn, &id), body("D"));
+        let err = save(&v.conn, &id, "C", Some(&content_hash(&body("C1")))).unwrap_err();
+        assert_eq!(err, NOTE_CHANGED_ELSEWHERE);
+        assert_eq!(stored(&v.conn, &id), body("D"), "D is not overwritten");
+        let versions: Vec<String> = v
+            .conn
+            .prepare("SELECT content FROM object_versions WHERE object_id = ?1")
+            .unwrap()
+            .query_map([&id], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(versions.contains(&body("P")), "P is in History: {versions:?}");
     }
 }

@@ -8,6 +8,7 @@ import { Bookmark, FileText, FileType2, Image, LayoutDashboard, Lock, PenLine, R
 import type { CanvasObject, Collection } from "@tesseract/shared";
 import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
+import { requestLinkDrain } from "../lib/linkDrain";
 import {
   invalidateObjectViews,
   invalidateQueueViews,
@@ -509,6 +510,8 @@ export default function Board({
   );
 
   const doSync = async (allowUnreviewedImports?: boolean) => {
+    // v0.35 Amendment 3: Sync also drains the pending link-reconcile list (not awaited).
+    void requestLinkDrain();
     setSyncing(true);
     try {
       const s = await api.runSync(allowUnreviewedImports);

@@ -9,12 +9,11 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
 import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
-import {
-  DATA_VAULT_KEY,
-  droppedFilesSql,
-  SET_DATA_VAULT_SQL,
-  vaultSwitchStatements,
-} from "../../apps/mobile/src/db/vaultSwitchSql";
+import { PUT_PHONE_COPY_SQL, phoneCopyKey, phoneCopyRescueKey } from "../../apps/mobile/src/db/phoneCopySql";
+import { pushRefusalKey } from "../../apps/mobile/src/db/pushRefusalSql";
+import { applyVaultSwitch, DATA_VAULT_KEY } from "../../apps/mobile/src/db/vaultSwitchSql";
+import { encodePhoneCopy, type PhoneCopy } from "../../apps/mobile/src/lib/phone-copy";
+import { encodePhoneCopyRescue, parsePhoneCopyRescue, type SqlExec } from "../../apps/mobile/src/lib/phone-copy-rescue";
 
 function phoneDb(): Database {
   const db = new Database(":memory:");
@@ -56,31 +55,40 @@ function oldVault(): Database {
   return db;
 }
 
-function apply(db: Database, keepUnsent: boolean, vault = "v2"): string[] {
-  const files = (db.query(droppedFilesSql(keepUnsent)).all() as { path: string }[]).map((r) => r.path).sort();
-  db.transaction(() => {
-    for (const sql of vaultSwitchStatements(keepUnsent)) db.run(sql);
-    db.run(SET_DATA_VAULT_SQL, [DATA_VAULT_KEY, vault]);
-  })();
-  return files;
+function execOf(db: Database): SqlExec {
+  return async (sql, params = []) => ({ rows: db.query(sql).all(...(params as never[])) as Record<string, unknown>[] });
+}
+
+/** `switchVault`'s transaction, through the same `applyVaultSwitch` the phone runs
+ *  (v0.35 round 13: before, the test replayed the statements itself). */
+async function apply(db: Database, keepUnsent: boolean, vault = "v2", newId: () => string = () => "new-note"): Promise<string[]> {
+  db.run("BEGIN");
+  try {
+    const files = await applyVaultSwitch(execOf(db), vault, keepUnsent, { now: 8_000, newId });
+    db.run("COMMIT");
+    return files.sort();
+  } catch (e) {
+    db.run("ROLLBACK");
+    throw e;
+  }
 }
 
 const ids = (db: Database, table: string) =>
   (db.query(`SELECT id FROM ${table} ORDER BY id`).all() as { id: string }[]).map((r) => r.id);
 
 describe("v0_31_15 pairing with another Vault", () => {
-  test("v0_31_15 bringing the unsent keeps exactly the captures the old Vault never got", () => {
+  test("v0_31_15 bringing the unsent keeps exactly the captures the old Vault never got", async () => {
     const db = oldVault();
-    const files = apply(db, true);
+    const files = await apply(db, true);
     expect(ids(db, "objects")).toEqual(["unsent-note", "unsent-photo", "unsent-remote-file"]);
     // The synced Object's files go; the kept photo's file stays on disk.
     expect(files).toEqual(["file:///attachments/synced.m4a", "file:///memos/synced.wav"]);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
-  test("v0_31_15 a kept capture loses the old Vault's places and goes out again, file and all", () => {
+  test("v0_31_15 a kept capture loses the old Vault's places and goes out again, file and all", async () => {
     const db = oldVault();
-    apply(db, true);
+    await apply(db, true);
     const rows = db.query("SELECT id, primary_collection_id AS c, pinned, needs_push AS np FROM objects ORDER BY id").all();
     expect(rows).toEqual([
       { id: "unsent-note", c: null, pinned: 0, np: 1 },
@@ -96,18 +104,18 @@ describe("v0_31_15 pairing with another Vault", () => {
     ]);
   });
 
-  test("v0_31_15 starting fresh removes everything from the old Vault", () => {
+  test("v0_31_15 starting fresh removes everything from the old Vault", async () => {
     const db = oldVault();
-    const files = apply(db, false);
+    const files = await apply(db, false);
     expect(ids(db, "objects")).toEqual([]);
     expect(ids(db, "attachments")).toEqual([]);
     expect(files).toEqual(["file:///attachments/photo.jpg", "file:///attachments/synced.m4a", "file:///memos/synced.wav"]);
   });
 
-  test("v0_31_15 the old Vault's vocabulary and sync state go either way; settings stay", () => {
+  test("v0_31_15 the old Vault's vocabulary and sync state go either way; settings stay", async () => {
     for (const keep of [true, false]) {
       const db = oldVault();
-      apply(db, keep);
+      await apply(db, keep);
       expect(ids(db, "tags")).toEqual([]);
       expect(ids(db, "collections")).toEqual([]);
       expect(db.query("SELECT COUNT(*) AS n FROM object_tags").get()).toEqual({ n: 0 });
@@ -117,5 +125,77 @@ describe("v0_31_15 pairing with another Vault", () => {
         { key: DATA_VAULT_KEY, value: "v2" },
       ]);
     }
+  });
+});
+
+// v0.35 round 13: phone copies (`apps/mobile/src/lib/phone-copy.ts`) are text the old desktop
+// never got. "Bring the unsent" removed the already-synced note a copy belonged to and left
+// the copy with no screen to reach it; "Start fresh" left every copy behind as hidden text.
+
+function putCopy(db: Database, noteId: string, copy: PhoneCopy) {
+  db.query(PUT_PHONE_COPY_SQL).run(phoneCopyKey(noteId, copy.setAsideAt), encodePhoneCopy(copy));
+}
+
+/** The old Vault plus a copy on the synced note, a copy on the unsent note, a refusal
+ *  record, and an older rescued note (synced) with its marker. */
+function oldVaultWithCopies(): Database {
+  const db = oldVault();
+  db.run("UPDATE objects SET content = ? WHERE id = 'synced'", [
+    '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"desktop body"}]}]}',
+  ]);
+  putCopy(db, "synced", { setAsideAt: 1_000, desktopModifiedAt: 900, title: { value: "Phone title of synced" } });
+  putCopy(db, "unsent-note", { setAsideAt: 2_000, desktopModifiedAt: 900, body: { content: "phone body", format: "tiptap" } });
+  db.run("INSERT INTO sync_meta (key, value) VALUES (?, '{}')", [pushRefusalKey("unsent-note")]);
+  db.run(
+    "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push) VALUES ('old-rescue', 'note', 'r', '', 'note_editor', 1, 1, 0)",
+  );
+  db.run("INSERT INTO sync_meta (key, value) VALUES (?, ?)", [
+    phoneCopyRescueKey("old-rescue"),
+    encodePhoneCopyRescue({ fromNoteId: "x", reason: "deleted", at: 1 }),
+  ]);
+  return db;
+}
+
+const metaKeys = (db: Database) =>
+  (db.query("SELECT key FROM sync_meta WHERE key NOT IN ('keep.me', ?) ORDER BY key").all(DATA_VAULT_KEY) as { key: string }[]).map(
+    (r) => r.key,
+  );
+
+describe("v0_35 round 13: pairing with another Vault and the phone's copies", () => {
+  test("v0_35 bringing the unsent turns a synced note's copy into a pending note and keeps an unsent note's copy with it", async () => {
+    const db = oldVaultWithCopies();
+    await apply(db, true);
+
+    // The synced note is gone, but its copy (title only) is a note now, with the body the
+    // note had, waiting to go to the new Vault.
+    expect(ids(db, "objects")).toEqual(["new-note", "unsent-note", "unsent-photo", "unsent-remote-file"]);
+    expect(
+      db
+        .query("SELECT title, content_text AS text, needs_push AS np, primary_collection_id AS c, source FROM objects WHERE id = 'new-note'")
+        .get(),
+    ).toEqual({ title: "Phone title of synced", text: "desktop body", np: 1, c: null, source: "note_editor" });
+    const marker = db.query("SELECT value FROM sync_meta WHERE key = ?").get(phoneCopyRescueKey("new-note")) as { value: string };
+    expect(parsePhoneCopyRescue(marker.value)).toEqual({ fromNoteId: "synced", reason: "vault-switch", at: 8_000 });
+    // The unsent note's copy goes with it; the old desktop's refusal and the old rescued
+    // note's marker (its note was synced, so it went) do not.
+    expect(metaKeys(db)).toEqual([phoneCopyKey("unsent-note", 2_000), phoneCopyRescueKey("new-note")]);
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  test("v0_35 starting fresh leaves no copy, marker or refusal of the old Vault on the phone", async () => {
+    const db = oldVaultWithCopies();
+    await apply(db, false);
+    expect(ids(db, "objects")).toEqual([]);
+    expect(metaKeys(db)).toEqual([]);
+  });
+
+  test("v0_35 a copy whose note was already gone is kept as a note when bringing the unsent", async () => {
+    const db = phoneDb();
+    putCopy(db, "purged", { setAsideAt: 1_000, desktopModifiedAt: 900, title: { value: "T" }, body: { content: "words", format: "tiptap" } });
+    await apply(db, true);
+    expect(db.query("SELECT id, title, content, needs_push AS np FROM objects").all()).toEqual([
+      { id: "new-note", title: "T", content: "words", np: 1 },
+    ]);
+    expect(metaKeys(db)).toEqual([phoneCopyRescueKey("new-note")]);
   });
 });

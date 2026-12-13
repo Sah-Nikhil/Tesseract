@@ -81,3 +81,8 @@ brag-output/
 
 # scratch: test builds, patches, APKs
 tmp/
+
+# v0.36.1: written by scripts/third-party-notices.ts before every bundled `tauri build`
+# (tauri.bundle.conf.json). Regenerate with `bun run notices`.
+apps/desktop/src-tauri/THIRD_PARTY_NOTICES.txt
+apps/desktop/src-tauri/THIRD_PARTY_NOTICES.json

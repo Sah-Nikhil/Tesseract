@@ -21,6 +21,7 @@
 
 import type { NewObject, ObjectPatch } from "@tesseract/shared";
 import * as vault from "./vault";
+import { contentHash } from "../lib/phoneEdits";
 
 type Args = Record<string, unknown>;
 type Handler = (args: Args) => unknown;
@@ -139,6 +140,7 @@ function bootTheme(): Partial<typeof vault.SETTINGS> {
 }
 
 let settings = { ...vault.SETTINGS, ...bootTheme() };
+const noteVersions = vault.NOTE_VERSIONS.map((v) => ({ ...v }));
 let autostartEnabled = false;
 let clipboardText = "https://example.com/pasted-link";
 
@@ -150,6 +152,27 @@ let devices = vault.DEVICES.map((d) => ({ ...d }));
 
 const find = (id: string) => objects.find((o) => o.id === id);
 const active = () => objects.filter((o) => o.deletedAt === null);
+
+/** v0.36: the Notes whose stored text the phone wrote last (Rust's `content_source`), so a
+ *  checkpoint labels its version Phone, as `checkpoint_core` does. */
+const phoneWritten = new Set<string>();
+
+/**
+ * v0.36: a phone write landing on the desktop — what `POST /objects` / `PATCH
+ * /objects/:id` do to the row, then the `objects-changed` event Rust sends after its
+ * guard is released. `modifiedAt` moves forward, as Rust's LWW guarantees.
+ */
+function phoneEdit(id: string, patch: ObjectPatch, opts: { modifiedAt?: number; announce?: boolean } = {}) {
+  const row = find(id);
+  if (!row) throw new Error(`no object ${id}`);
+  // v0.36 review (P1-2): a push keeps the phone's clock, which may run behind or ahead of
+  // the desktop's; `opts.modifiedAt` sets it (a skewed phone).
+  Object.assign(row, patch, { modifiedAt: opts.modifiedAt ?? Math.max(row.modifiedAt + 1, vault.FIXED_NOW + 1) });
+  if (patch.content !== undefined) phoneWritten.add(id);
+  // `announce: false`: the write has landed but its event (or the refetch after it) has not
+  // reached the screen yet — the window a pending desktop autosave can still race.
+  if (opts.announce !== false) emit("objects-changed", { ids: [id] });
+}
 
 /** v0.31.23: the scope `start_retag` / `retag_preview` take (`lib/api.ts` RetagScope). */
 interface RetagScopeArg {
@@ -217,6 +240,24 @@ function matchTitle(query: string) {
  * anything the Rust would: no embedding, no Sync, no job queue. A command whose only
  * product is a side effect in Rust returns `null` and is honest about it.
  */
+/** `versions.rs::is_blank`: blank text, or a Tiptap doc with no text and no image. */
+function mockIsBlank(content: string, format: string): boolean {
+  if (!content.trim()) return true;
+  if (format !== "tiptap") return false;
+  const substance = (node: unknown): boolean => {
+    if (!node || typeof node !== "object") return false;
+    const n = node as { type?: string; text?: string; content?: unknown[] };
+    if (typeof n.text === "string" && n.text.trim()) return true;
+    if (n.type === "image") return true;
+    return (n.content ?? []).some(substance);
+  };
+  try {
+    return !substance(JSON.parse(content));
+  } catch {
+    return false;
+  }
+}
+
 const COMMANDS: Record<string, Handler> = {
   // --- Vault, objects ---
   vault_status: () => true,
@@ -258,10 +299,178 @@ const COMMANDS: Record<string, Handler> = {
     objects.unshift(row);
     return row;
   },
+  // v0.35 (ADR-0055): note history. A restore keeps the current text as a "restore"
+  // version and writes the old one, as `restore_version_core` does; a checkpoint
+  // records nothing here (the mock has no clock of edits to compare).
+  list_note_versions: (a) =>
+    noteVersions
+      .filter((v) => v.objectId === a.id)
+      .sort((x, y) => y.createdAt - x.createdAt)
+      .map(({ content: _c, contentFormat: _f, ...summary }) => summary),
+  get_note_version: (a) => {
+    const v = noteVersions.find((x) => x.id === a.versionId && x.objectId === a.id);
+    if (!v) throw new Error("not found");
+    return v;
+  },
+  // v0.36: records the stored text when it differs from the newest version, labelled by
+  // who wrote it (`checkpoint_core`); before v0.36 this recorded nothing.
+  checkpoint_note_version: (a) => {
+    const row = find(a.id as string);
+    if (!row || row.type !== "note") return false;
+    const current = row.content ?? "";
+    // A blank body is never a version (`record_at`'s `is_blank`).
+    if (mockIsBlank(current, row.contentFormat ?? "tiptap")) return false;
+    // Drafts left out, as `newest_version` does (ADR-0055 Amendment 5).
+    const newest = noteVersions
+      .filter((v) => v.objectId === row.id && !v.isDraft)
+      .sort((x, y) => y.createdAt - x.createdAt)[0];
+    if (newest && newest.content === current) return false;
+    noteVersions.unshift({
+      id: `ver-checkpoint-${noteVersions.length}`,
+      objectId: row.id,
+      title: row.title,
+      createdAt: row.modifiedAt,
+      source: phoneWritten.has(row.id) ? "phone" : "desktop",
+      content: current,
+      byteLen: new TextEncoder().encode(current).length,
+      contentFormat: row.contentFormat ?? "tiptap",
+    });
+    return true;
+  },
+  // v0.36 (ADR-0055 Amendments 4, 5): refused desktop typing kept as a marked draft, as
+  // `record_draft_core` does; the note's text is untouched.
+  record_draft_version: (a) => {
+    const row = find(a.id as string);
+    if (!row || row.type !== "note") throw new Error("not found");
+    if (row.deletedAt !== null) throw new Error("this note is in the Trash");
+    const content = a.content as string;
+    const newest = noteVersions
+      .filter((v) => v.objectId === row.id && v.isDraft)
+      .sort((x, y) => y.createdAt - x.createdAt)[0];
+    // Fix round 21: a blank draft is recorded too, as `record_draft_core` does now.
+    if (newest && newest.content === content) return null;
+    const id = `ver-draft-${noteVersions.length}`;
+    noteVersions.unshift({
+      id,
+      objectId: row.id,
+      title: row.title,
+      createdAt: Math.max(row.modifiedAt, vault.FIXED_NOW) + 1,
+      source: "desktop",
+      content,
+      byteLen: new TextEncoder().encode(content).length,
+      contentFormat: row.contentFormat ?? "tiptap",
+      isDraft: true,
+    });
+    return id;
+  },
+  // v0.36 fix round 4: the frontend's answer to `close-requested`. A spec reads
+  // `window.__closed` to see that the close was carried out, and when. Fix round 13: answered
+  // by the mock's copy of Rust's close queue (`closeQueue` below, mirroring `close.rs`).
+  finish_close: (a) => closeQueue.finish(Number(a.seq)),
+  // v0.36 fix round 11: a Close/Quit acknowledged (Rust won't force it) and "Don't quit".
+  close_ack: (a) => {
+    const w = window as unknown as { __closeAcks?: unknown[] };
+    (w.__closeAcks ??= []).push(a.seq);
+    return closeQueue.ack(Number(a.seq));
+  },
+  cancel_close: (a) => {
+    const w = window as unknown as { __closeCancels?: unknown[] };
+    (w.__closeCancels ??= []).push(a.seq);
+    return closeQueue.cancel(Number(a.seq));
+  },
+  // Fix round 16: the running app-ending close brings a hidden window back (`window.__reveals`).
+  reveal_for_close: (a) => closeQueue.reveal(Number(a.seq)),
+  // Fix round 13: the updater's restart, queued like any close.
+  // Fix round 14: stops the model servers before a Windows update installs (none in the mock).
+  prepare_update_install: () => null,
+  request_restart: () => {
+    closeQueue.request("restart");
+    return null;
+  },
+  // v0.36 (ADR-0055 Amendment 5a): `keep_typing_core` — checkpoint the stored text, then
+  // write the typing over it, in one call.
+  // v0.36 fix round 5: App.tsx says it listens for `close-requested`.
+  close_listener_ready: () => {
+    (window as unknown as { __listenerReady?: boolean }).__listenerReady = true;
+    return null;
+  },
+  keep_desktop_typing: (a) => {
+    const row = find(a.id as string);
+    if (!row || row.type !== "note") throw new Error("not found");
+    if (row.deletedAt !== null) throw new Error("this note is in the Trash");
+    // Fix round 20: conditional, as `keep_typing_core` is — refused unless the stored body is one
+    // of the expected ones (or already the typing).
+    const expected = a.expected as string[] | null | undefined;
+    const keepPatch = a.patch as ObjectPatch;
+    if (expected && expected.length > 0) {
+      const current = row.content ?? "";
+      if (keepPatch.content !== current && !expected.includes(contentHash(current))) throw new Error("note-changed-elsewhere");
+    }
+    COMMANDS.checkpoint_note_version({ id: row.id });
+    // Fix round 6: the version holding the text about to be replaced (`version_holding_stored`).
+    const replaced = row.content ?? "";
+    let holder = noteVersions
+      .filter((v) => v.objectId === row.id && !v.isDraft && v.content === replaced)
+      .sort((x, y) => y.createdAt - x.createdAt)[0];
+    // Fix round 7 (review r6, P2-1): a blank body gets a version of its own, as Rust does.
+    if (mockIsBlank(replaced, row.contentFormat ?? "tiptap")) {
+      holder = {
+        id: `ver-blank-${noteVersions.length}`,
+        objectId: row.id,
+        title: row.title,
+        createdAt: Math.max(row.modifiedAt, vault.FIXED_NOW) + 1,
+        source: phoneWritten.has(row.id) ? "phone" : "desktop",
+        content: replaced,
+        byteLen: new TextEncoder().encode(replaced).length,
+        contentFormat: row.contentFormat ?? "tiptap",
+      };
+      noteVersions.unshift(holder);
+    }
+    const patch = a.patch as ObjectPatch;
+    Object.assign(row, patch, { modifiedAt: vault.FIXED_NOW });
+    if (patch.content !== undefined) phoneWritten.delete(row.id);
+    return { object: row, phoneVersionId: holder?.id ?? null };
+  },
+  restore_note_version: (a) => {
+    const row = find(a.id as string);
+    const v = noteVersions.find((x) => x.id === a.versionId && x.objectId === a.id);
+    if (!row || !v) throw new Error("not found");
+    const current = row.content ?? "";
+    // Fix round 8: `{ object, replacedVersionId }`, as `restore_version_kept_core` returns.
+    if (current === v.content && (row.contentFormat ?? "tiptap") === v.contentFormat) {
+      return { object: row, replacedVersionId: null };
+    }
+    const replacedVersionId = `ver-restore-${noteVersions.length}`;
+    noteVersions.unshift({
+      ...v,
+      id: replacedVersionId,
+      title: row.title,
+      createdAt: vault.FIXED_NOW,
+      source: "restore",
+      content: current,
+      byteLen: new TextEncoder().encode(current).length,
+      contentFormat: row.contentFormat ?? "tiptap",
+    });
+    Object.assign(row, { content: v.content, title: v.title, contentFormat: v.contentFormat, modifiedAt: vault.FIXED_NOW });
+    return { object: row, replacedVersionId };
+  },
+  // v0.36 review (P2-1): `base` as `patch_object_core_based` checks it — a content write
+  // based on a body that has since been replaced (by the phone or another desktop editor) is refused, nothing written. The desktop's
+  // clock stamps it (the pinned now), even below a fast phone's `modifiedAt`, as in Rust.
   update_object: (a) => {
     const row = find(a.id as string);
     if (!row) return null;
-    Object.assign(row, a.patch as ObjectPatch, { modifiedAt: vault.FIXED_NOW });
+    const patch = a.patch as ObjectPatch;
+    const base = a.base as string | null | undefined;
+    // Fix round 16 (full pass A2): a full compare-and-swap, whoever wrote the stored body.
+    if (base && patch.content !== undefined) {
+      const stored = row.content ?? "";
+      if (stored !== patch.content && contentHash(stored) !== base) {
+        throw new Error("note-changed-elsewhere");
+      }
+    }
+    Object.assign(row, patch, { modifiedAt: vault.FIXED_NOW });
+    if (patch.content !== undefined) phoneWritten.delete(row.id);
     return row;
   },
   // v0.31.31: what `set_memo_transcript_core` does, minus the jobs: one paragraph per
@@ -479,7 +688,16 @@ const COMMANDS: Record<string, Handler> = {
   create_relationship: () => vault.RELATIONSHIPS[0],
   delete_relationship: () => null,
   update_relationship_type: () => null,
-  reconcile_wikilinks: () => null,
+  reconcile_wikilinks: () => "applied",
+  // v0.35 Amendment 3: the pending list. A spec seeds `window.__pendingLinks` (also before
+  // boot, from an init script) and reads the calls from `window.__reconciledPending`.
+  list_pending_link_reconciles: () => [...((window as unknown as { __pendingLinks?: string[] }).__pendingLinks ?? [])],
+  reconcile_pending_links: (a) => {
+    const w = window as unknown as { __pendingLinks?: string[]; __reconciledPending?: unknown[] };
+    (w.__reconciledPending ??= []).push(a);
+    w.__pendingLinks = (w.__pendingLinks ?? []).filter((id) => id !== a.noteId);
+    return "applied";
+  },
   list_tags: () => tags,
   list_object_tags: (a) => vault.tagsOf(a.objectId as string),
   add_tag: (a) => ({ id: `tg-new-${tags.length}`, name: a.name as string }),
@@ -594,6 +812,10 @@ const COMMANDS: Record<string, Handler> = {
     attachmentsCopied: 24,
     pruned: 1,
   }),
+  // v0.36.1: Settings → About → Third-party licences. A handful of real-looking rows
+  // rather than the ~800 a generated file holds; a spec swaps in an error with
+  // `setCommand` to see the missing-file message.
+  third_party_licences: () => vault.LICENCES,
   import_obsidian_vault: () => ({
     batchId: "batch-2",
     notesImported: 312,
@@ -651,7 +873,10 @@ const COMMANDS: Record<string, Handler> = {
     // The plugin sends the string as `label`. Anything else is a shape this mock
     // does not model, and writing `String(unknown)` would store "[object Object]"
     // and make a spec that reads it back pass on nonsense.
-    clipboardText = typeof a.label === "string" ? a.label : clipboardText;
+    // v0.36: the plugin's `writeText(text, opts)` sends `{ label: opts?.label, text }`
+    // (`plugin-clipboard-manager/dist-js`), so the string is `text`; `label` is kept for
+    // whatever relied on the old reading.
+    clipboardText = typeof a.text === "string" ? a.text : typeof a.label === "string" ? a.label : clipboardText;
     return null;
   },
   // Null is "no update available", which is the state every screenshot wants: an
@@ -663,6 +888,122 @@ const COMMANDS: Record<string, Handler> = {
   "plugin:process|exit": () => null,
 };
 
+// v0.36 fix round 9: `note_ops.rs` — the op registry the restore engine asks when it gave up
+// waiting. Same rules: a cancel records an unseen id as cancelled, and a command arriving with
+// a cancelled id writes nothing ("note-op-cancelled"); running, done and failed are kept.
+// Checked when the handler runs, so a spec that delays a command (`lateWrites`) delays its
+// arrival too.
+type MockOpState = { state: "running" } | { state: "done"; result: unknown } | { state: "failed"; error: string } | { state: "cancelled" };
+const noteOps = new Map<string, MockOpState>();
+function withNoteOp(opId: unknown, write: () => unknown): unknown {
+  if (typeof opId !== "string") return write();
+  if (noteOps.has(opId)) throw new Error("note-op-cancelled");
+  noteOps.set(opId, { state: "running" });
+  try {
+    const result = write();
+    noteOps.set(opId, { state: "done", result });
+    return result;
+  } catch (e) {
+    noteOps.set(opId, { state: "failed", error: e instanceof Error ? e.message : String(e) });
+    throw e;
+  }
+}
+// Fix round 10: restores only.
+const restoreInner = COMMANDS.restore_note_version;
+COMMANDS.restore_note_version = (a) => withNoteOp(a.opId, () => restoreInner(a));
+COMMANDS.cancel_note_op = (a) => {
+  const op = a.opId as string;
+  if (!noteOps.has(op)) noteOps.set(op, { state: "cancelled" });
+  return noteOps.get(op);
+};
+
+// --- Close queue (v0.36 fix round 13) ---------------------------------------------------------
+
+type MockCloseMode = "hide" | "close" | "quit" | "restart";
+
+/**
+ * The mock's copy of `close.rs`'s `CloseQueue` and its glue: one close at a time, later ones
+ * queued in arrival order (a mode already waiting isn't queued twice), each announced with a new
+ * seq only once the one before has ended; an app-ending close drops the queue; the 2.5 s
+ * fallback forces only an unacknowledged close. A spec asks for a close with
+ * `__tesseract_mock.requestClose(mode)` (✕ / tray Quit) and reads `window.__closed` (carried
+ * out: `{ seq, mode, at }`) and `window.__exited`.
+ */
+const closeQueue = (() => {
+  let next = 0;
+  let running: { seq: number; mode: MockCloseMode; acked: boolean } | null = null;
+  const queued: MockCloseMode[] = [];
+  let exiting = false;
+  const w = () => window as unknown as { __closed?: { seq: number; mode: MockCloseMode; at: number }[]; __exited?: boolean; __windowHidden?: boolean };
+  const begin = (mode: MockCloseMode) => {
+    next += 1;
+    const req = { seq: next, mode, acked: false };
+    running = req;
+    emit("close-requested", { seq: req.seq, mode });
+    setTimeout(() => {
+      if (running?.seq === req.seq && !running.acked) take(req.seq);
+    }, 2500);
+  };
+  const advance = () => {
+    running = null;
+    const mode = exiting ? undefined : queued.shift();
+    if (mode) begin(mode);
+  };
+  const take = (seq: number): boolean => {
+    if (running?.seq !== seq) return false;
+    const { mode } = running;
+    (w().__closed ??= []).push({ seq, mode, at: Date.now() });
+    if (mode === "hide") w().__windowHidden = true;
+    if (mode !== "hide") {
+      exiting = true;
+      running = null;
+      queued.length = 0;
+      w().__exited = true;
+      return true;
+    }
+    advance();
+    return true;
+  };
+  return {
+    request(mode: MockCloseMode): void {
+      if (exiting) return;
+      if (running) {
+        if (!queued.includes(mode)) queued.push(mode);
+        return;
+      }
+      begin(mode);
+    },
+    ack(seq: number): boolean {
+      if (running?.seq !== seq) return false;
+      running.acked = true;
+      return true;
+    },
+    finish: (seq: number) => take(seq),
+    cancel(seq: number): boolean {
+      if (running?.seq !== seq) return false;
+      advance();
+      return true;
+    },
+    windowShown(): void {
+      (w() as { __windowHidden?: boolean }).__windowHidden = false;
+      for (let i = queued.length - 1; i >= 0; i--) if (queued[i] === "hide") queued.splice(i, 1);
+      if (running?.mode === "hide") advance();
+      emit("window-shown", null);
+    },
+    /** `close::reveal_for_close`: only the running app-ending close; shows a hidden window. */
+    reveal(seq: number): boolean {
+      if (running?.seq !== seq || running.mode === "hide") return false;
+      const win = w() as { __reveals?: number[]; __windowHidden?: boolean };
+      (win.__reveals ??= []).push(seq);
+      if (win.__windowHidden) {
+        win.__windowHidden = false;
+        this.windowShown();
+      }
+      return true;
+    },
+  };
+})();
+
 // --- Installation ----------------------------------------------------------
 
 /** What a spec can reach from the page, via `window.__tesseract_mock`. */
@@ -672,6 +1013,14 @@ export interface MockControls {
   setCommand: (cmd: string, handler: Handler) => void;
   /** Commands the app called that this file has no entry for. Empty is the contract. */
   unhandled: () => string[];
+  /** A command's current handler, so a spec can wrap it (count calls, delay, fail). */
+  getCommand: (cmd: string) => Handler | undefined;
+  /** v0.36: the phone writes this Object, then Rust announces it (`objects-changed`). */
+  phoneEdit: (id: string, patch: ObjectPatch, opts?: { modifiedAt?: number; announce?: boolean }) => void;
+  /** Fix round 13: ✕ (`hide` / `close`), tray Quit (`quit`) or a restart, through the close queue. */
+  requestClose: (mode: MockCloseMode) => void;
+  /** Fix round 13: tray Open — ends a running hide, drops queued ones, emits `window-shown`. */
+  showWindow: () => void;
 }
 
 const unhandled: string[] = [];
@@ -692,7 +1041,20 @@ export function installTauriMock() {
         return Promise.resolve(null);
       }
       try {
-        return Promise.resolve(handler(args ?? {}));
+        // v0.36: a copy, as real IPC serialises. Handing the app the mock's own row let a
+        // later in-place change (a simulated phone edit) rewrite the query cache silently,
+        // with no refetch and no render — a stale screen the real app can't have.
+        // A spec's handler may answer with a promise (a delayed save) or something that
+        // won't clone; those pass through as they are.
+        const copy = (v: unknown) => {
+          try {
+            return structuredClone(v);
+          } catch {
+            return v;
+          }
+        };
+        const out = handler(args ?? {});
+        return out instanceof Promise ? out.then(copy) : Promise.resolve(copy(out));
       } catch (e) {
         return Promise.reject(e instanceof Error ? e : new Error(String(e)));
       }
@@ -728,6 +1090,10 @@ export function installTauriMock() {
       COMMANDS[cmd] = handler;
     },
     unhandled: () => [...unhandled],
+    getCommand: (cmd) => COMMANDS[cmd],
+    phoneEdit,
+    requestClose: (mode) => closeQueue.request(mode),
+    showWindow: () => closeQueue.windowShown(),
   };
   w.__tesseract_mock = controls;
 }

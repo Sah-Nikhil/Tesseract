@@ -6,7 +6,7 @@
 // `audio_ctx` encodes only the start of the window, 50 positions per second of audio (1500 =
 // the full 30 s). whisper.rn doesn't pass it for Whisper, so `patches/whisper.rn@0.7.4.patch`
 // adds `audioCtx`. The sizes below were measured, not derived: see
-// `docs/research/WHISPER_WINDOW_RESEARCH.md`.
+// `docs/research/voice-transcription/WHISPER_WINDOW_RESEARCH.md`.
 //
 // Pure, no native imports, so jest can pin it (`transcription.ts` has the native side).
 

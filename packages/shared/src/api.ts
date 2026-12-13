@@ -72,6 +72,10 @@ export type IncomingObject = Pick<
   // belong to (the phone's own, or the desktop's it pulled). Omitted keeps what the desktop
   // has; a 'user' push clears them on the desktop whatever this says.
   transcriptSegments?: TranscriptSegment[] | null;
+  // v0.35 round 13: sent only for a markdown row, such as a phone copy kept as a note of
+  // its own (`apps/mobile/src/lib/phone-copy-rescue.ts`). The desktop reads it only when the
+  // push creates the row (absent ⇒ 'tiptap'); its upsert never changes a stored format.
+  contentFormat?: 'tiptap' | 'markdown';
 };
 
 // --- PATCH /objects/:id (D8) ---
@@ -90,10 +94,10 @@ export interface PatchRequest {
   modifiedAt: number;
 }
 
-// A 409 response body: the current row, so the client can re-pull and retry.
-export interface ConflictResponse {
-  error: string;
-}
+// A 409 response body (PATCH /objects/:id and the version restore, one builder on the
+// desktop: `server::handlers::conflict_response`): the current row, so the client can
+// take it and retry, with `error` saying why the write was refused.
+export type ConflictResponse = TesseractObject & { error: string };
 
 // GET /tombstones?since= (D7, ADR-0014) uses `Tombstone` from `./schema` — same
 // shape, already declared there since v0.10, no separate one needed here.
@@ -320,3 +324,68 @@ export type DeviceCommand = 'sync';
 export interface DeviceCommandsResponse {
   commands: DeviceCommand[];
 }
+
+// --- GET /objects/:id/versions, GET /objects/:id/versions/:versionId (v0.35, ADR-0055) ---
+
+// Note version history lives only in the desktop's database (ADR-0055). The phone reads
+// it over these two routes while paired and online; it never stores versions itself.
+// Path builders declared once so the two apps cannot disagree about them.
+export const objectVersionsPath = (objectId: string) =>
+  `/objects/${encodeURIComponent(objectId)}/versions`;
+export const objectVersionPath = (objectId: string, versionId: string) =>
+  `/objects/${encodeURIComponent(objectId)}/versions/${encodeURIComponent(versionId)}`;
+
+/** Where the edit that produced a version came from. */
+export type ObjectVersionSource = 'desktop' | 'phone' | 'restore';
+
+/** One row of a Note's history, without its body (the list stays small). */
+export interface ObjectVersionSummary {
+  id: string;
+  objectId: string;
+  title: string | null;
+  /** Unix ms when this version was recorded. */
+  createdAt: number;
+  source: ObjectVersionSource;
+  /** Length of `content` in bytes, so a list can hint at size without the body. */
+  byteLen: number;
+  /** v0.36 (ADR-0055 Amendment 5): desktop typing a refused save couldn't write, kept so
+   *  nothing is lost; never the note's stored body. The desktop labels it "Unsaved typing".
+   *  Optional for older desktops; the phone doesn't show it yet. */
+  isDraft?: boolean;
+}
+
+/** Newest first. */
+export interface ObjectVersionsResponse {
+  versions: ObjectVersionSummary[];
+}
+
+/** One version with its body, encoded exactly as `objects.content` is for that format. */
+export interface ObjectVersionResponse extends ObjectVersionSummary {
+  content: string;
+  contentFormat: 'tiptap' | 'markdown';
+}
+
+// --- POST /objects/:id/versions/:versionId/restore (v0.35, ADR-0055 amendment 2026-11-17) ---
+
+// The phone restores a version through the desktop; the desktop owns history, so the
+// restore runs there (the replaced body is kept as a 'restore' version) and the answer
+// is the restored row for the phone to write into its own database. A phone with
+// unsynced local edits to the note pushes them first; a stale `modifiedAt` gets the
+// usual 409 `ConflictResponse`, and the phone pulls and asks again. A note in the Trash
+// gets 410 (restore it from the Trash first); an unknown note or version, 404.
+export const objectVersionRestorePath = (objectId: string, versionId: string) =>
+  `${objectVersionPath(objectId, versionId)}/restore`;
+
+export interface ObjectVersionRestoreRequest {
+  /** The note's `modifiedAt` as the phone last saw it — the same LWW check as PATCH. */
+  modifiedAt: number;
+}
+
+/** The restored note, as `GET /objects` would return it. */
+export type ObjectVersionRestoreResponse = TesseractObject;
+
+// All three history routes are refused while the desktop's unencrypted local-Wi-Fi
+// fallback is on, exactly like `/search` (the user's decision, 2026-11-17): 403 with
+// this body token. Same string as `REMOTE_SEARCH_BLOCKED_BY_LAN_FALLBACK`, so one
+// phone-side check covers both.
+export const NOTE_HISTORY_BLOCKED_BY_LAN_FALLBACK = REMOTE_SEARCH_BLOCKED_BY_LAN_FALLBACK;

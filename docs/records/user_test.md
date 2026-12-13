@@ -4236,3 +4236,440 @@ dark and once in light (Settings → General → Theme).
       Tab through a screen: every stop has a visible ring.
 - [ ] **First run.** Run it on an empty profile: the mark shows, both Vault buttons work, the
       "always running" switch works, and the phone sync notice reads in full.
+
+## v0.34 — The note editor behaves like Obsidian
+
+Test desktop, a build of this branch, in light and dark. Use a tiptap note and a markdown
+(imported) note for the list and table rows.
+
+- [x] **Heading markers come back.** Type `## Title`: a heading. With the caret on that line a
+      muted `## ` shows before it; click another line and it goes. Clicking out of the note hides
+      every marker.
+- [x] **Backspace and `#` change the level.** Caret at the heading's start (Home): Backspace
+      makes it `#` (larger), again makes it a paragraph with the text kept. Typing `#` at the start
+      of a heading makes it one level smaller. Straight after typing `## `, Backspace gives the
+      `## ` text back.
+- [x] **Quotes show `> `.** Type `> quoted`: the line shows a muted `> ` while the caret is on it.
+- [x] **Lists show their markers.** `- `, `* ` make bullets (dots); Tab nests to hollow circles,
+      again to squares; Shift-Tab comes back. `1. ` numbers; `a. ` letters (a, b, c). Enter on an
+      empty item, or Backspace at its start, leaves the list. The toolbar's list buttons show the
+      same markers.
+- [x] **Lists survive a reload.** In the markdown note, make a lettered list and a nested list,
+      open another note and come back: same letters, same nesting.
+- [x] **A table from a line.** Type `| Name | Age |` and Enter: a table with a header row (Name,
+      Age) and one empty row, caret in its first cell. Tab moves cell to cell; Tab in the last cell
+      adds a row. There is a line below the table to keep typing on. Borders are visible in both
+      themes.
+- [ ] **Table actions on right-click.** Right-click a cell: Cut/Copy/Paste/Select all, then
+      Insert row above/below, Insert column left/right, Delete row, Delete column, Delete table.
+      Each acts on the cell you right-clicked. The toolbar's +Row/+Col/−Row/−Col still work.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — All seven table menu actions and four toolbar controls changed table dimensions; clipboard actions and targeting of distinct cells were not checked. Evidence: tmp/device-run/r23b-actions-20261201b.txt.*
+
+- [ ] **Tables survive a reload** in the markdown note (the file on disk is a GFM table).
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — A created markdown note retained its table after leaving and reopening; a full reload and a GFM file on disk were not checked. Evidence: tmp/device-run/r23b-ui-20261201b.txt.*
+
+- [ ] **Right-click in text always has its items.** Right-click in a note's text five times in a
+      row at different spots, with and without a selection: every time the menu shows Copy/Cut
+      (with a selection), Paste (with text on the clipboard) and Select all — never an empty thin
+      bar. Cut, Copy, Paste and Select all do what they say (real clipboard; the browser mock
+      can't check this).
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — Five unselected right-clicks showed Select all, and a selection showed Cut and Copy. Clipboard operations and Paste were not checked because the original clipboard had non-text formats. Evidence: tmp/device-run/r23b-text-menu-20261201b.txt.*
+
+- [x] **Images have a frame.** Paste a white screenshot in light and a dark one in dark: each has a
+      thin border and rounded corners. Clicking it shows an outline.
+- [x] **Backspace selects an image first.** Caret at the start of the line below an image:
+      Backspace outlines the image and deletes nothing; a second Backspace deletes it; Ctrl+Z
+      brings it back. Delete at the end of the line above an image does the same.
+- [x] **A Canvas text card matches.** Double-click a text card on a Custom Canvas: `- ` shows a
+      bullet and `## ` a heading with its muted marker, as in Notes.
+*2026-11-17 device run: Heading markers, level changes and quote markers passed in light and dark. List markers, nesting, exit and toolbar actions passed in both themes; table creation, navigation, row addition and borders passed in both themes; the menu checks were partial. An imported markdown note kept its lettered and nested lists after reopening in light and dark. Image frames and two-step image deletion/undo passed in light and dark with screenshots pasted without changing the system clipboard. A custom Canvas text card accepted bullet and heading markers in both themes. The other rows remain open. Evidence: `tmp/device-run/`.*
+
+*2026-11-21 test desktop: table context-menu insert/delete row, insert/delete column, and delete table changed the intended table; toolbar +Row, +Col, −Row and −Col also changed its dimensions. The same structural menu actions also passed in dark; clipboard actions remain open. Evidence: `tmp/device-run/menu-20261121.txt`, `menu-20261121.png`, `menu-toolbar-20261121.png`, and `menu-dark-20261121.txt`.*
+
+## v0.35 — Note version history (desktop)
+
+Test desktop, a build of this branch, in light and dark, paired with the test phone for the
+phone rows. Use a copy of the Vault, never the real one. History starts with this build: notes
+show nothing from before it.
+
+- [x] **History opens.** Open a note, click the clock icon in its header: a panel slides in on the
+      right titled "Version history". Click it again (or the panel's ✕) and it closes.
+- [x] **A brand-new note says it has none.** Create a note, type nothing, open History: "No
+      earlier versions yet" with the line about every 5 minutes. No error.
+- [x] **Leaving a note keeps a version.** Type a sentence in a note, open another note, come back
+      and open History: one version, "Just now", badge "Desktop", the note's title.
+- [x] **Saves within 5 minutes don't pile up.** Keep typing in the same note for a minute (several
+      autosaves), then switch away and back: one new version, not one per save.
+- [x] **Every 5 minutes of editing.** Type, wait 5+ minutes, type again (without leaving the note),
+      then open History: a new version is there from the second burst.
+- [x] **Preview is read-only.** Click a version: the editor is replaced by that version's text with
+      a bar "Version from …" and its badge. Clicking in the text doesn't let you type. "Back to
+      current" shows your current text again, unchanged, with nothing lost.
+- [x] **Restore asks first, in the app.** On a version, "Restore this version" opens the app's own
+      dialog (not a Windows box) asking "Restore the version from …?". Cancel leaves everything as
+      it was.
+- [ ] **Restore works and loses nothing.** Type something new, then (within a second, before
+      leaving the note) restore an older version: the editor shows the old text; History's top row
+      is "Before restore" and previewing it shows the text you had just typed, including the last
+      words. Wait 10 seconds and reload the screen: the restored text is still there (the editor's
+      last save didn't overwrite it). While "Restoring…" shows, typing in the note does nothing.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — Restoring an older version preserved the freshly typed words in the Before restore preview and the restored text remained visible after ten seconds. Reload and typing during the restore were not checked. Evidence: tmp/device-run/r23b-ui-20261201b.txt, tmp/device-run/r23b-quit-20261201b.txt.*
+
+- [ ] **Nothing can switch the note during a restore.** Type a few words, then restore a version.
+      While "Restoring version…" covers the window: clicking another note, the rail, "+ New",
+      Ctrl+K, Ctrl+N or Alt+1..6 does nothing. When it finishes you are on the same note with the
+      restored text, and History's "Before restore" holds the words you had just typed.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — A database lock caused the restore to fail before the navigation keys were sent; navigation during the active restore was not observed. Evidence: tmp/device-run/r23b-restore-lock-20261201b.txt.*
+
+- [x] **An untouched note isn't saved by a restore.** Open a note without typing. Edit it on the
+      phone and sync (within 5 minutes of its last version). Restore an older version on the
+      desktop: History's "Before restore" holds the phone's text, not what the desktop showed.
+- [x] **Wikilinks in code don't become links.** In a markdown note, a version containing
+      `` `[[A]]` `` in inline code (or in a fenced block) and a real `[[B]]`: restoring it shows only
+      B in the Inspector's relationships.
+- [ ] **A markdown note.** Do the leave/preview/restore rows on an imported (markdown) note: the
+      preview renders headings and lists, and after a restore the file content on disk matches the
+      restored version.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — A created markdown note showed a heading and list in history preview and restored the earlier text. Imported-file behavior and file content were not checked. Evidence: tmp/device-run/r23b-ui-20261201b.txt.*
+
+- [x] **A phone edit is labelled Phone.** Edit a note on the test phone and sync; on the desktop
+      the note's History has a version with the "Phone" badge holding the phone's text.
+- [x] **Still Phone after leaving it on the desktop.** Open a note on the desktop, edit it on the
+      phone within 5 minutes of its last version and sync, then (without typing on the desktop)
+      open another note. Back in History, the newest version holds the phone's text with the
+      "Phone" badge, not "Desktop".
+- [x] **The open panel updates by itself.** Open History on a note and leave it open. Type, wait
+      5+ minutes and type again: the new version appears without closing the panel or switching
+      windows. Edit the same note on the phone and sync: within about 15 seconds its version
+      appears too.
+- [x] **Wikilinks follow a restore.** In a note linking `[[A]]`, wait for a version, change the
+      link to `[[B]]` (the Inspector's relationships show B). Restore the older version: the
+      Inspector now shows A, not B; a link added by hand in the Inspector is still there.
+*2026-12-01 (test desktop, Terra): pass — changed the markdown wikilink from A to B with Inspector open, then restored A; Inspector showed A and retained the manual C relationship. Evidence: tmp/device-run/r23-links-full-20261201.json, tmp/device-run/r23-links-result-20261201.json.*
+
+- [x] **A restore reaches the phone.** Restore a version on the desktop, sync the phone: the note
+      on the phone shows the restored text.
+- [x] **The setting.** Settings → General → Notes → Version history shows "30 days"; the list
+      offers 1 week, 30 days, 90 days, 1 year, Forever. Pick Forever, restart the app: it still
+      says Forever. Put it back to 30 days.
+- [x] **Trash keeps history; purge removes it.** Move a note with versions to the Trash and
+      restore it: its History is intact. (Purge is covered by a test; no need to wait 15 days.)
+- [x] **Phone routes.** `scripts/api-smoke.ps1` against the test desktop (Settings → Phone
+      sync → local-network fallback **off**) passes its "GET /objects/:id/versions" step (one phone
+      version for the pushed note, 404 for unknown ids, 401 without a token) and its "POST …/restore"
+      step (stale 409, fresh restore returns the old body, the replaced body is a "restore" version).
+- [x] **History is refused on the cleartext link.** Turn the local-network fallback **on** and run
+      `api-smoke.ps1` again: the versions step reports "403 lan-fallback-is-cleartext" and the restore
+      step is skipped. Turn the fallback back off.
+- [x] **A restore from the phone shows up on the desktop.** With a note's History panel open on the
+      desktop, restore an older version of it on the paired test phone: within a couple of seconds
+      the desktop panel's top row is a new "Before restore", and the note list shows the restored
+      text. (The note's open editor does not reload — the ADR's known limit; reopen the note.)
+- [x] **A phone restore of a markdown note fixes its links.** In an imported (markdown) note,
+      a version linking `[[A]]`, then the current text linking `[[B]]`. Restore the older version
+      on the phone: within a couple of seconds the desktop Inspector's relationships for that note
+      show A, not B.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — markdown note whose versions link Device Link A then B (`[[tsr:id|title]]` form); restoring the A version on the phone switched the open desktop Inspector from B to A, seen in the same 150 ms poll as the restored text; the stored relationship was A only. Evidence: tmp/device-run/mdlink-before-20261201e.png, tmp/device-run/md-phone-version-20261201e.png, tmp/device-run/mdlink-after-20261201e.png.*
+- [ ] **Links are fixed even if the desktop missed the moment.** With the test desktop running,
+      restore on the phone an older version of a markdown note whose links differ from the current
+      text, then quit the desktop within a second (tray → Quit). Start it again: within a few seconds
+      the Inspector's relationships for that note match the restored text. Also: edit a markdown
+      note's links on the phone and sync; the desktop's Inspector follows within a minute, or at
+      once when you press Sync on the Inbox.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): partial — B version restored on the phone, test tray Quit posted 86 ms after the body landed; after relaunch the Inspector showed B. The relationship was already updated before the quit, so a missed fix-up was not forced. The phone cannot edit a markdown note ("Markdown note — edit on desktop"), so the second half was not run. Evidence: tmp/device-run/md-quit-restored-20261201e.png, tmp/device-run/mdlink-after-restart-20261201e.png.*
+- [x] **A New note can't interrupt a restore.** Type in a note, click "+ New" and straight away
+      restore a version of the note you typed in: the restore finishes on that note (or reports
+      the other note is open, if the new one opened first); the new note is in the list, unless
+      the New click landed after the restore had started, in which case it is dropped and no
+      new note appears (by design, `newNote` in `Notes.tsx`); your typed words are the "Before restore" version or still on screen. *Checked 2026-11-18 on the test desktop (Sonnet, 13 timed races: New and Restore in one task, or 20 ms to 400 ms apart, also New while the confirm dialog was open): the editor stayed on the note for the whole "Restoring version…" overlay; a restore either finished or said "another note is open now. Nothing changed."; typed words were in the Before restore row or the note's own versions each time. One timing (New and confirm in the same task) drops the New click, so no new note appears; the line above says "in the list either way". Evidence: `tmp/device-run/report.md` § New-note interrupt, `tmp/device-run/newnote-*.png`.*
+- [x] **A phone restore of a trashed note is refused.** Restore a version on the phone, but move
+      the note to the desktop Trash first (before the phone syncs): the phone reports an error
+      (HTTP 410) and nothing changes on the desktop.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — note moved to the test desktop's Trash, then restored from the phone: "This note is in the desktop's Trash. Restore it there first." (only HTTP 410 maps to that sentence, note-history.ts; the status itself was not captured); desktop deleted_at, modified_at, body and version count unchanged. Evidence: tmp/device-run/trash-refused-20261201e.png, tmp/device-run/e-db-20261201e.txt.*
+*2026-11-17 device run: desktop rows 1, 2, 3, 4, 5, 6, 7, 11, 18, 19, 20 and 21 passed. Light and dark history were viewed; the setting survived a test-desktop restart. Both API smoke runs passed and local-network fallback was returned to off. Restore preserved the last typed words in Before restore, but the full timing/interaction row remains open. The open-panel timer passed; its phone portion remains open. An imported markdown note restored a real link and excluded a link in inline code; its list and on-disk export requirements remain open. Evidence: `tmp/device-run/`.*
+
+*2026-11-18 paired run: a phone edit appeared as a Phone version containing `afterrestore` (`tmp/device-run/desktop-phone-preview.png`); a phone restore updated the open desktop History and the note list (`phone-restore-desktop-history.png`). The open editor remained stale, as documented.*
+
+
+*2026-11-18 paired run (Sonnet 5.5, continued): with the History panel left open, a phone edit made the panel show a new Phone version about 6 s after the push reached the test Vault. Leaving an untouched desktop note after a phone edit made a Phone-badged version holding the phone's text and wrote nothing to the note. Restoring an older version on the desktop over an untouched (stale) view put the phone's text in Before restore. The restored text reached the phone on the next sync. Not run: markdown phone restore links, New note during a restore, trashed-note 410. Bug candidate: the desktop note view stays stale after phone pushes even after switching notes and back, and typing there overwrote the phone's words (`tmp/device-run/stale-desktop-editor.txt`). Evidence: `tmp/device-run/s-still-phone.png`, `s-desktop-restore-confirm.png`, `s-desktop-restore-after.png`, `report.md` § "Phone run, 2026-11-18 (continued, Sonnet)".*
+
+
+*2026-11-21 fresh test Vault: an imported markdown note linked Device Link A; editing it to Device Link B changed its relationship, and restoring the older version restored A while preserving a separately added Device Link C relationship. Evidence: `tmp/device-run/link-b-inspector-20261121.png`, `link-restore-20261121.png`, `link-restore-20261121.txt`.*
+
+*2026-11-21 fresh-Vault follow-up: changing the open markdown note’s wikilink from Device Link A to Device Link B saved the B relationship in the test database, but the open Inspector still displayed A after 15 seconds (`tmp/device-run/link-inspector-15s.png`, `link-inspector-15s-db.json`). Switching notes and returning refreshed it. The restore itself changed B back to A and preserved the manual link, as recorded above; the row remains open because the Inspector was stale after the edit.*
+
+*2026-11-21: a fresh isolated Vault was created from a read-only database copy and migrated from schema 24 to 25 with `pending_link_reconciles` present. The previous test Vault had already applied an older form of migration 25 and remains preserved. The test desktop was stopped after the phone wait.*
+
+## v0.36 — The desktop hears phone edits
+
+Test desktop, a build of this branch, paired with the test phone ("Tesseract Test"). Use a copy of
+the Vault, never the real one. Keep the desktop window **in front and focused** for every row: the
+bug only showed when no focus change refetched anything. Light and dark for the strip.
+
+- [x] **The device-run scenario.** Open a note on the desktop and leave the window in front. On the
+      phone, add a word to that note and let it sync: within a couple of seconds the desktop editor
+      shows the word, without a click, and the Notes list's snippet too. Click another note and
+      back: the word is still there. Type on the desktop: the phone's word stays in the saved note
+      (check on the phone after its next sync).
+- [x] **The list follows without focus.** With the desktop on the Notes screen and a different
+      note open, edit a third note on the phone: its row in the list changes within a couple of
+      seconds. Do the same with the Inbox, a Custom Canvas, Folders and Timeline open: the card or
+      row updates without clicking into the window.
+*2026-12-01 (test APK + test desktop, Terra, phone run): partial — with a different note open in Notes, the changed phone note appeared in the list after Sync now without clicking the desktop. Inbox, Custom Canvas, Folders, and Timeline were not checked. Evidence: tmp/device-run/r23c-list-follow-20261201c.txt.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — phone edits with the desktop on Notes (another note open), Inbox, a Custom Canvas, Folders and Timeline: each row or card changed 0.3–0.6 s after the desktop's Sync now command, with no click in the window (hasFocus true). The phone's edit reached the desktop through that command. Evidence: tmp/device-run/e-follow-20261201e.txt, tmp/device-run/follow-notes-after-20261201e.png, tmp/device-run/follow-inbox-after-20261201e.png, tmp/device-run/follow-canvas-after-20261201e.png, tmp/device-run/follow-folders-after-20261201e.png, tmp/device-run/follow-timeline-after-20261201e.png.*
+- [x] **A clean reload keeps your place.** Scroll a long note half way down and put the cursor in a
+      paragraph. Edit the end of that note on the phone: the desktop text updates, the scroll
+      position stays, and the cursor is where it was. No "Saving…" appears (the reload saved
+      nothing).
+- [x] **Unsaved typing raises the strip.** Type on the desktop and, within half a second, have the
+      phone's edit land (easiest: type continuously while the phone syncs). "Changed on your phone"
+      appears above the text with **Load phone's version** and **Keep mine**; your typing stays on
+      screen; keep typing: nothing saves until you choose. Check the strip in light and dark.
+- [x] **Keep mine.** Press it: the strip goes, your text saves (the phone gets it next sync), and
+      the note's History has a new **Phone** version holding the phone's words.
+- [x] **Load phone's version.** Raise the strip again and press it: the app's own dialog asks
+      first (Cancel keeps your typing and the strip). Confirm: the editor shows the phone's text,
+      your unsaved typing is gone, and the phone's version is in History.
+- [ ] **A restore can't save older text over the phone (changed in review round 1).** Type in a
+      note, open History, restore an older version, and while "Restoring version…" shows, let a
+      phone edit of the same note land: the restore stops with "Couldn't restore this version…",
+      your typing stays in the editor (Back to current), the strip offers the phone's text, and
+      History has it. Restore again after answering the strip: it goes through.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): not run — a phone edit could not be made to land inside "Restoring version…": the restore takes milliseconds, and a DB lock used to slow it makes writes fail instead of waiting. Evidence: tmp/device-run/e-strip-20261201e.txt.*
+- [ ] **Tags, photos and a phone restore.** Add a tag to a note on the phone: the desktop
+      Inspector's tags change within a couple of seconds. Attach a photo to a memo or note on the
+      phone: the desktop shows it without a refocus. Restore a version on the phone: the open
+      desktop editor reloads to the restored text (v0.35's "does not reload" limit is gone).
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): partial — a phone restore reloaded the open desktop editor to the restored text. The phone app has no control to add a tag, and attaching a photo needs the camera or the user's files, so neither was run. Evidence: tmp/device-run/mdlink-after-20261201e.png.*
+- [x] **A Canvas text card can't save over the phone.** Open a text card on a Custom Canvas, type,
+      and have the phone's edit of the same note land within half a second: the card closes showing
+      the phone's text and one toast says "Changed on your phone… your typing is in the note's
+      history" with **Keep mine**. Close the toast: open the note's History, your typing is there as
+      "Unsaved typing". Repeat and press Keep mine instead: the card's typing becomes the note's
+      text, and the phone's text is in History. A markdown (imported) note on a canvas opens in the
+      Notes editor on double-click; a single click doesn't start editing it in the card.
+- [x] **Typing races the phone (review round 1).** Type on the desktop and, within half a second,
+      let a phone edit land while the desktop window stays in front: the stored note keeps the
+      phone's words (check on the phone after its next sync), and the strip appears even before
+      the Notes list has refreshed.
+- [x] **A phone restore back to earlier text.** Type a word on the desktop and let it save; on the
+      phone, restore the version from before that word: the desktop editor reloads to it. Type
+      again: the restore isn't overwritten.
+- [x] **Undo after a reload.** Type a word, let it save, let a phone edit reload the note, then
+      press Ctrl+Z twice: the phone's text stays (on screen and on the phone after its next sync),
+      and History has a Phone version of it.
+- [ ] **A phone with a wrong clock.** Set the test phone's clock two minutes ahead (Settings →
+      Date & time, automatic off), edit the note, then restore an older version on the phone: the
+      desktop follows both. Put the clock back to automatic.
+- [x] **Leaving the note mid-race (changed in round 3, ADR-0055 Amendment 5a).** Type, let a
+      phone edit land, and click another note at once: a toast says "Saved your typing over the
+      phone's change". Reopen the first note: it shows your typing, and History has the phone's text
+      as a Phone version. *2026-11-19 device run: failed — toast, DB and History right, but the
+      reopened note showed the phone's text (stale cache). Fixed in round 4; re-run.*
+- [x] **Leaving after the strip appeared.** Type, let a phone edit land, wait for "Changed on your
+      phone", then ignore it and click another note: the note keeps your typing (reopen it to
+      check), and History has the phone's text as a Phone version. *2026-11-19: failed like the
+      row above; fixed in round 4; re-run.*
+- [x] **Closing the window with the strip up (changed in round 4).** With close-to-tray **off** in
+      Settings, type, let a phone edit land, wait for the strip, then press ✕ on the window: the
+      window closes within about a second. Relaunch and open the note: it holds your typing, and
+      History has the phone's text as a Phone version. Then with close-to-tray **on**: ✕ hides the
+      window (typing kept the same way), and tray → Quit also keeps it. *2026-11-19 device run:
+      failed (typing lost, phone text kept); round 4 holds every close until the editor has saved;
+      re-run.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — close-to-tray off: strip up, ✕ (SC_CLOSE to the test window): process gone after 0.8 s, relaunched note held the typing, History had the phone's text as Phone. Close-to-tray on: ✕ hid the window with the typing stored; test tray Quit; after relaunch the typing was there and the phone's text in History. Evidence: tmp/device-run/close-before-20261201e.png, tmp/device-run/close-relaunch-20261201e.png, tmp/device-run/tray-after-x-20261201e.png, tmp/device-run/tray-relaunch-20261201e.png.*
+- [x] **Ordinary save on close (changed in round 4).** With nothing from the phone, type a word and
+      press ✕ (close-to-tray off) at once — within a few milliseconds, and again after ~300 ms:
+      after relaunch both words are there. The window still closes within about a second, also if
+      the app is busy. *2026-11-19 device run: failed (words typed 11 ms and 300 ms before ✕ were
+      lost, 1.5 s was kept). The close path was the same before v0.36 (`4c55085`), so this
+      predates v0.36. Fixed in round 4; re-run.*
+- [x] **Hiding to the tray with the strip up (round 5, ADR-0055 Amendment 6).** Close-to-tray on.
+      Type in a note, let a phone edit land, wait for the strip, press ✕: the window hides. Reopen
+      it from the tray: the note shows your typing, and a toast "Your typing was kept over the
+      phone's change" stays until closed. Press **Use phone's version instead**: the note shows the
+      phone's text (no "Updated from your phone"), and History has your typing as "Before restore".
+      Repeat and close the toast instead: the typing stays the note, the phone's text in History.
+- [ ] **Quit wins over a second ✕ (round 5).** Close-to-tray on. Type in a note and choose tray →
+      Quit, then press ✕ straight away: the app quits (not hidden), and the typing is saved.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — Tray Quit followed by a second close left the test app at its unsaved-notes question after an earlier failed save; Try again after releasing the lock saved the text and exited. The clean race was not verified. Evidence: tmp/device-run/r23b-race-20261201b.txt, tmp/device-run/r23b-retry-20261201b.txt.*
+
+- [x] **Search follows the phone (round 5).** Search for a note, then edit it on the phone: the
+      result card shows the new text without searching again.
+- [x] **Use phone's version with fresh typing (round 6).** As the Amendment 6 row, but after
+      reopening type a new word in the note and press **Use phone's version instead** at once:
+      the note shows the phone's text and stays so after switching notes and back; History's
+      "Before restore" holds the new word too.
+- [x] **Open from the tray straight after ✕ (round 6).** Close-to-tray on, strip up with typing:
+      press ✕ and immediately tray → Open. The "Your typing was kept…" toast still appears (within
+      a couple of seconds), and the note is editable.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — test tray Open posted about 60 ms after SC_CLOSE; the window was back, "Your typing was kept over the phone's change" showed (read 3 s later) and the note was editable. Evidence: tmp/device-run/open-toast-20261201e.png.*
+- [x] **Hide toast names the latest phone text (round 6).** Strip up with typing; edit the note
+      on the phone again (second edit), then ✕ to the tray and reopen. **Use phone's version
+      instead** restores the phone's second text, not the first.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — second phone edit while the strip was up, ✕ to tray, reopen, Use phone's version instead: the note showed the second phone text and the typing was kept as Before restore. Evidence: tmp/device-run/open-toast-20261201e.png, tmp/device-run/hide-toast-used-20261201e.png.*
+- [ ] **Use phone's version from another screen (round 7).** Get the Amendment 6 toast for a note
+      that is also a Canvas text card. Open that card on its Canvas, type a word, and press **Use
+      phone's version instead** at once: the card closes, and reopening it shows the phone's text;
+      History's "Before restore" holds the card's word. Repeat from the Notes screen with a
+      different note open: clicking the restored note while "Restoring version…" shows does
+      nothing; afterwards it opens on the phone's text (no "Updated from your phone").
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): partial — Amendment 6 toast for a Canvas card note; card opened on its Canvas, a word typed, Use phone's version instead: the card closed, reopened on the phone text, and Before restore held the card's word. The repeat from the Notes screen with a click during "Restoring version…" was not run. Evidence: tmp/device-run/other-card-typed-20261201e.png, tmp/device-run/other-reopened-20261201e.png, tmp/device-run/e-strip-20261201e.txt.*
+- [ ] **A restore that can't save gives up (round 8).** Hard to set up by hand; skip unless the
+      desktop is slow: if **Use phone's version instead** or a History restore shows "a save of this
+      note is still running, so nothing was restored", the app must be usable at once, the typing
+      still on screen (or, if the note had been left, "Still saving this note" until it opens
+      again on your typing), and nothing restored.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — A locked database produced a save failure and a later restore reported that the database was locked; the specified still-running-save message was not reached. Evidence: tmp/device-run/r23b-lock-20261201b.txt, tmp/device-run/r23b-restore-lock-20261201b.txt.*
+
+- [ ] **Quitting waits for saves (round 11).** Close-to-tray off. Type a word in a note and press ✕
+      at once: the app quits as soon as the word is saved (a short "Saving your notes before
+      quitting…" may show); after relaunch the word is there. Same with tray → Quit, and with a
+      Canvas text card.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — An immediate close saved the note and the text was present after relaunch; tray Quit and a Canvas card were not verified for this row. Evidence: tmp/device-run/r23b-normal-20261201b.txt, tmp/device-run/r23b-modelclose-20261201b.txt.*
+
+- [ ] **A save that can't finish asks before quitting (round 11).** Needs a failing or very slow
+      Vault drive (e.g. a USB stick pulled, or a read-only folder): type, then quit. The question
+      "Your notes aren't all saved" appears with Try again / Copy text and quit / Don't quit.
+      Don't quit: the window stays, the text is still in the editor and can be typed in. Copy text
+      and quit: the text is on the clipboard after the app has gone. Try again after fixing the
+      drive: it saves and quits.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — A locked database produced the three-button question; Don't quit retained the text and Try again after release saved and exited. Copy text and quit and further typing after Don't quit were not verified. Evidence: tmp/device-run/r23b-quit2-20261201b.txt, tmp/device-run/r23b-retry-20261201b.txt.*
+
+- [x] **✕ quits through the normal exit (round 12).** Close-to-tray off, a model loaded (e.g. run a
+      search): press ✕. After the app has gone, no `llama-server` is left in Task Manager.
+*2026-12-01 (test desktop, Terra, desktop rows run): pass — The test model server was running from the separate test AI directory; the test window close ended both the desktop and that server. Evidence: tmp/device-run/r23b-modelclose-20261201b.txt.*
+
+- [ ] **A second close waits its turn (round 13).** Close-to-tray on, with a failing or very slow
+      Vault drive (as above): type in a note, choose tray → Quit; while "Your notes aren't all saved"
+      is up, press ✕. Nothing hides yet. Choose Don't quit: the question goes, then the window hides
+      to the tray (the ✕ ran after the quit). Repeat, but choose Copy text and quit: the app quits
+      and nothing else happens.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — The question stayed visible after a second close, and Don't quit was selected. The queued hide and Copy text and quit branch were not verified. Evidence: tmp/device-run/r23b-tray-20261201b.txt.*
+
+- [ ] **Two rescued notes share the clipboard (round 13).** With the failing drive: type in note A,
+      open note B, type, open note A again. The error toasts say the typing is on the clipboard;
+      paste somewhere: both notes' text is there, each under its title. Quitting then asks (the
+      clipboard isn't safe); Copy text and quit puts both on the clipboard again.
+- [ ] **Updating saves first (round 13, needs a newer signed release).** Type in a note and choose
+      Install & Restart at once: "Saving your notes before restarting…", then the installer; after
+      the update the typing is there.
+- [ ] **A hidden quit shows its question (round 16).** Close-to-tray on, with a failing or very slow
+      Vault drive: type in a note, press ✕ (it hides), then tray → Quit. Within about a second the
+      window comes back with "Saving your notes before quitting…", then the question; each of the
+      three buttons works (Don't quit leaves the window up).
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — The test window hid, then test tray Quit showed the unsaved-notes question; Don't quit was selected. The other buttons and window visibility after the selection were not verified. Evidence: tmp/device-run/r23b-hidden-20261201b.txt.*
+
+- [ ] **A Notes editor and a Canvas card of one note don't overwrite each other (round 16).** Open
+      a note's Canvas card, type a word, close it; open the same note in Notes and type before
+      it refreshes. The Notes editor shows its strip instead of saving over the card's word; both
+      texts are in the note or its History.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — A Canvas card was created and edited, then its note was opened and edited in Notes. The required pre-refresh race and history outcome were not established. Evidence: tmp/device-run/r23b-canvas-20261201b.txt, tmp/device-run/r23b-canvas-race-20261201b.txt.*
+
+- [ ] **A note left while saving stays closed until it is saved (round 20).** With a slow Vault drive:
+      type in a note with "Changed on your phone" up, open another note, and click the first one
+      straight back. It shows "Still saving this note…" until the save lands, then opens on your
+      typing.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): partial — with the strip up, leaving and returning while a test DB write lock was held showed "Still saving this note…" with no editor. A lock makes the save fail rather than run slowly (4.5 s and 2.6 s both ended in "database is locked"), so the note then opened on the phone text and the typing was in History as Unsaved typing; opening on the typing after a slow save was not observed. Evidence: tmp/device-run/still-saving-short-lock-20261201e.png, tmp/device-run/save-failed-after-20261201e.png, tmp/device-run/e-strip-20261201e.txt.*
+- [ ] **Updating leaves no model server behind (round 14, needs a newer signed release).** Load a
+      model first (run a search, or a transcription), then Install & Restart. While the installer
+      runs, Task Manager shows no `llama-server` or `whisper-server`.
+- [ ] **Load phone's version blocks typing until done (round 11).** With the strip up, choose Load
+      phone's version and confirm, then type at once: nothing appears until the phone's text is in.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): partial — Load, confirm, then typing at once: the typed letters landed inside the already loaded phone text and the unsaved typing was gone; the load finished in under 150 ms even with a test DB write lock, so the blocked interval itself could not be observed. Evidence: tmp/device-run/load-after-20261201e.png.*
+- [ ] **A save that fails is kept (round 10).** Hard to cause by hand (needs a disk error, e.g. a
+      full or read-only Vault drive): type in a note, open another, and make the save fail. The
+      typing must show up in the first note's History as unsaved typing (or an error toast says it
+      is on the clipboard); a restore started meanwhile says "a save of this note didn't go
+      through, so nothing was restored".
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — A test DB write lock produced "Save failed: database is locked" with typing still visible. Leaving the note and confirming History or clipboard recovery were not completed. Evidence: tmp/device-run/r23b-lock-20261201b.txt.*
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): partial — a save made to fail by a test DB write lock after leaving the note was listed in its History as "Unsaved typing", with a toast saying so. A restore started meanwhile was not tried. Evidence: tmp/device-run/save-failed-history-20261201e.png, tmp/device-run/e-strip-20261201e.txt.*
+
+- [ ] **A slow restore is never guessed (round 9).** Only if a restore is ever slow on the test
+      desktop (15 s or more): it must end in one of "the restore didn't start in time, so nothing
+      was restored" (the note editable at once; typing afterwards stays), the restored text, or
+      "still being restored" with that note closed until it finishes — never the note reopening and
+      later changing under your typing.
+*2026-12-01 (test desktop, Terra, desktop rows run): partial — A restore against the locked test database returned "Couldn't restore this version: database is locked. Your text is unchanged." A restore lasting at least 15 seconds was not observed. Evidence: tmp/device-run/r23b-restore-lock-20261201b.txt.*
+
+- [x] **Phone cleared the note (round 7).** Strip up with typing, then clear the note on the phone;
+      ✕ to the tray and reopen: the toast still appears, and **Use phone's version instead** leaves
+      the note empty, your typing in History.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): pass — strip up with typing, body cleared on the phone, ✕ to tray, reopen: the toast showed; Use phone's version instead left the note empty and History kept the typing as Before restore. Evidence: tmp/device-run/pedit-clear-20261201e.png, tmp/device-run/cleared-used-20261201e.png.*
+- [x] **Tray Quit saves too (round 4).** Type a word in a note (or a Canvas text card) and choose
+      tray → Quit at once: after relaunch the word is there.
+- [x] **"Unsaved typing" in History.** After the Canvas card row below, open the note in Notes and
+      its History: the card's typing is listed as "Unsaved typing", and the phone's text appears
+      once (not twice) as Phone.
+- [x] **Pin while typing.** Type in a note and, within half a second, pin it from the Notes list:
+      no "Changed on your phone" appears and your typing saves.
+- [ ] **"Updated from your phone".** With a note open and nothing unsaved, edit it on the phone: a
+      toast "Updated from your phone" appears with **Show history**, and the changed text glows
+      softly (two pulses, then fades within about 3 s; in light and dark). With Windows' "Animation
+      effects" off it glows without pulsing. Typing or clicking in the note stops the glow at once.
+      Show history opens the note's History panel, even if you switched to another note first (it
+      goes back to the changed note). A Toolbar button also stops the glow. No sound, no Windows
+      notification, and nothing for a note that isn't open.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): partial — toast with Show history; with reduced motion emulated in the WebView (not the Windows setting) the glow had no pulse and was gone within 4 s; a typed key cleared it at once; the Bullet list button cleared it, but Bold with only a caret left it glowing; no toast for a note that was not open. Sound and Windows notification were not checked; Show history and both themes were seen on 2026-11-19. Evidence: tmp/device-run/e-glow-20261201e.txt, tmp/device-run/glow-reduced-20261201e.png, tmp/device-run/glow-type-20261201e.png, tmp/device-run/glow-toolbar-20261201e.png, tmp/device-run/follow-notes-after-20261201e.png.*
+*2026-12-05 (test APK + test desktop, Sonnet, fix re-check): not run — the fixed desktop build (SHA-256 59dbc9282096b6ecfcccf8eb2d5c1648ba0f097549a6b894ca3a3e634d0e60ea2) was running, but the phone edit that starts the glow could not be made: the real Tesseract app took the phone's foreground and stayed there for over 16 minutes, so nothing was sent. The Bold-with-caret-only fix is not yet observed. Evidence: tmp/device-run/report.md § "Fix re-check, 2026-12-05".*
+*2026-12-05 (test APK + test desktop, Sonnet, glow re-check): pass — fixed desktop build (SHA-256 59DBC9282096B6ECFCCF8EB2D5C1648BA0F097549A6B894CA3A3E634D0E60EA2) with the window focused and no typing: a phone edit reloaded the note in place, the toast "Updated from your phone" with Show history showed and the changed text glowed (CSS highlight `tesseract-phone-edit` set); one click on the Toolbar Bold button with no selection and no mousedown in the editor ended the glow at once (highlight gone, Bold active), and on a second phone edit the Bullet list button ended it too. The row stays unticked: sound, the Windows notification, the real Windows "Animation effects" setting and the two-pulse timing were not checked here. Evidence: tmp/device-run/g-glow-bold-20261205b.out, g-glow-bullet-20261205b.out, glow-toolbar-Bold-before-20261205b.png, glow-toolbar-Bold-after-20261205b.png, glow-toolbar-Bulletlist-before-20261205b.png, glow-toolbar-Bulletlist-after-20261205b.png.*
+- [x] **Saves work in the installed app.** In the TesseractTest build type in a note: it saves
+      ("Saved ✓"), and a long note (a few pages) still saves without a visible pause.
+- [ ] **A phone dismissal reaches the Insights screen.** With Insights open on the desktop, dismiss
+      a suggestion on the phone (if the phone offers it): the card leaves the desktop list within a
+      couple of seconds and the rail badge drops.
+*2026-12-01 (test APK + test desktop, Sonnet, phone run 3): not run — the phone app has no control to dismiss a suggestion (no insights screen in apps/mobile). Evidence: tmp/device-run/e-db-20261201e.txt.*
+
+*2026-11-19 device run (Sonnet 5.5, test desktop rebuilt from this tree, paired test phone; evidence only, full detail in `tmp/device-run/report.md` § "v0.36 run, 2026-11-19 (Sonnet)"): ticked rows passed. Passed with evidence: the device-run scenario (editor and Notes list update with no focus change; phone's word kept after desktop typing), clean reload keeps scroll and paragraph (caret offset moved 99 → 86), strip in light and dark, Keep mine, Load phone's version (Cancel keeps typing), typing races the phone, Canvas card refusal with Keep mine, "Unsaved typing" in History, phone restore reloads the open editor, undo after a reload, pin while typing, saves in the test build. "Updated from your phone" is not ticked: toast, glow (strong in dark, faint in light) and Show history (also from another open note) passed; reduced-motion, "typing stops the glow" and the Toolbar button were not run. **Failed:** leaving the note mid-race and leaving after the strip (toast, DB and History right, but the reopened editor shows the phone's text instead of the typing until a page reload, `v36-l1.log`, `v36-l2.log`, `v36-l1-reopened.png`); ordinary save on close (a word typed 11 ms or 300 ms before ✕ is lost, 1.5 s later is kept; not compared with a pre-v0.36 build); closing with the strip up (outcome: the typing is lost, the phone's text is kept and in History, `v36-cs1.log`). Observed once: "Couldn't save this card: database is locked" with a card refusal (`v36-c2.log`). Not run: the list rows for Inbox, Canvas, Folders and Timeline, tags and photos, restore racing a phone edit, wrong phone clock, Insights dismissal, tray → Quit, markdown note on a canvas.*
+
+*2026-11-19 re-run after round 4 (Sonnet 5.5, test desktop rebuilt from this tree; evidence only, full detail in `tmp/device-run/report.md` § "v0.36 re-run after round 4, 2026-11-19"; the phone was not reachable, so no phone row ran): **Ordinary save on close** ticked: words typed ~10 ms (twice), ~300 ms (twice) and 1.5 s before ✕ (close-to-tray off) were all in the note after the close, and the window was gone 45 to 173 ms after ✕ (not tested: "also if the app is busy"). **Tray Quit saves too** ticked: a word typed 10 ms and 301 ms before tray → Quit was saved (exit 200 and 123 ms later), and the same for a Canvas text card at 14 ms and 305 ms; ✕ on the card at 3 ms and 310 ms also saved. The tray was driven by posting the tray callback message and the menu letter to the test app's own tray window by PID (the real app's icon has the same tooltip), not by a mouse click. Also seen: ✕ with close-to-tray **on** hid the window within 13 to 31 ms with the process alive and the typing in the note (4 runs; the DB was read 1.5 s later, so autosave could also explain it), and the window came back through the tray's Open item. **Still unticked, not run (need the phone):** leaving the note mid-race, leaving after the strip appeared, and closing with the strip up (close-to-tray off and on). Close-to-tray is off again in the test config.*
+
+*2026-11-21 attempt: no v0.36 rows were exercised. The requested rebuild was blocked by an independently started test desktop holding the executable; the second build did not yield a captured result. The phone was locked at the final check. Details and process evidence: `tmp/device-run/report.md` § "v0.36 run, 2026-11-21".*
+
+*2026-11-21 round-5 device run: leaving on strip detection and leaving after the strip both reopened with desktop typing and recorded the phone text as Phone. Hiding to tray showed the kept-typing toast; both Use phone's version instead and closing the toast preserved the expected versions. Closing with the strip was partially verified; Quit versus a second close, Search, and the remaining phone and held-close rows remain open. Full evidence and fixture limits: `tmp/device-run/report.md` § "v0.36 run after round 5, 2026-11-21".*
+
+*2026-11-21 round-6 device run: Search stayed open while a phone edit updated the existing result. Use phone's version after fresh typing restored the phone text, stayed restored after switching notes, and a restore version retained both desktop markers. The live strip, clean reload toast and highlight, and click-to-stop glow also passed. Other rows remain open. Full evidence and procedure deviations: `tmp/device-run/report.md` § "v0.36 run after round 6, 2026-11-21".*
+
+*2026-11-22 final attempt: the test desktop rebuilt successfully, but ADB listed no devices. No phone rows ran. Immediate ✕ and test tray Quit each preserved a typed marker in the test DB, but the full quit-waits row remains open because relaunch and Canvas verification were not completed. No new failure or checklist tick was recorded. Details: `tmp/device-run/report.md` § "v0.36 final run, 2026-11-22".*
+
+### ADR-0055 Amendment 8 — a title alone counts (2026-12-01)
+
+- [x] **A named, empty note has history.** New note, type only a title, leave the note, open
+      History: one version with that title and no text. A new note with no title and no text
+      still has none.
+*2026-12-01 (test desktop, Terra): pass — an empty note with a title produced one Desktop version with empty content; an untitled empty note showed no earlier versions. Evidence: tmp/device-run/r23-named-verified-20261201.json, tmp/device-run/r23-db-20261201.txt, tmp/device-run/r23-empty-20261201.png.*
+
+- [x] **A rename alone is a version.** On a note with text, change only the title and leave the
+      note: History's newest version has the new title. Restore the older one: the old title comes
+      back, the text unchanged.
+*2026-12-01 (test desktop, Terra): pass — renaming the note created a version with the new title; restoring the older version returned the old title and retained the body. Evidence: tmp/device-run/r23-body-rename-20261201.json, tmp/device-run/r23-restore-title-20261201.json.*
+
+## v0.36.1 — WhatsApp voice notes reach the desktop; Third-party licences
+
+Test desktop (a `TesseractTest` build of this branch) paired with the test phone, plus one
+bundled installer build for the licence list. Never the real install or the real Vault. The
+test desktop needs CMake to build (`docs/ops/run.md` § 0). Have two or three short WhatsApp
+voice notes you can share from the phone.
+
+- [ ] **A shared WhatsApp note uploads.** On the test phone, share a WhatsApp voice note to
+      Tesseract Test and let it sync. The desktop's phone card shows no Last error, and the
+      test Vault's `attachments/` holds a new `<id>.ogg` (not `.ogg; codecs=opus`).
+- [ ] **The desktop transcribes it.** With the transcription mode on `both`, the memo's draft
+      transcript is replaced by the desktop's within a minute or two; Insights → Background work
+      shows the `transcribe` job done, not failed. Repeat once with the mode on `desktop`: the
+      memo arrives with no transcript and gets the desktop's.
+- [ ] **It plays on the desktop.** Open the memo; the player plays the note from start to end.
+- [ ] **Recorded memos are unaffected.** Record a normal memo on the phone; it uploads and the
+      desktop transcribes it as before (the m4a path).
+- [ ] **The licence list is missing in a test build, and says so.** In the `--no-bundle` test
+      build, Settings → About → Third-party licences → View shows the sentence that the list is
+      not in this build, not an empty list.
+- [ ] **The licence list is there in an installer build.** Build with
+      `--config src-tauri/tauri.bundle.conf.json` (never run the installer on this machine;
+      unpack it or copy `THIRD_PARTY_NOTICES.json` beside the test `desktop.exe`, per
+      `docs/ops/paired-test-runs.md`): the list opens, searching `opus` finds libopus 1.6.1
+      (BSD-3-Clause, its COPYING text), `onnx` finds ONNX Runtime 1.24.2 with its LICENSE and
+      ThirdPartyNotices, `geist` finds Geist and Geist Mono (font, OFL-1.1), and a crate row
+      expands to its texts. No `@types/` rows. Light and dark both read.
+- [ ] **The installer still carries its resources.** The built installer still includes
+      `resources/bin/README.md` (the bundle config repeats the base `resources` list).

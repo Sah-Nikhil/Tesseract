@@ -86,10 +86,24 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `useState`.** The phone can change a setting too (`transcriptionMode`, v0.31.11);
   `App.tsx` refetches that query on the `settings-changed` event, and a copy would keep
   showing the old value.
-- No page descriptions (only Keyboard has one line). A hint is one line; anything longer
-  belongs in an ADR. Every pane renders `PageHeader`.
+- No page descriptions (only Keyboard and Third-party licences have one line). A hint is one
+  line; anything longer belongs in an ADR. Every pane renders `PageHeader`.
 - Panes: General (theme, link previews, tag suggestions, Startup & tray), Keyboard, AI models,
-  Phone sync, Backup, Import, About.
+  Phone sync, Backup, Import, About (version and updates; Third-party licences, a sub-view
+  that replaces the pane with a Back button, `components/ThirdPartyLicences.tsx`).
+- **Third-party licences (v0.36.1, ADR-0056)** come from `THIRD_PARTY_NOTICES.json`, which
+  `scripts/third-party-notices.ts` generates (gitignored) and `src-tauri/tauri.bundle.conf.json`
+  bundles. Rust's `third_party_licences` reads it only when the view opens. Name it only in
+  the bundle config, never in `tauri.conf.json`: a missing resource breaks every cargo build,
+  clippy and test run. A `--no-bundle` test build has no file; the view shows Rust's sentence
+  in place of the list, never an empty list. Every installer build passes
+  `--config src-tauri/tauri.bundle.conf.json` (a test checks `release.yml` and
+  `release-desktop.ts`). A new crate whose archive ships no licence file gets a pinned copy in
+  `scripts/licences/upstream/` (README there); a new SPDX id fails the generator until it is
+  named in `LICENCE_NAMES`. **A new font needs a `BUNDLED_FONTS` entry** with its pinned
+  licence: the bundle config runs the generator after `bun run build`, and a font file in
+  `dist/` that no entry covers fails it (so does anything but the README in
+  `resources/bin/`).
 - **The job queue is not in Settings and must not come back** (v0.30, ADR-0045). It lives in
   `components/BackgroundWorkPanel.tsx` on Insights. Only "Rebuild AI tags" and the
   failure-notification switch stay in Settings, under AI models → Background work. Every
@@ -248,6 +262,57 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   all day. `tray-dark.png` is the cream icon for a dark taskbar.
 - **Quit is `app.exit(0)`.** Don't write a second exit path; it would skip the cleanup that
   kills model servers.
+- **Every in-app close goes through `close::request`** (v0.36, `src-tauri/src/close.rs`): ✕ (quit
+  or hide to tray), tray Quit and the updater's restart (`request_restart`) emit `close-requested`
+  (Windows log-off/shutdown and macOS Cmd+Q don't yet; `KNOWN_ISSUES.md` § v0.36), open note
+  editors and Canvas cards save first, then the app calls `finish_close(seq)`. **One close runs at
+  a time** (fix round 13): a request that arrives while one runs is queued in Rust and starts —
+  with its own seq, wait and question — only after the first has fully ended (hidden, "Don't
+  quit", or the window shown again); once a close ends the app, the queued ones are moot. Never
+  join, merge or upgrade requests, in Rust or in `App.tsx`, and key every answer by seq (a stale
+  one is ignored: `finish_close` returns `false`). A hide-to-tray waits at most ~1.8 s (Rust
+  hides anyway after 2.5 s). A close, quit or restart **waits for every save** (`lib/quitFlow.ts`):
+  the frontend acknowledges it at once (`close_ack`, so Rust's 2.5 s fallback only overrules a
+  frontend that never answered), shows "Saving your notes before quitting…", and if a save fails
+  or takes over ~10 s asks Try again / Copy text and quit / Don't quit (`cancel_close`). ✕-to-quit
+  and tray Quit end in `app.exit(0)`, the restart in `app.request_restart()` (the same
+  `RunEvent::Exit` cleanup). A save that leaves its editor holds its text in `lib/unsaved.ts`
+  until it is safe — History or the note itself; the clipboard alone doesn't count — and a quit
+  won't end while one is held. **Every clipboard rescue writes all such texts in one write, each
+  under its note's name**, through the one coordinator `writeRescue` (`lib/unsaved.ts`, fix round
+  14): writes run one after another and each computes its text when its turn comes, so a slow
+  clipboard command can't land over a later, larger one. Never `writeText` a rescued text
+  directly, or it replaces the others. On Windows the updater's `install()` ends the process
+  inside the plugin, so the updater awaits `prepare_update_install` (stops the model servers)
+  right before it. **A failed save may be re-armed only if nothing newer was queued or typed
+  since** (fix round 15, `InlineNoteCard`'s `revision`): an older snapshot re-armed after a newer
+  one saved would be sent on the newer save's base and overwrite it. (The Notes editor re-arms by
+  re-reading the live editor, so it has no stale snapshot.) **A refusal or keep after the editor
+  is gone must use the newest snapshot any save captured, never the refused save's own** (fix
+  rounds 16–17: the card's `newestQueued`, the Notes editor's `newestSnapshot`), and drop the
+  saves queued behind it first. **An async keep rechecks after every await** (fix round 18,
+  `keepOwner`): still the owner, its editor still mounted, no other keep done meanwhile — else it
+  writes nothing (`keep_desktop_typing` is an unconditional overwrite; a stale one replaced newer
+  text). The whole close keep is a tracked write. **"Already kept" is coverage, never a flag**
+  (fix round 19, `keptThrough`): a keep records the edit revision it covers, and only typing up to
+  it counts as kept — a leave, close, quit or refusal keeps anything newer, and quit reports it as
+  unsaved. Keeps of one note run one after another (`keepTypingOnLeave` chains them), so the newer
+  one lands last. **Keeps are conditional too** (fix round 20): `keep_desktop_typing` carries the
+  hashes of the bodies it may replace (the strip's phone body, the editor's base, a keep it follows)
+  and is refused otherwise — the typing then becomes a draft. Never authorise a body read after
+  the fact (fix round 21, ADR-0055 Amendment 7): only bodies the editor showed — the card's Keep mine
+  too (round 22: bound to the body read at the refusal; a different body on click → ask again). These are the
+  *desktop's* writers; the phone's own writes are still timestamp-ordered until v0.37. A note whose left editor or closed
+  card still has writes in flight stays closed (`holdNoteWhile`, "Still saving this note…"), and
+  only the newest write's answer may seed the caches (`issueNoteWrite`). **Based saves are a full
+  compare-and-swap in Rust** (fix round 16): a save based on any body other than the stored one is
+  refused (`note-changed-elsewhere`), whoever wrote it — every editor must move its base to each
+  body it saved and route the refusal into its strip/draft path. A quit that waits over ~1 s or
+  asks calls `reveal_for_close` so a hidden window comes back. A new editor that holds unsaved text must register a flush with
+  `registerCloseFlush` — its flush must **reject** when the text isn't stored, and it should pass
+  `unsavedText` (`{ noteId, title, text }`) for "Copy text and quit" — never listen for
+  `close-requested` itself (a second listener would call `finish_close` before the other editors
+  finish saving). The Drawing editor doesn't yet.
 - `tauri-plugin-single-instance` **must stay the first plugin**, so a second launch hands over
   and exits before touching the database.
 - `--minimized` only means "started at login". Whether the window stays hidden is

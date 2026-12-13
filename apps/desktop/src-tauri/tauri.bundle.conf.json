@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "bun run build && bun ../../scripts/third-party-notices.ts"
+  },
+  "bundle": {
+    "resources": ["resources/bin/*", "THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.json"]
+  }
+}

@@ -140,6 +140,65 @@ Step "POST /objects (idempotent upsert)" {
   $script:smokeModifiedAt = $r1.modifiedAt
 }
 
+Step "GET /objects/:id/versions (v0.35, ADR-0055): the pushed note has one phone version; 404s; 401 without a token" {
+  # ADR-0055 amendment: refused with the search token while the cleartext fallback is on.
+  try {
+    $versions = Invoke-RestMethod "$base/objects/$($script:smokeObjectId)/versions" -Headers $authHeaders -ErrorAction Stop
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -eq 403 -and "$($_.ErrorDetails.Message)" -match "lan-fallback-is-cleartext") {
+      Write-Host "  403 lan-fallback-is-cleartext: allowLanFallback is on, history is refused (expected). Turn it off to run the rest." -ForegroundColor Yellow
+      $script:historyRefused = $true
+      return
+    }
+    throw
+  }
+  if ($versions.versions.Count -lt 1) { throw "a note pushed with content has no version" }
+  $v = $versions.versions[0]
+  if ($v.source -ne "phone") { throw "expected source 'phone' for a pushed note, got '$($v.source)'" }
+  if ($null -ne $v.content) { throw "the list must not carry bodies" }
+  $one = Invoke-RestMethod "$base/objects/$($script:smokeObjectId)/versions/$($v.id)" -Headers $authHeaders
+  if ($one.content -ne "hello from api-smoke.ps1") { throw "version body does not match what was pushed" }
+  if ($one.contentFormat -ne "tiptap") { throw "contentFormat missing or wrong" }
+  foreach ($url in @("$base/objects/no-such-object/versions", "$base/objects/$($script:smokeObjectId)/versions/no-such-version")) {
+    try {
+      Invoke-RestMethod $url -Headers $authHeaders -ErrorAction Stop | Out-Null
+      throw "expected 404 from $url, request succeeded"
+    } catch {
+      if ($_.Exception.Response.StatusCode.value__ -ne 404) { throw }
+    }
+  }
+  try {
+    Invoke-RestMethod "$base/objects/$($script:smokeObjectId)/versions" -ErrorAction Stop | Out-Null
+    throw "expected 401 without a token, request succeeded"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  }
+  Write-Host "  $($versions.versions.Count) version(s), newest from the phone; unknown ids 404; no token 401"
+}
+
+Step "POST /objects/:id/versions/:versionId/restore (ADR-0055 amendment): stale -> 409; fresh -> restored row" {
+  if ($script:historyRefused) { Write-Host "  skipped: history refused on the cleartext fallback" -ForegroundColor Yellow; return }
+  $first = (Invoke-RestMethod "$base/objects/$($script:smokeObjectId)/versions" -Headers $authHeaders).versions[-1]
+  $edit = @{ content = "edited before the restore"; modifiedAt = $script:smokeModifiedAt } | ConvertTo-Json
+  $edited = Invoke-RestMethod "$base/objects/$($script:smokeObjectId)" -Method Patch -Headers $authHeaders -ContentType "application/json" -Body $edit
+  $url = "$base/objects/$($script:smokeObjectId)/versions/$($first.id)/restore"
+  try {
+    $stale = @{ modifiedAt = $edited.modifiedAt - 1 } | ConvertTo-Json
+    Invoke-RestMethod $url -Method Post -Headers $authHeaders -ContentType "application/json" -Body $stale -ErrorAction Stop | Out-Null
+    throw "expected 409 on a stale modifiedAt, request succeeded"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 409) { throw }
+  }
+  $fresh = @{ modifiedAt = $edited.modifiedAt } | ConvertTo-Json
+  $row = Invoke-RestMethod $url -Method Post -Headers $authHeaders -ContentType "application/json" -Body $fresh
+  if ($row.content -ne "hello from api-smoke.ps1") { throw "restore did not bring back the first version's body" }
+  if ($null -eq $row.tags) { throw "the restored row lacks tags (GET /objects shape)" }
+  $top = (Invoke-RestMethod "$base/objects/$($script:smokeObjectId)/versions" -Headers $authHeaders).versions[0]
+  if ($top.source -ne "restore") { throw "the replaced body was not kept as a 'restore' version" }
+  $script:smokeModifiedAt = $row.modifiedAt
+  Write-Host "  stale restore 409; fresh restore returned the old body; replaced body kept as 'restore'"
+}
+
 Step "PATCH /objects/:id (fresh modifiedAt applies; stale -> 409)" {
   $patch = @{ title = "api-smoke (edited)"; modifiedAt = $script:smokeModifiedAt } | ConvertTo-Json
   $updated = Invoke-RestMethod "$base/objects/$($script:smokeObjectId)" -Method Patch -Headers $authHeaders -ContentType "application/json" -Body $patch

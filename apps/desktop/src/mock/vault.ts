@@ -23,6 +23,7 @@ import type {
   Relationship,
   Tag,
   TesseractObject,
+  ThirdPartyLicences,
   TypeCount,
 } from "@tesseract/shared";
 import type { Device, FailedJob, VaultConfig } from "../lib/api";
@@ -698,7 +699,75 @@ export const SETTINGS: VaultConfig = {
   canvasOpenMode: "readable",
   canvasReadableZoom: 0.75,
   transcriptionMode: "both",
+  versionHistoryDays: 30,
 };
+
+// --- Note version history (v0.35, ADR-0055) ---------------------------------
+//
+// "Weekly review" has a history covering each badge (desktop, phone, before restore)
+// and both formats' worth of age wording; "Scratch" has none, for the empty state.
+
+const versionDoc = (...paragraphs: string[]) =>
+  JSON.stringify({
+    type: "doc",
+    content: paragraphs.map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })),
+  });
+
+export interface MockNoteVersion {
+  id: string;
+  objectId: string;
+  title: string | null;
+  createdAt: number;
+  source: "desktop" | "phone" | "restore";
+  byteLen: number;
+  content: string;
+  contentFormat: "tiptap" | "markdown";
+  /** v0.36 (ADR-0055 Amendment 5): refused desktop typing ("Unsaved typing"). */
+  isDraft?: boolean;
+}
+
+const version = (
+  id: string,
+  createdAt: number,
+  source: MockNoteVersion["source"],
+  ...paragraphs: string[]
+): MockNoteVersion => {
+  const content = versionDoc(...paragraphs);
+  return {
+    id,
+    objectId: "obj-note-review",
+    title: "Weekly review",
+    createdAt,
+    source,
+    byteLen: new TextEncoder().encode(content).length,
+    content,
+    contentFormat: "tiptap",
+  };
+};
+
+export const NOTE_VERSIONS: MockNoteVersion[] = [
+  version(
+    "ver-review-4",
+    FIXED_NOW - 40 * MIN,
+    "desktop",
+    "Three things that moved: the pairing rewrite, the Timeline filter, the foreground service.",
+    "One that did not: nothing above release 0.9.0 has been looked at on hardware.",
+  ),
+  version(
+    "ver-review-3",
+    FIXED_NOW - 3 * HOUR,
+    "phone",
+    "Three things that moved: the pairing rewrite and the Timeline filter.",
+    "Added on the train: check the foreground service.",
+  ),
+  version(
+    "ver-review-2",
+    FIXED_NOW - DAY - 2 * HOUR,
+    "restore",
+    "Two things moved this week.",
+  ),
+  version("ver-review-1", FIXED_NOW - 9 * DAY, "desktop", "Weekly review: start here."),
+];
 
 // --- The job queue, and what has gone wrong in it --------------------------
 //
@@ -914,4 +983,88 @@ export const canvasPreviewFor = (hostObjectId: string) => {
       children.find((c) => c.type === "image")?.attachmentPath ?? null,
     sampleTitles: children.slice(0, 3).map((c) => c.title ?? "Untitled"),
   };
+};
+
+// --- Third-party licences (v0.36.1) ------------------------------------------
+
+const BSD3_LIBOPUS =
+  "Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,\n                    Jean-Marc Valin, Timothy B. Terriberry,\n                    CSIRO, Gregory Maxwell, Mark Borgerding,\n                    Erik de Castro Lopo, Mozilla, Amazon\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions\nare met:\n\n- Redistributions of source code must retain the above copyright\nnotice, this list of conditions and the following disclaimer.\n\n- Redistributions in binary form must reproduce the above copyright\nnotice, this list of conditions and the following disclaimer in the\ndocumentation and/or other materials provided with the distribution.";
+
+/**
+ * A few rows in the generated file's shape (`scripts/third-party-notices.ts`): crates,
+ * then bundled C, then npm; one with two texts, one on the canonical fallback, and
+ * libopus, the entry that made the list necessary.
+ */
+export const LICENCES: ThirdPartyLicences = {
+  components: [
+    {
+      kind: "crate",
+      name: "opusic-sys",
+      version: "0.7.9",
+      licence: "BSD-3-Clause",
+      licenceName: 'BSD 3-Clause "New" or "Revised" License (BSD-3-Clause)',
+      repository: "https://github.com/DoumanAsh/opusic-sys",
+      texts: [0],
+      canonical: false,
+    },
+    {
+      kind: "crate",
+      name: "serde",
+      version: "1.0.228",
+      licence: "MIT OR Apache-2.0",
+      licenceName: "MIT License (MIT) OR Apache License 2.0 (Apache-2.0)",
+      repository: "https://github.com/serde-rs/serde",
+      texts: [1, 2],
+      canonical: false,
+    },
+    {
+      kind: "crate",
+      name: "symphonia-format-ogg",
+      version: "0.5.5",
+      licence: "MPL-2.0",
+      licenceName: "Mozilla Public License 2.0 (MPL-2.0)",
+      repository: "https://github.com/pdeljanov/Symphonia",
+      texts: [3],
+      canonical: false,
+    },
+    {
+      kind: "c",
+      name: "libopus",
+      version: "1.6.1",
+      licence: "BSD-3-Clause",
+      licenceName: 'BSD 3-Clause "New" or "Revised" License (BSD-3-Clause)',
+      repository: "https://gitlab.xiph.org/xiph/opus",
+      texts: [4],
+      canonical: false,
+    },
+    {
+      kind: "npm",
+      name: "@excalidraw/excalidraw",
+      version: "0.18.1",
+      licence: "MIT",
+      licenceName: "MIT License (MIT)",
+      repository: "https://github.com/excalidraw/excalidraw.git",
+      texts: [5],
+      canonical: true,
+    },
+    {
+      kind: "npm",
+      name: "react",
+      version: "19.1.0",
+      licence: "MIT",
+      licenceName: "MIT License (MIT)",
+      repository: "https://github.com/facebook/react.git",
+      texts: [6],
+      canonical: false,
+    },
+  ],
+  texts: [
+    { name: "LICENSE", text: BSD3_LIBOPUS },
+    { name: "LICENSE-APACHE", text: "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/" },
+    { name: "LICENSE-MIT", text: "Permission is hereby granted, free of charge, to any\nperson obtaining a copy of this software." },
+    { name: "LICENSE (upstream source)", text: "Mozilla Public License Version 2.0\n==================================" },
+    { name: "COPYING", text: BSD3_LIBOPUS },
+    { name: "MIT", text: "MIT License\n\nCopyright (c) <year> <copyright holders>" },
+    { name: "LICENSE", text: "MIT License\n\nCopyright (c) Meta Platforms, Inc. and affiliates." },
+  ],
 };

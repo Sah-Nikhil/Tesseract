@@ -36,6 +36,7 @@
     "test:mobile": "bun --cwd apps/mobile test",
     "test:visual": "bun run --filter=@tesseract/desktop test:visual",
     "screens:mobile": "bun scripts/mobile-screens.ts",
+    "notices": "bun scripts/third-party-notices.ts",
     "bump": "bun scripts/bump-version.ts",
     "release:desktop": "bun scripts/release-desktop.ts",
     "release:android": "bun scripts/release-android.ts",

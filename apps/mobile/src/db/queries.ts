@@ -28,6 +28,43 @@ import {
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
 import { CLEAR_COMMENT_SQL, COMMENT_CLEARED_COL, DROP_SENT_CLEAR_SQL, SET_COMMENT_SQL } from './bookmarkCommentSql';
 import { CLEAR_ATTACHMENT_PUSH_SQL, CLEAR_OBJECT_PUSH_SQL } from './pushSql';
+import {
+  DELETE_PHONE_COPY_SQL,
+  GET_PHONE_COPY_SQL,
+  LIST_PHONE_COPIES_SQL,
+  LIST_PHONE_COPY_RESCUES_SQL,
+  PHONE_COPY_RESCUE_KEY_PREFIX,
+  PUT_PHONE_COPY_SQL,
+  REACHABLE_NOTE_SQL,
+  phoneCopyKey,
+  phoneCopyKeyPrefix,
+  phoneCopyRescueKey,
+} from './phoneCopySql';
+import {
+  DELETE_PUSH_REFUSAL_SQL,
+  GET_PUSH_REFUSAL_SQL,
+  PUT_PUSH_REFUSAL_SQL,
+  REFUSED_ROW_UNCHANGED_SQL,
+  pushRefusalKey,
+} from './pushRefusalSql';
+import { noteWriteGate } from '../lib/note-session';
+import {
+  encodePhoneCopy,
+  parsePhoneCopy,
+  phoneCopyFor,
+  withoutPart,
+  type PhoneCopyPart,
+  type StoredPhoneCopy,
+} from '../lib/phone-copy';
+import { encodePushRefusal, parsePushRefusal, type PushRefusal } from '../lib/push-refusal';
+import {
+  deleteObjectKeepingCopies,
+  parsePhoneCopyRescue,
+  rescuePhoneCopies,
+  type PhoneCopyRescue,
+  type SqlExec,
+} from '../lib/phone-copy-rescue';
+import { uuidv7 } from '../lib/uuid';
 import { parseTranscriptionMode } from '../lib/transcription-mode';
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
@@ -228,6 +265,18 @@ export async function getObject(db: DB, id: string): Promise<TesseractObject | n
   return r.rows[0] ? rowToObject(r.rows[0]) : null;
 }
 
+/** v0.35: the two facts a phone restore needs about a note (`lib/note-restore.ts`):
+ *  the `modifiedAt` the desktop's LWW check compares, and whether a local edit is
+ *  still waiting to be pushed. Null when the note is not on the phone. */
+export async function getNoteSyncState(
+  db: DB,
+  id: string,
+): Promise<{ modifiedAt: number; needsPush: boolean } | null> {
+  const r = await db.execute('SELECT modified_at, needs_push FROM objects WHERE id = ?', [id]);
+  const row = r.rows[0];
+  return row ? { modifiedAt: row.modified_at as number, needsPush: row.needs_push === 1 } : null;
+}
+
 export async function listObjectsByType(db: DB, type: ObjectType, limit = 500): Promise<TesseractObject[]> {
   const r = await db.execute(
     `SELECT ${OBJECT_COLS} FROM objects WHERE type = ? AND deleted_at IS NULL ` +
@@ -328,6 +377,12 @@ export async function setBookmarkComment(
   id: string,
   comment: string | null,
 ): Promise<void> {
+  // v0.35 (ADR-0055 amendment 2): every local writer of a row goes through the note
+  // write gate; refused with `NoteRestoringError` while a phone restore holds it.
+  return noteWriteGate.localWrite(id, () => setBookmarkCommentNow(db, id, comment));
+}
+
+async function setBookmarkCommentNow(db: DB, id: string, comment: string | null): Promise<void> {
   const trimmed = comment?.trim();
   if (trimmed) {
     await db.execute(SET_COMMENT_SQL, [id, trimmed]);
@@ -342,6 +397,18 @@ export async function setBookmarkComment(
 
 /** D11: title/content edits from the Notes tab. Always sets `needs_push=1`. */
 export async function patchLocalObject(
+  db: DB,
+  id: string,
+  patch: { title?: string | null; content?: string | null },
+): Promise<void> {
+  // v0.35 (ADR-0055 amendment 2): the note screen's body and title saves and the list
+  // rename all land here, so this is where the note write gate stands. Refused with
+  // `NoteRestoringError` while a phone restore holds the note; a write already running
+  // when the restore starts finishes first (`hold` waits for it).
+  return noteWriteGate.localWrite(id, () => patchLocalObjectNow(db, id, patch));
+}
+
+async function patchLocalObjectNow(
   db: DB,
   id: string,
   patch: { title?: string | null; content?: string | null },
@@ -416,6 +483,207 @@ export async function upsertFromServer(
     );
   }
   return dropped;
+}
+
+/**
+ * v0.35 (final review F2/F3): write a phone restore's answer through the pull's own
+ * write (`upsertFromServerInTx`), and say truthfully whether it was written.
+ *
+ * `upsertFromServer` checks `needs_push` with one statement and writes in a later
+ * transaction, and returns a Collection-repair flag, not "written". Here the check and
+ * the write share one transaction, and the row is read back afterwards with the same
+ * columns `getObject` reads (mobile-only fields included), so the caller can seed the
+ * note's query cache from what the database really holds. `written` is true only when
+ * that read-back matches the answer's `modifiedAt` and content and has nothing to push.
+ * A failed read-back after a committed write reports `local: null`.
+ */
+export async function applyRestoredNote(
+  db: DB,
+  obj: TesseractObject,
+): Promise<{ written: boolean; local: TesseractObject | null }> {
+  let skipped = false;
+  await db.transaction(async (tx) => {
+    const r = await tx.execute('SELECT needs_push FROM objects WHERE id = ?', [obj.id]);
+    if (r.rows[0]?.needs_push === 1) {
+      skipped = true;
+      return;
+    }
+    await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content));
+  });
+  let local: (TesseractObject & { needsPush: boolean }) | null;
+  try {
+    const r = await db.execute(`SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL} FROM objects WHERE id = ?`, [obj.id]);
+    local = r.rows[0] ? rowToObject(r.rows[0]) : null;
+  } catch {
+    return { written: !skipped, local: null };
+  }
+  const matches =
+    !!local && !local.needsPush && local.modifiedAt === obj.modifiedAt && local.content === obj.content;
+  return { written: !skipped && matches, local };
+}
+
+/**
+ * v0.35 round 10: take the desktop's row over a phone row whose push the desktop refused
+ * (the user chose "Take the desktop's version" in History). Unlike every other server
+ * write, this one replaces a row with `needs_push = 1`.
+ *
+ * Round 11: the phone's title and body, where they differ from the desktop's, are kept as
+ * a phone copy (`lib/phone-copy.ts`, a `sync_meta` row) **in the same transaction** as the
+ * write that replaces them, so no process death can leave the phone's text overwritten
+ * with no copy, and the note screen offers it whether or not the phone can edit the
+ * desktop's version. Throws (nothing committed, nothing copied) when the transaction
+ * fails. Runs inside a restore-style hold, with the note's editor closed
+ * (`lib/take-desktop-row.ts`). `local` is the row read back afterwards, or null when that
+ * read failed.
+ */
+export async function applyDesktopRowOverPending(
+  db: DB,
+  obj: TesseractObject,
+  setAsideAt: number = nowMs(),
+): Promise<{ local: TesseractObject | null; copied: boolean }> {
+  let copied = false;
+  await db.transaction(async (tx) => {
+    const r = await tx.execute('SELECT title, content, content_format FROM objects WHERE id = ?', [obj.id]);
+    const row = r.rows[0];
+    if (row) {
+      const copy = phoneCopyFor(
+        {
+          title: (row.title as string | null | undefined) ?? null,
+          content: (row.content as string | null | undefined) ?? null,
+          contentFormat: (row.content_format as string | null | undefined) ?? null,
+        },
+        obj,
+        setAsideAt,
+      );
+      if (copy) {
+        await tx.execute(PUT_PHONE_COPY_SQL, [phoneCopyKey(obj.id, setAsideAt), encodePhoneCopy(copy)]);
+        copied = true;
+      }
+    }
+    await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content));
+    // Round 12: the conflict this resolves is over; the note screen stops pointing to History.
+    await tx.execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(obj.id)]);
+  });
+  try {
+    const r = await db.execute(`SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL} FROM objects WHERE id = ?`, [obj.id]);
+    return { local: r.rows[0] ? rowToObject(r.rows[0]) : null, copied };
+  } catch {
+    return { local: null, copied };
+  }
+}
+
+/** v0.35 round 11: a note's phone copies, newest first (`lib/phone-copy.ts`). A value that
+ *  no longer parses is left in place and skipped, never deleted unseen. */
+export async function listPhoneCopies(db: DB, noteId: string): Promise<StoredPhoneCopy[]> {
+  const prefix = phoneCopyKeyPrefix(noteId);
+  const r = await db.execute(LIST_PHONE_COPIES_SQL, [prefix.length, prefix]);
+  const out: StoredPhoneCopy[] = [];
+  for (const row of r.rows) {
+    const copy = parsePhoneCopy(row.value);
+    if (copy) out.push({ key: row.key as string, copy });
+  }
+  return out;
+}
+
+/**
+ * v0.35 round 11: one part of a phone copy was used (its save succeeded) or the whole copy
+ * was discarded (`part` null). Read and written in one transaction, so two parts used one
+ * after the other can't bring back the first.
+ *
+ * Round 13: false (nothing removed) when a part was "used" on a note that is no longer on
+ * the phone: a save into a row that is gone writes nothing (`patchLocalObject` updates no
+ * row), so the copy is all that holds that text. True when the copy is already gone (it
+ * became a note of its own, `lib/phone-copy-rescue.ts`): nothing is left to remove.
+ */
+export async function removePhoneCopyPart(
+  db: DB,
+  noteId: string,
+  key: string,
+  part: PhoneCopyPart | null,
+): Promise<boolean> {
+  let removed = true;
+  await db.transaction(async (tx) => {
+    if (part === null) {
+      await tx.execute(DELETE_PHONE_COPY_SQL, [key]);
+      return;
+    }
+    const r = await tx.execute(GET_PHONE_COPY_SQL, [key]);
+    const copy = parsePhoneCopy(r.rows[0]?.value);
+    if (!copy) return;
+    const owner = await tx.execute('SELECT 1 FROM objects WHERE id = ?', [noteId]);
+    if (owner.rows.length === 0) {
+      removed = false;
+      return;
+    }
+    const next = withoutPart(copy, part);
+    if (next) await tx.execute(PUT_PHONE_COPY_SQL, [key, encodePhoneCopy(next)]);
+    else await tx.execute(DELETE_PHONE_COPY_SQL, [key]);
+  });
+  return removed;
+}
+
+function execIn(tx: { execute: DB['execute'] }): SqlExec {
+  return (sql, params) => tx.execute(sql, params);
+}
+
+/**
+ * v0.35 round 13: phone copies whose note is no longer on the phone become notes of their
+ * own (`lib/phone-copy-rescue.ts`): every such copy, or only `noteId`'s. One transaction;
+ * the note's absence is read inside it. Run at the end of each sync's tombstone step (for
+ * a copy a build before round 13 orphaned) and from a missing note's screen. Returns the
+ * new notes' ids.
+ */
+export async function rescueOrphanPhoneCopies(db: DB, noteId?: string): Promise<string[]> {
+  let made: string[] = [];
+  await db.transaction(async (tx) => {
+    const exec = execIn(tx);
+    const opts = { reason: 'deleted' as const, now: nowMs(), newId: uuidv7 };
+    if (noteId === undefined) {
+      made = await rescuePhoneCopies(exec, { kind: 'orphans' }, opts);
+      return;
+    }
+    // v0.36 review: a note in the desktop's Trash counts as gone here too.
+    const owner = await tx.execute(REACHABLE_NOTE_SQL, [noteId]);
+    if (owner.rows.length > 0) return;
+    made = await rescuePhoneCopies(exec, { kind: 'note', noteId }, opts);
+  });
+  return made;
+}
+
+/** v0.35 round 13: the marker of a note a phone copy became, or null. */
+export async function getPhoneCopyRescue(db: DB, noteId: string): Promise<PhoneCopyRescue | null> {
+  const r = await db.execute(GET_PHONE_COPY_SQL, [phoneCopyRescueKey(noteId)]);
+  return parsePhoneCopyRescue(r.rows[0]?.value);
+}
+
+/** v0.35 round 13: the user read the rescued note's strip and dismissed it. */
+export async function dismissPhoneCopyRescue(db: DB, noteId: string): Promise<void> {
+  await db.execute(DELETE_PHONE_COPY_SQL, [phoneCopyRescueKey(noteId)]);
+}
+
+/**
+ * v0.35 round 13: what a note that is no longer on the phone left behind: the notes its
+ * phone copies became (while they are still on the phone), and copies not yet turned
+ * into notes.
+ */
+export async function missingNoteLeftovers(
+  db: DB,
+  noteId: string,
+): Promise<{ rescued: { id: string; title: string | null }[]; leftover: number }> {
+  const markers = await db.execute(LIST_PHONE_COPY_RESCUES_SQL, [
+    PHONE_COPY_RESCUE_KEY_PREFIX.length,
+    PHONE_COPY_RESCUE_KEY_PREFIX,
+  ]);
+  const rescued: { id: string; title: string | null }[] = [];
+  for (const row of markers.rows) {
+    const marker = parsePhoneCopyRescue(row.value);
+    if (!marker || marker.fromNoteId !== noteId) continue;
+    const id = String(row.key).slice(PHONE_COPY_RESCUE_KEY_PREFIX.length);
+    const r = await db.execute('SELECT title FROM objects WHERE id = ?', [id]);
+    const note = r.rows[0];
+    if (note) rescued.push({ id, title: (note.title as string | null | undefined) ?? null });
+  }
+  return { rescued, leftover: (await listPhoneCopies(db, noteId)).length };
 }
 
 async function upsertFromServerInTx(
@@ -905,11 +1173,61 @@ export async function getContentText(db: DB, id: string): Promise<string> {
  *  edit made while the push was out leaves the flag set, so the next run sends it
  *  (`db/pushSql.ts`). */
 export async function clearNeedsPush(db: DB, id: string, modifiedAt: number): Promise<void> {
-  await db.execute(CLEAR_OBJECT_PUSH_SQL, [id, modifiedAt]);
-  // v0.31.17: a sent comment clear needs no marker any more (`setBookmarkComment`).
-  // Unconditional: if an edit landed mid-push, it either set a comment (not NULL, kept)
-  // or cleared it again, which the desktop already has from this push.
-  await db.execute(DROP_SENT_CLEAR_SQL, [id]);
+  await db.transaction(async (tx) => {
+    await tx.execute(CLEAR_OBJECT_PUSH_SQL, [id, modifiedAt]);
+    // v0.31.17: a sent comment clear needs no marker any more (`setBookmarkComment`).
+    // Unconditional: if an edit landed mid-push, it either set a comment (not NULL, kept)
+    // or cleared it again, which the desktop already has from this push.
+    await tx.execute(DROP_SENT_CLEAR_SQL, [id]);
+    // v0.35 round 12: the desktop took a revision of this note, so a refusal recorded
+    // earlier is over (its row was no newer). In the same transaction as the clear, so a
+    // process death can't leave a record behind for a later edit to show.
+    await tx.execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(id)]);
+  });
+}
+
+/**
+ * v0.35 round 12: the desktop refused this note's push (`lib/push-refusal.ts`). The edit
+ * stays pending; this only records it for the note screen, and only while the row still
+ * holds the revision that was sent (`PUT_PUSH_REFUSAL_SQL`).
+ */
+export async function recordPushRefusal(
+  db: DB,
+  sent: { id: string; modifiedAt: number },
+  desktop: { modifiedAt: number },
+): Promise<void> {
+  const value: PushRefusal = { sentModifiedAt: sent.modifiedAt, desktopModifiedAt: desktop.modifiedAt, at: nowMs() };
+  await db.execute(PUT_PUSH_REFUSAL_SQL, [pushRefusalKey(sent.id), encodePushRefusal(value), sent.id, sent.modifiedAt]);
+}
+
+/** v0.35 round 12: a note's recorded refusal and its row's `modified_at` now, or null when
+ *  none is recorded or the note is no longer pending. */
+export async function getPushRefusal(
+  db: DB,
+  noteId: string,
+): Promise<{ refusal: PushRefusal; rowModifiedAt: number } | null> {
+  const r = await db.execute(GET_PUSH_REFUSAL_SQL, [noteId, pushRefusalKey(noteId)]);
+  const row = r.rows[0];
+  const refusal = row ? parsePushRefusal(row.value) : null;
+  return refusal && row ? { refusal, rowModifiedAt: row.modified_at as number } : null;
+}
+
+/**
+ * v0.35 round 12: a refused push of an Object that isn't a Note takes the desktop's row
+ * (last-writer-wins, `lib/push-loop.ts`). One transaction, and only while the phone's row
+ * is still the pending revision that was refused: an edit made since is pushed next run
+ * instead. Until this commits the row stays pending, so a process death before it just
+ * sends the row again. True when the desktop's row was written.
+ */
+export async function takeRefusedRow(db: DB, obj: TesseractObject, sentModifiedAt: number): Promise<boolean> {
+  let taken = false;
+  await db.transaction(async (tx) => {
+    const r = await tx.execute(REFUSED_ROW_UNCHANGED_SQL, [obj.id, sentModifiedAt]);
+    if (r.rows.length === 0) return;
+    await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content));
+    taken = true;
+  });
+  return taken;
 }
 
 /** v0.20.1 (ADR-0027): copy what a Deletion Marker needs out of the local `objects`
@@ -936,9 +1254,18 @@ export async function recordStreamTombstone(db: DB, id: string, purgedAt: number
 }
 
 /** D4 step 2: a tombstone pull hard-deletes the local row (idempotent — an
- * already-gone id is a no-op, `DELETE` affecting 0 rows is not an error). */
-export async function hardDeleteObject(db: DB, id: string): Promise<void> {
-  await db.execute('DELETE FROM objects WHERE id = ?', [id]);
+ * already-gone id is a no-op, `DELETE` affecting 0 rows is not an error).
+ *
+ * v0.35 round 13: one transaction (`deleteObjectKeepingCopies`): the note's phone copies,
+ * text the desktop never got, first become notes of their own, then the row goes with its
+ * refusal record. A process death leaves the row and its copies, or the new notes, never
+ * copies with no note to reach them by. Returns the new notes' ids. */
+export async function hardDeleteObject(db: DB, id: string): Promise<string[]> {
+  let made: string[] = [];
+  await db.transaction(async (tx) => {
+    made = await deleteObjectKeepingCopies(execIn(tx), id, { now: nowMs(), newId: uuidv7 });
+  });
+  return made;
 }
 
 // --- Collections (Browse tab) ---

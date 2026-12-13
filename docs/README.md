@@ -15,7 +15,7 @@ its path.
 | [`records/`](records/) | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | **Append-only.** The two `*_test.md` checklists are where a claim actually gets settled. |
 | [`ops/`](ops/) | `releases-master.md`, `release-flow.md`, `git-release.md`, `local_release.md`, `run.md`, `models.md`, `tests_plan.md`, `security_findings.md`, `visual-tests.md` | How to build, run, release, and what the suite covers. |
 | [`digest/`](digest/) | Nine short reading copies of all of the above | **Not canonical.** When a digest and its source disagree, the source wins. |
-| [`research/`](research/) | Six dated research notes: four on the Jev and Laya classifier models (2026-09-22), one on Tailscale (2026-09-25), and [embedded connectivity feasibility](research/EMBEDDED_CONNECTIVITY_RESEARCH.md) (2026-10-02) | **Not canonical.** Snapshots; they settle nothing an ADR has not. |
+| [`research/`](research/) | Research grouped by subject: Jev and Laya classifier models, voice transcription, Commonplace, and [embedded connectivity feasibility](research/connectivity/EMBEDDED_CONNECTIVITY_RESEARCH.md) (2026-10-02) | **Not canonical.** Snapshots; they settle nothing an ADR has not. |
 
 ## Where to start
 

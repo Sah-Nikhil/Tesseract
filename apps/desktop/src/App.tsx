@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -24,8 +24,14 @@ import {
 } from "./lib/queries";
 import * as api from "./lib/api";
 import { getSettings } from "./lib/api";
+import { coalesceObjectsChanged, invalidateForObjectsChanged } from "./lib/objectsChanged";
+import { runHideFlushes } from "./lib/closeFlush";
+import { quitWithSaves } from "./lib/quitFlow";
+import QuitPrompt from "./components/QuitPrompt";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { keptOnHideToast, markWindowHidden, markWindowShown, setKeptOnHidePresenter } from "./lib/keptOnHide";
 import { applyThemePref, getThemePref } from "./lib/theme";
-import { checkForUpdatesOnLaunch } from "./lib/updater";
+import { checkForUpdatesOnLaunch, installAndRestart, restartEnded } from "./lib/updater";
 import { resolveKeymap } from "./lib/shortcuts";
 import { useShortcuts, type ShortcutHandlers } from "./lib/use-shortcuts";
 import { boardActions } from "./lib/board-actions";
@@ -52,6 +58,8 @@ import PairingApprovalDialog from "./components/PairingApprovalDialog";
 import { useRetagRunWatcher } from "./components/RetagProgress";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "./lib/utils";
+import { restoreBusyNoteId } from "./lib/restoreBusy";
+import { configureLinkDrain, drainPendingLinks, startLinkDrainTriggers } from "./lib/linkDrain";
 
 // The left navigation rail. Was `rail.css`, whose four rules were `.rail`,
 // `.rail button`, `.rail button span` and two states — expanded here per §4.3 of
@@ -107,7 +115,13 @@ export type Route =
 export default function App() {
   const qc = useQueryClient();
   const vault = useVaultStatus();
-  const [stack, setStack] = useState<Route[]>([{ kind: "board" }]);
+  const [stack, setStackRaw] = useState<Route[]>([{ kind: "board" }]);
+  // v0.35 re-check (R2): while a version restore is saving and swapping the note editor,
+  // no navigation may replace the Notes screen (`lib/restoreBusy.ts`).
+  const setStack = useCallback((next: SetStateAction<Route[]>) => {
+    if (restoreBusyNoteId() !== null) return;
+    setStackRaw(next);
+  }, []);
   const route = stack[stack.length - 1];
   // A memo has no rail entry of its own, so the screen it was opened from stays lit.
   const railKind =
@@ -187,6 +201,129 @@ export default function App() {
     return () => void un.then((f) => f());
   }, [qc]);
 
+  // v0.35 (ADR-0055 amendment): the phone restored a version. Its History list and every
+  // Object view refresh now rather than on the panel's 15 s poll. Since v0.36 the same
+  // restore also sends `objects-changed`, which is what an open editor follows.
+  useEffect(() => {
+    const un = listen<string>(api.NOTE_VERSIONS_CHANGED_EVENT, (e) => {
+      void qc.invalidateQueries({ queryKey: ["noteVersions", e.payload] });
+      // v0.36 review (P2-3): no `invalidateObjectViews` here. The same restore sends
+      // `objects-changed`, which refreshes every Object view once.
+      // A markdown Note's wikilinks are queued in Rust and drained below (Amendment 3).
+    });
+    return () => void un.then((f) => f());
+  }, [qc]);
+
+  // v0.35 Amendment 3: drain the pending link-reconcile list — now, every minute, on
+  // `note-versions-changed` and on a phone sync report; the toolbar's Sync asks too.
+  useEffect(() => {
+    const deps = {
+      listPending: api.listPendingLinkReconciles,
+      getObject: api.getObject,
+      reconcilePending: api.reconcilePendingLinks,
+      onApplied: () => void qc.invalidateQueries({ queryKey: ["relationships"] }),
+    };
+    configureLinkDrain(deps);
+    const stop = startLinkDrainTriggers(() => void drainPendingLinks(deps), (event, handler) => listen(event, handler));
+    return () => {
+      stop();
+      configureLinkDrain(null);
+    };
+  }, [qc]);
+
+  // v0.36: the phone changed Objects (a push, an edit, a tag, an attachment, a restore).
+  // Every Object view refreshes now, whichever screen is up and whether or not the window
+  // has focus. An open note editor follows from its own props (`lib/phoneEdits.ts`).
+  useEffect(() => {
+    // v0.36 review (P2-3): a burst of events (a phone catching up) is one refresh.
+    const burst = coalesceObjectsChanged((ids) => invalidateForObjectsChanged(qc, ids));
+    const un = listen<api.ObjectsChangedEvent>(api.OBJECTS_CHANGED_EVENT, (e) => {
+      burst.push(e.payload?.ids ?? []);
+    });
+    return () => {
+      burst.cancel();
+      void un.then((f) => f());
+    };
+  }, [qc]);
+
+  // v0.36 fix round 4: Rust held a close (✕, ✕ to the tray, tray Quit, the updater's restart).
+  // Let every open editor save first, then finish it. Rust is told once the listener exists —
+  // before that it closes at once instead of waiting 2.5 s for nobody. The ONLY listener for
+  // `close-requested` and the only caller of `finishClose` (a test checks): editors register
+  // with `registerCloseFlush`.
+  // Fix round 13 (the user's decision of 2026-11-22: closes run one at a time): Rust announces a
+  // close only once the one before it has ended, and each is handled here to its end, one after
+  // another, in arrival order (`inbox`: a hide Rust ended early — the window shown again — can
+  // still be saving when the next one is announced). Nothing is joined or upgraded.
+  useEffect(() => {
+    const inbox: api.CloseRequestedEvent[] = [];
+    let draining = false;
+    const handle = async (req: api.CloseRequestedEvent): Promise<void> => {
+      if (req.mode === "hide") {
+        // ADR-0055 Amendment 6: what a hide keeps waits for the window to come back.
+        markWindowHidden();
+        await runHideFlushes().catch(() => undefined);
+        await api.finishClose(req.seq).catch((err) => console.warn("[tesseract] finishing the close", err));
+        return;
+      }
+      // Fix round 11: a Close, Quit or Restart waits for every save, with a way out
+      // (`lib/quitFlow.ts`); Rust won't force it (acknowledged on arrival).
+      const finish = () => api.finishClose(req.seq);
+      const outcome = await quitWithSaves(req.mode, {
+        finish: req.mode === "restart" ? () => installAndRestart(finish) : finish,
+        cancel: () => api.cancelClose(req.seq),
+        copy: (text) => writeText(text),
+        // Fix round 16: a hidden window comes back for a slow wait or the question.
+        reveal: () => api.revealForClose(req.seq),
+      });
+      if (req.mode === "restart") restartEnded(outcome);
+    };
+    const drain = async (): Promise<void> => {
+      if (draining) return;
+      draining = true;
+      try {
+        for (let req = inbox.shift(); req; req = inbox.shift()) {
+          await handle(req).catch((err) => console.warn("[tesseract] handling the close", err));
+        }
+      } finally {
+        draining = false;
+      }
+    };
+    const un = listen<api.CloseRequestedEvent>(api.CLOSE_REQUESTED_EVENT, (e) => {
+      if (e.payload.mode !== "hide") void api.closeAck(e.payload.seq).catch(() => undefined);
+      inbox.push(e.payload);
+      void drain();
+    });
+    void un.then(() => api.closeListenerReady()).catch(() => undefined);
+    return () => void un.then((f) => f());
+  }, []);
+
+  // v0.36 (ADR-0055 Amendment 6): the window is back from the tray. For each note whose
+  // typing a hide kept over a phone change, offer the phone's version.
+  // Fix round 6 (review r5, P2-1): an entry recorded while the window is already back (tray
+  // Open during the hide's save) is shown at once, through the same presenter.
+  useEffect(() => {
+    setKeptOnHidePresenter((entry) => {
+      const notes = qc.getQueryData<TesseractObject[]>(["objects", "note"]) ?? [];
+      keptOnHideToast(qc, entry, (id) => notes.find((n) => n.id === id)?.title ?? null);
+    });
+    const un = listen(api.WINDOW_SHOWN_EVENT, () => markWindowShown());
+    return () => {
+      setKeptOnHidePresenter(null);
+      void un.then((f) => f());
+    };
+  }, [qc]);
+
+  // v0.36 review (P3-2): the phone dismissed an insight. The Insights list has no poll, so
+  // without this a dismissed card stayed up and approving it failed.
+  useEffect(() => {
+    const un = listen<string>(api.INSIGHTS_CHANGED_EVENT, () => {
+      void qc.invalidateQueries({ queryKey: ["insights"] });
+      void qc.invalidateQueries({ queryKey: ["insightsCount"] });
+    });
+    return () => void un.then((f) => f());
+  }, [qc]);
+
   // v0.31.11 (ADR-0050): the phone changed a setting (the transcription mode). Every
   // pane reads `["settings"]`, so an open Settings screen shows the new value at once.
   useEffect(() => {
@@ -232,7 +369,7 @@ export default function App() {
       );
     });
     return () => void un.then((f) => f());
-  }, [qc]);
+  }, [qc, setStack]);
 
   // v0.31.24: Folders reports what it shows, and the top stack entry keeps it, so Back
   // from a note opened inside a Collection returns to that Collection, not the root.
@@ -243,7 +380,7 @@ export default function App() {
       if (top?.kind !== "folders") return s;
       return [...s.slice(0, -1), { kind: "folders", view }];
     });
-  }, []);
+  }, [setStack]);
   // v0.31.25: the rail (or Alt+3) opens Folders on its start page even while Folders is
   // already showing a Collection. Resetting the route alone kept the same screen, and with
   // it the open Collection; a new key mounts it fresh. Back still uses `route.view`.
@@ -719,6 +856,7 @@ export default function App() {
       {/* v0.20: one global right-click menu for every text field and the note editor,
           replacing the WebView menu `native-menu.ts` suppresses. */}
       <TextContextMenu />
+      <QuitPrompt />
       {/* v0.21 (ADR-0032): a phone can ask to pair while any screen is open — or
           while none is, since v0.19.7 lets the app run hidden in the tray. Mounted
           here for the same reason TextContextMenu is: it belongs to the app, not to

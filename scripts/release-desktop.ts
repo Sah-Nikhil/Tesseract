@@ -35,12 +35,17 @@ if (!signing && !unsigned) {
 
 preflight(skipPreflight);
 
-console.log("\nBuilding desktop installer (bun --cwd apps/desktop run tauri build)...");
+console.log(
+  "\nBuilding desktop installer (bun --cwd apps/desktop run tauri build --config src-tauri/tauri.bundle.conf.json)...",
+);
 console.log("Note: first build fetches onnxruntime binaries at build time (ort crate) — needs network.\n");
 if (!signing) console.log("Signing key: none (--unsigned) — no .sig will be produced.\n");
 
+// v0.36.1 (ADR-0056): the bundle config runs scripts/third-party-notices.ts first and
+// ships THIRD_PARTY_NOTICES.txt/.json with the installer. A bare `tauri build` would ship
+// libopus without its BSD-3 notice.
 const buildCode = runInherit(
-  ["bun", "--cwd=apps/desktop", "run", "tauri", "build"],
+  ["bun", "--cwd=apps/desktop", "run", "tauri", "build", "--config", "src-tauri/tauri.bundle.conf.json"],
   ROOT,
   signing ?? undefined,
 );
