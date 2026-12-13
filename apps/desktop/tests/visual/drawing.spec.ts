@@ -681,11 +681,11 @@ test("v0_39 a PNG carrying a drawing loads as editable shapes, not a photo", asy
   await focusCanvas(page);
   await page.keyboard.press("Control+Shift+N");
   await expect(strip(page)).toHaveCount(0, { timeout: 5000 });
-  await page.waitForTimeout(1500);
+  await expect(page.locator(".excalidraw__canvas.interactive")).toBeVisible();
   await dropScenePng(page);
-  await page.waitForTimeout(1500);
+  await expect.poll(async () => (await contentsOf(page)).some((write) => write.id !== DRAWING_ID)).toBe(true);
   await back(page).click();
-  await expect(page.locator(".excalidraw")).toHaveCount(0, { timeout: 8000 });
+  await expect(strip(page)).toBeVisible({ timeout: 8000 }); // Back returns to the original drawing.
   const writes = (await contentsOf(page)).filter((w) => w.id !== DRAWING_ID);
   expect(writes.length).toBeGreaterThan(0);
   const last = JSON.parse(writes[writes.length - 1].content) as { type: string; isDeleted?: boolean }[];
