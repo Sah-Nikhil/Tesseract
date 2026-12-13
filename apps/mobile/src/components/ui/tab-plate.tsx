@@ -53,9 +53,11 @@ import {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 
 import { Pressable, View } from '@/tw';
 import { Animated } from '@/tw/animated';
+import { useIsDark } from '@/hooks/use-is-dark';
 import { useTokens } from '@/hooks/use-tokens';
 import { glow } from '@/lib/color';
 import type { IoniconName } from './primitives';
@@ -102,6 +104,7 @@ interface TabPlateProps {
 
 export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
   const insets = useSafeAreaInsets();
+  const isDark = useIsDark();
   const tokens = useTokens();
   const reduceMotion = useReducedMotion();
 
@@ -162,7 +165,7 @@ export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
         <View onLayout={onLayout} className="flex-1 flex-row">
           {itemWidth > 0 ? (
             <Animated.View
-              className="absolute bg-secondary"
+              className="absolute bg-accent-subtle"
               style={[
                 {
                   top: 0,
@@ -171,11 +174,11 @@ export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
                   // square icon-over-label stack leaves awkward gaps at the
                   // corners and reads as a separate floating object.
                   borderRadius: RADIUS.md,
-                  // A small warm glow behind the active item. Legitimate use of
-                  // cream-as-light: the chip is ~70px wide, far below the surface
-                  // area at which a cream fill would dominate the screen.
-                  // `boxShadow`, never `elevation` (v0.31.32, see `glow`).
-                  boxShadow: glow(tokens['glow-primary'], 0.22, 20),
+                  // A small warm light behind the active tab, in dark only. v0.34's glow (blur 20)
+                  // spread past the bar's top line as a blurry blob, and in light the same token is a
+                  // brown shadow, so the two themes showed different controls. Blur 5 stays inside the
+                  // row's 5dp padding, under the bar's top line. `boxShadow`, never `elevation`.
+                  boxShadow: isDark ? glow(tokens['glow-primary'], 0.2, 5) : undefined,
                 },
                 indicatorStyle,
               ]}
@@ -208,13 +211,26 @@ export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
                 android_ripple={null}
                 className="flex-1 items-center justify-center"
               >
-                <Ionicons
-                  name={(focused ? base : `${base}-outline`) as IoniconName}
-                  size={TAB_ICON_SIZE}
-                  // Cream when active. The icon is ~21px — this is the size at
-                  // which cream reads as a lit element rather than a slab.
-                  color={focused ? tokens.primary : tokens['muted-foreground']}
-                />
+                {focused && route.name === 'search' ? (
+                  <Svg width={TAB_ICON_SIZE} height={TAB_ICON_SIZE} viewBox="0 0 512 525">
+                    {/* Ionicons' search outline with a small stroke added for the active state. */}
+                    <Path
+                      d="M209 399Q250 402 285 388Q328 372 356.5 337.5Q385 303 394 259Q408 189 369 130L363 121L411 73Q449 34 455.5 26.5Q462 19 463 13Q464 4 458 -5Q449 -17 435 -15Q429 -14 421.5 -7.5Q414 -1 375 37L327 85L318 79Q287 58 248 52Q190 44 138 73Q86 102 63 156Q38 212 54 271Q69 324 112 360Q155 396 209 399ZM249 347Q226 352 204 349Q162 342 133 311Q108 286 101 251Q95 226 100 202Q108 165 135 137Q161 111 199 103Q207 101 223 101Q239 101 247 103Q284 111 311 137Q337 164 345 200Q347 209 347 225.5Q347 242 345 251Q337 287 310.5 313.5Q284 340 249 347Z"
+                      transform="translate(0 454) scale(1 -1)"
+                      fill={tokens.primary}
+                      fillRule="evenodd"
+                      stroke={tokens.primary}
+                      strokeWidth={8}
+                      strokeLinejoin="round"
+                    />
+                  </Svg>
+                ) : (
+                  <Ionicons
+                    name={(focused ? base : `${base}-outline`) as IoniconName}
+                    size={TAB_ICON_SIZE}
+                    color={focused ? tokens.primary : tokens['muted-foreground']}
+                  />
+                )}
                 <Text
                   variant="caption"
                   numberOfLines={1}

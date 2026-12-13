@@ -124,7 +124,7 @@ function Section({
   return (
     <section className="space-y-2">
       <div className="flex min-h-6 items-center gap-2">
-        <h3 className="text-[13px] font-semibold tracking-[-0.01em]">{title}</h3>
+        <h3 className="text-[13px] font-medium">{title}</h3>
         {count !== undefined && count > 0 && (
           <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-[10px] font-medium text-muted-foreground tabular-nums">
             {count}

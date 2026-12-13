@@ -6234,6 +6234,68 @@ the copy of every file, so a 200 MB import froze the window and every phone requ
 Suite: 625 cargo (8 new), 388 bun, 584 jest; all passing. Typecheck and lint pass (the 13
 existing mobile lint warnings). Nothing was run on the test desktop.
 
+## v0.34 — UI polish overhaul (2026-11-04, desktop; shared colours reach mobile)
+
+_Phase numbers v0.34 and v0.35 were given twice: this section and the next are the UI polish
+branches (PR #48 and PR #49); the note editor and version history below are the other v0.34 and
+v0.35 (PR #53). Their test names (`v0_34`, `v0_35`) share prefixes, so `cargo test --lib v0_35_`
+or `bun test -t v0_35` runs both._
+
+**On branch `t3/ui-polish-overhaul`; checked in a browser against the mocked Tauri bridge, not yet
+on the test desktop or a phone.** One type scale, one weight system, one radius scale, one icon
+weight, one selected state, and a calmer palette in both themes. No feature changes. Plan:
+`docs/plans/v0.34-ui-polish-overhaul.md`.
+
+- [x] **Type and weight:** `text-sm` is 13px through `global.css`'s `@theme`; weights are by role
+      and per theme (`--font-weight-medium` 530 in light, 470 in dark), because light text on a
+      dark ground reads a step heavier. Uppercase tracked labels are gone.
+- [x] **Palette:** softer foreground, clearer surface steps, warm neutrals in place of the brown
+      fills, softer shadows and scrim. `DARK.background` and both `primary` values are unchanged,
+      so the brand assets are too.
+- [x] **Controls:** quieter buttons, one segmented control, one selected state, one icon stroke,
+      native radios and checkboxes drawn from the palette, a capsule toolbar in the editor.
+- [x] **Screens:** a fitted canvas opens clear of the toolbar; note rows keep their full title
+      until hovered; Quick Open cards say what's inside in words; Insights has one card level;
+      Search's bulk actions sit with the result count; first run has one column and the real mark.
+- [x] **7 new tests (`v0_34`):** `fitView`'s top inset, proven red by removing it;
+      `objectTypeLabel` and `objectTypeCount`; `shortDate`. `tests/visual/light.spec.ts` adds five
+      light-theme screens.
+- [x] **2 new visual checks (`v0_34`), both seen failing first:** an overlapped box keeps its name
+      visible; a Search card fits a two-line title and snippet (it was losing half a pixel from each).
+- [x] **Three independent code reviews (Codex GPT-6 Sol, high):** no blockers. 7 of 8 minor findings
+      fixed. The eighth said the new Search height check can't fail, but it was seen failing.
+- [ ] **Work `user_test.md` § v0.34 on the test desktop.**
+- [ ] **Work `mobile_test.md` § v0.34 on a test APK:** the shared colours changed.
+
+Suite: 625 cargo, 395 bun (7 new), 584 jest; all passing. Typecheck and lint pass. Nothing was run
+on the test desktop or a phone.
+
+## v0.35 — Mobile UI polish (built, stacked on v0.34; invented data on a real phone, real-Vault checks pending)
+
+The same independent review process as v0.34, for the phone, keeping its current feel. It ran the full
+nine rounds. No reviewer reached the 9/10 target. On the same screens, the last round's five reviewers
+averaged 8.1 for this work and 7.0 for main. Plan and decisions: `docs/plans/v0.35-mobile-ui-polish.md`.
+
+- [x] **Test build with an invented Vault** (`mock/ui-fixture.ts`): acts only inside the test app's own
+      storage, seeds only a blank database with no pairing, in one transaction, and every `fetch` fails.
+      Only `EXPO_PUBLIC_UI_FIXTURE=1` turns it on, `scripts/lib/mobile-ui-fixture.test.ts` fails if a
+      release path sets it, and a normal bundle was checked to hold none of it. Run on the real phone.
+- [x] **`screens:mobile --fixture`:** the phone safety gate before every input, and the status bar
+      cropped before anything is written to disk. It refuses video, and typed text can't run a command.
+      Run on the real phone.
+- [x] **`scripts/build-ui-fixture-apk.sh`:** builds queued APKs in WSL, and stops unless the test
+      application id applied. Run.
+- [x] Capture "before" from main's code and colours.
+- [x] One palette assigned by role (ADR-0036's 2026-11-06 amendment), and a red for text, `danger-text`.
+- [x] Nine review rounds of fixes: Notes, the note body's font, Stream, Browse's folders, Search, Settings,
+      Timeline and Diagnostics. The bloom is now dark only.
+- [x] Independent code review. Seven of its eight findings are fixed or answered. One is rejected:
+      restoring `wm dismiss-keyguard` would break `paired-test-runs.md`'s rule 3.
+- [ ] `docs/records/mobile_test.md` § v0.35, with a real Vault.
+
+Suite: 625 cargo, 407 bun (6 new since round 8), 610 jest (4 new since round 8); all passing. Typecheck
+and lint pass (the 13 existing mobile warnings).
+
 ## v0.34 — The note editor behaves like Obsidian (2026-11-17, desktop)
 
 **In progress on `t3/markdown-notes-history`.** The user's report of 2026-11-17: heading `#`s

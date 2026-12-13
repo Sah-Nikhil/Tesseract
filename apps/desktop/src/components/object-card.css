@@ -5,6 +5,7 @@
 
 .board-card {
   position: absolute;
+  z-index: 1; /* the same layer as `.box-label`, which it covers */
   width: 240px;
   box-sizing: border-box;
   background: var(--card);
@@ -33,12 +34,13 @@
   }
 }
 .board-card .card-body {
-  padding: 10px 12px;
+  padding: 10px 12px 6px;
 }
 .board-card .card-title {
-  font-weight: 600;
-  font-size: 14px;
-  line-height: 1.3;
+  font-weight: var(--font-weight-medium);
+  font-size: 13.5px;
+  line-height: 1.32;
+  letter-spacing: -0.003em;
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -46,6 +48,7 @@
 }
 .board-card .card-snippet {
   font-size: 12px;
+  line-height: 1.35;
   color: var(--muted-foreground);
   margin-top: 4px;
   overflow: hidden;
@@ -53,11 +56,14 @@
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
 }
+/* No rule above it: the type row is metadata, and a hairline across every card made the
+   canvas read as a grid of little tables. It stays inside `KIND_ROW_H` (27px, Rust). */
+/* Also the Custom Canvas card's footer (CanvasCardBody.tsx). */
 .board-card .card-kind {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 15px;
   color: var(--muted-foreground);
-  padding: 5px 12px;
-  border-top: 1px solid var(--border);
+  padding: 4px 12px 8px;
   display: flex;
   gap: 5px;
   align-items: center;
@@ -74,7 +80,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--secondary);
+  background: var(--muted);
 }
 .board-card .card-drawing img {
   max-width: 100%;

@@ -1,3 +1,5 @@
+import { cn } from '@/lib/cn';
+import { excerptAround, highlightSegments } from '@/lib/highlight';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDuration, TYPE_TINTS_HEX, type TesseractObject } from '@tesseract/shared';
 
@@ -42,12 +44,34 @@ export function snippetOf(o: TesseractObject): string | null {
   return flat || null;
 }
 
+/** Matched words stand out by role: a preview's are stronger than the grey around them, and
+ *  a title is already strong, so its are in the warm text colour. No tinted background: a
+ *  nested Text can't round one on Android. */
+function Highlighted({ text, query, variant }: { text: string; query: string; variant: 'bodyStrong' | 'caption' }) {
+  const marked = variant === 'caption' ? 'font-medium text-foreground' : 'text-accent-text';
+  return (
+    <>
+      {highlightSegments(text, query).map((segment, i) =>
+        segment.match ? (
+          <Text key={i} variant={variant} className={marked}>
+            {segment.text}
+          </Text>
+        ) : (
+          segment.text
+        ),
+      )}
+    </>
+  );
+}
+
 export function ObjectRow({
   object,
   onPress,
   onLongPress,
   divider = false,
   showIcon = true,
+  titleLines = 1,
+  highlight,
   trailing,
 }: {
   object: TesseractObject;
@@ -63,6 +87,10 @@ export function ObjectRow({
    *  just make the screen read as one repeating texture. The disc earns its place
    *  on Browse and Search, where types are mixed. */
   showIcon?: boolean;
+  /** How many lines a long title may take before it's cut. */
+  titleLines?: number;
+  /** A keyword search's words, marked in the title and preview to show why this matched. */
+  highlight?: string;
   /** Right-aligned slot. Used to put a date where the redundant disc was, so a
    *  single-type list still has something that varies down the column. */
   trailing?: React.ReactNode;
@@ -75,7 +103,8 @@ export function ObjectRow({
 
   return (
     <View>
-      {divider ? <View className="ml-[68px] h-px bg-hairline-bottom" /> : null}
+      {/* Inset to the text it sits under and running to the right edge, like a `Group`'s. */}
+      {divider ? <View className={cn('h-px bg-hairline-bottom', showIcon ? 'ml-[68px]' : 'ml-4')} /> : null}
       <PressableSurface
         onPress={onPress}
         onLongPress={onLongPress}
@@ -89,7 +118,7 @@ export function ObjectRow({
             style={{
               width: 36,
               height: 36,
-              borderRadius: 12,
+              borderRadius: 18,
               backgroundColor: tint,
               // The tint disc now carries the same lit-top-edge rule as every
               // other raised thing on screen. Without it the discs are the one
@@ -102,12 +131,21 @@ export function ObjectRow({
           </View>
         ) : null}
         <View className="flex-1">
-          <Text variant="bodyStrong" numberOfLines={1}>
-            {rowLabel(object)}
-          </Text>
+          {/* The date shares the title's line and no other, so the preview below keeps the
+              row's whole width instead of stopping short of an empty column. */}
+          <View className="flex-row items-start">
+            <Text variant="body" className="flex-1 font-medium" numberOfLines={titleLines}>
+              {highlight ? <Highlighted text={rowLabel(object)} query={highlight} variant="bodyStrong" /> : rowLabel(object)}
+            </Text>
+            {trailing ? <View className="ml-3 min-w-[44px] items-end pt-[3px]">{trailing}</View> : null}
+          </View>
           {snippet ? (
             <Text variant="caption" className="mt-0.5" numberOfLines={1}>
-              {snippet}
+              {highlight ? (
+                <Highlighted text={excerptAround(snippet, highlight)} query={highlight} variant="caption" />
+              ) : (
+                snippet
+              )}
             </Text>
           ) : (
             // No preview to show (a photo, a PDF) — say what it is instead of
@@ -117,7 +155,6 @@ export function ObjectRow({
             </Text>
           )}
         </View>
-        {trailing ? <View className="ml-2 items-end">{trailing}</View> : null}
       </PressableSurface>
     </View>
   );

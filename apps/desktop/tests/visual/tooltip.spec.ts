@@ -81,7 +81,7 @@ test("v0_30_9 the drawing editor gets the app's tooltips too, including Excalidr
   // existed here; it lives in `main.tsx` for that reason. Excalidraw's tool buttons use
   // `title`, so they get the app's tooltip like everything else.
   await open(page);
-  await page.locator(".board-card").filter({ hasText: "canvas drawing" }).first().dblclick();
+  await page.locator(".board-card").filter({ hasText: "Drawing" }).first().dblclick();
   const hand = page.locator(".excalidraw [title^='Hand']").first();
   await hand.waitFor();
   await hand.hover();

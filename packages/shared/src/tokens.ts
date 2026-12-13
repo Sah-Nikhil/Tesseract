@@ -76,6 +76,10 @@ export interface Palette {
   'accent-subtle': string;
   'accent-text': string;
   'accent-border': string;
+  /** A screen's one main action on the phone (v0.35): warmer than `accent-subtle`. */
+  'accent-soft': string;
+  /** Red text on `danger-subtle` or the ground, where `destructive` misses 4.5:1. */
+  'danger-text': string;
   'danger-subtle': string;
   'code-bg': string;
   'code-text': string;
@@ -129,24 +133,24 @@ export interface Palette {
 }
 
 export const LIGHT: Palette = {
-  background: 'oklch(0.9821 0 0)',
-  foreground: 'oklch(0.2435 0 0)',
-  card: 'oklch(0.9911 0 0)',
-  'card-foreground': 'oklch(0.2435 0 0)',
-  popover: 'oklch(0.9911 0 0)',
-  'popover-foreground': 'oklch(0.2435 0 0)',
+  background: 'oklch(0.9860 0.0015 80)',
+  foreground: 'oklch(0.2500 0.0040 60)',
+  card: 'oklch(1.0000 0 0)',
+  'card-foreground': 'oklch(0.2500 0.0040 60)',
+  popover: 'oklch(1.0000 0 0)',
+  'popover-foreground': 'oklch(0.2500 0.0040 60)',
   primary: 'oklch(0.4341 0.0392 41.9938)',
   'primary-foreground': 'oklch(1.0000 0 0)',
-  secondary: 'oklch(0.9200 0.0651 74.3695)',
-  'secondary-foreground': 'oklch(0.3499 0.0685 40.8288)',
-  muted: 'oklch(0.9521 0 0)',
-  'muted-foreground': 'oklch(0.5032 0 0)',
-  accent: 'oklch(0.9310 0 0)',
-  'accent-foreground': 'oklch(0.2435 0 0)',
+  secondary: 'oklch(0.9520 0.0050 80)',
+  'secondary-foreground': 'oklch(0.3300 0.0200 50)',
+  muted: 'oklch(0.9620 0.0030 80)',
+  'muted-foreground': 'oklch(0.4650 0.0060 60)',
+  accent: 'oklch(0.9380 0.0050 80)',
+  'accent-foreground': 'oklch(0.2500 0.0040 60)',
   destructive: 'oklch(0.6271 0.1936 33.3390)',
   'destructive-foreground': 'oklch(1.0000 0 0)',
-  border: 'oklch(0.8822 0 0)',
-  input: 'oklch(0.8822 0 0)',
+  border: 'oklch(0.9050 0.0035 80)',
+  input: 'oklch(0.8750 0.0040 80)',
   ring: 'oklch(0.4341 0.0392 41.9938)',
   'chart-1': 'oklch(0.4341 0.0392 41.9938)',
   'chart-2': 'oklch(0.9200 0.0651 74.3695)',
@@ -163,18 +167,23 @@ export const LIGHT: Palette = {
   'sidebar-ring': 'oklch(0.7731 0 0)',
 
   // Extras, derived on the same warm hue family (~42-75) as primary/secondary.
-  warn: 'oklch(0.5800 0.1100 70)',
+  warn: 'oklch(0.5300 0.1100 65)',
   success: 'oklch(0.5500 0.1100 155)',
   info: 'oklch(0.5500 0.1200 250)', // same L/C band as success, blue hue
-  'accent-subtle': 'oklch(0.9600 0.0300 74.3695)', // a paler secondary
+  // A pale tan. Was C 0.014 at L 0.942 (#f2ebe2), which on the phone's white folders,
+  // captures and active tab read as washed-out grey rather than brown; this keeps it a
+  // quiet fill but lets the hue show (2026-12-14).
+  'accent-subtle': 'oklch(0.9300 0.0260 70)',
   'accent-text': 'oklch(0.4341 0.0392 41.9938)', // == primary, for text-on-subtle
-  'accent-border': 'oklch(0.8700 0.0550 74.3695)',
+  'accent-border': 'oklch(0.7600 0.0350 60)',
+  'accent-soft': 'oklch(0.9200 0.0651 74.3695)',
+  'danger-text': 'oklch(0.4900 0.1700 33)',
   'danger-subtle': 'oklch(0.9500 0.0250 33.3390)',
   'code-bg': 'oklch(0.2000 0 0)', // code blocks stay dark in the light theme
   'code-text': 'oklch(0.9300 0 0)',
-  'board-dot': 'oklch(0.8700 0 0)',
-  'box-fill': 'oklch(0.6000 0 0 / 0.05)',
-  overlay: 'oklch(0 0 0 / 0.35)',
+  'board-dot': 'oklch(0.9200 0.0030 80)',
+  'box-fill': 'oklch(0.5000 0.0100 70 / 0.035)',
+  overlay: 'oklch(0.3000 0.0120 60 / 0.24)',
   'tint-foreground': 'oklch(0.9700 0 0)',
 
   // Surface system. In light the ground is already near-white, so elevation goes
@@ -190,30 +199,30 @@ export const LIGHT: Palette = {
   bloom: 'oklch(0.9200 0.0651 74.3695)', // == secondary: a pale amber wash, not a glow
   'glow-primary': 'oklch(0.4341 0.0392 41.9938)', // == primary; a warm shadow tint here
 
-  'shadow-sm': '0 1px 3px 0px oklch(0 0 0 / 0.10), 0 1px 2px -1px oklch(0 0 0 / 0.10)',
-  'shadow-md': '0 1px 3px 0px oklch(0 0 0 / 0.10), 0 2px 4px -1px oklch(0 0 0 / 0.10)',
-  'shadow-lg': '0 1px 3px 0px oklch(0 0 0 / 0.10), 0 4px 6px -1px oklch(0 0 0 / 0.10)',
+  'shadow-sm': '0 1px 2px 0px oklch(0.2500 0.0100 60 / 0.05), 0 1px 3px -1px oklch(0.2500 0.0100 60 / 0.06)',
+  'shadow-md': '0 2px 6px -1px oklch(0.2500 0.0100 60 / 0.07), 0 8px 20px -8px oklch(0.2500 0.0100 60 / 0.10)',
+  'shadow-lg': '0 4px 10px -2px oklch(0.2500 0.0100 60 / 0.08), 0 16px 40px -12px oklch(0.2500 0.0100 60 / 0.18)',
 };
 
 export const DARK: Palette = {
   background: 'oklch(0.1776 0 0)',
-  foreground: 'oklch(0.9491 0 0)',
-  card: 'oklch(0.2134 0 0)',
-  'card-foreground': 'oklch(0.9491 0 0)',
-  popover: 'oklch(0.2134 0 0)',
-  'popover-foreground': 'oklch(0.9491 0 0)',
+  foreground: 'oklch(0.9150 0.0060 80)',
+  card: 'oklch(0.2150 0.0025 66)',
+  'card-foreground': 'oklch(0.9150 0.0060 80)',
+  popover: 'oklch(0.2500 0.0035 66)',
+  'popover-foreground': 'oklch(0.9150 0.0060 80)',
   primary: 'oklch(0.9247 0.0524 66.1732)',
-  'primary-foreground': 'oklch(0.2029 0.0240 200.1962)',
-  secondary: 'oklch(0.3163 0.0190 63.6992)',
-  'secondary-foreground': 'oklch(0.9247 0.0524 66.1732)',
-  muted: 'oklch(0.2520 0 0)',
-  'muted-foreground': 'oklch(0.7699 0 0)',
-  accent: 'oklch(0.2850 0 0)',
-  'accent-foreground': 'oklch(0.9491 0 0)',
+  'primary-foreground': 'oklch(0.2050 0.0120 60)',
+  secondary: 'oklch(0.2720 0.0060 66)',
+  'secondary-foreground': 'oklch(0.8800 0.0200 70)',
+  muted: 'oklch(0.2520 0.0030 66)',
+  'muted-foreground': 'oklch(0.7100 0.0060 75)',
+  accent: 'oklch(0.2650 0.0040 66)',
+  'accent-foreground': 'oklch(0.9150 0.0060 80)',
   destructive: 'oklch(0.6271 0.1936 33.3390)',
   'destructive-foreground': 'oklch(1.0000 0 0)',
-  border: 'oklch(0.2351 0.0115 91.7467)',
-  input: 'oklch(0.4017 0 0)',
+  border: 'oklch(0.2680 0.0040 66)',
+  input: 'oklch(0.3250 0.0040 66)',
   ring: 'oklch(0.9247 0.0524 66.1732)',
   'chart-1': 'oklch(0.9247 0.0524 66.1732)',
   'chart-2': 'oklch(0.3163 0.0190 63.6992)',
@@ -233,15 +242,17 @@ export const DARK: Palette = {
   warn: 'oklch(0.8000 0.1000 75)',
   success: 'oklch(0.7500 0.1300 155)',
   info: 'oklch(0.7500 0.1200 250)',
-  'accent-subtle': 'oklch(0.3163 0.0190 63.6992)', // == dark secondary
+  'accent-subtle': 'oklch(0.2850 0.0130 66)', // == dark secondary
   'accent-text': 'oklch(0.9247 0.0524 66.1732)', // == dark primary
-  'accent-border': 'oklch(0.4000 0.0300 66.1732)',
+  'accent-border': 'oklch(0.5200 0.0300 66)',
+  'accent-soft': 'oklch(0.3163 0.0190 63.6992)',
+  'danger-text': 'oklch(0.7600 0.1300 35)',
   'danger-subtle': 'oklch(0.2700 0.0500 33.3390)',
   'code-bg': 'oklch(0.2134 0 0)',
   'code-text': 'oklch(0.9300 0 0)',
-  'board-dot': 'oklch(0.2850 0 0)',
-  'box-fill': 'oklch(1 0 0 / 0.03)',
-  overlay: 'oklch(0 0 0 / 0.60)',
+  'board-dot': 'oklch(0.2380 0.0030 66)',
+  'box-fill': 'oklch(1 0 0 / 0.018)',
+  overlay: 'oklch(0 0 0 / 0.50)',
   'tint-foreground': 'oklch(0.9700 0 0)', // same as light, on purpose — see the type
 
   // Surface system, the canonical direction. The two raised steps are only ~0.04
@@ -260,9 +271,9 @@ export const DARK: Palette = {
   bloom: 'oklch(0.9247 0.0524 66.1732)', // == primary: the room's one warm light
   'glow-primary': 'oklch(0.9247 0.0524 66.1732)', // == primary: what a lit element emits
 
-  'shadow-sm': '0 1px 3px 0px oklch(0 0 0 / 0.40), 0 1px 2px -1px oklch(0 0 0 / 0.40)',
-  'shadow-md': '0 1px 3px 0px oklch(0 0 0 / 0.45), 0 2px 4px -1px oklch(0 0 0 / 0.45)',
-  'shadow-lg': '0 1px 3px 0px oklch(0 0 0 / 0.60), 0 4px 6px -1px oklch(0 0 0 / 0.60)',
+  'shadow-sm': '0 1px 2px 0px oklch(0 0 0 / 0.30), 0 1px 3px -1px oklch(0 0 0 / 0.25)',
+  'shadow-md': '0 2px 6px -1px oklch(0 0 0 / 0.35), 0 8px 20px -8px oklch(0 0 0 / 0.45)',
+  'shadow-lg': '0 4px 10px -2px oklch(0 0 0 / 0.40), 0 16px 40px -12px oklch(0 0 0 / 0.65)',
 };
 
 /** Non-color scalars shared by both apps. Fonts are deliberately NOT here: desktop

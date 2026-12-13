@@ -21,7 +21,6 @@
 import { AlertTriangle, ListChecks } from "lucide-react";
 
 import { useFailedJobs, useQueueSummary } from "@/lib/queries";
-import { cn } from "@/lib/utils";
 
 export function BackgroundWorkPill({ onOpenInsights }: { onOpenInsights: () => void }) {
   const summary = useQueueSummary();
@@ -54,14 +53,13 @@ export function BackgroundWorkPill({ onOpenInsights }: { onOpenInsights: () => v
   // Inbox is asking "is there work outstanding", and a job that is queued but not yet
   // claimed is outstanding; the panel on Insights is where the two are separated,
   // because that is the surface with room to mean the distinction.
-  const parts: string[] = [];
-  if (active) parts.push(`${active} in progress`);
-  if (failedCount) parts.push(`${failedCount} failed`);
-  const label = parts.join(" · ");
+  const activeLabel = active ? `${active} in progress` : "";
+  const failedLabel = failedCount ? `${failedCount} failed` : "";
+  const label = [activeLabel, failedLabel].filter(Boolean).join(" · ");
 
   return (
     <button
-      className={cn("board-pill", broken && "board-pill-warn")}
+      className="board-pill"
       title={
         broken
           ? `${label} — open Insights for the reason`
@@ -77,7 +75,12 @@ export function BackgroundWorkPill({ onOpenInsights }: { onOpenInsights: () => v
       ) : (
         <ListChecks size={14} strokeWidth={1.9} />
       )}
-      <span className="board-pill-label">{label}</span>
+      {/* Amber only on what failed: three jobs in progress aren't a warning. */}
+      <span className="board-pill-label">
+        {activeLabel}
+        {activeLabel && failedLabel && " · "}
+        {failedLabel && <span style={{ color: "var(--warn)" }}>{failedLabel}</span>}
+      </span>
     </button>
   );
 }

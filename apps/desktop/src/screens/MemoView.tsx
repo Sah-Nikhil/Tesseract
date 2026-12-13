@@ -149,13 +149,14 @@ export default function MemoView({
             borderBottom: "1px solid var(--border)",
           }}
         >
-          <Button variant="outline" size="sm" onClick={onBack} title="Back">
+          <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={onBack} title="Back">
             <ArrowLeft /> Back
           </Button>
           <TypeIcon type="voice_memo" size={15} color="var(--accent-text)" />
           <strong
             style={{
-              fontSize: 14,
+              fontSize: 13,
+              fontWeight: "var(--font-weight-medium)",
               overflow: "hidden",
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
@@ -192,8 +193,8 @@ export default function MemoView({
           </Button>
         </header>
 
-        <div style={{ flex: 1, overflowY: "auto", padding: "16px 24px" }}>
-          <div style={{ maxWidth: 760, margin: "0 auto", display: "flex", flexDirection: "column", gap: 20 }}>
+        <div style={{ flex: 1, overflowY: "auto", padding: "28px 24px" }}>
+          <div style={{ maxWidth: 720, margin: "0 auto", display: "flex", flexDirection: "column", gap: 22 }}>
             <div
               style={{
                 border: "1px solid var(--border)",
@@ -213,7 +214,7 @@ export default function MemoView({
                   }}
                 />
               ) : (
-                <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+                <div style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>
                   {attachmentsQ.isLoading
                     ? "Loading audio…"
                     : "No audio synced for this memo yet — the phone pushes the recording on its next sync."}
@@ -229,7 +230,7 @@ export default function MemoView({
                 <div className="section-label" style={{ marginBottom: 6 }}>
                   Summary
                 </div>
-                <div style={{ fontSize: 13, lineHeight: 1.6, color: "var(--muted-foreground)" }}>
+                <div style={{ fontSize: 14, lineHeight: 1.6 }}>
                   {memo.aiSummary}
                 </div>
               </div>
@@ -275,12 +276,13 @@ export default function MemoView({
                       <Button
                         variant="ghost"
                         size="sm"
+                        className="-mr-1 text-muted-foreground"
                         onClick={() => setDraft(transcriptDraft(paragraphs))}
                         title="Correct the transcript. The memo's title stays as it is."
                       >
                         <Pencil /> Edit
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={copyTranscript} title="Copy transcript">
+                      <Button variant="ghost" size="sm" className="-mr-2.5 text-muted-foreground" onClick={copyTranscript} title="Copy transcript">
                         <Copy /> Copy
                       </Button>
                     </span>

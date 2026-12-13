@@ -4193,6 +4193,50 @@ large image) somewhere outside the Vault. Never the real install or the real Vau
 - [ ] **Picking a file still works.** The canvas toolbar's import (file picker) on the Inbox and
       on a Custom Canvas each add the card where expected.
 
+## v0.34 — UI polish overhaul
+
+Test desktop, a build of this branch. Never the real install or the real Vault. Work it once in
+dark and once in light (Settings → General → Theme).
+
+- [ ] **Geist renders at its real weights.** Notes list, Timeline, Settings: titles read medium
+      and metadata regular in both themes, not all bold in dark and not all thin in light. Text is
+      crisp on the real display at 100% and at the display's own scale.
+- [ ] **The Inbox opens clear of the toolbar.** Open the Inbox on a real Vault: the first row of
+      cards sits below the toolbar with a visible gap. Resize the window, then press the zoom
+      pill's Fit all: same gap.
+- [ ] **Cards still fit their boxes.** On a real Vault, a box holding notes, an image and a
+      bookmark clips nothing. Add a card to it and remove it again: the box grows and shrinks as
+      before, and the label "Name" sits above the cards on their left edge. Drag one box partly over
+      another's name: the name stays readable. Drag a card over a box's name: the card covers it.
+- [ ] **Note rows.** Hover a row: pin and trash appear and the title ends in "…" before them. Move
+      off: the full width comes back. Tab to a row's buttons with the keyboard: they show.
+- [ ] **Editor toolbar.** B, I, H1 and the lists each toggle and show a selected state. It stays
+      stuck to the top on a long note. A table's extra buttons appear inside it and it wraps at a
+      narrow window width without clipping.
+- [ ] **Radios and checkboxes.** Merge dialog and Duplicate tags (radios); Timeline's Re-tag… and a
+      Custom Canvas todo (checkboxes): each one clicks, shows its state in both themes and takes
+      keyboard focus visibly. The drawing editor's tool radios still work.
+- [ ] **Segmented controls.** Theme, When a canvas opens, and Search's Board / List each switch and
+      show which one is on. Folders / Tags looks the same as them.
+- [ ] **Quick Open.** A card opens on one click, reorders by dragging, and takes a dropped Object.
+      An empty Collection says "Empty". A long name ends in "…".
+- [ ] **Trash.** Permanently deleting a note whose first line ends in a full stop asks about
+      "Name"? with no full stop. Rows show "Deleted Sep 11", with the year only for another year.
+- [ ] **Work pill.** With a failed job, only "1 failed" and the warning glyph are amber. It still
+      opens Insights.
+- [ ] **Search.** Ticks on Board cards show which cards are in the selection: untick one and the
+      counts on Re-tag these and File as Collection drop. A long title and snippet clip nothing.
+      After a search, Re-tag these and File as Collection sit beside the result count.
+      In List view, Select, Done and the ticks work as in § v0.31.23.
+- [ ] **Rail.** Open a memo from the Inbox, then from Folders: the rail keeps that screen lit. The
+      results screen lights Search.
+- [ ] **Memo player.** A memo with audio plays, seeks, skips and changes speed. A memo whose file
+      is missing shows only "Couldn't play this file".
+- [ ] **Text selection and focus.** Select text in a note and an input: the highlight is readable.
+      Tab through a screen: every stop has a visible ring.
+- [ ] **First run.** Run it on an empty profile: the mark shows, both Vault buttons work, the
+      "always running" switch works, and the phone sync notice reads in full.
+
 ## v0.34 — The note editor behaves like Obsidian
 
 Test desktop, a build of this branch, in light and dark. Use a tiptap note and a markdown

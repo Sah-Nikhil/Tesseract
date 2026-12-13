@@ -1,5 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { CanvasObject, CanvasPreview } from "@tesseract/shared";
+import { Pin } from "lucide-react";
 import TypeIcon from "./TypeIcon";
 import "./canvas-card.css";
 
@@ -65,8 +66,11 @@ export default function CanvasCardBody({
         </>
       )}
 
-      <div className="canvas-card-count">
-        {count} item{count === 1 ? "" : "s"}
+      {/* The card's only footer, in the shape of a voice memo's ("Voice memo · 3:34"):
+          `ObjectCard` draws no type row under a canvas body. */}
+      <div className="card-kind">
+        {(object.primaryCollectionId ? object.boxPlaced : object.pinned) && <Pin size={11} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
+        <TypeIcon type="custom_canvas" size={13} /> Canvas · {count} item{count === 1 ? "" : "s"}
       </div>
     </div>
   );

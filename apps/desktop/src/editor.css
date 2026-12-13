@@ -4,7 +4,7 @@
   --editor-rule: color-mix(in oklch, var(--muted-foreground) 35%, var(--border));
   outline: none;
   min-height: 300px;
-  line-height: 1.55;
+  line-height: 1.62;
   font-size: 15px;
 }
 
@@ -13,16 +13,41 @@
 }
 
 .ProseMirror h1 {
-  font-size: 1.7em;
-  font-weight: 700;
+  font-size: 1.6em;
+  line-height: 1.25;
+  letter-spacing: -0.014em;
+  font-weight: var(--font-weight-semibold);
+  margin-top: 1.1em;
 }
 .ProseMirror h2 {
-  font-size: 1.4em;
-  font-weight: 700;
+  font-size: 1.3em;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  font-weight: var(--font-weight-semibold);
+  margin-top: 1em;
 }
 .ProseMirror h3 {
-  font-size: 1.15em;
-  font-weight: 600;
+  font-size: 1.08em;
+  line-height: 1.4;
+  font-weight: var(--font-weight-semibold);
+  margin-top: 0.9em;
+}
+.ProseMirror > :first-child {
+  margin-top: 0;
+}
+/* The first line names the note in the list and on its card (`summarize`), so in the
+   editor it reads as the title. A heading typed there keeps this same size. */
+.note-editor .ProseMirror > p:first-child,
+.note-editor .ProseMirror > h1:first-child,
+.note-editor .ProseMirror > h2:first-child,
+.note-editor .ProseMirror > h3:first-child {
+  font-size: 1.3em;
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+  font-weight: var(--font-weight-semibold);
+}
+.note-editor .ProseMirror > :first-child + * {
+  margin-top: 0.8em;
 }
 
 .ProseMirror ul,
@@ -91,28 +116,27 @@
 }
 
 .ProseMirror blockquote {
-  border-left: 3px solid var(--border);
-  padding-left: 0.8em;
+  border-left: 2px solid var(--input);
+  padding-left: 0.9em;
   color: var(--muted-foreground);
 }
 
 .ProseMirror pre {
   background: var(--code-bg);
   color: var(--code-text);
-  padding: 0.75em 1em;
-  border-radius: 6px;
+  padding: 0.8em 1em;
+  border-radius: 8px;
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 0.9em;
 }
 
 .ProseMirror code {
-  /* translucent grey — works on both themes */
-  background: rgba(135, 131, 120, 0.15);
+  background: var(--muted);
   border-radius: 4px;
   padding: 0.1em 0.3em;
   font-family: var(--font-mono);
-  font-size: 0.9em;
+  font-size: 0.87em;
 }
 .ProseMirror pre code {
   background: none;
@@ -168,7 +192,7 @@
 }
 .ProseMirror th {
   background: var(--secondary);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   text-align: left;
 }
 .ProseMirror th > p,
@@ -198,15 +222,18 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  /* Room for the shadcn ToggleGroup focus ring (3px): a flush 0-padding edge
-     clipped the first button's ring/corner when the bar stuck to the scroll top. */
-  padding: 8px 4px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 12px;
+  gap: 2px;
+  /* The same capsule as the canvas toolbar, so the two read as one family. */
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  margin-bottom: 8px;
   position: sticky;
   top: 0;
-  background: var(--card);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
   z-index: 1;
 }
 /* Button styling now comes from shadcn ToggleGroup / Button (see Toolbar.tsx);
@@ -215,7 +242,7 @@
   align-self: stretch;
   width: 1px;
   background: var(--border);
-  margin: 2px 4px;
+  margin: 5px 4px;
 }
 
 /* v0.36: the open note reloaded with the phone's text — the changed text glows briefly

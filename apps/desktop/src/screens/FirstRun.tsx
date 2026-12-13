@@ -2,9 +2,10 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { enable as enableAutostart } from "@tauri-apps/plugin-autostart";
 import { homeDir, join } from "@tauri-apps/api/path";
-import { ArrowLeft, FolderOpen, HardDrive, Sparkles } from "lucide-react";
+import { ArrowLeft, FolderOpen, HardDrive } from "lucide-react";
 import { useChooseVault } from "../lib/queries";
 import { Button } from "@/components/ui/button";
+import { TesseractMark } from "@/components/TesseractMark";
 import { Switch } from "@/components/ui/switch";
 import * as api from "../lib/api";
 import { isDevBuild, supportsCloseToTray } from "../lib/platform";
@@ -135,65 +136,62 @@ export default function FirstRun() {
           padding: 16,
         }}
       >
-        <Empty className="max-w-md border-none">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Sparkles />
-            </EmptyMedia>
-            <EmptyTitle>Welcome to Tesseract</EmptyTitle>
-            <EmptyDescription>
-              Choose a folder for your Vault. It will hold <code>tesseract.db</code> and an{" "}
-              <code>attachments/</code> folder — one copyable directory you can back up.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-center">
-              <Button onClick={() => void pickVaultFolder()}>
-                <FolderOpen /> Choose Vault folder…
-              </Button>
-              <Button variant="outline" onClick={() => void pickDefaultVault()}>
-                Use default
-              </Button>
-            </div>
-            {supportsCloseToTray && (
-              <label className="mt-4 flex items-start gap-3 text-left text-sm">
-                <Switch
-                  checked={keepRunning}
-                  onCheckedChange={setKeepRunning}
-                  className="mt-0.5 shrink-0"
-                />
-                <span>
-                  Keep Tesseract always running
-                  <span className="mt-0.5 block text-xs text-muted-foreground">
-                    Starts when you log in and stays in the system tray when you close the
-                    window, so your phone can sync any time. You can change each part later
-                    in Settings.
-                  </span>
+        <div className="w-full max-w-[468px] rounded-xl border bg-card p-7">
+          <TesseractMark size={40} className="mb-5 text-accent-text" />
+          <h1 className="m-0 text-xl font-semibold">Welcome to Tesseract</h1>
+          <p className="mt-2 mb-6 text-[13.5px] leading-[1.55] text-muted-foreground">
+            Choose a folder for your Vault. It will hold <code className="text-[12.5px]">tesseract.db</code> and an{" "}
+            <code className="text-[12.5px]">attachments/</code> folder, one copyable directory you can back up.
+          </p>
+          <div className="flex gap-2">
+            <Button onClick={() => void pickVaultFolder()}>
+              <FolderOpen /> Choose Vault folder…
+            </Button>
+            <Button variant="outline" onClick={() => void pickDefaultVault()}>
+              Use default
+            </Button>
+          </div>
+          {supportsCloseToTray && (
+            <label className="mt-7 flex items-start justify-between gap-4 border-t pt-5 text-[13.5px]">
+              <span>
+                Keep Tesseract always running
+                <span className="mt-0.5 block text-[13px] leading-5 text-muted-foreground">
+                  Starts when you log in and stays in the system tray when you close the
+                  window, so your phone can sync any time. You can change each part later
+                  in Settings.
                 </span>
-              </label>
-            )}
-            {autostartError && (
-              <p className="mt-2 mb-0 text-left text-sm text-destructive">
-                Couldn&apos;t set Tesseract to start when you log in: {autostartError}. Turn
-                the switch off to continue without it.
-              </p>
-            )}
-            {/* v0.24.11: said here because this is the last moment before the app has
+              </span>
+              <Switch
+                checked={keepRunning}
+                onCheckedChange={setKeepRunning}
+                className="mt-0.5 shrink-0"
+              />
+            </label>
+          )}
+          {autostartError && (
+            <p className="mt-2 mb-0 text-[13px] text-destructive">
+              Couldn&apos;t set Tesseract to start when you log in: {autostartError}. Turn
+              the switch off to continue without it.
+            </p>
+          )}
+          {/* v0.24.11: said here because this is the last moment before the app has
                 a Vault worth reading, and the alternative is saying nothing at all —
                 the switch itself lives in Settings, which nobody visits to solve a
                 problem they don't know they have (the same reasoning as the tray
                 switch above). It is a statement of what the app already does, not a
                 control: phone sync is off, and its encrypted path is the default. */}
-            <p className="mt-4 mb-0 text-left text-xs leading-[1.6] text-muted-foreground">
-              Phone sync is off until you turn it on in Settings. When you do, Tesseract
-              reaches your phone over <strong className="font-medium">Tailscale</strong>,
-              which is encrypted. The plain Wi-Fi fallback is{" "}
-              <strong className="font-medium">off by default</strong> — it sends your notes
-              and your phone&apos;s access token unencrypted, so anyone on the same network
-              can read them. Turn it on only if you need it.
-            </p>
-          </EmptyContent>
-        </Empty>
+            <h2 className="mt-5 mb-1.5 border-t pt-5 text-[13px] font-medium">About phone sync</h2>
+          <p className="m-0 text-[13px] leading-5 text-muted-foreground">
+            Phone sync is off until you turn it on in Settings. When you do, Tesseract
+            reaches your phone over <span className="text-foreground">Tailscale</span>,
+            which is encrypted.
+          </p>
+          <p className="mt-3 mb-0 rounded-lg border border-warn/35 bg-warn/8 px-3 py-2.5 text-[13px] leading-5 text-foreground/85">
+            The plain Wi-Fi fallback is <span className="text-foreground">off by default</span>:
+            it sends your notes and your phone&apos;s access token unencrypted, so anyone on
+            the same network can read them. Turn it on only if you need it.
+          </p>
+        </div>
       </main>
     );
   }

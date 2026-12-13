@@ -38,6 +38,17 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 
 ## Components and styling
 
+- **Type, weight and radius have one home each** (v0.34). `text-sm` is 13px through `@theme` in
+  `styles/global.css`. Weights are by role: `font-medium` and `font-semibold`, or
+  `var(--font-weight-medium)` in plain CSS and inline styles, never a number. They differ per
+  theme on purpose, because light text on a dark ground reads a step heavier. Radius: 6px controls
+  and rows, 8px cards and menus, 10px floating toolbars, 12px panels and dialogs.
+- **One selected state, `accent-subtle`; one segmented control**, `segmentedGroup` and
+  `segmentedItem` from `lib/utils.ts`, on a `ToggleGroup` with `spacing={0.5}`. **One solid
+  `primary` per decision** (a view's main action, or one per Insights card), with `outline` for
+  alternatives beside it.
+- **An Object Type on screen goes through `objectTypeLabel`** (`lib/objectTypeLabel.ts`), never the
+  stored value.
 - UI parts are shadcn/ui, copied into `src/components/ui/` (Tailwind v4). Toasts: `toast()` from
   `sonner`. Icons: `lucide-react` only, no emoji. Object-type icons go through
   `components/TypeIcon.tsx`.

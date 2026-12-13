@@ -76,7 +76,7 @@ export default function StartupSection() {
       {supportsCloseToTray && (
         <SettingRow
           label="Keep running in the tray when I close the window"
-          hint="✕ hides to the tray instead of quitting."
+          hint="The close button hides to the tray instead of quitting."
           htmlFor="settings-close-to-tray"
           control={
             <Switch

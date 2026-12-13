@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { playMemoFrom, useMemoPlayback } from '@/components/ui/memo-player';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Surface } from '@/components/ui/surface';
+import { shortDate } from '@/components/ui/object-row';
 import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
 import { getObject, setMemoTranscript } from '@/db/queries';
@@ -57,6 +58,7 @@ export default function MemoViewScreen() {
   const tokens = useTokens();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [thisYear] = useState(() => new Date().getFullYear());
   const playback = useMemoPlayback(id);
 
   const { data: memo } = useQuery({
@@ -128,9 +130,15 @@ export default function MemoViewScreen() {
         title={title}
         titleLines={3}
         onBack={() => router.back()}
+        className="pb-1"
       />
 
       <ScrollView className="flex-1" contentContainerClassName="px-4 pb-16" keyboardShouldPersistTaps="handled">
+        {memo ? (
+          <Text variant="caption" className="mb-3">
+            Recorded {shortDate(memo.createdAt, thisYear)}
+          </Text>
+        ) : null}
         <Surface className="mb-6">
           <View className="p-4">
             <AudioPlayer memoId={id} uri={audioUri} durationMs={memo?.durationMs ?? null} />
@@ -167,6 +175,7 @@ export default function MemoViewScreen() {
                 variant="ghost"
                 size="sm"
                 onPress={() => setDraft(transcriptDraft(paragraphs))}
+                className="-mr-3"
                 accessibilityLabel="Edit the transcript. The memo's title stays as it is."
               />
             )
@@ -199,7 +208,7 @@ export default function MemoViewScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`Play from ${formatDuration(line.startMs) ?? '0:00'}`}
                 accessibilityState={{ selected: i === lit }}
-                style={i === lit ? { backgroundColor: tokens.secondary } : undefined}
+                style={i === lit ? { backgroundColor: tokens['accent-subtle'] } : undefined}
               >
                 {i > 0 ? ' ' : ''}
                 {line.text}

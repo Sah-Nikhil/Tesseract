@@ -23,8 +23,10 @@
  * density 420 with a 375 override, and a fixed pixel would be wrong on the next one.
  */
 
+import { inputTextCommand } from "./lib/adb-input-text";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 
 const HELP = `
 Usage: bun run screens:mobile [-- <options>]
@@ -40,6 +42,11 @@ Usage: bun run screens:mobile [-- <options>]
   --keep-awake       Leave the screen-on setting changed (default: restore it)
   --package <id>     The installed app to drive (default com.v3sper.tesseract; a
                      test build is com.v3sper.tesseract.test)
+  --fixture          For UI reviews: drive only the test app, built with the invented
+                     Vault. Clears that app first, follows the phone safety rules in
+                     docs/ops/paired-test-runs.md, and crops the status bar out of
+                     every shot so no notification icon leaves the phone.
+  --theme <t>        With --fixture: light or dark. Light shots get a "-light" suffix.
 `.trim();
 
 // --- argument parsing ------------------------------------------------------
@@ -55,7 +62,20 @@ const value = (name: string): string | null => {
 // `com.v3sper.tesseract` namespace, so the Activity is named in full rather than as
 // `.MainActivity`, which would resolve against the test id and name a class that does
 // not exist.
-const PACKAGE = value("package") ?? "com.v3sper.tesseract";
+const FIXTURE = flag("fixture");
+const PACKAGE = value("package") ?? (FIXTURE ? "com.v3sper.tesseract.test" : "com.v3sper.tesseract");
+const THEME = value("theme");
+// This mode clears the app's data, and the shots go to outside review models.
+if (FIXTURE && PACKAGE !== "com.v3sper.tesseract.test") {
+  console.error("--fixture only ever drives com.v3sper.tesseract.test.");
+  process.exit(1);
+}
+// A screen recording can't be cropped before it reaches this PC, and a notification during
+// the tour would be in it.
+if (FIXTURE && flag("video")) {
+  console.error("--fixture can't record video: the shots go to outside review models.");
+  process.exit(1);
+}
 const ACTIVITY = `${PACKAGE}/com.v3sper.tesseract.MainActivity`;
 
 if (flag("help")) {
@@ -82,7 +102,67 @@ function adb(args: string[], opts: { binary?: boolean } = {}) {
   return opts.binary ? proc.stdout : Buffer.from(proc.stdout).toString("utf-8");
 }
 
-const shell = (cmd: string) => adb(["shell", cmd]) as string;
+function rawShell(cmd: string): string {
+  return adb(["shell", cmd]) as string;
+}
+
+// --- the phone safety gate (docs/ops/paired-test-runs.md, rule 1) -----------
+
+/** Null when it's safe to send input to the phone, otherwise why it isn't. */
+function unsafeReason(): string | null {
+  const keyguard = rawShell(
+    "dumpsys window | grep -E 'mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen' || true",
+  );
+  if (/(mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen)=true/.test(keyguard)) return "the phone is locked";
+  const focus = rawShell("dumpsys window | grep mCurrentFocus");
+  if (!focus.includes(PACKAGE)) return "the test app isn't focused";
+  const top = rawShell("dumpsys activity activities | grep topResumedActivity");
+  if (!top.includes(PACKAGE)) return "the test app isn't the top activity";
+  // Times only: this grep is why no notification's text ever reaches this machine.
+  const times = rawShell(
+    "dumpsys notification --noredact | grep -oE '(postTime|mUpdateTimeMs|mInterruptionTimeMs)=[0-9]{13}' || true",
+  );
+  const now = Number(rawShell("date +%s%3N").trim());
+  const posted = [...times.matchAll(/=(\d{13})/g)].map((m) => Number(m[1])).filter((t) => t <= now);
+  if (now - Math.max(0, ...posted) < 12_000) return "a notification was just posted";
+  return null;
+}
+
+/** Waits for the phone to be safe, for up to ten minutes (rule 2). Never forces it. */
+function gate(): void {
+  if (!FIXTURE) return;
+  const deadline = Date.now() + 10 * 60_000;
+  for (;;) {
+    const reason = unsafeReason();
+    if (!reason) return;
+    if (reason === "the phone is locked") throw new Error(reason);
+    if (Date.now() > deadline) throw new Error(`phone not safe to drive after 10 minutes: ${reason}`);
+    console.log(`  waiting: ${reason}`);
+    Bun.sleepSync(reason === "a notification was just posted" ? 5_000 : 60_000);
+  }
+}
+
+/** Startup may find the test app or launcher; neither indicates the owner is using the phone. */
+function waitForIdleAtStart(): void {
+  if (!FIXTURE) return;
+  const deadline = Date.now() + 10 * 60_000;
+  for (;;) {
+    const keyguard = rawShell("dumpsys window | grep -E 'mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen' || true");
+    if (/(mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen)=true/.test(keyguard)) throw new Error("the phone is locked");
+    const focus = rawShell("dumpsys window | grep mCurrentFocus");
+    const top = rawShell("dumpsys activity activities | grep topResumedActivity");
+    if ([focus, top].every((s) => s.includes(PACKAGE) || s.includes("com.nothing.launcher"))) return;
+    if (Date.now() > deadline) throw new Error("phone not idle after 10 minutes");
+    console.log("  waiting: another app or shade is in front");
+    Bun.sleepSync(60_000);
+  }
+}
+
+/** Every tap, swipe, key and text goes through here, so none can skip the gate. */
+const shell = (cmd: string) => {
+  if (/^input\b/.test(cmd)) gate();
+  return rawShell(cmd);
+};
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -94,6 +174,7 @@ interface Node {
   desc: string;
   klass: string;
   clickable: boolean;
+  focused: boolean;
   bounds: [number, number, number, number];
 }
 
@@ -113,6 +194,7 @@ function dump(): Node[] {
   for (const m of xml.matchAll(/<node[^>]*>/g)) {
     const tag = m[0];
     const attr = (name: string) => new RegExp(`${name}="([^"]*)"`).exec(tag)?.[1] ?? "";
+    if (FIXTURE && attr("package") !== PACKAGE) continue;
     const b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(tag);
     if (!b) continue;
     const text = attr("text");
@@ -123,6 +205,7 @@ function dump(): Node[] {
       desc,
       klass: attr("class"),
       clickable: attr("clickable") === "true",
+      focused: attr("focused") === "true",
       bounds: [Number(b[1]), Number(b[2]), Number(b[3]), Number(b[4])],
     });
   }
@@ -195,9 +278,11 @@ function clearField() {
   shell(`input keyevent ${new Array(60).fill("KEYCODE_DEL").join(" ")}`);
 }
 
-/** `input text` takes a single token: a literal space ends the argument. */
 function typeText(text: string) {
-  shell(`input text ${JSON.stringify(text.replace(/ /g, "%s"))}`);
+  if (FIXTURE && !dump().some((n) => n.klass === "android.widget.EditText" && n.focused)) {
+    throw new Error("no focused test-app text field");
+  }
+  shell(inputTextCommand(text));
 }
 
 /** The first clickable row inside a list, for "open whatever note is at the top". */
@@ -214,6 +299,7 @@ async function tapFirstRowBelow(y: number) {
 // --- navigation ------------------------------------------------------------
 
 async function deepLink(path: string) {
+  gate();
   // `-p`: with a test build installed beside the real app, both claim `tesseract://`,
   // and an unaddressed link opens Android's "Open with" chooser instead of a screen.
   adb(["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", `tesseract://${path}`, "-p", PACKAGE]);
@@ -229,8 +315,89 @@ async function back() {
 
 let captured = 0;
 
+/** How tall the status bar is. Refuses to guess: a wrong answer would leak its icons. */
+function statusBarHeight(): number {
+  const windows = rawShell("dumpsys window");
+  const m =
+    /statusBars[^\n]*?frame=\[0,0\]\[\d+,(\d+)\]/.exec(windows) ??
+    /ITYPE_STATUS_BAR[^\n]*?frame=\[0,0\]\[\d+,(\d+)\]/.exec(windows) ??
+    /mStatusBarHeight=(\d+)/.exec(windows);
+  if (!m) throw new Error("couldn't find the status bar's height, so no shot was taken");
+  return Number(m[1]);
+}
+
+/** PNG's chunk checksum. */
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let k = 0; k < 8; k += 1) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array): Buffer {
+  const typed = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  const out = Buffer.alloc(typed.length + 8);
+  out.writeUInt32BE(data.length, 0);
+  typed.copy(out, 4);
+  out.writeUInt32BE(crc32(typed), typed.length + 4);
+  return out;
+}
+
+/**
+ * The screen as a PNG with the status bar gone. From `screencap`'s raw output rather than
+ * by decoding its PNG, so the status bar's pixels are never written to this machine's disk.
+ */
+function croppedScreencap(): Uint8Array {
+  const raw = Buffer.from(adb(["exec-out", "screencap"], { binary: true }) as Uint8Array);
+  const width = raw.readUInt32LE(0);
+  const height = raw.readUInt32LE(4);
+  // 1 is RGBA_8888, the only layout the rows below can be copied from as they are.
+  if (raw.readUInt32LE(8) !== 1) throw new Error(`unexpected screencap format ${raw.readUInt32LE(8)}`);
+  const pixels = raw.subarray(raw.length - width * height * 4);
+  const top = statusBarHeight();
+  const rows = height - top;
+  const filtered = Buffer.alloc(rows * (width * 4 + 1));
+  for (let y = 0; y < rows; y += 1) {
+    const at = y * (width * 4 + 1);
+    filtered[at] = 0;
+    pixels.copy(filtered, at + 1, (y + top) * width * 4, (y + top + 1) * width * 4);
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(rows, 4);
+  header[8] = 8; // bits per channel
+  header[9] = 6; // RGBA
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(filtered)),
+    pngChunk("IEND", new Uint8Array(0)),
+  ]);
+}
+
 function screencap(name: string) {
-  const png = adb(["exec-out", "screencap", "-p"], { binary: true }) as Uint8Array;
+  let png: Uint8Array;
+  if (FIXTURE) {
+    // The keyboard is the phone's, not the app's: it shows the owner's languages, and it
+    // would take half the screen in a shot meant to judge the app.
+    if (/mInputShown=true/.test(rawShell("dumpsys input_method | grep mInputShown || true"))) {
+      shell("input keyevent KEYCODE_BACK");
+      Bun.sleepSync(800);
+    }
+    // The gate before and after: a notification arriving during the shot could be in it.
+    for (let attempt = 0; ; attempt += 1) {
+      gate();
+      png = croppedScreencap();
+      const reason = unsafeReason();
+      if (!reason) break;
+      if (attempt >= 5) throw new Error(`no clean shot of ${name}: ${reason}`);
+    }
+    name = THEME === "light" ? `${name}-light` : name;
+  } else {
+    png = adb(["exec-out", "screencap", "-p"], { binary: true }) as Uint8Array;
+  }
   const file = join(OUT_DIR, `${name}.png`);
   writeFileSync(file, png);
   captured += 1;
@@ -253,7 +420,7 @@ interface Shot {
  * typed. Semantic is deliberately a phrase that is **not** in any note, because a
  * query whose words appear in the text proves nothing about which engine answered it.
  */
-const KEYWORD_QUERY = value("keyword-query") ?? "scholarship";
+const KEYWORD_QUERY = value("keyword-query") ?? (FIXTURE ? "pairing" : "scholarship");
 const SEMANTIC_QUERY = value("semantic-query") ?? "funding to study abroad";
 
 const SHOTS: Shot[] = [
@@ -402,6 +569,30 @@ const SHOTS: Shot[] = [
   },
 ];
 
+// The invented Vault's own ids, for screens the real set can only reach by luck. The
+// real set's semantic results need a desktop, and its pairing shot is a black camera.
+if (FIXTURE) {
+  for (const skipped of ["search-semantic-results", "pairing"]) {
+    SHOTS.splice(SHOTS.findIndex((s) => s.name === skipped), 1);
+  }
+  SHOTS.push(
+    {
+      name: "memo-detail",
+      settle: "Walk-and-talk",
+      go: async () => {
+        await deepLink("memo/obj-memo-standup");
+      },
+    },
+    {
+      name: "image-detail",
+      settle: "",
+      go: async () => {
+        await deepLink("image/obj-image-board");
+      },
+    },
+  );
+}
+
 // --- video -----------------------------------------------------------------
 
 /**
@@ -497,21 +688,36 @@ console.log(`Out:    ${OUT_DIR}\n`);
 
 // A screen that sleeps mid-tour photographs the lock screen. Restored at the end
 // unless --keep-awake says to leave it.
+waitForIdleAtStart();
 const priorStayOn = shell("settings get global stay_on_while_plugged_in").trim();
-shell("settings put global stay_on_while_plugged_in 7");
-// Wake, drop the keyguard, and collapse the notification shade. All three, because a
-// phone that has been sitting idle photographs whichever of them is in the way, and
-// the failure looks like the app never launched — the dump is full of Airtel and
-// "Tap to turn off USB debugging" rather than anything the app drew.
-shell("input keyevent KEYCODE_WAKEUP");
-shell("wm dismiss-keyguard");
-shell("cmd statusbar collapse || true");
-
+let changedStayOn = false;
+// The fixture run starts only when the unlocked phone is idle. It never dismisses
+// the lock screen or notification shade.
 let failed = 0;
 try {
+  shell("settings put global stay_on_while_plugged_in 7");
+  changedStayOn = true;
+  if (FIXTURE) {
+    // Rule 3: a locked phone stops the run; only the test package is cleared.
+    waitForIdleAtStart();
+    rawShell(`pm clear ${PACKAGE}`);
+    for (const permission of ["POST_NOTIFICATIONS", "RECORD_AUDIO", "CAMERA"]) {
+      rawShell(`pm grant ${PACKAGE} android.permission.${permission} || true`);
+    }
+  } else {
+    shell("input keyevent KEYCODE_WAKEUP");
+    shell("cmd statusbar collapse || true");
+  }
+  waitForIdleAtStart();
   adb(["shell", "am", "force-stop", PACKAGE]);
   adb(["shell", "am", "start", "-n", ACTIVITY]);
   await sleep(6000); // cold start: splash, then the JS bundle
+
+  if (FIXTURE && THEME) {
+    await deepLink("settings");
+    await tap(THEME === "light" ? "Light" : "Dark", { clickableOnly: true });
+    await sleep(800);
+  }
 
   if (!flag("no-shots")) {
     for (const shot of SHOTS) {
@@ -535,8 +741,13 @@ try {
     await recordTour(join(OUT_DIR, "tesseract-mobile-tour.mp4"));
   }
 } finally {
-  if (!flag("keep-awake") && priorStayOn && priorStayOn !== "null") {
-    shell(`settings put global stay_on_while_plugged_in ${priorStayOn}`);
+  if (changedStayOn && !flag("keep-awake")) {
+    // "null" means it was never set, so putting it back means removing it.
+    shell(
+      priorStayOn && priorStayOn !== "null"
+        ? `settings put global stay_on_while_plugged_in ${priorStayOn}`
+        : "settings delete global stay_on_while_plugged_in",
+    );
   }
 }
 

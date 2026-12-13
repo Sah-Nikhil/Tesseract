@@ -126,6 +126,7 @@ export function DesktopSection() {
             label="Disconnect"
             size="sm"
             variant="destructive"
+            className="border-danger-text/40 bg-transparent"
             onPress={() => void open()}
             accessibilityLabel="Disconnect from desktop"
           />

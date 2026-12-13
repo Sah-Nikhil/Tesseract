@@ -54,7 +54,7 @@ export default function BookmarkCard({ object: o }: { object: CanvasObject }) {
       <div className="px-3 py-2.5">
         {/* `wrap-anywhere`: a long un-spaced URL is this card's pre-preview state and
             must not push the fixed-width card open. */}
-        <div className="line-clamp-2 text-[14px] leading-[1.3] font-semibold wrap-anywhere">
+        <div className="line-clamp-2 text-[13.5px] leading-[1.32] font-medium tracking-[-0.003em] wrap-anywhere">
           {title}
         </div>
         {/* Don't repeat the URL as a subtitle when it's already the title. */}
@@ -65,7 +65,7 @@ export default function BookmarkCard({ object: o }: { object: CanvasObject }) {
             a left rule and normal foreground colour, so it reads as *your* words on
             the card rather than more metadata about the site. */}
         {comment && (
-          <div className="mt-2 line-clamp-3 border-l-2 border-accent-text pl-2 text-[12px] leading-[1.45] text-foreground wrap-anywhere">
+          <div className="mt-2 line-clamp-3 border-l-2 border-input pl-2 text-[12px] leading-[1.45] text-foreground wrap-anywhere">
             {comment}
           </div>
         )}

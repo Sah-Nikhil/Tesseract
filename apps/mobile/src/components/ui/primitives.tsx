@@ -60,7 +60,7 @@ export function IconButton({
       // `ScreenHeader`: on a dark ground an unbacked icon in a corner reads as
       // decoration and gives no clue where its hit area is. 36dp drawn, 48dp hit.
       hitSlop={hitSlopFor(36)}
-      className="h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
+      className="h-[36px] w-[36px] items-center justify-center rounded-full bg-secondary"
     >
       <Ionicons name={icon} size={size} color={iconColor} />
       {children}
@@ -102,7 +102,7 @@ export function EmptyState({
   const iconMuted = useIconMuted()
   return (
     <View className={cn('items-center px-8', className)} style={style}>
-      <View className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-surface-raised">
+      <View className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-muted">
         <Ionicons name={icon} size={iconSize} color={iconColor ?? iconMuted} />
       </View>
       <Text variant="bodyStrong" className="text-center">

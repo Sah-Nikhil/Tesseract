@@ -2,7 +2,7 @@
 // node_modules doesn't hoist `@babel/runtime` into apps/mobile, so a helper emitted
 // for either construct fails the WHOLE suite at import (apps/mobile/CLAUDE.md).
 
-import { coverGlyphs, groupTypeCounts, type TypeCountRow } from './collectionCounts';
+import { coverGlyphs, coverSummary, groupTypeCounts, type TypeCountRow } from './collectionCounts';
 
 const rows: TypeCountRow[] = [
   { cid: 'coll-a', type: 'note', n: 2 },
@@ -85,5 +85,24 @@ describe('v0_24_8 coverGlyphs', () => {
     const out = coverGlyphs([], 3);
     expect(out.glyphs).toEqual([]);
     expect(out.rest).toBe(0);
+  });
+});
+
+describe('v0_35 coverSummary', () => {
+  const note = { type: 'note' as const, count: 2 };
+  const pdf = { type: 'pdf' as const, count: 1 };
+  const image = { type: 'image' as const, count: 4 };
+  const task = { type: 'task' as const, count: 1 };
+
+  it('v0_35 names up to two types, with a plural only above one', () => {
+    expect(coverSummary([note, pdf])).toBe('2 Notes · 1 PDF');
+  });
+
+  it('v0_35 counts the types it left out', () => {
+    expect(coverSummary([image, note, pdf, task])).toBe('4 Images · 2 Notes · 2 more');
+  });
+
+  it('v0_35 says when a folder is empty', () => {
+    expect(coverSummary([])).toBe('Empty');
   });
 });

@@ -36,7 +36,7 @@ import {
 } from '@/lib/timeline-filter';
 // v0.20.1: `TYPE_META` moved to object-display.ts — the Capture Stream's Deletion
 // Markers need the same glyphs, and mobile now has one map like desktop's TypeIcon.
-import { isRenamable, openRouteFor, TYPE_META } from '@/lib/object-display';
+import { isRenamable, openRouteFor, rowLabel, TYPE_META } from '@/lib/object-display';
 import { flattenTiptap } from '@/db/flatten';
 
 const PAGE_SIZE = 100;
@@ -112,7 +112,7 @@ function TimelineRow({
 }) {
   const meta = TYPE_META[object.type];
   const tokens = useTokens();
-  const title = object.title || object.aiTitle || meta.label;
+  const title = rowLabel(object);
   const snippet = snippetOf(object);
   const duration = formatDuration(object.durationMs);
   const tint = tintOf(object.type);
@@ -139,7 +139,7 @@ function TimelineRow({
             // colour-as-light, and it is what makes the thread read as lit from
             // the beads rather than uniformly tinted.
             // `boxShadow`, never `elevation` (v0.31.32, see `glow`): the node is a disc.
-            boxShadow: glow(tint, 0.55, 16),
+            boxShadow: glow(tint, 0.22, 10),
             borderTopWidth: 1,
             borderColor: withAlpha(tokens['tint-foreground'], 0.22),
           }}
@@ -155,10 +155,10 @@ function TimelineRow({
         onLongPress={onLongPress}
         delayLongPress={350}
         accessibilityLabel={title}
-        className="flex-1 pb-3 pl-1"
+        className="flex-1 pb-2.5 pl-1"
       >
         <Surface radius={RADIUS.lg}>
-          <View className="px-3.5 py-3">
+          <View className="px-3.5 py-2.5">
             {/* v0.24.1: the TITLE leads, and the meta line moved below it.
                 Previously the type sat on top in `overline` — uppercase, tracked,
                 semibold — which made "NOTE" the loudest thing in every card while
@@ -174,16 +174,16 @@ function TimelineRow({
               </Text>
             )}
             <View className="mt-2 flex-row items-center gap-2">
-              <Text variant="caption" className="uppercase tracking-[0.6px]">
+              <Text variant="caption">
                 {meta.label}
               </Text>
-              <View className="h-1 w-1 rounded-full bg-muted-foreground/50" />
+              <View className="h-[3px] w-[3px] rounded-full bg-muted-foreground/50" />
               <Text variant="caption">{timeOf(object.createdAt)}</Text>
               {/* v0.16.1: voice memos only — `formatDuration` returns null for every
                   other type (durationMs is null there), so nothing renders. */}
               {duration && (
                 <>
-                  <View className="h-1 w-1 rounded-full bg-muted-foreground/50" />
+                  <View className="h-[3px] w-[3px] rounded-full bg-muted-foreground/50" />
                   <Text variant="caption">{duration}</Text>
                 </>
               )}
@@ -282,7 +282,7 @@ export default function TimelineScreen() {
             scaleTo={0.94}
             // ~30dp tall; padded vertically only, so it can't swallow the ✕ beside it.
             hitSlop={{ top: 9, bottom: 9 }}
-            className="flex-row items-center gap-1.5 rounded-full border border-hairline-top bg-secondary px-3 py-1.5"
+            className="flex-row items-center gap-1.5 rounded-full border border-hairline-top bg-accent-subtle px-3 py-1.5"
           >
             <Ionicons name="calendar-outline" size={13} color={tokens['secondary-foreground']} />
             <Text variant="label" className="text-secondary-foreground">
@@ -296,7 +296,7 @@ export default function TimelineScreen() {
             accessibilityLabel="Clear date filter"
             scaleTo={0.9}
             hitSlop={hitSlopFor(28)}
-            className="h-[28px] w-[28px] items-center justify-center rounded-full bg-surface-raised"
+            className="h-[28px] w-[28px] items-center justify-center rounded-full bg-secondary"
           >
             <Ionicons name="close" size={14} color={tokens['muted-foreground']} />
           </PressableSurface>
@@ -317,12 +317,12 @@ export default function TimelineScreen() {
           // rows scroll underneath it and would otherwise show through.
           <View className="flex-row items-center gap-2 bg-background px-4 pb-2 pt-5">
             <Text variant="overline">{section.title}</Text>
-            <View className="rounded-full bg-surface-raised px-1.5 py-0.5">
+            <View className="rounded-full bg-secondary px-1.5 py-0.5">
               <Text variant="caption" className="text-[10px] font-semibold">
                 {section.data.length}
               </Text>
             </View>
-            <View className="ml-1 h-px flex-1 bg-hairline-bottom" />
+            <View className="ml-1 h-px flex-1 bg-border" />
           </View>
         )}
         renderItem={({ item, index }) => (

@@ -38,6 +38,22 @@
   --font-mono: var(--font-mono);
 }
 
+/* The type scale. Every shadcn part reads `text-sm`, so this one block sets the size of
+   every button, menu item and field: 13px is the app's body size, with 12.5px and 12px
+   below it and 15px and 18px above. Page titles are `text-xl`. */
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-base: 14px;
+  --text-base--line-height: 20px;
+  --text-lg: 15px;
+  --text-lg--line-height: 20px;
+  --text-xl: 18px;
+  --text-xl--line-height: 24px;
+}
+
 /* v0.31.1: a theme switch is instant everywhere. Controls with `transition-all` (every
    shadcn button) otherwise faded between the two themes' colours for 150 ms while text
    flipped at once, and in that moment they looked disabled (grey on grey, the primary
@@ -63,12 +79,57 @@
     height: 100%;
   }
 
+  /* Native controls and form widgets follow the theme, not the OS. */
+  :root {
+    color-scheme: light;
+  }
+  .dark {
+    color-scheme: dark;
+  }
+
+  /* Text weights by role, not by number. Light text on a dark ground blooms and reads a
+     full step heavier than the same weight in light mode, so each theme gets its own
+     value on Geist's variable axis and the two land on the same perceived weight.
+     `font-medium` and `font-semibold` read these too. */
+  :root {
+    --font-weight-normal: 400;
+    --font-weight-medium: 530;
+    --font-weight-semibold: 620;
+  }
+  .dark {
+    --font-weight-normal: 380;
+    --font-weight-medium: 470;
+    --font-weight-semibold: 560;
+    /* The lighter axis sets about 1.5% narrower; this keeps a line breaking in the
+       same place when the theme changes. */
+    letter-spacing: 0.006em;
+  }
+
   body {
     background: var(--background);
     color: var(--foreground);
     font-family: var(--font-ui);
-    font-size: 14px;
+    font-size: 13px;
+    font-weight: var(--font-weight-normal);
+    font-kerning: normal;
+    text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
+    caret-color: var(--primary);
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.008em;
+  }
+
+  b,
+  strong {
+    font-weight: var(--font-weight-semibold);
+  }
+
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 26%, transparent);
   }
 
   code {
@@ -77,12 +138,57 @@
 
   input[type="checkbox"],
   input[type="radio"] {
-    accent-color: var(--primary);
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    vertical-align: -3px;
+    border: 1.5px solid color-mix(in oklch, var(--muted-foreground) 60%, transparent);
+    background: transparent;
+    cursor: pointer;
+    transition: border-color 100ms ease, background-color 100ms ease;
+  }
+  input[type="radio"] {
+    border-radius: 50%;
+  }
+  input[type="checkbox"] {
+    border-radius: 4px;
+  }
+  input[type="radio"]:checked {
+    border-color: var(--primary);
+  }
+  input[type="radio"]:checked::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--primary);
+  }
+  input[type="checkbox"]:checked {
+    border-color: var(--primary);
+    background: var(--primary);
+  }
+  input[type="checkbox"]:checked::before {
+    content: "";
+    width: 4px;
+    height: 8px;
+    margin-top: -2px;
+    border: solid var(--primary-foreground);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
   }
 
   :focus-visible {
-    outline: 2px solid var(--accent-border);
+    outline: 2px solid color-mix(in oklch, var(--ring) 55%, transparent);
     outline-offset: 1px;
+  }
+
+  /* One icon weight across the app. Zero specificity, so a `stroke-*` class still wins. */
+  :where(svg.lucide) {
+    stroke-width: 1.6;
   }
 }
 
@@ -130,11 +236,11 @@
   border-width: 3px;
 }
 
-/* t3-style small-caps section label */
+/* A section label: sentence case at the size of the secondary text. The weight and the
+   quieter colour separate it from the rows under it. */
 .section-label {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--muted-foreground);
-  font-weight: 500;
+  font-size: 13px;
+  line-height: 18px;
+  color: color-mix(in oklch, var(--foreground) 82%, transparent);
+  font-weight: var(--font-weight-medium);
 }
