@@ -65,6 +65,12 @@ pub const EMBED_UBATCH: usize = 2048;
 /// mean-of-chunks is a different retrieval model, not a bigger limit.
 pub const EMBED_MAX_CHARS: usize = 4000;
 
+/// v0.39: the shortest cut `models_host::embed_via` shrinks a refused input to before it
+/// gives up (halving from `EMBED_MAX_CHARS`: 4000, 2000, 1000, 500). 500 characters of even
+/// the densest text is far under the 2048-token batch, so reaching it means something other
+/// than length is wrong.
+pub const EMBED_MIN_CHARS: usize = 500;
+
 /// The cap only means anything relative to the batch it has to fit inside, so the
 /// relationship is checked at **compile** time rather than by a test: raising
 /// `EMBED_MAX_CHARS` past 2 chars/token of headroom fails the build, where a test

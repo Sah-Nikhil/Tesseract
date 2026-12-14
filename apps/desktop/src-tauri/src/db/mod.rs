@@ -56,6 +56,8 @@ const MIGRATION_0024: &str = include_str!("migrations/0024_auto_timing_jobs.sql"
 // v0.35 (ADR-0055): the unmerged v0.32-iroh-prototype branch also has a 0025; whichever
 // merges second renumbers (see the file's header).
 const MIGRATION_0025: &str = include_str!("migrations/0025_object_versions.sql");
+// v0.39 (ADR-0057): a drawing's picture and photos on `attachments`.
+const MIGRATION_0026: &str = include_str!("migrations/0026_drawing_attachments.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -84,10 +86,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (23, MIGRATION_0023),
     (24, MIGRATION_0024),
     (25, MIGRATION_0025),
+    (26, MIGRATION_0026),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 25;
+pub(crate) const LATEST_VERSION: i64 = 26;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -276,6 +279,17 @@ pub(crate) fn run_migrations_to(conn: &mut Connection, upto: i64) -> Result<()> 
 fn apply_migration(conn: &mut Connection, n: i64, sql: &str) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(sql)?;
+    // v0.39 fix round 1 (review P2-5): migration 26's one-time drawing pass is Rust (it needs
+    // the job queue's insert and the phone's watermark), but it commits with the migration, so
+    // it can't be left half done under a version that says it ran.
+    if n == 26 {
+        crate::commands::drawings::resummarise_drawings(&tx).map_err(|e| {
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ABORT),
+                Some(format!("migration 26's drawing pass failed: {e}")),
+            )
+        })?;
+    }
     // With enforcement off, a migration that orphans a row would commit happily and
     // surface much later as corrupt data. Fail the migration instead — the
     // transaction rolls back and the Vault is left on the previous version.

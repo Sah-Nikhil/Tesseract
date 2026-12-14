@@ -103,9 +103,43 @@ subject; describe only what is actually visible in the image."
     }
 }
 
+/// v1 (v0.39, ADR-0057) — reading a Canvas Drawing's picture (captioning slot). Two
+/// labelled parts, words first: pen-written words are only visible as strokes, so the
+/// model is asked for them on their own rather than hoping a description mentions them.
+/// The reply is stored as returned (the picture's `extracted_text`); the desktop shows it
+/// and `drawing::reading_text` strips the labels before it is embedded and indexed.
+pub const DRAWING_READ_PROMPT: &str = "This is a hand-made drawing or sketch. Answer in \
+exactly two labelled parts.\nWords: every handwritten or typed word you can read in it, \
+exactly as written, one phrase per line. If you can read no words, write \"none\".\n\
+Shows: one or two factual sentences about what is drawn.";
+
+/// The drawing prompt with the drawing's title as context, like an image's filename
+/// (v0.14 D9). `None` is `DRAWING_READ_PROMPT` byte-for-byte.
+pub fn drawing_read_prompt(title: Option<&str>) -> String {
+    match title {
+        Some(t) => format!(
+            "{DRAWING_READ_PROMPT}\nContext: the drawing is titled \"{t}\". Use this only as a \
+hint to identify the subject; describe only what is actually drawn."
+        ),
+        None => DRAWING_READ_PROMPT.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v0_39_drawing_prompt_asks_for_words_then_what_it_shows() {
+        let words = DRAWING_READ_PROMPT.find("\nWords:").expect("a Words: part");
+        let shows = DRAWING_READ_PROMPT.find("\nShows:").expect("a Shows: part");
+        assert!(words < shows, "words first");
+        assert!(DRAWING_READ_PROMPT.contains("\"none\""));
+        assert_eq!(drawing_read_prompt(None), DRAWING_READ_PROMPT);
+        let p = drawing_read_prompt(Some("Kitchen plan"));
+        assert!(p.starts_with(DRAWING_READ_PROMPT));
+        assert!(p.contains("titled \"Kitchen plan\""));
+    }
 
     fn required_fields(schema: &str) -> Vec<String> {
         let v: serde_json::Value = serde_json::from_str(schema).expect("schema constant must be valid JSON");

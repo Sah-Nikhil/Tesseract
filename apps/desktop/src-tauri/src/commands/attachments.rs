@@ -30,7 +30,7 @@ pub(crate) fn upload_mime(content_type: Option<&str>) -> String {
     }
 }
 
-fn ext_for_mime(mime: &str) -> &str {
+pub(crate) fn ext_for_mime(mime: &str) -> &str {
     match mime {
         "image/png" => "png",
         "image/jpeg" => "jpg",

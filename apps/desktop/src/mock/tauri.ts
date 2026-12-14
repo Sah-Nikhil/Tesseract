@@ -22,6 +22,7 @@
 import type { NewObject, ObjectPatch } from "@tesseract/shared";
 import * as vault from "./vault";
 import { contentHash } from "../lib/phoneEdits";
+import { drawingFingerprint as sharedFingerprint } from "../lib/drawingFingerprint";
 
 type Args = Record<string, unknown>;
 type Handler = (args: Args) => unknown;
@@ -58,7 +59,11 @@ const SWATCHES: Record<string, [string, string]> = {
   "whiteboard.png": ["#8d8069", "#ece0c6"],
   "desk.png": ["#6f8791", "#d7e6ec"],
   "adr-preview.png": ["#7f7699", "#e2dbf3"],
+  "drawing-desk-photo.svg": ["#232a2e", "#9ab8c4"],
 };
+
+/** v0.39: files written by `save_drawing_file` in this page, by path, as data URLs. */
+const writtenFiles = new Map<string, string>();
 
 /** A silent 3:34 WAV, so the fixture's memo plays and shows the player's normal state. */
 let silentAudio: string | null = null;
@@ -94,6 +99,8 @@ function silentAudioUrl(): string {
  * screenshot diff, and a missing image would silently change a card's height.
  */
 function convertFileSrc(filePath: string): string {
+  const written = writtenFiles.get(filePath);
+  if (written) return written;
   const name = filePath.split(/[\\/]/).pop() ?? "";
   if (name.endsWith(".m4a")) return silentAudioUrl();
   const [bg, fg] = SWATCHES[name] ?? ["#26242100", "#8a8580"];
@@ -150,8 +157,35 @@ const tags = vault.TAGS.map((t) => ({ ...t }));
 let insights = vault.INSIGHTS.map((i) => ({ ...i }));
 let devices = vault.DEVICES.map((d) => ({ ...d }));
 
+/** v0.39: drawings' photos, pictures (the fingerprint each was drawn from) and readings. The
+ *  fixture drawings' pictures are current, so the startup pass has nothing to draw unless a
+ *  spec changes a drawing. */
+const drawingFiles = vault.DRAWING_FILES.map((f) => ({ ...f }));
+const drawingReadings = new Map<string, { reading: string | null; pending: boolean; failed?: boolean }>(
+  Object.entries(vault.DRAWING_READINGS).map(([k, v]) => [k, { ...v }]),
+);
+/** Whether "Rust" has a captioning model (the fixture's does). */
+const captionerInstalled = true;
+const pictures = new Map<string, string>();
+/** Fix round 3 (review r2 F18): the fingerprint Rust computes, mirrored in
+ *  `lib/drawingFingerprint.ts` and checked against Rust's own corpus: relative geometry on the
+ *  grid, styles (missing = Excalidraw's default), and whether each live photo is stored. */
+function drawingFingerprint(content: string | null, drawingId: string): string | null {
+  const stored = new Set(drawingFiles.filter((f) => f.drawingId === drawingId).map((f) => f.fileId));
+  return sharedFingerprint(content, stored);
+}
+function base64Of(bytes: number[]): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.slice(i, i + 0x8000));
+  return btoa(bin);
+}
+
 const find = (id: string) => objects.find((o) => o.id === id);
 const active = () => objects.filter((o) => o.deletedAt === null);
+for (const o of objects) {
+  const fp = o.type === "canvas_drawing" ? drawingFingerprint(o.content, o.id) : null;
+  if (fp) pictures.set(o.id, fp);
+}
 
 /** v0.36: the Notes whose stored text the phone wrote last (Rust's `content_source`), so a
  *  checkpoint labels its version Phone, as `checkpoint_core` does. */
@@ -276,7 +310,26 @@ const COMMANDS: Record<string, Handler> = {
     const type = a.objectType as string | null;
     return active().filter((o) => !type || o.type === type);
   },
-  get_object: (a) => find(a.id as string) ?? null,
+  // v0.39: a drawing's row carries its picture's reading.
+  get_object: (a) => {
+    const row = find(a.id as string);
+    if (!row) return null;
+    if (row.type !== "canvas_drawing") return row;
+    // Fix round 2 contract (reviews R6/R15): a reading shows only while the stored picture was
+    // drawn from the current scene; otherwise one is pending (a new picture is due), unless the
+    // captioner is missing (`captionerInstalled`) or reading failed.
+    const fp = drawingFingerprint(row.content, row.id);
+    const r = drawingReadings.get(row.id);
+    if (!fp) return { ...row, drawingReading: null, drawingReadingPending: false, drawingReadingFailed: false };
+    if (pictures.get(row.id) !== fp)
+      return { ...row, drawingReading: null, drawingReadingPending: captionerInstalled, drawingReadingFailed: false };
+    return {
+      ...row,
+      drawingReading: r?.reading ?? null,
+      drawingReadingPending: captionerInstalled && !r?.failed && (r?.pending ?? false),
+      drawingReadingFailed: r?.failed ?? false,
+    };
+  },
   create_object: (a) => {
     const input = a.input as NewObject;
     const row = {
@@ -525,6 +578,62 @@ const COMMANDS: Record<string, Handler> = {
   list_attachments: (a) => vault.ATTACHMENTS.filter((x) => x.objectId === a.objectId),
   save_attachment: () => vault.ATTACHMENTS[0],
   copy_image_to_clipboard: () => null,
+
+  // --- Drawings (v0.39) ---
+  // The fingerprint is the stored scene's hash here (Rust's ignores moves, ids and versions;
+  // the mock has no need to). A drawing with no live element has none.
+  drawings_needing_picture: () =>
+    active()
+      .filter((o) => o.type === "canvas_drawing")
+      .flatMap((o) => {
+        const fp = drawingFingerprint(o.content, o.id);
+        return fp && pictures.get(o.id) !== fp ? [{ id: o.id, fingerprint: fp }] : [];
+      }),
+  drawing_needs_picture: (a) => {
+    const row = find(a.id as string);
+    if (!row || row.type !== "canvas_drawing") return null;
+    const fp = drawingFingerprint(row.content, row.id);
+    return fp && pictures.get(row.id) !== fp ? fp : null;
+  },
+  // Fix round 1 (review P2-7): the scene and its fingerprint from one read.
+  drawing_picture_source: (a) => {
+    const row = find(a.id as string);
+    if (!row || row.type !== "canvas_drawing" || row.deletedAt !== null) return null;
+    const fp = drawingFingerprint(row.content, row.id);
+    return fp && pictures.get(row.id) !== fp ? { fingerprint: fp, content: row.content ?? "[]" } : null;
+  },
+  save_drawing_picture: (a) => {
+    const row = find(a.id as string);
+    if (!row) throw new Error("not found");
+    if (drawingFingerprint(row.content, row.id) !== a.fingerprint) return false;
+    pictures.set(row.id, a.fingerprint as string);
+    // A new picture waits for its reading (`caption`), as `save_drawing_picture` queues it.
+    drawingReadings.set(row.id, { reading: null, pending: true });
+    emit("drawing-reading-changed", { id: row.id });
+    return true;
+  },
+  save_drawing_file: (a) => {
+    const drawingId = a.drawingId as string;
+    const fileId = a.fileId as string;
+    if (drawingFiles.some((f) => f.drawingId === drawingId && f.fileId === fileId)) return null;
+    const mimeType = a.mimeType as string;
+    const ext = mimeType.split("/")[1]?.replace(/\+.*$/, "") ?? "bin";
+    const filePath = `C:/Vault/attachments/drawing-${fileId}.${ext}`;
+    writtenFiles.set(filePath, `data:${mimeType};base64,${base64Of(a.bytes as number[])}`);
+    drawingFiles.push({ drawingId, fileId, mimeType, filePath });
+    // A late photo changes the drawing's fingerprint, so its reading may change (contract A).
+    emit("drawing-reading-changed", { id: drawingId });
+    return null;
+  },
+  drawing_files: (a) =>
+    drawingFiles
+      .filter((f) => f.drawingId === a.drawingId)
+      .map(({ fileId, mimeType, filePath }) => ({ fileId, mimeType, filePath })),
+  // v0.39 fix round 5: no files on disk in the browser; a spec that drives an OS drop
+  // (`tauri://drag-drop`) answers this with the bytes it wants read.
+  read_dropped_photo: (a) => {
+    throw new Error(`no file at ${String(a.path)} in the browser mock`);
+  },
   import_files_to_vault: () => [],
 
   // --- Canvas ---
@@ -1021,6 +1130,10 @@ export interface MockControls {
   requestClose: (mode: MockCloseMode) => void;
   /** Fix round 13: tray Open — ends a running hide, drops queued ones, emits `window-shown`. */
   showWindow: () => void;
+  /** v0.39 fix round 2: the caption job's outcome for a drawing's current picture. */
+  setDrawingReading: (id: string, r: { reading: string | null; pending: boolean; failed?: boolean }) => void;
+  /** v0.39 fix round 2: replace a file's bytes as `convertFileSrc` serves them (a data URL). */
+  writeFile: (path: string, dataURL: string) => void;
 }
 
 const unhandled: string[] = [];
@@ -1094,6 +1207,11 @@ export function installTauriMock() {
     phoneEdit,
     requestClose: (mode) => closeQueue.request(mode),
     showWindow: () => closeQueue.windowShown(),
+    setDrawingReading: (id, r) => {
+      drawingReadings.set(id, { ...r });
+      emit("drawing-reading-changed", { id }); // a caption done, failed or queued again
+    },
+    writeFile: (path, dataURL) => void writtenFiles.set(path, dataURL),
   };
   w.__tesseract_mock = controls;
 }

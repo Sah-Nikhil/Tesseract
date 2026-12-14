@@ -38,7 +38,14 @@ export type ConfirmRequest = {
   danger?: boolean;
 };
 
-export type PendingConfirm = ConfirmRequest & { resolve: (ok: boolean) => void };
+/** v0.39: a question with a second, gentler action between Cancel and the main one (the
+ *  Drawing editor's "Replace this drawing?" offers "Add as photo"). Cancel holds the focus. */
+export type ChoiceRequest = ConfirmRequest & { altLabel: string };
+
+/** `true` = the main action, `"alt"` = the second action, `false` = Cancel / Escape / close. */
+export type ConfirmAnswer = boolean | "alt";
+
+export type PendingConfirm = ConfirmRequest & { altLabel?: string; resolve: (answer: ConfirmAnswer) => void };
 
 let queue: PendingConfirm[] = [];
 const listeners = new Set<() => void>();
@@ -56,7 +63,20 @@ export function confirmAction(request: ConfirmRequest): Promise<boolean> {
     return Promise.resolve(false);
   }
   return new Promise((resolve) => {
-    queue = [...queue, { ...request, resolve }];
+    queue = [...queue, { ...request, resolve: (answer) => resolve(answer === true) }];
+    emit();
+  });
+}
+
+/** Like `confirmAction`, with a second action: resolves `"ok"`, `"alt"` or `"cancel"`. With no
+ *  ConfirmDialog mounted it answers `"cancel"`, for the same reason. */
+export function chooseAction(request: ChoiceRequest): Promise<"ok" | "alt" | "cancel"> {
+  if (listeners.size === 0) {
+    console.error("chooseAction: no ConfirmDialog is mounted", request.title);
+    return Promise.resolve("cancel");
+  }
+  return new Promise((resolve) => {
+    queue = [...queue, { ...request, resolve: (answer) => resolve(answer === "alt" ? "alt" : answer ? "ok" : "cancel") }];
     emit();
   });
 }
@@ -79,9 +99,9 @@ export function currentConfirm(): PendingConfirm | null {
  * Radix fires its close after the action's click: without the check, that close would
  * answer the *next* queued question with "no".
  */
-export function settleConfirm(request: PendingConfirm, ok: boolean): void {
+export function settleConfirm(request: PendingConfirm, answer: ConfirmAnswer): void {
   if (queue[0] !== request) return;
   queue = queue.slice(1);
-  request.resolve(ok);
+  request.resolve(answer);
   emit();
 }

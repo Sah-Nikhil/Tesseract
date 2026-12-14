@@ -54,7 +54,8 @@ export default function QuitPrompt() {
             Don't quit
           </Button>
           <Button variant="outline" disabled={state.busy} onClick={() => answerQuit("copy")}>
-            Copy text and quit
+            {/* v0.39: a drawing has no text to copy; the choice is the same quit. */}
+            {state.canCopy ? "Copy text and quit" : "Quit without saving"}
           </Button>
           <Button autoFocus disabled={state.busy} onClick={() => answerQuit("retry")}>
             Try again

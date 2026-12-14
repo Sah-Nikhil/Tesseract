@@ -5,6 +5,7 @@ import { PencilLine, Pin } from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
 import type { CanvasObject } from "@tesseract/shared";
 import { summarize } from "../lib/tiptap";
+import { drawingFilesForThumb, liveFileIds, type DrawingFilesMap } from "../lib/drawingFiles";
 import { titleFor } from "../lib/objectTitle";
 import TypeIcon from "./TypeIcon";
 import "./object-card.css";
@@ -35,7 +36,8 @@ export function snippetFor(o: CanvasObject): string {
 
 // A drawing card preview, rendered from the Object's stored Excalidraw scene via
 // Excalidraw's own `exportToSvg` (ADR-0010 refinement — the one place we reuse it here).
-export function DrawingThumb({ content }: { content: string | null }) {
+// v0.39 Part 3: with the drawing's photos, loaded the same way the editor loads them.
+export function DrawingThumb({ content, drawingId }: { content: string | null; drawingId: string }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -50,12 +52,21 @@ export function DrawingThumb({ content }: { content: string | null }) {
         setSrc(null);
         return;
       }
+      const fileIds = liveFileIds(els);
+      let files: DrawingFilesMap = {};
+      if (fileIds.length > 0) {
+        try {
+          files = await drawingFilesForThumb(drawingId, fileIds);
+        } catch {
+          // The thumbnail draws without its photos (Excalidraw's placeholder) rather than not at all.
+        }
+      }
       try {
         const svg = await exportToSvg({
           elements: els,
           // exportBackground:false ⇒ transparent SVG; viewBackgroundColor is inert here
           appState: { exportBackground: false, viewBackgroundColor: "#ffffff" } as any,
-          files: {},
+          files: files as any,
         });
         const str = new XMLSerializer().serializeToString(svg);
         if (alive) setSrc("data:image/svg+xml;utf8," + encodeURIComponent(str));
@@ -66,11 +77,11 @@ export function DrawingThumb({ content }: { content: string | null }) {
     return () => {
       alive = false;
     };
-  }, [content]);
+  }, [content, drawingId]);
   return src ? <img src={src} alt="" /> : <PencilLine size={22} style={{ color: "var(--muted-foreground)" }} />;
 }
 
-/* eslint-enable @typescript-eslint/no-explicit-any */
+/* eslint-enable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument */
 
 export default function ObjectCard({
   object: o,
@@ -88,7 +99,7 @@ export default function ObjectCard({
         <img className="card-image" src={convertFileSrc(o.attachmentPath)} draggable={false} alt="" />
       ) : o.type === "canvas_drawing" ? (
         <div className="card-drawing">
-          <DrawingThumb content={o.content} />
+          <DrawingThumb content={o.content} drawingId={o.id} />
         </div>
       ) : (
         <div className="card-body">

@@ -381,7 +381,10 @@ pub(crate) fn list_canvas_objects_core(
     canvas_id: &str,
 ) -> Result<Vec<CanvasObject>, String> {
     let sql = format!(
+        // v0.39: a drawing's picture and photos (migration 0026) are not its card's
+        // attachment; a drawing card draws itself from `content`, as it always has.
         "SELECT {COLS}, (SELECT file_path FROM attachments a WHERE a.object_id = objects.id \
+         AND a.rendered_from IS NULL AND a.drawing_file_id IS NULL \
          ORDER BY a.created_at LIMIT 1) AS attachment_path \
          FROM objects WHERE canvas_id = ?1 AND deleted_at IS NULL"
     );

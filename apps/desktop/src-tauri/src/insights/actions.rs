@@ -369,8 +369,13 @@ pub fn merge_objects(conn: &Connection, loser: &str, survivor: &str) -> rusqlite
         "DELETE FROM relationships WHERE from_object_id = ?1 AND to_object_id = ?1",
         [survivor],
     )?;
+    // v0.39 (ADR-0057): a drawing's picture and photos belong to its own scene, so they stay
+    // with the loser: they come back if it is restored from the Trash and go when it is
+    // purged. Moving them would also break migration 0026's unique indexes (one picture per
+    // drawing, one photo per fileId) whenever both sides are drawings.
     conn.execute(
-        "UPDATE attachments SET object_id = ?1 WHERE object_id = ?2",
+        "UPDATE attachments SET object_id = ?1 \
+         WHERE object_id = ?2 AND rendered_from IS NULL AND drawing_file_id IS NULL",
         params![survivor, loser],
     )?;
     conn.execute(
@@ -480,6 +485,72 @@ mod tests {
         let loser_deleted_at: Option<i64> =
             v.conn.query_row("SELECT deleted_at FROM objects WHERE id = ?1", [&loser], |r| r.get(0)).unwrap();
         assert!(loser_deleted_at.is_some(), "the loser should be soft-deleted into Trash (D8)");
+    }
+
+    /// v0.39 (ADR-0057): merging two drawings, each with a picture and the same photo, must
+    /// not trip migration 0026's unique indexes, and the loser's picture and photos stay with
+    /// the loser (restore brings them back). A plain attachment still moves. Merging a drawing
+    /// into a note leaves the drawing's rows behind too.
+    #[test]
+    fn v0_39_merge_objects_leaves_drawing_picture_and_photos_with_the_loser() {
+        let v = TestVault::new();
+        let loser = make_object(&v.conn, "canvas_drawing", "{}");
+        let survivor = make_object(&v.conn, "canvas_drawing", "{}");
+        let note = make_object(&v.conn, "note", "a note");
+        for (i, obj) in [&loser, &survivor].iter().enumerate() {
+            v.conn
+                .execute(
+                    "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at, rendered_from) \
+                     VALUES (?1, ?2, 'attachments/p.png', 'image/png', 0, 'fp')",
+                    params![format!("pic{i}"), obj],
+                )
+                .unwrap();
+            v.conn
+                .execute(
+                    "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at, drawing_file_id) \
+                     VALUES (?1, ?2, 'attachments/f.jpg', 'image/jpeg', 0, 'same-file')",
+                    params![format!("photo{i}"), obj],
+                )
+                .unwrap();
+        }
+        v.conn
+            .execute(
+                "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at) \
+                 VALUES ('plain', ?1, 'attachments/x.pdf', 'application/pdf', 0)",
+                [&loser],
+            )
+            .unwrap();
+
+        merge_objects(&v.conn, &loser, &survivor).expect("merging two rendered drawings succeeds");
+
+        let owner = |id: &str| -> String {
+            v.conn.query_row("SELECT object_id FROM attachments WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(owner("pic0"), loser, "the loser's picture stays with the loser");
+        assert_eq!(owner("photo0"), loser, "the loser's photo stays with the loser");
+        assert_eq!(owner("pic1"), survivor);
+        assert_eq!(owner("photo1"), survivor);
+        assert_eq!(owner("plain"), survivor, "an ordinary attachment still moves");
+
+        // A drawing merged into a note: the merge succeeds and the drawing keeps its rows.
+        let drawing = make_object(&v.conn, "canvas_drawing", "{}");
+        v.conn
+            .execute(
+                "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at, rendered_from) \
+                 VALUES ('pic2', ?1, 'attachments/q.png', 'image/png', 0, 'fp')",
+                [&drawing],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at, drawing_file_id) \
+                 VALUES ('photo2', ?1, 'attachments/g.jpg', 'image/jpeg', 0, 'other')",
+                [&drawing],
+            )
+            .unwrap();
+        merge_objects(&v.conn, &drawing, &note).unwrap();
+        assert_eq!(owner("pic2"), drawing);
+        assert_eq!(owner("photo2"), drawing, "restoring the drawing must find its photos");
     }
 
     /// v0.14 D7: `merge_objects` must also carry `source` across the repoint.
