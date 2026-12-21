@@ -8,26 +8,51 @@ import type {
   TesseractObject,
   TranscriptBy,
   TranscriptionMode,
+  RomanizeOverride,
   TranscriptSegment,
   TypeCount,
 } from '@tesseract/shared';
-import { paragraphsDoc } from '@tesseract/shared';
+import {
+  normalizeDevanagari,
+  originalSpellings,
+  paragraphsDoc,
+  parseOriginalColumn,
+  ROMANIZER_REVISION,
+  shownTranscript,
+  spellingSuggestions,
+  type HindiScript,
+  type RomanizeOverrides,
+} from '@tesseract/shared';
 import type { DB, Scalar, Transaction } from '@op-engineering/op-sqlite';
+import { File } from 'expo-file-system';
 
 import { groupTypeCounts } from './collectionCounts';
 import {
   APPLY_MOLD_SQL,
+  APPLY_INCOMPLETE_TRANSCRIPT_SQL,
   APPLY_TRANSCRIPT_SQL,
+  ACCEPTED_ELSEWHERE_WAVS_SQL,
+  DESKTOP_TRANSCRIBED,
+  DESKTOP_TRANSCRIBED_WAVS_SQL,
   DRAFT_SUPERSEDED,
-  EDIT_TRANSCRIPT_SQL,
+  EDIT_USER_TRANSCRIPT_SQL,
+  HAND_TO_DESKTOP_SQL,
+  KEEP_PARTIAL_TRANSCRIPT_SQL,
+  PULL_TRANSCRIPT_EDITED_AT_SQL,
+  pullTranscriptBySql,
+  RECORD_PIPELINE_FAILURE_SQL,
+  SUPERSEDE_ACCEPTED_ELSEWHERE_SQL,
   QUEUE_SHARED_CAPTURE_SQL,
+  SUPERSEDE_DESKTOP_TRANSCRIBED_SQL,
   SUPERSEDE_DRAFTS_SQL,
   SYNCED_TAG_NAMES_COL,
   parseSyncedTagNames,
 } from './pipelineSql';
+import { releaseWavUnlessAudio } from './wavRelease';
+import { speechQueueLock } from './speechQueueLock';
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
 import { CLEAR_COMMENT_SQL, COMMENT_CLEARED_COL, DROP_SENT_CLEAR_SQL, SET_COMMENT_SQL } from './bookmarkCommentSql';
-import { CLEAR_ATTACHMENT_PUSH_SQL, CLEAR_OBJECT_PUSH_SQL } from './pushSql';
+import { CLEAR_ATTACHMENT_PUSH_SQL, acknowledgeObjectPush } from './pushSql';
 import {
   DELETE_PHONE_COPY_SQL,
   GET_PHONE_COPY_SQL,
@@ -75,7 +100,36 @@ import type { DeletedCapture } from '../lib/stream-entries';
 import { desktopFinalisesDraft, wordsChanged } from '../lib/transcript-diff';
 import { desktopTranscriptTiming } from '../ai/pipelineTimings';
 import { recordTiming } from '../ai/timingLog';
-import { parseSegmentsColumn, segmentsColumn } from '../lib/transcript-segments';
+import { contentParagraphs, parseSegmentsColumn, segmentsColumn } from '../lib/transcript-segments';
+import { setupStore } from '../ai/setup/setupStore';
+import { memoSpeechLanguages, speechLanguagesColumn } from './speechLanguages';
+import {
+  APPLY_TRANSCRIPT_ORIGINAL_SQL,
+  BACKFILL_CANDIDATES_SQL,
+  BACKFILL_ORIGINAL_SQL,
+  ACK_SENT_OVERRIDE_SQL,
+  FORGET_OVERRIDE_SQL,
+  GET_DERIVED_SCRIPT_SQL,
+  LEARN_OVERRIDE_SQL,
+  LIST_OVERRIDES_SQL,
+  LOAD_OVERRIDES_SQL,
+  MERGE_SERVED_OVERRIDE_SQL,
+  PENDING_OVERRIDES_SQL,
+  REDERIVE_CANDIDATES_SQL,
+  REDERIVE_TRANSCRIPT_SQL,
+  REDERIVE_USER_SQL,
+  SET_DERIVED_SCRIPT_SQL,
+  SET_TRANSCRIPT_VIEW_SQL,
+} from './hindiScriptSql';
+import {
+  planBackfill,
+  planRederive,
+  pulledOriginal,
+  pulledUserEditAndView,
+  type BackfillRow,
+  type RederiveRow,
+} from '../lib/hindi-transcript';
+import type { SpeechQueueRow } from '../ai/setup/changeGate';
 
 const OBJECT_COLS =
   'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
@@ -89,7 +143,11 @@ const OBJECT_COLS =
   // v0.31.10 (ADR-0049): who wrote the transcript. Synced, unlike the column above.
   'transcript_by, ' +
   // v0.31.31 (ADR-0054): the transcript's Whisper segments (JSON), synced with it.
-  'transcript_segments';
+  'transcript_segments, ' +
+  // v0.37.1 (ADR-0060, 2026-12-10): the recognizer's own text (JSON), synced with it.
+  'transcript_original, transcript_original_stale, ' +
+  // v0.37.1 round 4: the user's kept edit and the memo's view, synced.
+  'transcript_user_edit, transcript_view';
 
 // v0.18.2: a link's comment lives in its own table, so it rides along as a
 // correlated subselect on the queries that render or push one. Deliberately NOT
@@ -137,6 +195,12 @@ function rowToObject(row: Record<string, Scalar>): TesseractObject & {
     transcriptBy: (row.transcript_by as TranscriptBy | null) ?? null,
     // v0.31.31 (ADR-0054): null when none, or when the column doesn't parse.
     transcriptSegments: parseSegmentsColumn(row.transcript_segments),
+    // v0.37.1: null when none, or when the column doesn't parse.
+    transcriptOriginal: parseOriginalColumn(row.transcript_original),
+    transcriptOriginalStale: Number(row.transcript_original_stale) === 1,
+    // v0.37.1 round 4: the kept edit and the view (null = the edit).
+    transcriptUserEdit: (row.transcript_user_edit as string | null | undefined) ?? null,
+    transcriptView: row.transcript_view === 'original' ? 'original' : null,
     // v0.18.2: present only on the queries that select BOOKMARK_COMMENT_COL. Left
     // `undefined` (not null) elsewhere, matching the desktop's `skip_serializing_if`
     // semantics — "this payload says nothing about the comment", never "there is none".
@@ -175,13 +239,14 @@ export async function listCaptureStream(
       draftTags: string[] | null;
       attachmentPending: boolean;
       syncedTags: string[];
+      speechLanguages: string[];
     }
   >
 > {
   const r = await db.execute(
     // v0.30.6: `SYNCED_TAG_NAMES_COL` — a desktop-enriched memo's bubble shows the
     // Vault's tags, not the phone's draft (`lib/memo-bubble.ts`).
-    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL}, ${SYNCED_TAG_NAMES_COL}, ` +
+    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL}, ${SYNCED_TAG_NAMES_COL}, speech_languages, ` +
       'EXISTS(SELECT 1 FROM attachments a WHERE a.object_id = objects.id AND a.needs_push = 1) AS attachment_pending ' +
       `FROM objects WHERE source = 'capture_stream' AND deleted_at IS NULL ` +
       'ORDER BY created_at DESC LIMIT ?',
@@ -191,6 +256,8 @@ export async function listCaptureStream(
     ...rowToObject(row),
     attachmentPending: !!row.attachment_pending,
     syncedTags: parseSyncedTagNames(row.synced_tag_names),
+    // v0.37: the bubble checks a memo's languages against the installed models.
+    speechLanguages: memoSpeechLanguages(row.speech_languages),
   }));
 }
 
@@ -290,13 +357,42 @@ export async function listObjectsByType(db: DB, type: ObjectType, limit = 500): 
  * includes `draftTags` — the push loop (api/sync.ts) reads it for a mobile_draft row. */
 export async function listPendingPush(
   db: DB,
-): Promise<Array<TesseractObject & { draftTags: string[] | null; commentCleared: boolean }>> {
+): Promise<
+  Array<
+    TesseractObject & {
+      draftTags: string[] | null;
+      commentCleared: boolean;
+      speechLanguagesColumn: string | null;
+      transcriptEditedAt: number | null;
+    }
+  >
+> {
   // v0.31.17: `comment_cleared` is the marker `setBookmarkComment` leaves when the user
   // empties a link's comment, so the push can send an explicit clear.
+  // v0.37 (ADR-0060): `speech_languages`, the memo's languages fixed at capture, which the
+  // push sends (`pushedSpeechLanguages`) so the desktop decodes the memo in them. Read only
+  // here: it is not part of `TesseractObject`, which the pull also builds.
   const r = await db.execute(
-    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL}, ${COMMENT_CLEARED_COL} FROM objects WHERE needs_push = 1`,
+    // v0.37 (review N-a): and `transcript_edited_at`, pushed as `transcriptVersion` (`pushedTranscriptVersion`).
+    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL}, ${COMMENT_CLEARED_COL}, speech_languages, transcript_edited_at FROM objects WHERE needs_push = 1`,
   );
-  return r.rows.map((row) => ({ ...rowToObject(row), commentCleared: row.comment_cleared === 1 }));
+  return r.rows.map((row) => ({
+    ...rowToObject(row),
+    commentCleared: row.comment_cleared === 1,
+    speechLanguagesColumn: (row.speech_languages as string | null) ?? null,
+    transcriptEditedAt: typeof row.transcript_edited_at === 'number' ? row.transcript_edited_at : null,
+  }));
+}
+
+/**
+ * v0.37 (ADR-0060): the languages the user has chosen, as a capture records them. Waits for
+ * the stored setup record with `ready()`'s timeout (a capture must never hang on storage), so
+ * the share drain, which runs with no screen mounted, still reads the stored choice; a record
+ * that never answers reads as English.
+ */
+async function currentSpeechLanguages(): Promise<string[]> {
+  await setupStore.ready();
+  return setupStore.get().languages;
 }
 
 /**
@@ -335,13 +431,24 @@ export async function createCapture(
     // the transcribe step decides from it and not from the setting as it stands by then.
     // Mobile-local: never pushed.
     transcriptionModeAtCapture?: TranscriptionMode;
+    // v0.37 (ADR-0060): the languages to record on a voice memo. Omitted, the capture reads
+    // the setting as it is now (`currentSpeechLanguages`); a test or a caller that already
+    // knows them passes them. Ignored for anything that is not a voice memo.
+    speechLanguages?: readonly string[];
   },
 ): Promise<void> {
   const now = nowMs();
   const contentText = flattenTiptap(input.content);
+  // v0.37 (ADR-0060): a voice memo's speech languages are fixed here, at capture, like its
+  // transcription mode: the transcribe step reads them from the row, never from the setting,
+  // so a language change does not alter memos already queued. Pushed to the desktop.
+  const speechLanguages =
+    input.type === 'voice_memo'
+      ? speechLanguagesColumn(input.speechLanguages ?? (await currentSpeechLanguages()))
+      : null;
   await db.execute(
-    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms, transcript_by, transcription_mode_at_capture) ` +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)',
+    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms, transcript_by, transcription_mode_at_capture, speech_languages) ` +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)',
     [
       input.id,
       input.type,
@@ -356,6 +463,7 @@ export async function createCapture(
       input.durationMs ?? null,
       input.transcriptBy ?? null,
       input.transcriptionModeAtCapture ?? null,
+      speechLanguages,
     ],
   );
   if (input.comment) {
@@ -384,15 +492,19 @@ export async function setBookmarkComment(
 
 async function setBookmarkCommentNow(db: DB, id: string, comment: string | null): Promise<void> {
   const trimmed = comment?.trim();
-  if (trimmed) {
-    await db.execute(SET_COMMENT_SQL, [id, trimmed]);
-  } else {
-    // v0.31.17: a NULL row, not no row, until the clear is pushed: it is how the push
-    // tells "the user emptied this" (send `comment: ''`) from "never had one" (send
-    // nothing). `clearNeedsPush` drops it once sent; reads see NULL either way.
-    await db.execute(CLEAR_COMMENT_SQL, [id]);
-  }
-  await db.execute('UPDATE objects SET modified_at = ?, needs_push = 1 WHERE id = ?', [nowMs(), id]);
+  // v0.37.1 round 12 (review of round 11, finding 1): the comment and the revision that sends it
+  // commit together, queued behind any open sync transaction (`db/queuedWrites.ts`).
+  await db.transaction(async (tx) => {
+    if (trimmed) {
+      await tx.execute(SET_COMMENT_SQL, [id, trimmed]);
+    } else {
+      // v0.31.17: a NULL row, not no row, until the clear is pushed: it is how the push
+      // tells "the user emptied this" (send `comment: ''`) from "never had one" (send
+      // nothing). `clearNeedsPush` drops it once sent; reads see NULL either way.
+      await tx.execute(CLEAR_COMMENT_SQL, [id]);
+    }
+    await tx.execute('UPDATE objects SET modified_at = MAX(?, modified_at + 1), needs_push = 1 WHERE id = ?', [nowMs(), id]);
+  });
 }
 
 /** D11: title/content edits from the Notes tab. Always sets `needs_push=1`. */
@@ -414,18 +526,24 @@ async function patchLocalObjectNow(
   patch: { title?: string | null; content?: string | null },
 ): Promise<void> {
   const now = nowMs();
-  if (patch.title !== undefined) {
-    await db.execute('UPDATE objects SET title = ? WHERE id = ?', [patch.title, id]);
-  }
-  if (patch.content !== undefined) {
-    const contentText = flattenTiptap(patch.content);
-    await db.execute('UPDATE objects SET content = ?, content_text = ? WHERE id = ?', [
-      patch.content,
-      contentText,
-      id,
-    ]);
-  }
-  await db.execute('UPDATE objects SET modified_at = ?, needs_push = 1 WHERE id = ?', [now, id]);
+  const contentText = patch.content !== undefined ? flattenTiptap(patch.content) : undefined;
+  // v0.37.1 round 12 (review of round 11, finding 1): the values and the revision that sends them
+  // commit together, in a transaction of their own. Statement by statement, a pull could land
+  // between the body and `needs_push = 1` and leave the desktop's body marked as this edit, and a
+  // statement run inside an open sync transaction was undone when that sync failed.
+  await db.transaction(async (tx) => {
+    if (patch.title !== undefined) {
+      await tx.execute('UPDATE objects SET title = ? WHERE id = ?', [patch.title, id]);
+    }
+    if (patch.content !== undefined) {
+      await tx.execute('UPDATE objects SET content = ?, content_text = ? WHERE id = ?', [
+        patch.content,
+        contentText ?? null,
+        id,
+      ]);
+    }
+    await tx.execute('UPDATE objects SET modified_at = MAX(?, modified_at + 1), needs_push = 1 WHERE id = ?', [now, id]);
+  });
 }
 
 /**
@@ -449,6 +567,7 @@ export async function upsertFromServer(
   db: DB,
   obj: TesseractObject,
   knownTagIds?: ReadonlySet<string>,
+  desktopKnowsMark = false,
 ): Promise<boolean> {
   const existing = await db.execute('SELECT needs_push, transcript_by, content_text FROM objects WHERE id = ?', [
     obj.id,
@@ -470,7 +589,9 @@ export async function upsertFromServer(
   // wedge this granularity exists to prevent.
   let dropped = false;
   await db.transaction(async (tx) => {
-    dropped = await upsertFromServerInTx(tx, obj, contentText, knownTagIds);
+    // v0.37.1 round 11 (review finding 1): the read above is only a shortcut. The row write
+    // itself refuses a row with something to push, so an edit saved since is never replaced.
+    dropped = (await upsertFromServerInTx(tx, obj, contentText, knownTagIds, desktopKnowsMark)).dropped;
   });
 
   // v0.31.10 (ADR-0049): the desktop's full-window transcript has just replaced this
@@ -508,7 +629,7 @@ export async function applyRestoredNote(
       skipped = true;
       return;
     }
-    await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content));
+    if (!(await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content))).written) skipped = true;
   });
   let local: (TesseractObject & { needsPush: boolean }) | null;
   try {
@@ -560,7 +681,7 @@ export async function applyDesktopRowOverPending(
         copied = true;
       }
     }
-    await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content));
+    await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content), undefined, false, { kind: 'any' });
     // Round 12: the conflict this resolves is over; the note screen stops pointing to History.
     await tx.execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(obj.id)]);
   });
@@ -686,12 +807,48 @@ export async function missingNoteLeftovers(
   return { rescued, leftover: (await listPhoneCopies(db, noteId)).length };
 }
 
+/** v0.37.1 round 9: a pulled column taken only for a voice memo; any other type keeps the row's. */
+const KEEP_UNLESS_MEMO = (col: string) =>
+  `CASE WHEN excluded.type <> 'voice_memo' THEN objects.${col} ELSE excluded.${col} END`;
+
+/**
+ * v0.37.1 round 11 (review of round 10, finding 1): which local row a server write may replace.
+ * The guard is part of the row write itself, so a local edit that lands between any earlier read
+ * and the write (an op-sqlite `execute` from the UI runs inside an open transaction) is never
+ * overwritten: the write changes nothing and the edit keeps its `needs_push`.
+ *  - `pull`: only a row with nothing to push (every pull and restore);
+ *  - `revision`: only the revision a push sent (`modified_at` unchanged; every local edit moves
+ *    it), for the desktop's answer to that push;
+ *  - `any`: the user chose the desktop's row over a pending one (History).
+ */
+type UpsertGuard = { kind: 'pull' } | { kind: 'revision'; modifiedAt: number } | { kind: 'any' };
+
+const PULL_GUARD: UpsertGuard = { kind: 'pull' };
+
+/** `upsertFromServerInTx`'s result: whether the row was written, and the Collection repair flag. */
+interface UpsertOutcome {
+  written: boolean;
+  dropped: boolean;
+}
+
 async function upsertFromServerInTx(
   tx: Transaction,
   obj: TesseractObject,
   contentText: string | null,
   knownTagIds?: ReadonlySet<string>,
-): Promise<boolean> {
+  desktopKnowsMark = false,
+  guard: UpsertGuard = PULL_GUARD,
+): Promise<UpsertOutcome> {
+  // v0.37.1 round 12 (review of round 11, finding 3): an answer to a push replaces only the row it
+  // answers, still pending at the revision sent. The row write's guard runs only on a conflict, so
+  // without this a row removed since (Start fresh, a delete) came back as an acknowledged row.
+  if (guard.kind === 'revision') {
+    const sent = await tx.execute('SELECT 1 FROM objects WHERE id = ? AND modified_at = ? AND needs_push = 1', [
+      obj.id,
+      guard.modifiedAt,
+    ]);
+    if (sent.rows.length === 0) return { written: false, dropped: false };
+  }
   // v0.15 Part A: defensive against a same-pull-page race — Part A's reorder runs
   // `replaceCollections` before any object pull, so the referenced collection
   // should already exist locally; if it's still somehow absent, null the FK
@@ -704,6 +861,49 @@ async function upsertFromServerInTx(
   // since the pairing. The caller now re-pulls from here (`api/sync.ts`).
   let primaryCollectionId = obj.primaryCollectionId;
   let dropped = false;
+  // v0.37.1 fix round 1 (B1): the phone's own original, which an older desktop's echo of the
+  // same words must not erase (`pulledOriginalColumn`).
+  const localRow =
+    obj.type === 'voice_memo'
+      ? (
+          await tx.execute(
+            'SELECT type, transcript_original, transcript_original_stale, transcript_segments, transcript_user_edit, transcript_view, content_text FROM objects WHERE id = ?',
+            [obj.id],
+          )
+        )
+          .rows[0]
+      : undefined;
+  const localOriginal = localRow?.transcript_original ?? null;
+  // Round 3: an echo spelt with the personal spellings still represents the original.
+  const localOverrides: RomanizeOverrides =
+    obj.type === 'voice_memo' && localOriginal ? await loadOverrides(tx as unknown as DB) : new Map();
+  // Round 4: the kept edit and view this pull leaves.
+  const pulled = pulledUserEditAndView(
+    obj.type,
+    obj.transcriptUserEdit,
+    obj.transcriptView,
+    { edit: localRow?.transcript_user_edit, view: localRow?.transcript_view, original: localOriginal },
+    contentText ?? '',
+    localOverrides,
+  );
+  // Round 8: the original this pull leaves, and whether it still matches the words.
+  const pulledOriginalState = pulledOriginal(
+    obj.type,
+    obj.transcriptOriginal,
+    obj.transcriptOriginalStale,
+    {
+      column: localOriginal,
+      stale: localRow?.transcript_original_stale,
+      // Round 10: a note's body (the row's type before this pull) is no transcript.
+      type: localRow?.type,
+      words: localRow?.content_text,
+      edit: localRow?.transcript_user_edit,
+      segments: localRow?.transcript_segments,
+    },
+    contentText ?? '',
+    obj.transcriptSegments,
+    localOverrides,
+  );
   if (primaryCollectionId != null) {
     const coll = await tx.execute('SELECT 1 FROM collections WHERE id = ?', [primaryCollectionId]);
     if (coll.rows.length === 0) {
@@ -723,13 +923,14 @@ async function upsertFromServerInTx(
   // read list and it grows: v0.26 added `pipeline_error` to it, and had that string
   // been spliced in here the pull would have blanked the reason a memo failed on
   // every cycle — silently, and only on rows the desktop happened to send back.
-  await tx.execute(
+  const rowWrite = await tx.execute(
     `INSERT INTO objects (
         id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
         primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at,
         ai_enriched_by, needs_push, content_text, content_format, duration_ms, transcript_by,
-        transcript_segments
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
+        transcript_segments, transcript_edited_at, transcript_original, transcript_user_edit, transcript_view,
+        transcript_original_stale
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
       'ON CONFLICT(id) DO UPDATE SET ' +
       'type=excluded.type, title=excluded.title, ai_title=excluded.ai_title, ai_summary=excluded.ai_summary, ' +
       'content=excluded.content, source=excluded.source, created_at=excluded.created_at, ' +
@@ -747,10 +948,29 @@ async function upsertFromServerInTx(
       // v0.31.10 (ADR-0049): COALESCE for the same reason. An older desktop never
       // sends `transcriptBy`, and by the contract no desktop replaces a draft with
       // NULL, so a missing value keeps the local one (a draft stays labelled).
-      'transcript_by=COALESCE(excluded.transcript_by, objects.transcript_by), ' +
+      // v0.37 (ADR-0058, 2026-12-08): except the Incomplete mark, which the desktop clears
+      // (auto-accept, or a phone that kept it) by sending none (`pullTranscriptBySql`), but only
+      // a desktop that knows the mark (review of 2026-12-09, F1; `desktopKnowsMark`).
+      `transcript_by=${pullTranscriptBySql(desktopKnowsMark)}, ` +
       // v0.31.31 (ADR-0054): taken when the desktop sent the field (null clears: an edit,
       // or other words); an older desktop sends none, and the phone's own stay.
-      'transcript_segments=CASE WHEN ? THEN excluded.transcript_segments ELSE objects.transcript_segments END',
+      // v0.37.1 round 9 (review finding 1): a row that arrives as another type keeps the memo's
+      // transcript columns as they are (ignored while it isn't a voice memo), so a type change
+      // never deletes an original, its lines, pins, edit or view.
+      "transcript_segments=CASE WHEN excluded.type <> 'voice_memo' THEN objects.transcript_segments " +
+      'WHEN ? THEN excluded.transcript_segments ELSE objects.transcript_segments END, ' +
+      // v0.37 (review of 2026-12-09, N-a): the words' version, when the desktop served one.
+      `transcript_edited_at=${PULL_TRANSCRIPT_EDITED_AT_SQL}, ` +
+      // v0.37.1 (ADR-0060, 2026-12-10): the original of the words just taken, or none
+      // (`pulledOriginalColumn`); `rederiveTranscripts` then shows them in this phone's script.
+      // Round 8: never deleted by a pull, only replaced; kept and marked stale when the words
+      // no longer match it (`pulledOriginal`).
+      `transcript_original=${KEEP_UNLESS_MEMO('transcript_original')}, ` +
+      `transcript_original_stale=${KEEP_UNLESS_MEMO('transcript_original_stale')}, ` +
+      // v0.37.1 round 4: the kept edit and view (`pulledUserEditAndView`).
+      `transcript_user_edit=${KEEP_UNLESS_MEMO('transcript_user_edit')}, transcript_view=${KEEP_UNLESS_MEMO('transcript_view')} ` +
+      // v0.37.1 round 11: the guard (`UpsertGuard`). A fresh row (the INSERT) is always written.
+      "WHERE CASE ? WHEN 'pull' THEN objects.needs_push = 0 WHEN 'revision' THEN objects.modified_at = ? ELSE 1 END",
     [
       obj.id,
       obj.type,
@@ -775,9 +995,18 @@ async function upsertFromServerInTx(
       obj.durationMs ?? null,
       obj.transcriptBy ?? null,
       segmentsColumn(obj.transcriptSegments),
+      typeof obj.transcriptVersion === 'number' ? obj.transcriptVersion : null,
+      pulledOriginalState.column,
+      pulled.edit,
+      pulled.view,
+      pulledOriginalState.stale,
       obj.transcriptSegments !== undefined ? 1 : 0,
+      guard.kind,
+      guard.kind === 'revision' ? guard.modifiedAt : null,
     ],
   );
+  // The guard refused: a local edit holds the row. Nothing else of it is written either.
+  if ((rowWrite.rowsAffected ?? 0) === 0) return { written: false, dropped: false };
 
   // v0.15 Part A2: tag membership — targeted per-object delete+reinsert, NOT the
   // wholesale `replaceTags` cascade risk (that only touches the `tags` vocabulary
@@ -846,7 +1075,7 @@ async function upsertFromServerInTx(
       [obj.id, obj.extContact.email, obj.extContact.phone, obj.extContact.handle],
     );
   }
-  return dropped;
+  return { written: true, dropped };
 }
 
 /**
@@ -903,13 +1132,16 @@ export async function listPendingPipeline(
     wavPath: string | null;
     durationMs: number | null;
     modeAtCapture: TranscriptionMode;
+    speechLanguages: string[];
   }[]
 > {
   const r = await db.execute(
-    `SELECT id, pending_pipeline, wav_path, duration_ms, transcription_mode_at_capture FROM objects WHERE pending_pipeline IS NOT NULL ` +
+    `SELECT id, pending_pipeline, wav_path, duration_ms, transcription_mode_at_capture, speech_languages FROM objects WHERE pending_pipeline IS NOT NULL ` +
       `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL ` +
       // v0.30.6: a draft the desktop has already titled is not work.
       `AND NOT ${DRAFT_SUPERSEDED} ` +
+      // v0.37: nor is a speech step on a memo the desktop has already transcribed.
+      `AND NOT ${DESKTOP_TRANSCRIBED} ` +
       `AND (pipeline_next_at IS NULL OR pipeline_next_at <= ?) ${PIPELINE_ORDER}`,
     [now],
   );
@@ -922,6 +1154,9 @@ export async function listPendingPipeline(
     // v0.31.20 (ADR-0050): the mode when the memo was captured, not the mode now. NULL
     // (a row from before the column) reads as `both`, the safe direction.
     modeAtCapture: parseTranscriptionMode(row.transcription_mode_at_capture),
+    // v0.37 (ADR-0060): the languages chosen when the memo was captured, not the setting
+    // now. NULL (a memo from before the column) reads as English, as it was transcribed then.
+    speechLanguages: memoSpeechLanguages(row.speech_languages),
   }));
 }
 
@@ -935,7 +1170,7 @@ export async function nextPipelineWakeAt(db: DB, now: number = nowMs()): Promise
   const r = await db.execute(
     'SELECT MIN(pipeline_next_at) AS at FROM objects WHERE pending_pipeline IS NOT NULL ' +
       `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL AND pipeline_next_at > ? ` +
-      `AND NOT ${DRAFT_SUPERSEDED}`,
+      `AND NOT ${DRAFT_SUPERSEDED} AND NOT ${DESKTOP_TRANSCRIBED}`,
     [now],
   );
   return (r.rows[0]?.at as number) ?? null;
@@ -985,6 +1220,23 @@ export async function listPipelineQueue(db: DB, limit = 200): Promise<PipelineQu
   }));
 }
 
+/** v0.37 (ADR-0058, 2026-12-10): every memo with a pipeline step, as the model-change gate
+ * needs it. The rules of what counts are the pure `countsTowardSpeechQueue`
+ * (`ai/setup/changeGate.ts`), so each state is tested there rather than in SQL here; this
+ * read only skips deleted memos and the drafting rows no queue read ever shows. */
+export async function listSpeechQueueRows(db: DB): Promise<SpeechQueueRow[]> {
+  const r = await db.execute(
+    'SELECT pending_pipeline, transcript_by, transcription_mode_at_capture, speech_languages FROM objects ' +
+      `WHERE pending_pipeline IS NOT NULL AND deleted_at IS NULL AND NOT ${DRAFT_SUPERSEDED}`,
+  );
+  return r.rows.map((row) => ({
+    stage: (row.pending_pipeline as string) ?? null,
+    transcriptBy: (row.transcript_by as string) ?? null,
+    modeAtCapture: parseTranscriptionMode(row.transcription_mode_at_capture),
+    speechLanguages: memoSpeechLanguages(row.speech_languages),
+  }));
+}
+
 /** The two counts the Stream's queue sheet and the Settings row show. Kept as one
  * statement rather than reading `listPipelineQueue` and counting in JS: both
  * surfaces refetch on a timer and neither needs the rows. */
@@ -1012,10 +1264,13 @@ export async function countPipelineQueue(db: DB): Promise<{ pending: number; fai
  * the exact moment the user is trying to find out what went wrong, and if the retry
  * fails the same way they would have learnt nothing. */
 export async function retryAllStuckPipeline(db: DB): Promise<number> {
-  const r = await db.execute(
-    'UPDATE objects SET pending_pipeline = substr(pending_pipeline, 1, instr(pending_pipeline, ' +
-      "':') - 1), pipeline_next_at = NULL, pipeline_started_at = NULL " +
-      `WHERE pending_pipeline LIKE '%:failed' AND deleted_at IS NULL`,
+  // v0.37: under the speech-queue lock, as `retryPipelineStage`.
+  const r = await speechQueueLock.run(() =>
+    db.execute(
+      'UPDATE objects SET pending_pipeline = substr(pending_pipeline, 1, instr(pending_pipeline, ' +
+        "':') - 1), pipeline_next_at = NULL, pipeline_started_at = NULL " +
+        `WHERE pending_pipeline LIKE '%:failed' AND deleted_at IS NULL`,
+    ),
   );
   return r.rowsAffected;
 }
@@ -1040,15 +1295,13 @@ export async function markPipelineStarted(db: DB, id: string, at: number = nowMs
 export async function recordPipelineFailure(
   db: DB,
   id: string,
+  fromStage: string,
   stage: string,
   reason: string,
   nextAt: number | null,
 ): Promise<void> {
-  await db.execute(
-    'UPDATE objects SET pending_pipeline = ?, pipeline_error = ?, pipeline_next_at = ?, ' +
-      'pipeline_started_at = NULL WHERE id = ?',
-    [stage, reason, nextAt, id],
-  );
+  // v0.37 (review N-b): only over the stage the step started from (`RECORD_PIPELINE_FAILURE_SQL`).
+  await db.execute(RECORD_PIPELINE_FAILURE_SQL, [stage, reason, nextAt, id, fromStage]);
 }
 
 /** v0.26: the WAV this row points at is gone, so stop pointing at it.
@@ -1082,25 +1335,163 @@ export async function setPipelineStage(db: DB, id: string, stage: string | null)
  * transcript the desktop will replace, NULL for a final one. v0.31.11: the caller
  * decides with `transcriptByAfterPhone`, which also asks the transcription mode.
  * v0.31.31: never over a transcript the user edited (`APPLY_TRANSCRIPT_SQL`). */
+/** v0.37: hand a Both-mode memo no phone model can transcribe to the desktop
+ *  (`HAND_TO_DESKTOP_SQL`). Returns whether the row changed. */
+export async function handMemoToDesktop(db: DB, id: string): Promise<boolean> {
+  const res = await db.execute(HAND_TO_DESKTOP_SQL, [nowMs(), id]);
+  return (res.rowsAffected ?? 0) > 0;
+}
+
 export async function applyTranscript(
   db: DB,
   id: string,
   contentJson: string,
   transcriptBy: 'mobile_draft' | null,
   segments: readonly TranscriptSegment[] = [],
-): Promise<void> {
+  original: string | null = null,
+): Promise<boolean> {
   const contentText = flattenTiptap(contentJson);
-  await db.execute(APPLY_TRANSCRIPT_SQL, [contentJson, contentText, transcriptBy, segmentsColumn(segments), id]);
+  let applied = false;
+  // v0.37.1 (ADR-0060, 2026-12-10): the words and their original commit together.
+  await db.transaction(async (tx) => {
+    const r = await tx.execute(APPLY_TRANSCRIPT_SQL, [contentJson, contentText, transcriptBy, segmentsColumn(segments), id]);
+    // v0.37 (review of 2026-12-10, B1): true only when these words were written (`RETURNING`).
+    applied = Number(r.rows[0]?.applied ?? 0) === 1;
+    if (applied) await tx.execute(APPLY_TRANSCRIPT_ORIGINAL_SQL, [original, id]);
+  });
+  return applied;
+}
+
+/** v0.37: a Phone-mode transcript the engine cut short — saved with a mark, WAV kept for a
+ *  re-run (`APPLY_INCOMPLETE_TRANSCRIPT_SQL`). Returns whether the WAV is still needed: false
+ *  when the memo already held the user's or the desktop's transcript, which ends the step like a
+ *  complete run (the caller then deletes the WAV). */
+export async function applyIncompleteTranscript(
+  db: DB,
+  id: string,
+  contentJson: string,
+  segments: readonly TranscriptSegment[],
+  reason: string,
+  original: string | null = null,
+): Promise<boolean> {
+  const contentText = flattenTiptap(contentJson);
+  // v0.37.1: with its original, in one transaction (never over a kept transcript).
+  await db.transaction(async (tx) => {
+    await tx.execute(APPLY_INCOMPLETE_TRANSCRIPT_SQL, [contentJson, contentText, segmentsColumn(segments), reason, id]);
+    await tx.execute(APPLY_TRANSCRIPT_ORIGINAL_SQL, [original, id]);
+  });
+  const r = await db.execute('SELECT wav_path FROM objects WHERE id = ?', [id]);
+  return typeof r.rows[0]?.wav_path === 'string';
+}
+
+/**
+ * v0.37 (review of 2026-12-09, B1): the one place a step deletes a memo's WAV once it is done
+ * with it — after a complete transcribe, after "Keep this text", in the supersede passes, after
+ * a hand edit. Never when that WAV is also the memo's audio attachment (`releaseWavUnlessAudio`:
+ * a rescued recording, an orphan with no AAC), which would delete the recording itself. Best
+ * effort: a WAV left behind wastes space, never blocks anything. Returns whether it deleted.
+ */
+export async function releaseWav(db: DB, objectId: string, wavPath: string | null | undefined): Promise<boolean> {
+  return releaseWavUnlessAudio(
+    async (sql, params) => (await db.execute(sql, params as Scalar[])).rows,
+    (path) => new File(path).delete(),
+    objectId,
+    wavPath,
+  );
+}
+
+/** v0.37 (ADR-0058, 2026-12-08): "Keep this text" on an incomplete memo
+ *  (`KEEP_PARTIAL_TRANSCRIPT_SQL`), then its kept WAV released (`releaseWav`: never the memo's
+ *  only audio). Returns whether the memo was (still) Incomplete. */
+export async function keepPartialTranscript(db: DB, id: string): Promise<boolean> {
+  const before = await db.execute('SELECT wav_path FROM objects WHERE id = ?', [id]);
+  const wavPath = (before.rows[0]?.wav_path as string | null | undefined) ?? null;
+  const r = await db.execute(KEEP_PARTIAL_TRANSCRIPT_SQL, [id]);
+  const kept = (r.rowsAffected ?? 0) > 0;
+  if (kept) await releaseWav(db, id, wavPath);
+  return kept;
+}
+
+/** The (id, WAV) pairs a supersede read returned. */
+function wavRows(rows: Record<string, unknown>[]): { id: string; wavPath: string }[] {
+  return rows
+    .map((row) => ({ id: row.id as string, wavPath: row.wav_path as string }))
+    .filter((r) => typeof r.wavPath === 'string' && r.wavPath !== '');
+}
+
+/** v0.37: ends the kept-for-a-re-run step of memos that are no longer Incomplete
+ *  (`SUPERSEDE_ACCEPTED_ELSEWHERE_SQL`) and releases their WAVs. Returns what it released. */
+export async function supersedeAcceptedElsewhere(db: DB): Promise<string[]> {
+  const r = await db.execute(ACCEPTED_ELSEWHERE_WAVS_SQL);
+  const rows = wavRows(r.rows);
+  await db.execute(SUPERSEDE_ACCEPTED_ELSEWHERE_SQL);
+  const released: string[] = [];
+  for (const row of rows) if (await releaseWav(db, row.id, row.wavPath)) released.push(row.wavPath);
+  return released;
+}
+
+/** v0.37 (review finding 2): ends the speech steps of memos the desktop has already
+ *  transcribed (`SUPERSEDE_DESKTOP_TRANSCRIBED_SQL`) and releases their WAVs (`releaseWav`).
+ *  Returns what it released. */
+export async function supersedeDesktopTranscribed(db: DB): Promise<string[]> {
+  const r = await db.execute(DESKTOP_TRANSCRIBED_WAVS_SQL);
+  const rows = wavRows(r.rows);
+  await db.execute(SUPERSEDE_DESKTOP_TRANSCRIBED_SQL);
+  const released: string[] = [];
+  for (const row of rows) if (await releaseWav(db, row.id, row.wavPath)) released.push(row.wavPath);
+  return released;
 }
 
 /** v0.31.31 (1a): save the user's edit of a memo's transcript — one paragraph per
- *  non-empty line, never the title (`EDIT_TRANSCRIPT_SQL`). Returns whether a row was
+ *  non-empty line, never the title (`EDIT_USER_TRANSCRIPT_SQL`). Returns whether a row was
  *  written (false for a memo with no transcript, trashed, or not a memo). */
 export async function setMemoTranscript(db: DB, id: string, paragraphs: readonly string[]): Promise<boolean> {
   if (paragraphs.length === 0) return false;
   const contentJson = paragraphsDoc(paragraphs);
-  const res = await db.execute(EDIT_TRANSCRIPT_SQL, [contentJson, flattenTiptap(contentJson), nowMs(), id]);
-  return (res.rowsAffected ?? 0) > 0;
+  const before = await db.execute('SELECT wav_path FROM objects WHERE id = ?', [id]);
+  const wavBefore = (before.rows[0]?.wav_path as string | null | undefined) ?? null;
+  const now = nowMs();
+  // v0.37.1 round 6 (B-1): nothing is learned here; the screen asks first
+  // (`memoSpellingSuggestions`, before this save) and `learnSpelling` stores a yes.
+  // v0.37.1 round 4: the edit kept beside the original, and the memo shows it. Round 10: in the
+  // same statement as the words (`EDIT_USER_TRANSCRIPT_SQL`), so no push can read one without
+  // the other.
+  // Round 11 (review finding 1): in a transaction of its own, which op-sqlite queues behind a
+  // sync's open transaction. A bare `execute` would run inside that transaction and be undone
+  // with it if the sync's write then failed, after this function had reported the edit saved.
+  let written = false;
+  await db.transaction(async (tx) => {
+    const res = await tx.execute(EDIT_USER_TRANSCRIPT_SQL, [
+      paragraphs.join('\n'),
+      contentJson,
+      flattenTiptap(contentJson),
+      now,
+      now,
+      id,
+    ]);
+    written = (res.rowsAffected ?? 0) > 0;
+  });
+  // v0.37 (review of 2026-12-09, S2): an edit that ended a held transcribe step frees its WAV.
+  if (written && wavBefore) {
+    const after = await db.execute('SELECT wav_path FROM objects WHERE id = ?', [id]);
+    if (after.rows[0]?.wav_path == null) await releaseWav(db, id, wavBefore);
+  }
+  return written;
+}
+
+/**
+ * v0.37.1 round 4 (the user's decision of 2026-12-12): "Show the original Devanagari" / "Back to
+ * my edit". Nothing is replaced: the edit stays in `transcript_user_edit` (an edit from before
+ * round 4 is copied from the words shown), the view decides what the memo shows, and the choice
+ * is pushed like any change. Returns whether the memo could switch.
+ */
+export async function setTranscriptView(db: DB, id: string, view: 'edit' | 'original', script: HindiScript): Promise<boolean> {
+  const r = await db.execute('SELECT content FROM objects WHERE id = ?', [id]);
+  const shown = contentParagraphs(r.rows[0]?.content as string | null | undefined).join('\n');
+  const res = await db.execute(SET_TRANSCRIPT_VIEW_SQL, [shown, view === 'original' ? 'original' : null, nowMs(), id]);
+  if ((res.rowsAffected ?? 0) === 0) return false;
+  await rederiveTranscripts(db, script, { ids: [id] });
+  return true;
 }
 
 /** v0.31 step 0 (decode, shared audio only): the shared file is now a 16 kHz WAV at
@@ -1109,9 +1500,9 @@ export async function setMemoTranscript(db: DB, id: string, paragraphs: readonly
  * pushed. Success clears the reason, as every step's success does. */
 export async function applyDecodedAudio(db: DB, id: string, wavPath: string, durationMs: number): Promise<void> {
   await db.execute(
-    "UPDATE objects SET wav_path = ?, duration_ms = ?, pending_pipeline = 'transcribe', needs_push = 1, " +
+    "UPDATE objects SET wav_path = ?, duration_ms = ?, pending_pipeline = 'transcribe', needs_push = 1, modified_at = MAX(?, modified_at + 1), " +
       'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL WHERE id = ?',
-    [wavPath, Math.round(durationMs), id],
+    [wavPath, Math.round(durationMs), nowMs(), id],
   );
 }
 
@@ -1132,7 +1523,7 @@ export async function applyMoldResult(
   id: string,
   result: { title: string; summary: string; tags: string[] },
 ): Promise<void> {
-  await db.execute(APPLY_MOLD_SQL, [result.title, result.summary, JSON.stringify(result.tags), id]);
+  await db.execute(APPLY_MOLD_SQL, [result.title, result.summary, JSON.stringify(result.tags), nowMs(), id]);
 }
 
 /** v0.30.6: ends every drafting step whose title the desktop has already written
@@ -1147,22 +1538,202 @@ export async function supersedeDesktopTitledDrafts(db: DB): Promise<number> {
 /** D8: the bubble's manual "retry" tap after the auto-retry cap — resets to the
  * bare step name (attempt 0), re-entering the automatic queue on the next run. */
 export async function retryPipelineStage(db: DB, id: string): Promise<void> {
-  const r = await db.execute('SELECT pending_pipeline FROM objects WHERE id = ?', [id]);
-  const raw = r.rows[0]?.pending_pipeline as string | undefined;
-  if (!raw) return;
-  const step = raw.split(':')[0];
-  // v0.26: drop the backoff too, or a manual retry on a row that failed 20 seconds
-  // ago does nothing visible and looks like a dead button. The error string stays
-  // (ADR-0030 Part 2) until a run actually succeeds.
-  await db.execute(
-    'UPDATE objects SET pending_pipeline = ?, pipeline_next_at = NULL, pipeline_started_at = NULL WHERE id = ?',
-    [step, id],
-  );
+  // v0.37 (review of 2026-12-10, B3): under the speech-queue lock, so a retried memo can never
+  // land between the previous model's last queue check and its file's deletion.
+  await speechQueueLock.run(async () => {
+    const r = await db.execute('SELECT pending_pipeline FROM objects WHERE id = ?', [id]);
+    const raw = r.rows[0]?.pending_pipeline as string | undefined;
+    if (!raw) return;
+    const step = raw.split(':')[0];
+    // v0.26: drop the backoff too, or a manual retry on a row that failed 20 seconds
+    // ago does nothing visible and looks like a dead button. The error string stays
+    // (ADR-0030 Part 2) until a run actually succeeds.
+    await db.execute(
+      'UPDATE objects SET pending_pipeline = ?, pipeline_next_at = NULL, pipeline_started_at = NULL WHERE id = ?',
+      [step, id],
+    );
+  });
 }
 
 /** The flattened transcript for the mold step to read (already written by
  * `applyTranscript` above — this just reads it back without re-parsing the Tiptap
  * JSON a second time). */
+/**
+ * v0.37.1 (ADR-0060, 2026-12-10): show every Hindi memo that follows the setting in `script` —
+ * after a pull, and when the setting changes. Rewrites this phone's copy only (no version, no
+ * push); the desktop does the same to its own. Returns how many memos changed.
+ */
+export async function rederiveTranscripts(
+  db: DB,
+  script: HindiScript,
+  opts: { ids?: readonly string[]; isCurrent?: () => boolean } = {},
+): Promise<number> {
+  // Fix round 1 (S10): an ordinary sync looks only at the memos it pulled.
+  let rows: RederiveRow[];
+  if (opts.ids) {
+    rows = [];
+    for (const id of opts.ids) {
+      const r = await db.execute(`${REDERIVE_CANDIDATES_SQL} AND id = ?`, [id]);
+      rows.push(...(r.rows as unknown as RederiveRow[]));
+    }
+  } else {
+    rows = (await db.execute(REDERIVE_CANDIDATES_SQL)).rows as unknown as RederiveRow[];
+  }
+  const updates = planRederive(rows, script);
+  let changed = 0;
+  for (const u of updates) {
+    // Fix round 1 (S6): a pass planned for a script the user has since switched away from
+    // writes nothing more; the pass for the new script (queued after it) does the rest.
+    if (opts.isCurrent && !opts.isCurrent()) break;
+    const res = u.user
+      ? await db.execute(REDERIVE_USER_SQL, [u.content, u.contentText, u.segments, u.id, u.user.edit, u.user.view, u.original])
+      : await db.execute(REDERIVE_TRANSCRIPT_SQL, [u.content, u.contentText, u.segments, u.id, u.original]);
+    changed += res.rowsAffected ?? 0;
+  }
+  return changed;
+}
+
+/** v0.37.1 fix round 1 (S10): the script every memo was last fully re-derived in. A sync
+ *  re-derives everything only when this differs from the setting (a change, or a full pass that
+ *  never finished); otherwise only the rows it pulled. Fix round 2 (NEW-4): with the romanizer's
+ *  revision (`derivedMarker`), so a new spelling is also a reason for a full pass. */
+export async function getDerivedScript(db: DB): Promise<string | null> {
+  const r = await db.execute(GET_DERIVED_SCRIPT_SQL);
+  return (r.rows[0]?.value as string | undefined) ?? null;
+}
+
+export async function setDerivedScript(db: DB, marker: string): Promise<void> {
+  await db.execute(SET_DERIVED_SCRIPT_SQL, [marker]);
+}
+
+/** The marker's value for a script under this build's romanizer: `latin@3`. A new revision
+ *  forces one full pass. Round 6 (the user's decision of 2026-12-13): learned spellings apply to
+ *  new memos only, so a learned, pulled or deleted spelling is no reason for a pass (round 3's
+ *  `#fingerprint` is gone; a marker that still has one runs one last full pass). */
+export function derivedMarker(script: HindiScript): string {
+  return `${script}@${ROMANIZER_REVISION}`;
+}
+
+/** Round 3: the personal spellings (normalised Devanagari word → Latin). */
+export async function loadOverrides(db: DB): Promise<Map<string, string>> {
+  const r = await db.execute(LOAD_OVERRIDES_SQL);
+  return new Map(r.rows.map((row) => [row.word as string, row.latin as string]));
+}
+
+/**
+ * Round 6 (the user's decision of 2026-12-13, B-1 option c): the corrections a hand edit makes
+ * to a memo's derived Latin transcript that look like spelling fixes (`spellingSuggestions`), to
+ * ask about — only while the memo still follows the setting and shows its original in Latin (a
+ * second edit of a frozen memo, or one shown in Devanagari, corrects no romanization). Call it
+ * before `setMemoTranscript`. Nothing is stored.
+ */
+export async function memoSpellingSuggestions(db: DB, id: string, edited: string): Promise<{ word: string; latin: string }[]> {
+  const r = await db.execute(
+    "SELECT transcript_original, transcript_original_stale, content_text, transcript_by FROM objects WHERE id = ? AND type = 'voice_memo'",
+    [id],
+  );
+  const row = r.rows[0];
+  const original = parseOriginalColumn(row?.transcript_original);
+  // Round 8: a stale original is not what these words came from; nothing to ask.
+  if (!row || !original || row.transcript_by === 'user' || Number(row.transcript_original_stale) === 1) return [];
+  // Round 7 (review S3): the baseline is this memo's own spelling choices (its pinned
+  // spellings), so a spelling learned elsewhere since never hides a question here.
+  const pinned = originalSpellings(original);
+  const squash = (s: string) => s.split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+  if (squash(String(row.content_text ?? '')) !== squash(shownTranscript(original, 'latin', pinned).text)) return [];
+  return spellingSuggestions(original.text, edited, pinned);
+}
+
+/** Round 6: the user said yes to "Always write <word> as '<latin>'?". Stored as a pending push;
+ *  used by memos transcribed from now on (no memo is rewritten). */
+export async function learnSpelling(db: DB, word: string, latin: string, now: number = nowMs()): Promise<void> {
+  await db.execute(LEARN_OVERRIDE_SQL, [normalizeDevanagari(word), latin, now]);
+}
+
+/** Round 6: delete a learned spelling (Settings). A tombstone that syncs. */
+export async function forgetSpelling(db: DB, word: string, now: number = nowMs()): Promise<void> {
+  await db.execute(FORGET_OVERRIDE_SQL, [now, word]);
+}
+
+/** Round 6: the learned spellings, newest first (Settings). */
+export async function listLearnedSpellings(db: DB): Promise<{ word: string; latin: string; updatedAt: number }[]> {
+  const r = await db.execute(LIST_OVERRIDES_SQL);
+  return r.rows.map((row) => ({ word: row.word as string, latin: row.latin as string, updatedAt: row.updated_at as number }));
+}
+
+/** Round 3: the spellings (and, round 6, deletes) made here and not yet sent. */
+export async function pendingOverrides(db: DB): Promise<RomanizeOverride[]> {
+  const r = await db.execute(PENDING_OVERRIDES_SQL);
+  return r.rows.map((row) => ({
+    word: row.word as string,
+    latin: row.latin as string,
+    updatedAt: row.updated_at as number,
+    deleted: Number(row.deleted) === 1,
+  }));
+}
+
+/** Round 3: the desktop's spellings, merged (newer wins; one taken ends our push of it).
+ *  Round 6: a served tombstone deletes ours when at least as new. Round 7: returns whether
+ *  anything here changed (the Settings list then refreshes). */
+export async function mergeServedOverrides(db: DB, served: readonly RomanizeOverride[]): Promise<boolean> {
+  let changed = 0;
+  for (const o of served) {
+    const r = await db.execute(MERGE_SERVED_OVERRIDE_SQL, [o.word, o.latin, o.updatedAt, o.deleted ? 1 : 0]);
+    changed += r.rowsAffected ?? 0;
+  }
+  return changed > 0;
+}
+
+/** Round 7 (review S4): the desktop took what this phone sent; exactly those versions stop being
+ *  pending. */
+export async function ackSentOverrides(db: DB, sent: readonly RomanizeOverride[]): Promise<void> {
+  for (const o of sent) await db.execute(ACK_SENT_OVERRIDE_SQL, [o.word, o.latin, o.updatedAt, o.deleted ? 1 : 0]);
+}
+
+/** Round 3 (the user's decision of 2026-12-12): memos from before v0.37.1 get their original
+ *  (`planBackfill`). Idempotent and resumable; no version, no push. Returns how many. */
+export async function backfillOriginals(db: DB): Promise<number> {
+  return (await backfillOriginalIds(db)).length;
+}
+
+/** The ids `backfillOriginals` filled. */
+async function backfillOriginalIds(db: DB): Promise<string[]> {
+  const r = await db.execute(BACKFILL_CANDIDATES_SQL);
+  const filled: string[] = [];
+  for (const b of planBackfill(r.rows as unknown as BackfillRow[])) {
+    const res = await db.execute(BACKFILL_ORIGINAL_SQL, [b.original, b.id]);
+    if ((res.rowsAffected ?? 0) > 0) filled.push(b.id);
+  }
+  return filled;
+}
+
+/**
+ * v0.37.1 fix round 1 (S6, S10): the one way the phone re-derives, for the sync and for a
+ * setting change. `pulledIds` (a sync) re-derives only those rows while the last full pass is in
+ * the current script; a setting change (no ids) or a missing/old marker runs a full pass, and
+ * records it only when it ran to the end in a script that is still current. Run it through
+ * `rederiveQueue` (`lib/rederive-queue.ts`), so two passes never interleave.
+ */
+export async function rederiveForScript(
+  db: DB,
+  currentScript: () => HindiScript,
+  pulledIds?: readonly string[],
+): Promise<number> {
+  const script = currentScript();
+  const isCurrent = () => currentScript() === script;
+  const marker = derivedMarker(script);
+  const full = pulledIds === undefined || (await getDerivedScript(db)) !== marker;
+  // Round 3: memos from before v0.37.1 get their original first (once). Round 6 (review N-7): on
+  // every pass, not only a full one, so a Devanagari memo an older phone pushed and this phone
+  // pulled follows the setting at once; what it fills is re-derived with what was pulled.
+  const filled = await backfillOriginalIds(db);
+  if (!full && pulledIds.length === 0 && filled.length === 0) return 0;
+  const ids = full ? undefined : [...new Set([...pulledIds, ...filled])];
+  const changed = await rederiveTranscripts(db, script, ids ? { ids, isCurrent } : { isCurrent });
+  if (full && isCurrent()) await setDerivedScript(db, marker);
+  return changed;
+}
+
 export async function getContentText(db: DB, id: string): Promise<string> {
   const r = await db.execute('SELECT content_text FROM objects WHERE id = ?', [id]);
   return (r.rows[0]?.content_text as string) ?? '';
@@ -1174,15 +1745,7 @@ export async function getContentText(db: DB, id: string): Promise<string> {
  *  (`db/pushSql.ts`). */
 export async function clearNeedsPush(db: DB, id: string, modifiedAt: number): Promise<void> {
   await db.transaction(async (tx) => {
-    await tx.execute(CLEAR_OBJECT_PUSH_SQL, [id, modifiedAt]);
-    // v0.31.17: a sent comment clear needs no marker any more (`setBookmarkComment`).
-    // Unconditional: if an edit landed mid-push, it either set a comment (not NULL, kept)
-    // or cleared it again, which the desktop already has from this push.
-    await tx.execute(DROP_SENT_CLEAR_SQL, [id]);
-    // v0.35 round 12: the desktop took a revision of this note, so a refusal recorded
-    // earlier is over (its row was no newer). In the same transaction as the clear, so a
-    // process death can't leave a record behind for a later edit to show.
-    await tx.execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(id)]);
+    await acknowledgeObjectPush((sql, params) => tx.execute(sql, params), id, modifiedAt);
   });
 }
 
@@ -1219,53 +1782,84 @@ export async function getPushRefusal(
  * instead. Until this commits the row stays pending, so a process death before it just
  * sends the row again. True when the desktop's row was written.
  */
-export async function takeRefusedRow(db: DB, obj: TesseractObject, sentModifiedAt: number): Promise<boolean> {
+export async function takeRefusedRow(
+  db: DB,
+  obj: TesseractObject,
+  sentModifiedAt: number,
+  desktopKnowsMark = false,
+): Promise<boolean> {
   let taken = false;
   await db.transaction(async (tx) => {
     const r = await tx.execute(REFUSED_ROW_UNCHANGED_SQL, [obj.id, sentModifiedAt]);
     if (r.rows.length === 0) return;
-    await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content));
-    taken = true;
+    // v0.37: a refused voice memo push takes the desktop's row like a pull, so the Incomplete
+    // mark follows the pull's rule (`pullTranscriptBySql(desktopKnowsMark)`).
+    // v0.37.1 round 11: the write itself names the refused revision, so an edit that lands
+    // after the check above is kept too.
+    taken = (
+      await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content), undefined, desktopKnowsMark, {
+        kind: 'revision',
+        modifiedAt: sentModifiedAt,
+      })
+    ).written;
   });
   return taken;
 }
 
-/** v0.20.1 (ADR-0027): copy what a Deletion Marker needs out of the local `objects`
- * row **before** `hardDeleteObject` destroys it. Must be called first — after the
- * delete there is nothing left to read, and desktop's tombstone payload carries only
- * `(objectId, purgedAt)`.
- *
- * `INSERT ... SELECT` rather than a read-then-write so the guards live in SQL and
- * the whole thing is one statement:
- *  - no matching row (a tombstone for something this phone never pulled, or a
- *    tombstone replayed after the marker already exists) inserts nothing;
- *  - `source = 'capture_stream'` keeps desktop-authored Objects out — the Stream is
- *    origin-filtered (ADR-0007), so an Object that was never a bubble must not
- *    become a marker;
- *  - `OR IGNORE` makes a repeated tombstone a no-op instead of a PK violation, which
- *    matters because step 5 re-pulls from the *old* cursor and legitimately sees the
- *    same tombstone twice. */
-export async function recordStreamTombstone(db: DB, id: string, purgedAt: number): Promise<void> {
-  await db.execute(
-    'INSERT OR IGNORE INTO stream_tombstones (object_id, type, created_at, purged_at) ' +
-      `SELECT id, type, created_at, ? FROM objects WHERE id = ? AND source = 'capture_stream'`,
-    [purgedAt, id],
-  );
+/**
+ * v0.37.1 round 11 (review of round 10, finding 1): the desktop answered a delivered push with
+ * the transcript it kept (`desktopKeptItsTranscript`). Its row is written and the push is
+ * acknowledged in one transaction, and only while the phone's row is still the revision that was
+ * sent. The push loop leaves `needs_push` set for such a row, so:
+ *  - an edit made since (it moves `modified_at`) is neither replaced nor marked sent: nothing is
+ *    written and the next run pushes it;
+ *  - a run that stops before this commits sends the row again, and the desktop answers again.
+ * Returns whether the desktop's row was written.
+ */
+export async function applyKeptTranscript(
+  db: DB,
+  obj: TesseractObject,
+  sentModifiedAt: number,
+  desktopKnowsMark = false,
+): Promise<boolean> {
+  let written = false;
+  await db.transaction(async (tx) => {
+    written = (
+      await upsertFromServerInTx(tx, obj, flattenTiptap(obj.content), undefined, desktopKnowsMark, {
+        kind: 'revision',
+        modifiedAt: sentModifiedAt,
+      })
+    ).written;
+    if (!written) return;
+    // The rest of `clearNeedsPush`, for the revision this acknowledges.
+    await tx.execute(DROP_SENT_CLEAR_SQL, [obj.id]);
+    await tx.execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(obj.id)]);
+  });
+  return written;
 }
 
-/** D4 step 2: a tombstone pull hard-deletes the local row (idempotent — an
- * already-gone id is a no-op, `DELETE` affecting 0 rows is not an error).
- *
- * v0.35 round 13: one transaction (`deleteObjectKeepingCopies`): the note's phone copies,
- * text the desktop never got, first become notes of their own, then the row goes with its
- * refusal record. A process death leaves the row and its copies, or the new notes, never
- * copies with no note to reach them by. Returns the new notes' ids. */
-export async function hardDeleteObject(db: DB, id: string): Promise<string[]> {
-  let made: string[] = [];
+/** Apply a desktop tombstone atomically, returning unreferenced attachment paths after commit. */
+export async function applyTombstone(db: DB, id: string, purgedAt: number): Promise<string[]> {
+  let paths: string[] = [];
   await db.transaction(async (tx) => {
-    made = await deleteObjectKeepingCopies(execIn(tx), id, { now: nowMs(), newId: uuidv7 });
+    // A Deletion Marker needs the Object's type and time. Only capture-stream rows get a marker.
+    await tx.execute(
+      'INSERT OR IGNORE INTO stream_tombstones (object_id, type, created_at, purged_at) ' +
+        `SELECT id, type, created_at, ? FROM objects WHERE id = ? AND source = 'capture_stream'`,
+      [purgedAt, id],
+    );
+    const files = await tx.execute(
+      'SELECT DISTINCT a.local_path FROM attachments a WHERE a.object_id = ? AND a.local_path IS NOT NULL ' +
+        'AND NOT EXISTS (SELECT 1 FROM attachments b WHERE b.object_id <> a.object_id AND b.local_path = a.local_path)',
+      [id],
+    );
+    // Keep any text the desktop never got before deleting the row that held its phone copies.
+    await deleteObjectKeepingCopies(execIn(tx), id, { now: nowMs(), newId: uuidv7 });
+    paths = files.rows.map((row) => row.local_path as string);
+    // op-sqlite does not await its implicit commit. Never release file paths before commit.
+    await tx.commit();
   });
-  return made;
+  return paths;
 }
 
 // --- Collections (Browse tab) ---
@@ -1356,6 +1950,19 @@ function rowToAttachment(row: Record<string, Scalar>): Attachment & { localPath:
 
 /** D7: a phone-captured photo/voice-memo file, already on local disk — needs_push=1
  * so the sync engine's push loop uploads it via `PUT /attachments/:id`. */
+/** v0.37 fix round 1 (ADR-0058, 2026-12-12): whether a recording's memo rows already exist,
+ *  by the ids its finishing record carries, so a delivery replayed after a kill writes only
+ *  what is missing and never a second memo. */
+export async function captureRowsExist(
+  db: DB,
+  objectId: string,
+  attachmentId: string,
+): Promise<{ object: boolean; attachment: boolean }> {
+  const o = await db.execute('SELECT 1 FROM objects WHERE id = ?', [objectId]);
+  const a = await db.execute('SELECT 1 FROM attachments WHERE id = ?', [attachmentId]);
+  return { object: o.rows.length > 0, attachment: a.rows.length > 0 };
+}
+
 export async function createLocalAttachment(
   db: DB,
   input: { id: string; objectId: string; localPath: string; mimeType: string },

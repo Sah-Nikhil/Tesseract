@@ -1,13 +1,16 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import type { DB } from '@op-engineering/op-sqlite';
 
-import { api } from './client';
+import { apiForPairing } from './client';
+import { assertBound, bindToPairing } from '../db/pairingBound';
 import { listAttachmentsForObject } from '../db/queries';
 import { createLimiter } from '../lib/limiter';
+import { getCredentialGeneration, isCredentialCurrent, loadPairing } from '../lib/pairing-store';
+import { uuidv7 } from '../lib/uuid';
 
 const ATTACHMENTS_DIR = new Directory(Paths.document, 'attachments');
 
-/** Attachment id to its download in flight (v0.31.12, see `ensureAttachmentDownloaded`). */
+/** Pairing and attachment id to its download in flight. */
 const downloads = new Map<string, Promise<string | null>>();
 const downloadTurn = createLimiter(2);
 
@@ -32,14 +35,26 @@ function extFromMime(mime: string | null): string {
  * `null` if it has none / the download hasn't completed yet.
  */
 export async function ensureAttachmentDownloaded(db: DB, objectId: string): Promise<string | null> {
+  const generation = getCredentialGeneration();
+  const isCurrent = () => isCredentialCurrent(generation);
+  if (!isCurrent()) return null;
   let rows = await listAttachmentsForObject(db, objectId);
+  if (!isCurrent()) return null;
+  const existing = rows[0];
+  if (existing?.downloaded && existing.localPath) return existing.localPath;
 
-  if (rows.length === 0) {
-    // First time this object's attachments have been seen locally — pull metadata.
-    try {
+  try {
+    const pairing = await loadPairing();
+    if (!pairing) return null;
+    const binding = { vaultId: pairing.vaultId, isCurrent };
+    await assertBound(db.execute, binding);
+    const pairedDb = bindToPairing(db, binding);
+    const api = apiForPairing(generation);
+    if (rows.length === 0) {
+      // First time this Object's attachments have been seen locally.
       const remote = await api.listAttachments(objectId);
       if (remote.length === 0) return null;
-      await db.transaction(async (tx) => {
+      await pairedDb.transaction(async (tx) => {
         for (const a of remote) {
           await tx.execute(
             'INSERT OR IGNORE INTO attachments (id, object_id, file_path, mime_type, extracted_text, created_at, downloaded) ' +
@@ -49,28 +64,24 @@ export async function ensureAttachmentDownloaded(db: DB, objectId: string): Prom
         }
       });
       rows = await listAttachmentsForObject(db, objectId);
-    } catch {
-      return null; // desktop unreachable — try again next render
     }
+
+    const primary = rows[0];
+    if (!isCurrent() || !primary) return null;
+    if (primary.downloaded && primary.localPath) return primary.localPath;
+
+    // Calls for the same pairing share their transfer. Another pairing can have the same ID.
+    const key = `${generation}:${primary.id}`;
+    let download = downloads.get(key);
+    if (!download) {
+      download = downloadTurn(() => downloadToDisk(pairedDb, primary, api)).finally(() => downloads.delete(key));
+      downloads.set(key, download);
+    }
+    const uri = await download;
+    return isCurrent() ? uri : null;
+  } catch {
+    return null; // try again next render
   }
-
-  const primary = rows[0];
-  if (!primary) return null;
-  if (primary.downloaded && primary.localPath) return primary.localPath;
-
-  // v0.31.12: one download per attachment at a time. The Stream asks again every 4 s
-  // and the image and memo screens ask for the same file; now that the response is
-  // written to disk as it arrives, a second asker would write the same file under the
-  // first, and a failure of either would delete what the other is still writing.
-  const running = downloads.get(primary.id);
-  if (running) return running;
-  // v0.31.15: two at a time (`lib/limiter.ts`). A fresh pull asks for every photo and
-  // memo on screen at once, and on a slow link none of them finished.
-  const download = downloadTurn(() => downloadToDisk(db, primary.id, primary.mimeType)).finally(() => {
-    downloads.delete(primary.id);
-  });
-  downloads.set(primary.id, download);
-  return download;
 }
 
 /**
@@ -78,33 +89,42 @@ export async function ensureAttachmentDownloaded(db: DB, objectId: string): Prom
  * never through memory. `downloaded` is set only after the whole file arrived, so a
  * half-written file is never shown; it is removed, and the next render starts again.
  */
-async function downloadToDisk(db: DB, id: string, mimeType: string | null): Promise<string | null> {
-  const dest = new File(ATTACHMENTS_DIR, `${id}.${extFromMime(mimeType)}`);
+async function downloadToDisk(
+  db: DB,
+  attachment: Awaited<ReturnType<typeof listAttachmentsForObject>>[number],
+  api: ReturnType<typeof apiForPairing>,
+): Promise<string | null> {
+  // Allocate a unique path even across process restarts. A late native transfer owns only this file.
+  const dest = new File(ATTACHMENTS_DIR, `${uuidv7()}.${extFromMime(attachment.mimeType)}`);
+  let attached = false;
   try {
     ATTACHMENTS_DIR.create({ idempotent: true, intermediates: true });
-    await api.downloadAttachment(id, dest);
-    await db.execute('UPDATE attachments SET local_path = ?, downloaded = 1 WHERE id = ?', [dest.uri, id]);
-    return dest.uri;
+    await api.downloadAttachment(attachment.id, dest);
+    await db.transaction(async (tx) => {
+      const result = await tx.execute(
+        'UPDATE attachments SET local_path = ?, downloaded = 1 ' +
+          'WHERE id = ? AND object_id = ? AND file_path = ? AND downloaded = 0 AND needs_push = 0',
+        [dest.uri, attachment.id, attachment.objectId, attachment.filePath],
+      );
+      attached = result.rowsAffected > 0;
+      await tx.commit();
+    });
+    return attached ? dest.uri : null;
   } catch {
-    try {
-      if (dest.exists) dest.delete();
-    } catch {
-      // best-effort; the next download overwrites it
-    }
     return null; // try again next render
+  } finally {
+    // If commit itself failed, keep the file. SQLite may have committed before reporting the error.
+    if (!attached) deleteCachedAttachmentFiles([dest.uri]);
   }
 }
 
-/** D4 step 2: a tombstone/hard-delete pull removes cached files too, not just rows. */
-export async function deleteCachedAttachmentFiles(db: DB, objectId: string): Promise<void> {
-  const rows = await listAttachmentsForObject(db, objectId);
-  for (const a of rows) {
-    if (a.localPath) {
-      try {
-        new File(a.localPath).delete();
-      } catch {
-        // best-effort — a missing file is not an error
-      }
+/** Delete transfer-owned files or paths released by a committed tombstone. */
+export function deleteCachedAttachmentFiles(paths: readonly string[]): void {
+  for (const path of paths) {
+    try {
+      new File(path).delete();
+    } catch {
+      // best effort
     }
   }
 }

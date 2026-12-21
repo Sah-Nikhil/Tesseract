@@ -11,8 +11,8 @@ import { pushOneNoteNow } from './sync';
  * "try again", and never restores over an edit that was never sent. History reads the
  * result itself (`loadHistoryAfterPush`).
  */
-export async function pushNoteNow(noteId: string): Promise<void> {
-  const result = await pushOneNoteNow(noteId);
+export async function pushNoteNow(noteId: string, generation?: number): Promise<void> {
+  const result = await pushOneNoteNow(noteId, generation);
   if (result.kind === 'pushed' || result.kind === 'nothing') return;
   if (result.kind === 'conflict') throw new PushConflictError(result.current);
   throw new Error(`this note was not sent (${result.kind})`);

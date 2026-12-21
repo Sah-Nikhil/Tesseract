@@ -20,11 +20,16 @@ import { countPendingBreakdown } from '../db/queries';
  * It is sent on the failure path too, and that is the case that matters most — a run
  * that threw is exactly the run the desktop needs to be able to explain.
  */
-export async function reportSyncOutcome(status: string): Promise<void> {
+export async function reportSyncOutcome(
+  status: string,
+  /** v0.37.1 round 12: the sync run's own client, bound to the pairing it started under, so a
+   *  run's report never reaches a desktop paired since. */
+  client: Pick<typeof api, 'sendSyncReport'> = api,
+): Promise<void> {
   try {
     const db = await getDb();
     const pending = await countPendingBreakdown(db);
-    await api.sendSyncReport({
+    await client.sendSyncReport({
       pendingObjects: pending.objects,
       pendingAttachments: pending.attachments,
       status,

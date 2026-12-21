@@ -2,21 +2,33 @@ import type { DB } from '@op-engineering/op-sqlite';
 import type { IncomingObject, PatchRequest, TesseractObject } from '@tesseract/shared';
 import { SYNC_STATUS_RUNNING } from '@tesseract/shared';
 
-import { api, checkCachedRoute, ConflictError } from './client';
+import {
+  api,
+  apiForPairing,
+  checkCachedRoute,
+  ConflictError,
+  desktopTakesPartialMarkNow,
+  partialMarkKnownNow,
+  syncCompatibilityNow,
+} from './client';
 import { getDb } from '../db';
 import {
   clearAttachmentNeedsPush,
   clearNeedsPush,
-  hardDeleteObject,
+  applyTombstone,
   listPendingAttachmentPush,
   listPendingPush,
   loadKnownTagIds,
   recordPushRefusal,
-  recordStreamTombstone,
   replaceCollections,
   rescueOrphanPhoneCopies,
   replaceTags,
   takeRefusedRow,
+  applyKeptTranscript,
+  ackSentOverrides,
+  mergeServedOverrides,
+  pendingOverrides,
+  rederiveForScript,
   upsertFromServer,
 } from '../db/queries';
 import { commitPullPoint, pullStart } from '../lib/pull-cursor';
@@ -24,10 +36,20 @@ import { pullAllPages } from '../lib/pull-loop';
 import { pushOneNote, type PushOneResult } from '../lib/push-one';
 import { pushPendingRows } from '../lib/push-loop';
 import { pushedContentFormat } from '../lib/phone-copy-rescue';
-import { noteWriteGate, storePulledRow } from '../lib/note-session';
+import { sendPendingSnapshot, noteWriteGate, storePulledRow } from '../lib/note-session';
 import { commentPushField } from '../lib/bookmark-comment';
-import { desktopKeptItsTranscript, pushedTranscriptBy, pushedTranscriptSegments } from '../lib/transcription-mode';
-import { isDesktopUnreachable } from '../lib/reachability';
+import {
+  desktopKeptItsTranscript,
+  pushedTranscriptBy,
+  pushedTranscriptSegments,
+  pushedTranscriptVersion,
+} from '../lib/transcription-mode';
+import { pushedSpeechLanguages } from '../db/speechLanguages';
+import { pushedTranscriptOriginal, pushedUserEditAndView } from '../lib/hindi-transcript';
+import { hindiScriptStore } from '../lib/hindi-script-store';
+import { rederiveQueue } from '../lib/rederive-queue';
+import { isDesktopUnreachable, PairingChangedError } from '../lib/reachability';
+import { isSyncPaused, SyncPausedError } from '../lib/sync-compat';
 import {
   SYNC_WATCH_INTERVAL_MS,
   SyncStalledError,
@@ -37,8 +59,16 @@ import {
 import { deleteCachedAttachmentFiles } from './attachments';
 import { reportSyncOutcome } from './sync-report';
 import { adoptDataVaultIfUnset } from '../db/vault-switch';
-import { loadPairing } from '../lib/pairing-store';
+import { assertBound, bindToPairing, LocalVaultMismatchError } from '../db/pairingBound';
+import { getCredentialGeneration, isCredentialCurrent, loadPairing } from '../lib/pairing-store';
 import { msSince, syncTrace } from './sync-trace';
+
+/** v0.37.1 round 10 (ADR-0059): what ends a run at once. No desktop anywhere (v0.31.8 (D)), or a
+ *  desktop on another sync protocol: every later step would fail the same way, and the rows not
+ *  yet sent keep `needs_push`. */
+function endsRun(e: unknown): boolean {
+  return isDesktopUnreachable(e) || isSyncPaused(e);
+}
 
 const CURSOR_KEY = 'tesseract.syncCursor';
 const LAST_SYNC_AT_KEY = 'tesseract.lastSyncAt';
@@ -169,7 +199,8 @@ export function runSync(): Promise<SyncResult> {
   const gen = ++runGeneration;
   const startedAt = Date.now();
   mark(gen, 'start');
-  const run = watchForStall(gen, runSyncRecorded(gen)).then(
+  const pairingGeneration = getCredentialGeneration();
+  const run = watchForStall(gen, pairingGeneration, runSyncRecorded(gen)).then(
     (result) => {
       syncTrace(`run ${gen} done after ${msSince(startedAt)}: ${result.errors[0] ?? 'ok'}`);
       return result;
@@ -194,7 +225,7 @@ export function runSync(): Promise<SyncResult> {
  * trigger starts a fresh run instead of joining one that may never end (2026-10-01:
  * 4+ minutes of "Syncing…", and Disconnect's "Sync first" waited on it the whole time).
  */
-function watchForStall(gen: number, run: Promise<SyncResult>): Promise<SyncResult> {
+function watchForStall(gen: number, pairingGeneration: number, run: Promise<SyncResult>): Promise<SyncResult> {
   return new Promise<SyncResult>((resolve, reject) => {
     const watch = setInterval(() => {
       if (!syncStalled(progress, Date.now())) return;
@@ -203,7 +234,7 @@ function watchForStall(gen: number, run: Promise<SyncResult>): Promise<SyncResul
       syncTrace(`run ${gen}: ${stalled.message}`);
       // The abandoned run may still finish; nothing it writes about itself counts now.
       runGeneration += 1;
-      void recordAbandoned(String(stalled));
+      void recordAbandoned(String(stalled), pairingGeneration);
       reject(stalled);
     }, SYNC_WATCH_INTERVAL_MS);
     run.then(
@@ -221,11 +252,15 @@ function watchForStall(gen: number, run: Promise<SyncResult>): Promise<SyncResul
 
 /** Last error for a run the watch gave up on: the header must not keep reading the run
  *  before it. Best effort, like every other status write. */
-async function recordAbandoned(status: string): Promise<void> {
+async function recordAbandoned(status: string, pairingGeneration: number): Promise<void> {
   try {
     const db = await getDb();
-    await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
-    await setMeta(db, LAST_SYNC_STATUS_KEY, status);
+    await db.transaction(async (tx) => {
+      if (!isCredentialCurrent(pairingGeneration)) return;
+      await tx.execute('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?), (?, ?)', [
+        LAST_SYNC_AT_KEY, String(Date.now()), LAST_SYNC_STATUS_KEY, status,
+      ]);
+    });
   } catch {
     // the trace line above still says it
   }
@@ -233,13 +268,52 @@ async function recordAbandoned(status: string): Promise<void> {
 
 /** Record every attempt's outcome — a thrown transport error (desktop
  * unreachable) is an outcome too, not just a rejection to swallow. */
-async function runSyncRecorded(gen: number): Promise<SyncResult> {
+/**
+ * v0.37.1 round 12 (review of round 11, finding 2): the pairing a run belongs to. Every request
+ * the run sends is bound to its credential (`apiForPairing`) and every write it makes to its
+ * Vault and credential (`bindToPairing`), so a re-pair mid-run (Start fresh or not) ends the run
+ * with `PairingChangedError`: nothing of the previous Vault — a page, a cursor, an acknowledgement
+ * or a retry — reaches the new one.
+ */
+interface RunPairing {
+  generation: number;
+  vaultId: string | undefined;
+  db: DB;
+  client: ReturnType<typeof apiForPairing>;
+}
+
+export async function pairingForRun(generation = getCredentialGeneration()): Promise<RunPairing> {
+  if (!isCredentialCurrent(generation)) throw new PairingChangedError();
+  const pairing = await loadPairing();
   const db = await getDb();
+  const binding = {
+    // No pairing: no request can be sent either; an id no Vault has refuses every write.
+    vaultId: pairing?.vaultId ?? '\u0000unpaired',
+    isCurrent: () => isCredentialCurrent(generation),
+  };
+  if (pairing) await assertBound(db.execute, binding);
+  return { generation, vaultId: pairing?.vaultId, db: bindToPairing(db, binding), client: apiForPairing(generation) };
+}
+
+async function runSyncRecorded(gen: number): Promise<SyncResult> {
   // v0.31.15 (ADR-0051): a phone paired before the notes' Vault was recorded learns it
   // here, so a later pairing with another Vault knows to ask.
   mark(gen, 'load pairing');
-  const pairing = await loadPairing();
-  if (pairing) await adoptDataVaultIfUnset(pairing.vaultId, db).catch(() => {});
+  const generation = getCredentialGeneration();
+  const run = await pairingForRun().catch(async (e: unknown) => {
+    if (e instanceof LocalVaultMismatchError && isCurrentRun(gen)) {
+      const db = await getDb();
+      await db.transaction(async (tx) => {
+        if (!isCredentialCurrent(generation)) return;
+        await tx.execute('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?), (?, ?)', [
+          LAST_SYNC_AT_KEY, String(Date.now()), LAST_SYNC_STATUS_KEY, e.message,
+        ]);
+      });
+    }
+    throw e;
+  });
+  const { db, client } = run;
+  if (run.vaultId) await adoptDataVaultIfUnset(run.vaultId, db);
   // 2026-07-31: the errors array is owned here, not inside `runSyncInner`, so a
   // throw further down still reports what was already caught-and-continued above
   // it. Steps 1-3 swallow their failures by design (a failed push retries next
@@ -260,9 +334,9 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
   // Deliberately NOT written to `sync_meta`: the phone has `isSyncing` for its own dot
   // and must not persist a status that a crash would leave behind.
   mark(gen, 'report running');
-  await reportSyncOutcome(SYNC_STATUS_RUNNING);
+  await reportSyncOutcome(SYNC_STATUS_RUNNING, client);
   try {
-    const result = await runSyncInner(gen, errors);
+    const result = await runSyncInner(gen, errors, run);
     const status = result.errors[0] ?? 'ok';
     // v0.31.14: a run the watch gave up on says nothing about itself any more.
     if (!isCurrentRun(gen)) return result;
@@ -272,13 +346,18 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
     // desktop so its Inbox pill can stop guessing. After the local write, never
     // before — the phone's account of itself must survive a desktop that is gone.
     mark(gen, 'report outcome');
-    await reportSyncOutcome(status);
+    await reportSyncOutcome(status, client);
     return result;
   } catch (e) {
     if (!isCurrentRun(gen)) throw e;
+    // Round 12: a run whose pairing has gone says nothing about itself: its status describes the
+    // previous Vault, and the database it would be written to may already be the new one's.
+    if (e instanceof PairingChangedError) throw e;
     await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
     const swallowed = errors.length > 0 ? ` (also: ${errors.join('; ')})` : '';
-    const status = `${String(e)}${swallowed}`;
+    // v0.37.1 round 10 (ADR-0059): a paused sync says only which device to update; it is the
+    // status the Stream header and the desktop's Settings → Phone sync both show.
+    const status = isSyncPaused(e) ? e.message : `${String(e)}${swallowed}`;
     await setMeta(db, LAST_SYNC_STATUS_KEY, status);
     // The failure path reports too, for the runs that failed for some *other* reason — a
     // conflict, a bad row, a full disk — where the desktop is right there and has no
@@ -286,7 +365,7 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
     // desktop could be found; that report could only fail, and could walk again to do it.
     if (!isDesktopUnreachable(e)) {
       mark(gen, 'report failure');
-      await reportSyncOutcome(status);
+      await reportSyncOutcome(status, client);
     }
     throw e;
   }
@@ -320,8 +399,9 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
  */
 /** The push payload for one pending row. This literal IS the push allowlist: a
  *  mobile-local column never gets added to it (D3/§6). Shared by the sync push loop and
- *  the single-note push (`pushOneNote`, v0.35 round 10). */
-function incomingFor(obj: PendingRow): IncomingObject {
+ *  the single-note push (`pushOneNote`, v0.35 round 10). Async since v0.37: whether the
+ *  Incomplete mark may go up depends on the desktop's `/health` answer. */
+async function incomingFor(obj: PendingRow): Promise<IncomingObject> {
   return {
     id: obj.id,
     type: obj.type,
@@ -353,9 +433,24 @@ function incomingFor(obj: PendingRow): IncomingObject {
     // re-transcribes. v0.31.11 (ADR-0050): and a memo captured in `desktop` mode
     // is one it transcribes from nothing. Only those two marks are ever sent; a
     // final transcript omits the field.
-    ...pushedTranscriptBy(obj.type, obj.transcriptBy),
+    // v0.37 (review of 2026-12-09, S4): the Incomplete mark only to a desktop that knows it.
+    ...pushedTranscriptBy(
+      obj.type,
+      obj.transcriptBy,
+      obj.transcriptBy === 'mobile_partial' && (await desktopTakesPartialMarkNow()),
+    ),
     // v0.31.31 (ADR-0054): the transcript's segments, when it has some.
     ...pushedTranscriptSegments(obj.type, obj.transcriptSegments),
+    // v0.37 (review of 2026-12-09, N-a): the words' version, with a 'user' transcript.
+    ...pushedTranscriptVersion(obj.type, obj.transcriptBy, obj.transcriptEditedAt),
+    // v0.37 (ADR-0060): the memo's speech languages, fixed at capture, so the desktop
+    // finalises it in them. Omitted for a memo from before the column (English).
+    ...pushedSpeechLanguages(obj.type, obj.speechLanguagesColumn),
+    // v0.37.1 (ADR-0060, 2026-12-10): the recognizer's own text, when the memo has one; the
+    // desktop stores it beside the pushed transcript and shows it in its own script.
+    ...pushedTranscriptOriginal(obj.type, obj.transcriptOriginal, obj.transcriptOriginalStale === true),
+    // v0.37.1 round 4: the kept edit and the view.
+    ...pushedUserEditAndView(obj.type, obj.transcriptUserEdit, obj.transcriptView),
     // v0.35 round 13: a markdown body says so, or a push that creates the row (a phone copy
     // kept as a note of its own, `lib/phone-copy-rescue.ts`) would store markdown text as
     // Tiptap. The desktop ignores it on an update, so a stored format never changes.
@@ -365,9 +460,33 @@ function incomingFor(obj: PendingRow): IncomingObject {
 
 type PendingRow = Awaited<ReturnType<typeof listPendingPush>>[number];
 
-async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> {
-  const db = await getDb();
+/**
+ * v0.31.10: the desktop keeps its own transcript over a draft push and answers with the row it
+ * kept. If that transcript was already pulled while this row waited to push (the pull skips
+ * unpushed rows), the cursor is past it and no later pull brings it back, so the row is taken
+ * after step 3. v0.31.11: the same for a `desktop_pending` memo pushed again (a rename) after
+ * the desktop transcribed it. v0.37 (review of 2026-12-09, N-a): with both contents, so a
+ * 'user' push answered with other 'user' words (the desktop's newer edit) is taken too. The
+ * payload is the one sent. Returns the desktop's row when it kept its transcript.
+ */
+function keptTranscriptAnswer(incoming: IncomingObject | undefined, answer: unknown): TesseractObject | null {
+  const stored = answer as TesseractObject | undefined;
+  if (!incoming || !stored) return null;
+  return desktopKeptItsTranscript(incoming.transcriptBy, stored.transcriptBy, incoming.content, stored.content) ? stored : null;
+}
+
+async function runSyncInner(gen: number, errors: string[], run: RunPairing): Promise<SyncResult> {
+  // v0.37.1 round 12 (review of round 11, finding 2): this run's pairing, for every request and
+  // write below (`pairingForRun`).
+  const { db, client: api } = run;
   let pushed = 0;
+
+  // 0. v0.37.1 round 10 (ADR-0059): sync only with a desktop on this phone's sync protocol.
+  // Otherwise nothing is pushed or pulled: every unsent row and file keeps `needs_push`, the
+  // cursor stays where it was, and the run's status names the device to update.
+  mark(gen, 'check sync protocol');
+  const compat = await syncCompatibilityNow(run.generation);
+  if (!compat.ok) throw new SyncPausedError(compat.update, (await loadPairing())?.desktopName);
 
   // 1. Push. v0.35 round 12: the loop and how it reads each answer are `lib/push-loop.ts`.
   // A 200 is not proof of delivery: the desktop answers 200 with its own newer row when its
@@ -376,17 +495,43 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
   // and its refusal is recorded for the note screen, which points to History; another
   // type takes the desktop's row after step 3. v0.31.8 (D): no desktop anywhere ends the
   // run (`pushPendingRows` throws); the unpushed rows keep `needs_push` for the next run.
+  const pushStamp = noteWriteGate.pullStamp();
   const pending = await listPendingPush(db);
-  const keptByDesktop: TesseractObject[] = [];
+  // v0.37.1 round 11 (review finding 1): each with the revision that went up. Acknowledged only
+  // when its answer is applied (step 3b), in the same transaction.
+  const keptByDesktop: { obj: TesseractObject; sentModifiedAt: number }[] = [];
+  // v0.37: what each row's push sent, for the kept-transcript check after delivery.
+  const sentPayloads = new Map<string, IncomingObject>();
   const pushStep = await pushPendingRows(pending, {
     onRow: (n, total) => mark(gen, `push ${n}/${total}`),
-    send: (row) => api.pushObject(incomingFor(row)),
+    send: async (row) => {
+      // A restore waits for a push already sent; an older snapshot must never be sent
+      // after the restore has changed the note, even if the desktop clock is behind.
+      return sendPendingSnapshot(noteWriteGate, pushStamp, row.id, async () => {
+        const incoming = await incomingFor(row);
+        sentPayloads.set(row.id, incoming);
+        return api.pushObject(incoming);
+      });
+    },
     conflictOf: (e) => (e instanceof ConflictError ? e.current : null),
-    isUnreachable: isDesktopUnreachable,
+    // v0.37.1 round 10: a protocol refusal mid-run (the desktop changed since the check) ends
+    // the run like no desktop does; the rows not sent keep `needs_push`.
+    isUnreachable: endsRun,
     // v0.31.19: the version that went up, not the row's version now. An edit the user
     // made while this push was out keeps its flag and goes next run (`db/pushSql.ts`).
     // v0.35 round 8: through the note write gate, which a restore's hold waits for.
-    delivered: (row) => noteWriteGate.syncWrite(row.id, () => clearNeedsPush(db, row.id, row.modifiedAt)),
+    // v0.37.1 round 11 (review finding 1): not when the desktop answered with the transcript it
+    // kept. That row stays pending until step 3b writes the answer and clears the flag together,
+    // for this revision only; a hand edit saved in between is then neither replaced nor marked
+    // sent, and a run that stops first sends the row again.
+    delivered: async (row, answer) => {
+      const stored = keptTranscriptAnswer(sentPayloads.get(row.id), answer);
+      if (stored) {
+        keptByDesktop.push({ obj: stored, sentModifiedAt: row.modifiedAt });
+        return;
+      }
+      await noteWriteGate.syncWrite(row.id, () => clearNeedsPush(db, row.id, row.modifiedAt));
+    },
     keepRefused: async (row, current) => {
       syncTrace(`run ${gen}: push ${row.id} refused, desktop row is newer; kept pending`);
       await recordPushRefusal(db, row, current);
@@ -394,18 +539,6 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
   });
   errors.push(...pushStep.errors);
   pushed = pushStep.pushed;
-  for (const { row, answer } of pushStep.delivered) {
-    // v0.31.10: the desktop keeps its own transcript over a draft push and answers
-    // with the row it kept. If that transcript was already pulled while this row
-    // waited to push (the pull skips unpushed rows), the cursor is past it and no
-    // later pull brings it back, so the row is taken after step 3 below.
-    // v0.31.11: the same for a `desktop_pending` memo pushed again (a rename) after
-    // the desktop transcribed it.
-    const stored = answer as TesseractObject | undefined;
-    if (desktopKeptItsTranscript(incomingFor(row).transcriptBy, stored?.transcriptBy)) {
-      keptByDesktop.push(stored as TesseractObject);
-    }
-  }
 
   // 2. Push pending attachments (D4 step 4/D7) — after object rows exist
   // server-side (the attachment's `objectId` must already be there).
@@ -429,7 +562,7 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
       await clearAttachmentNeedsPush(db, att.id, uploaded.filePath, att.filePath);
       attachmentsPushed += 1;
     } catch (e) {
-      if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D), see the push loop
+      if (endsRun(e)) throw e; // v0.31.8 (D), see the push loop
       errors.push(`attachment ${att.id}: ${String(e)}`);
     }
   }
@@ -441,7 +574,7 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
     const tags = await api.listTags();
     await replaceTags(db, tags);
   } catch (e) {
-    if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D)
+    if (endsRun(e)) throw e; // v0.31.8 (D)
     errors.push(`tags: ${String(e)}`);
   }
   mark(gen, 'collections');
@@ -449,15 +582,44 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
     const collections = await api.listCollections();
     await replaceCollections(db, collections);
   } catch (e) {
-    if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D)
+    if (endsRun(e)) throw e; // v0.31.8 (D)
     errors.push(`collections: ${String(e)}`);
   }
 
+  // v0.37.1 round 3 (2026-12-12): the personal romanizations — this phone's new ones sent, the
+  // desktop's merged (newer wins per word). Before the pull, so the rows it brings are derived
+  // with them. An older desktop has no route (404): nothing to do. Never fails the run.
+  mark(gen, 'romanize overrides');
+  try {
+    const pending = await pendingOverrides(db);
+    const served = pending.length > 0 ? await api.putRomanizeOverrides({ overrides: pending }) : await api.listRomanizeOverrides();
+    // Round 7 (review S4): exactly what was sent stops being pending; a choice made while it
+    // was out stays pending and goes next time.
+    if (pending.length > 0) await ackSentOverrides(db, pending);
+    await mergeServedOverrides(db, served.overrides ?? []);
+  } catch (e) {
+    if (endsRun(e)) throw e;
+    syncTrace(`run ${gen}: romanize overrides skipped: ${String(e)}`);
+  }
+
+  // v0.37.1 fix round 2 (NEW-5): the voice memos this run wrote from the desktop — the two
+  // takes below and the pull (step 4) — the only ones an ordinary sync re-derives.
+  const pulledMemoIds: string[] = [];
   // 3b. v0.31.10: rows whose marked push the desktop answered with its own transcript
   // (step 1). After step 3, so their Collection is here; before step 4, so a newer
   // pulled copy of the same row still lands last.
-  for (const obj of keptByDesktop) {
-    await upsertFromServer(db, obj);
+  // v0.37.1 round 11 (review finding 1): written and acknowledged together, only while the row
+  // is still the revision sent (`applyKeptTranscript`). A failure leaves it pending, sent again.
+  for (const { obj, sentModifiedAt } of keptByDesktop) {
+    if (obj.type === 'voice_memo') pulledMemoIds.push(obj.id);
+    try {
+      const written = await noteWriteGate.syncWrite(obj.id, () =>
+        applyKeptTranscript(db, obj, sentModifiedAt, partialMarkKnownNow()),
+      );
+      if (!written) syncTrace(`run ${gen}: push ${obj.id} answered with the desktop's transcript; edited since, kept`);
+    } catch (e) {
+      errors.push(`kept ${obj.id}: ${String(e)}`);
+    }
   }
   // v0.35 round 12: a refused push of another type than a Note takes the desktop's row
   // (last-writer-wins), here for the same reason: its Collection may only just have
@@ -465,8 +627,11 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
   // a newer phone edit keeps its flag and is pushed next run. Through the write gate, as
   // every push-side write of a row is.
   for (const { row, current } of pushStep.takeDesktop) {
+    if (current.type === 'voice_memo') pulledMemoIds.push(current.id);
     try {
-      const taken = await noteWriteGate.syncWrite(row.id, () => takeRefusedRow(db, current, row.modifiedAt));
+      const taken = await noteWriteGate.syncWrite(row.id, () =>
+        takeRefusedRow(db, current, row.modifiedAt, partialMarkKnownNow()),
+      );
       syncTrace(`run ${gen}: push ${row.id} refused, desktop row is newer; ${taken ? 'took it' : 'edited since, kept'}`);
     } catch (e) {
       // Nothing committed: the row is still pending and is sent again next run.
@@ -503,8 +668,11 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
       stamp = noteWriteGate.pullStamp();
       return api.listObjectsSince(since, sinceId);
     },
-    store: async (obj) =>
-      (await storePulledRow(noteWriteGate, stamp, obj.id, () => upsertFromServer(db, obj, knownTagIds))).repull,
+    store: async (obj) => {
+      if (obj.type === 'voice_memo') pulledMemoIds.push(obj.id);
+      return (await storePulledRow(noteWriteGate, stamp, obj.id, () => upsertFromServer(db, obj, knownTagIds, partialMarkKnownNow())))
+        .repull;
+    },
     onPage: (pageNo) => mark(gen, `pull page ${pageNo}`),
     // v0.31.14: a 500-row page on a slow phone is still progress, row by row.
     onRow: (pulled, pageNo) => {
@@ -512,16 +680,25 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
     },
   });
   const pulled = loop.pulled;
+  // v0.37.1 (ADR-0060, 2026-12-10): the pulled memos (and any whose script changed while this
+  // phone was away) shown in this phone's Hindi script. Its own copy only: no version, no push.
+  // Never fails the run: a memo left in the other script is shown as stored, never wrong.
+  try {
+    await hindiScriptStore.ready();
+    // Fix round 1 (S6, S10): through the one queue the setting change uses, and only the pulled
+    // memos unless the last full pass was in another script.
+    const rederived = await rederiveQueue.run(() =>
+      rederiveForScript(db, () => hindiScriptStore.get().value, pulledMemoIds),
+    );
+    if (rederived > 0) syncTrace(`run ${gen}: ${rederived} Hindi transcript(s) shown in the current script`);
+  } catch (e) {
+    syncTrace(`run ${gen}: re-deriving Hindi transcripts failed: ${String(e)}`);
+  }
   const serverTime = loop.serverTime ?? cursor;
   const repullFrom = loop.repullFrom;
 
   // 5. Tombstones — hard-delete the row AND its cached attachment files (D4 step 2/§5.7).
-  // v0.20.1 (ADR-0027): `recordStreamTombstone` runs FIRST and the order is
-  // load-bearing — it copies the type and capture time out of the row so the Capture
-  // Stream can keep a Deletion Marker where the bubble was, and both are unreachable
-  // once `hardDeleteObject` has run (desktop's tombstone carries only the id and the
-  // purge time). It writes nothing for an Object this phone never held or that never
-  // came from the Stream, so no branch is needed here.
+  // The bound transaction records the marker and deletes the Object before files are unlinked.
   mark(gen, 'tombstones');
   // v0.35 round 8: a tombstone for a note a restore holds (or changed after this list was
   // asked for) is not applied now: the restore would write the row straight back. The
@@ -533,9 +710,8 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
   let tombstoneSkipped = false;
   for (const t of tombstones) {
     const applied = await noteWriteGate.pulledWrite(t.objectId, tombstoneStamp, async () => {
-      await recordStreamTombstone(db, t.objectId, t.purgedAt);
-      await deleteCachedAttachmentFiles(db, t.objectId);
-      await hardDeleteObject(db, t.objectId);
+      const paths = await applyTombstone(db, t.objectId, t.purgedAt);
+      if (isCredentialCurrent(run.generation)) deleteCachedAttachmentFiles(paths);
     });
     if (!applied.applied) {
       tombstoneSkipped = true;
@@ -545,7 +721,7 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
     if (deleted % MARK_EVERY_ROWS === 0) mark(gen, `tombstones, ${deleted}/${tombstones.length}`);
   }
   // v0.35 round 13: a phone copy whose note is gone becomes a note of its own. A tombstone
-  // does that for its own note, in its delete's transaction (`hardDeleteObject`); this
+  // does that for its own note, in its delete's transaction (`applyTombstone`); this
   // catches a copy left with no note some other way (a build before round 13). Never fails
   // the sync: on an error the copies stay where they are and the next run tries again.
   try {
@@ -575,11 +751,12 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
  * phone's edit stays pending for the caller to surface. Used by History and restore
  * instead of a full sync, so neither touches other notes.
  */
-export async function pushOneNoteNow(noteId: string): Promise<PushOneResult> {
-  const db = await getDb();
+export async function pushOneNoteNow(noteId: string, generation?: number): Promise<PushOneResult> {
+  // v0.37.1 round 12: bound to the pairing it starts under, like a sync run.
+  const { db, client: api } = await pairingForRun(generation);
   return pushOneNote({
     loadPending: async () => (await listPendingPush(db)).find((r) => r.id === noteId) ?? null,
-    send: (row) => api.pushObject(incomingFor(row)),
+    send: async (row) => api.pushObject(await incomingFor(row)),
     clear: (row) => noteWriteGate.syncWrite(noteId, () => clearNeedsPush(db, row.id, row.modifiedAt)),
     conflictOf: (e) => (e instanceof ConflictError ? e.current : null),
     isUnreachable: isDesktopUnreachable,
@@ -592,10 +769,10 @@ export async function pushOneNoteNow(noteId: string): Promise<PushOneResult> {
 export async function pushPatch(db: DB, id: string, patch: PatchRequest): Promise<void> {
   try {
     const updated = await api.patchObject(id, patch);
-    await upsertFromServer(db, updated);
+    await upsertFromServer(db, updated, undefined, partialMarkKnownNow());
   } catch (e) {
     if (e instanceof ConflictError) {
-      await upsertFromServer(db, e.current);
+      await upsertFromServer(db, e.current, undefined, partialMarkKnownNow());
     } else {
       throw e;
     }

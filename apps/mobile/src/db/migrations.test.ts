@@ -368,17 +368,138 @@ describe('v0_31_20 MIGRATION_14 (the mode a memo was captured under)', () => {
 const m15 = MIGRATIONS.find((m) => m[0] === 15)?.[1];
 
 describe("v0_31_31 MIGRATION_15 (a memo's transcript timings, ADR-0054)", () => {
-  it('v0_31_31 is registered at key 15, exactly once, and is now the highest', () => {
+  it('v0_31_31 is registered at key 15, exactly once, in order', () => {
     expect(m15).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
     expect(keys.filter((n) => n === 15)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(15);
+    // v0.37: no longer the highest (MIGRATION_16 follows); that check moved there.
   });
 
   it('v0_31_31 only adds one nullable column, named as on the desktop', () => {
     expect(m15).toEqual(['ALTER TABLE objects ADD COLUMN transcript_segments TEXT']);
     const m7 = MIGRATIONS.find((m) => m[0] === 7)?.[1]?.join(' ') ?? '';
     expect(m7).not.toContain('transcript_segments');
+  });
+});
+
+const m16 = MIGRATIONS.find((m) => m[0] === 16)?.[1];
+
+describe("v0_37 MIGRATION_16 (a memo's speech languages, ADR-0060)", () => {
+  it('v0_37 is registered at key 16, exactly once, in order', () => {
+    expect(m16).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.filter((n) => n === 16)).toHaveLength(1);
+    // v0.37 (N-a): no longer the highest (MIGRATION_17 follows); that check moved there.
+  });
+
+  it('v0_37 only adds one nullable column, named as on the desktop', () => {
+    // NULL must stay legal: every memo captured before this column reads as English.
+    expect(m16).toEqual(['ALTER TABLE objects ADD COLUMN speech_languages TEXT']);
+    const m7 = MIGRATIONS.find((m) => m[0] === 7)?.[1]?.join(' ') ?? '';
+    expect(m7).not.toContain('speech_languages');
+  });
+});
+
+const m17 = MIGRATIONS.find((m) => m[0] === 17)?.[1];
+
+describe("v0_37 MIGRATION_17 (when a memo's words were last edited, review N-a)", () => {
+  it('v0_37 is registered at key 17, exactly once, and is now the highest', () => {
+    expect(m17).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.filter((n) => n === 17)).toHaveLength(1);
+    // v0.37.1: no longer the highest (MIGRATION_18 follows); that check moved there.
+  });
+
+  it('v0_37 adds one nullable integer column and backfills only pushed user edits', () => {
+    // NULL must stay legal: a memo never edited here sends no version (the old rule). The
+    // backfill (review N1) touches only 'user' rows with nothing left to push; it runs on real
+    // SQLite in scripts/lib/upsert-from-server.test.ts.
+    expect(m17).toEqual([
+      'ALTER TABLE objects ADD COLUMN transcript_edited_at INTEGER',
+      "UPDATE objects SET transcript_edited_at = modified_at WHERE transcript_by = 'user' AND needs_push = 0",
+    ]);
+    const earlier = MIGRATIONS.filter((m) => m[0] < 17).flatMap((m) => m[1]).join(' ');
+    expect(earlier).not.toContain('transcript_edited_at');
+  });
+});
+
+const m18 = MIGRATIONS.find((m) => m[0] === 18)?.[1];
+
+describe('v0_37_1 MIGRATION_18 (a memo keeps what the recognizer wrote, ADR-0060)', () => {
+  it('v0_37_1 is registered at key 18, exactly once, and is now the highest', () => {
+    expect(m18).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.filter((n) => n === 18)).toHaveLength(1);
+    // Round 3: no longer the highest (MIGRATION_19 follows).
+  });
+
+  it('v0_37_1 adds one nullable column named as on the desktop, and backfills nothing', () => {
+    expect(m18).toEqual(['ALTER TABLE objects ADD COLUMN transcript_original TEXT']);
+    const earlier = MIGRATIONS.filter((m) => m[0] < 18).flatMap((m) => m[1]).join(' ');
+    expect(earlier).not.toContain('transcript_original');
+  });
+});
+
+const m19 = MIGRATIONS.find((m) => m[0] === 19)?.[1];
+
+describe('v0_37_1 MIGRATION_19 (personal romanizations, round 3)', () => {
+  it('v0_37_1 is registered at key 19, exactly once, and is now the highest', () => {
+    expect(m19).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys.filter((n) => n === 19)).toHaveLength(1);
+    // Round 4: no longer the highest (MIGRATION_20 follows).
+  });
+
+  it('v0_37_1 only creates the romanize_overrides table', () => {
+    expect(m19).toHaveLength(1);
+    expect((m19 ?? [])[0]).toContain('CREATE TABLE romanize_overrides');
+  });
+});
+
+const m20 = MIGRATIONS.find((m) => m[0] === 20)?.[1];
+
+describe("v0_37_1 MIGRATION_20 (the user's edit kept beside the original, round 4)", () => {
+  it('v0_37_1 is registered at key 20, exactly once', () => {
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys.filter((n) => n === 20)).toHaveLength(1);
+    // Round 6: no longer the highest (MIGRATION_21 follows).
+  });
+
+  it('v0_37_1 adds two nullable columns named as on the desktop', () => {
+    expect(m20).toEqual([
+      'ALTER TABLE objects ADD COLUMN transcript_user_edit TEXT',
+      'ALTER TABLE objects ADD COLUMN transcript_view TEXT',
+    ]);
+  });
+});
+
+const m21 = MIGRATIONS.find((m) => m[0] === 21)?.[1];
+
+describe('v0_37_1 MIGRATION_21 (deleting a learned spelling, round 6)', () => {
+  it('v0_37_1 is registered at key 21, exactly once', () => {
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys.filter((n) => n === 21)).toHaveLength(1);
+  });
+
+  it('v0_37_1 adds the tombstone flag named as on the desktop (0031), not deleted by default', () => {
+    expect(m21).toEqual(['ALTER TABLE romanize_overrides ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0']);
+  });
+});
+
+const m22 = MIGRATIONS.find((m) => m[0] === 22)?.[1];
+
+describe('v0_37_1 MIGRATION_22 (a stale original, round 8)', () => {
+  it('v0_37_1 is registered at key 22, exactly once, and is now the highest', () => {
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys.filter((n) => n === 22)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(22);
+  });
+
+  it('v0_37_1 adds the stale mark named as on the desktop (0032), not stale by default', () => {
+    expect(m22).toEqual(['ALTER TABLE objects ADD COLUMN transcript_original_stale INTEGER NOT NULL DEFAULT 0']);
   });
 });

@@ -27,13 +27,28 @@ import type {
   TranscriptionMode,
   TranscriptionModeRequest,
   TranscriptionModeResponse,
+  PartialAcceptAfter,
+  PartialAcceptAfterRequest,
+  PartialAcceptAfterResponse,
+  HindiScript,
+  HindiScriptRequest,
+  HindiScriptResponse,
+  RomanizeOverridesBody,
+  SyncCompat,
 } from '@tesseract/shared';
 import {
   objectVersionPath,
   objectVersionRestorePath,
   objectVersionsPath,
+  PARTIAL_ACCEPT_AFTER_PATH,
+  parsePartialAcceptAfter,
+  HINDI_SCRIPT_PATH,
+  parseHindiScript,
   RESTARTED_HEADER,
+  routeOpenToAnyProtocol,
   SEARCH_PATH,
+  syncCompatFromHealth,
+  syncCompatFromRefusal,
   TRANSCRIPTION_MODE_PATH,
   VAULT_ID_HEADER,
 } from '@tesseract/shared';
@@ -57,6 +72,8 @@ import {
 } from '@/lib/attachment-transfer';
 import {
   clearPairing,
+  getCredentialGeneration,
+  isCredentialCurrent,
   loadPairing,
   updateDesktopName,
   updateLanAddr,
@@ -67,6 +84,7 @@ import {
   createRecoveryEdge,
   createSharedWalk,
   DesktopUnreachableError,
+  PairingChangedError,
   pairingKey,
   PAGE_TIMEOUT_MS,
   requestTimeoutMs,
@@ -80,10 +98,24 @@ import {
   refusedByAnotherVault,
   type ProbeResult,
 } from '@/lib/pairing-payload';
-import { parseTranscriptionMode, type SendOutcome } from '@/lib/transcription-mode';
+import { desktopTakesPartialMark, parseTranscriptionMode, type SendOutcome } from '@/lib/transcription-mode';
+import {
+  acceptCompat,
+  authHeaders,
+  compatFor,
+  gateRequest,
+  nextSendOrder,
+  routeKey,
+  SyncPausedError,
+  type BoundCompat,
+} from '@/lib/sync-compat';
 import { transcriptionModeStore } from '@/lib/transcription-mode-store';
-import { followVaultIdChange } from '@/db/vault-switch';
+import { partialAcceptStore } from '@/lib/partial-accept-store';
+import { hindiScriptStore } from '@/lib/hindi-script-store';
+import type { SettingSendOutcome } from '@/lib/synced-setting';
 
+import { getDataVaultId, getVaultSettingScope } from '../db/vault-switch';
+import { LocalVaultMismatchError } from '../db/pairingBound';
 import { msSince, syncTrace } from './sync-trace';
 
 export class ApiError extends Error {
@@ -122,20 +154,48 @@ export class UnauthorizedError extends ApiError {
  * **"desktop unreachable"** — sending them to debug a network that was working fine.
  * A 401 means we found the desktop and it doesn't know us.
  */
+/** v0.37.1 round 10 (review of round 10, finding 1): what a read `/health` body says, kept until
+ *  the caller knows whether its route is the one in use (`adoptProbe`). */
+interface HealthAnswer {
+  body: HealthResponse | null;
+  compat: SyncCompat;
+  /** `nextSendOrder()` taken as the probe was sent. */
+  sentOrder: number;
+  modeEpoch: number;
+  partialEpoch: number;
+  scriptEpoch: number;
+}
+
+interface ProbeOutcome {
+  result: ProbeResult;
+  lanFallbackEnabled: boolean;
+  vaultId: string;
+  /** Set for an `ok` answer. */
+  answer?: HealthAnswer;
+}
+
 async function probeHealth(
   base: string,
   token: string,
   pairedVaultId: string,
+  settingScope: string,
   timeoutMs = 3000,
-): Promise<{ result: ProbeResult; lanFallbackEnabled: boolean; vaultId: string }> {
+): Promise<ProbeOutcome> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   // v0.31.11: taken before the request, so an answer that was already on its way when
   // the user changed the mode here is recognised as older than that change.
-  const modeEpoch = transcriptionModeStore.epoch();
+  const modeEpoch = transcriptionModeStore.forScope(settingScope).epoch();
+  // v0.37: the same for the incomplete-transcript threshold.
+  const partialEpoch = partialAcceptStore.forScope(settingScope).epoch();
+  // v0.37.1: and for the Hindi script.
+  const scriptEpoch = hindiScriptStore.forScope(settingScope).epoch();
+  // v0.37.1 round 10: the probe's place among every request sent, so an answer that arrives
+  // after a newer one about the same route is recognised as older (`acceptCompat`).
+  const sentOrder = nextSendOrder();
   try {
     const res = await fetch(`${base}/health`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: authHeaders(token),
       signal: controller.signal,
     });
     // The classification is in `lib/pairing-payload` so it can be unit-tested — this
@@ -157,21 +217,23 @@ async function probeHealth(
     // path the user is waiting on.
     const body = await readHealthBody(res);
     // v0.30.2: our token was accepted, so this is the Vault we paired with even if
-    // its id was re-minted since. Adopt the new id, so a later genuine revocation is
-    // not mistaken for "another Vault answered".
-    const vaultId = body?.vaultId || pairedVaultId;
-    if (vaultId !== pairedVaultId) {
-      await updateVaultId(vaultId);
-      // v0.31.15: the phone's notes belong to the same Vault under its new id.
-      await followVaultIdChange(pairedVaultId, vaultId).catch(() => {});
-    }
-    // v0.30.3: a phone paired before the desktop sent its name learns it here.
-    if (body?.desktopName) await updateDesktopName(body.desktopName);
-    // v0.31.11 (ADR-0050): the desktop's transcription mode rides the same answer.
-    // Not awaited: the probe's caller is a request someone is waiting on. A body that
-    // did not parse says nothing about the mode, so nothing is adopted from it.
-    if (body) syncTranscriptionMode(base, token, body, modeEpoch);
-    return { result, lanFallbackEnabled: body?.lanFallbackEnabled !== false, vaultId };
+    // its id was re-minted since. v0.37.1 round 11 (review of round 10, finding 2): the new id
+    // and the desktop's name are stored by the caller (`adoptIdentity`), only while this probe's
+    // pairing is still the one stored.
+    const vaultId = typeof body?.vaultId === 'string' && body.vaultId !== '' ? body.vaultId : pairedVaultId;
+    // v0.37.1 round 10 (ADR-0059): whether this desktop speaks this phone's sync protocol, and
+    // the settings it serves. Nothing is adopted here: the caller does it (`adoptProbe`) once it
+    // knows this route is the one in use (review of round 10, finding 1). A body that did not
+    // parse, or a desktop that names no protocol, pauses sync.
+    const answer: HealthAnswer = {
+      body,
+      compat: syncCompatFromHealth(body),
+      sentOrder,
+      modeEpoch,
+      partialEpoch,
+      scriptEpoch,
+    };
+    return { result, lanFallbackEnabled: body?.lanFallbackEnabled !== false, vaultId, answer };
   } catch {
     // No answer at all: no route, wrong address, desktop asleep, or our own timeout.
     // Fail closed on the privacy flag — see `readHealthBody`.
@@ -206,16 +268,17 @@ async function readHealthBody(res: Response): Promise<HealthResponse | null> {
  * pending change to it. The rules are `lib/transcription-mode.ts`. Never throws and is
  * never awaited by a probe.
  */
-function syncTranscriptionMode(base: string, token: string, body: HealthResponse, epoch: number): void {
-  void transcriptionModeStore
+function syncTranscriptionMode(route: Route, body: HealthResponse, epoch: number): void {
+  const store = transcriptionModeStore.forScope(route.settingScope);
+  void store
     // v0.31.22: the desktop's mode and when it was chosen, so `reconcile` can order it
     // against a change this phone is holding.
-    .learn(body.transcriptionMode, epoch, body.transcriptionModeChangedAt)
-    .then((send) => (send === null ? undefined : sendPendingTranscriptionMode(base, token)))
+    .learn(body.transcriptionMode, epoch, body.transcriptionModeChangedAt, () => store.isHydrated() && isRouteInUse(route))
+    .then((send) => (send === null ? undefined : sendPendingTranscriptionMode(route)))
     .catch(() => {});
 }
 
-let modeSendInFlight: Promise<void> | null = null;
+const modeSends = new Map<number, Promise<void>>();
 
 /**
  * `PUT` the pending mode to the address a probe just answered on. One send at a time:
@@ -227,19 +290,27 @@ let modeSendInFlight: Promise<void> | null = null;
  * so a failure here must not drop the cached route or unpair the phone; the next real
  * request finds either problem by itself.
  */
-function sendPendingTranscriptionMode(base: string, token: string): Promise<void> {
-  modeSendInFlight ??= (async () => {
+function sendPendingTranscriptionMode(route: Route): Promise<void> {
+  const existing = modeSends.get(route.generation);
+  if (existing) return existing;
+  const store = transcriptionModeStore.forScope(route.settingScope);
+  const sending = (async () => {
+    await store.ready();
+    if (!store.isHydrated()) return;
     for (;;) {
-      const { mode, pending } = transcriptionModeStore.get();
+      const { mode, pending, changedAt } = store.get();
       if (!pending) return;
-      const outcome = await putTranscriptionMode(base, token, mode, transcriptionModeStore.get().changedAt);
-      transcriptionModeStore.sent(mode, outcome);
+      const sentEpoch = store.epoch();
+      const outcome = await putTranscriptionMode(route, mode, changedAt);
+      if (!isRouteInUse(route)) return;
+      if (store.epoch() === sentEpoch) store.sent(mode, outcome);
       if (!outcome.ok) return;
     }
   })().finally(() => {
-    modeSendInFlight = null;
+    modeSends.delete(route.generation);
   });
-  return modeSendInFlight;
+  modeSends.set(route.generation, sending);
+  return sending;
 }
 
 /**
@@ -252,20 +323,25 @@ function sendPendingTranscriptionMode(base: string, token: string): Promise<void
  * body, which reads as "took it" exactly as before.
  */
 async function putTranscriptionMode(
-  base: string,
-  token: string,
+  route: Route,
   mode: TranscriptionMode,
   changedAt: number,
 ): Promise<SendOutcome> {
+  // v0.37.1 round 10 (ADR-0059): never to a desktop on another sync protocol; the change stays
+  // pending until both match. Round 11 (review of round 10, finding 2): and only to the route in
+  // use for the current pairing, so a send loop started for a previous one sends nothing.
+  if (!(await settingWriteAllowed(route)) || !isRouteInUse(route)) return { ok: false };
+  const { base, token } = route;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), requestTimeoutMs() ?? 0);
   try {
     const res = await fetch(`${base}${TRANSCRIPTION_MODE_PATH}`, {
       method: 'PUT',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode, changedAt } satisfies TranscriptionModeRequest),
       signal: controller.signal,
     });
+    if (!isRouteInUse(route)) return { ok: false };
     if (!res.ok) return { ok: false };
     return { ok: true, stored: await storedMode(res) };
   } catch {
@@ -288,6 +364,165 @@ async function storedMode(res: Response): Promise<{ mode: TranscriptionMode; cha
 }
 
 /**
+ * v0.37 (ADR-0058, 2026-12-08): adopt the desktop's incomplete-transcript threshold, or send
+ * this phone's pending change — the transcription mode's rules (`lib/synced-setting.ts`).
+ * Never throws and is never awaited by a probe.
+ */
+function syncPartialAcceptAfter(route: Route, body: HealthResponse, epoch: number): void {
+  const store = partialAcceptStore.forScope(route.settingScope);
+  void store
+    .learn(body.partialAcceptAfter, epoch, body.partialAcceptAfterChangedAt, () => store.isHydrated() && isRouteInUse(route))
+    .then((send) => (send === null ? undefined : sendPendingPartialAcceptAfter(route)))
+    .catch(() => {});
+}
+
+const partialSends = new Map<number, Promise<void>>();
+
+function sendPendingPartialAcceptAfter(route: Route): Promise<void> {
+  const existing = partialSends.get(route.generation);
+  if (existing) return existing;
+  const store = partialAcceptStore.forScope(route.settingScope);
+  const sending = (async () => {
+    await store.ready();
+    if (!store.isHydrated()) return;
+    for (;;) {
+      const { value, pending, changedAt } = store.get();
+      if (!pending) return;
+      const sentEpoch = store.epoch();
+      const outcome = await putPartialAcceptAfter(route, value, changedAt);
+      if (!isRouteInUse(route)) return;
+      if (store.epoch() === sentEpoch) store.sent(value, outcome);
+      if (!outcome.ok) return;
+    }
+  })().finally(() => {
+    partialSends.delete(route.generation);
+  });
+  partialSends.set(route.generation, sending);
+  return sending;
+}
+
+async function putPartialAcceptAfter(
+  route: Route,
+  value: PartialAcceptAfter,
+  changedAt: number,
+): Promise<SettingSendOutcome<PartialAcceptAfter>> {
+  if (!(await settingWriteAllowed(route)) || !isRouteInUse(route)) return { ok: false };
+  const { base, token } = route;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), requestTimeoutMs() ?? 0);
+  try {
+    const res = await fetch(`${base}${PARTIAL_ACCEPT_AFTER_PATH}`, {
+      method: 'PUT',
+      headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value, changedAt } satisfies PartialAcceptAfterRequest),
+      signal: controller.signal,
+    });
+    if (!isRouteInUse(route) || !res.ok) return { ok: false };
+    try {
+      const answer = (await res.json()) as PartialAcceptAfterResponse;
+      if (typeof answer?.changedAt !== 'number') return { ok: true };
+      return { ok: true, stored: { value: parsePartialAcceptAfter(answer.value), changedAt: answer.changedAt } };
+    } catch {
+      return { ok: true };
+    }
+  } catch {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * v0.37.1 (ADR-0060, 2026-12-10): adopt the desktop's Hindi script, or send this phone's pending
+ * change — the transcription mode's rules (`lib/synced-setting.ts`). An adopted change reaches
+ * the memos through the store's listener (`useHindiScriptRederive`) and the next pull's
+ * `rederiveTranscripts`. Never throws and is never awaited by a probe.
+ */
+function syncHindiScript(route: Route, body: HealthResponse, epoch: number): void {
+  const store = hindiScriptStore.forScope(route.settingScope);
+  void store
+    .learn(body.hindiScript, epoch, body.hindiScriptChangedAt, () => store.isHydrated() && isRouteInUse(route))
+    .then((send) => (send === null ? undefined : sendPendingHindiScript(route)))
+    .catch(() => {});
+}
+
+const scriptSends = new Map<number, Promise<void>>();
+
+function sendPendingHindiScript(route: Route): Promise<void> {
+  const existing = scriptSends.get(route.generation);
+  if (existing) return existing;
+  const store = hindiScriptStore.forScope(route.settingScope);
+  const sending = (async () => {
+    await store.ready();
+    if (!store.isHydrated()) return;
+    for (;;) {
+      const { value, pending, changedAt } = store.get();
+      if (!pending) return;
+      const sentEpoch = store.epoch();
+      const outcome = await putHindiScript(route, value, changedAt);
+      if (!isRouteInUse(route)) return;
+      if (store.epoch() === sentEpoch) store.sent(value, outcome);
+      if (!outcome.ok) return;
+    }
+  })().finally(() => {
+    scriptSends.delete(route.generation);
+  });
+  scriptSends.set(route.generation, sending);
+  return sending;
+}
+
+async function putHindiScript(
+  route: Route,
+  value: HindiScript,
+  changedAt: number,
+): Promise<SettingSendOutcome<HindiScript>> {
+  if (!(await settingWriteAllowed(route)) || !isRouteInUse(route)) return { ok: false };
+  const { base, token } = route;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), requestTimeoutMs() ?? 0);
+  try {
+    const res = await fetch(`${base}${HINDI_SCRIPT_PATH}`, {
+      method: 'PUT',
+      headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value, changedAt } satisfies HindiScriptRequest),
+      signal: controller.signal,
+    });
+    if (!isRouteInUse(route) || !res.ok) return { ok: false };
+    try {
+      const answer = (await res.json()) as HindiScriptResponse;
+      if (typeof answer?.changedAt !== 'number') return { ok: true };
+      return { ok: true, stored: { value: parseHindiScript(answer.value), changedAt: answer.changedAt } };
+    } catch {
+      return { ok: true };
+    }
+  } catch {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** v0.37.1: the user changed the Hindi script in this phone's Settings: tell the desktop now
+ *  rather than at the next probe. Never throws; unreachable leaves it pending. */
+export async function pushHindiScript(): Promise<void> {
+  try {
+    await sendPendingHindiScript(await resolveBaseUrl());
+  } catch {
+    // Not paired or unreachable: the next probe that finds the desktop sends it.
+  }
+}
+
+/** v0.37: the user changed the threshold in this phone's Settings: tell the desktop now
+ *  rather than at the next probe. Never throws; unreachable leaves it pending. */
+export async function pushPartialAcceptAfter(): Promise<void> {
+  try {
+    await sendPendingPartialAcceptAfter(await resolveBaseUrl());
+  } catch {
+    // Not paired or unreachable: the next probe that finds the desktop sends it.
+  }
+}
+
+/**
  * v0.31.11: the user changed the transcription mode on this phone (Settings). The
  * store already applies and keeps it; this tells the desktop now rather than at the
  * next probe. Never throws: with no desktop in reach the change stays pending, and the
@@ -295,8 +530,7 @@ async function storedMode(res: Response): Promise<{ mode: TranscriptionMode; cha
  */
 export async function pushTranscriptionMode(): Promise<void> {
   try {
-    const { base, token } = await resolveBaseUrl();
-    await sendPendingTranscriptionMode(base, token);
+    await sendPendingTranscriptionMode(await resolveBaseUrl());
   } catch {
     // Not paired, unreachable, or unpaired by the walk: all of them leave it pending.
   }
@@ -362,39 +596,253 @@ function rediscoverViaZeroconf(vaultId: string): Promise<string | null> {
  * cache is dropped, which is every transport change — so flipping the switch on the
  * desktop takes effect on the phone's next resolution rather than on a restart. */
 interface Route {
+  settingScope: string;
   base: string;
   token: string;
   vaultId: string;
   lanFallbackEnabled: boolean;
+  localVaultMismatch: boolean;
+  /** v0.37.1 round 11 (review of round 10, finding 2): the pairing credential this route was
+   *  found under (`getCredentialGeneration`). A route of a previous pairing is never used. */
+  generation: number;
 }
 let cached: Route | null = null;
 
-async function resolveBaseUrl(): Promise<{
-  base: string;
-  token: string;
-  vaultId: string;
-  lanFallbackEnabled: boolean;
-}> {
-  if (cached) return cached;
+/** Whether `generation` is still this phone's pairing credential. */
+function isCurrentPairing(generation: number): boolean {
+  return isCredentialCurrent(generation);
+}
+
+/** Forget `route` if it is the cached one; a newer route cached since stays. */
+function dropRoute(route: Route): void {
+  if (cached === route) cached = null;
+}
+
+/** Only the active pairing and route can send or apply settings. */
+function isRouteInUse(route: Route): boolean {
+  return cached !== null && cached.generation === route.generation &&
+    cached.vaultId === route.vaultId && routeKey(cached) === routeKey(route) &&
+    isCurrentPairing(route.generation);
+}
+
+/**
+ * v0.30.2 / v0.30.3 / v0.31.15: what an `ok` probe teaches about the pairing it answered: a
+ * re-minted Vault id (and the notes that follow it) and the desktop's name. v0.37.1 round 11
+ * (review of round 10, finding 2): only into the pairing the probe was sent with; each write
+ * checks the stored token itself, so a re-pair during the awaits changes nothing.
+ */
+async function adoptIdentity(token: string, pairedVaultId: string, probe: ProbeOutcome): Promise<void> {
+  if (probe.vaultId !== pairedVaultId) await updateVaultId(pairedVaultId, probe.vaultId, token);
+  // v0.30.3: a phone paired before the desktop sent its name learns it here.
+  const name = probe.answer?.body?.desktopName;
+  if (typeof name === 'string' && name.trim() !== '') await updateDesktopName(name, token);
+}
+
+/** v0.37.1 round 10 (ADR-0059): whether the desktop speaks this phone's sync protocol, as the
+ *  newest answer about the route in use said (its `/health`, or a 426 since). Review of round
+ *  10, finding 1: bound to that route and to when the answer was sent, so a late answer (a probe
+ *  of a replaced route, or one sent before a refusal) never reopens the gate. Every request that
+ *  reads or writes Vault data is gated on it (`gateOrThrow`). */
+let boundCompat: BoundCompat | null = null;
+
+/** The compatibility of the route in use, or null (none read for it: fails closed). */
+function compatNow(): SyncCompat | null {
+  return compatFor(boundCompat, cached ? routeKey(cached) : null);
+}
+
+/**
+ * An `ok` probe's answer, once its route is known: believed only when `route` is the route in
+ * use and nothing newer about it was believed (`acceptCompat`). Only then is the protocol
+ * recorded, the desktop's settings adopted and sent (on the same protocol only), and the
+ * Incomplete-mark capability read. A late answer changes nothing.
+ */
+function adoptProbe(route: Route, probe: ProbeOutcome): void {
+  const a = probe.answer;
+  if (!a) return;
+  const key = routeKey(route);
+  const next = acceptCompat(boundCompat, cached ? routeKey(cached) : null, { route: key, compat: a.compat, sentOrder: a.sentOrder });
+  if (!next) {
+    syncTrace(`${route.base} /health answer is older than what this phone knows, ignored`);
+    return;
+  }
+  boundCompat = next;
+  if (!a.compat.ok) syncTrace(`${route.base} speaks another sync protocol: update the ${a.compat.update}`);
+  // v0.31.11 (ADR-0050): the desktop's transcription mode rides the same answer.
+  // Not awaited: the probe's caller is a request someone is waiting on. A body that
+  // did not parse says nothing about the mode, so nothing is adopted from it.
+  // v0.37.1 round 10: nor from, or sent to, a desktop on another protocol: each setting
+  // keeps this phone's value (and any pending change) until both match.
+  if (a.body && a.compat.ok && !route.localVaultMismatch) {
+    syncTranscriptionMode(route, a.body, a.modeEpoch);
+    // v0.37 (ADR-0058, 2026-12-08): and the Vault's "keep incomplete transcripts after".
+    syncPartialAcceptAfter(route, a.body, a.partialEpoch);
+    // v0.37.1 (ADR-0060, 2026-12-10): and the script Hindi transcripts are shown in.
+    syncHindiScript(route, a.body, a.scriptEpoch);
+  }
+  // v0.37 (review of 2026-12-09, S4): and whether this desktop knows the Incomplete mark.
+  if (a.body) partialMarkKnown = desktopTakesPartialMark(a.body);
+}
+
+/** The sync run's first step: find the desktop (a walk, if no route is cached; throws
+ *  `DesktopUnreachableError` like any request) and say whether its protocol is this phone's.
+ *  No answer read yet fails closed. */
+export async function syncCompatibilityNow(bound?: number): Promise<SyncCompat> {
+  const route = await resolveBaseUrl(bound);
+  // v0.37.1 round 12: a run bound to a pairing the phone has since left stops here.
+  if (!isCurrentPairing(route.generation) || (bound !== undefined && route.generation !== bound)) throw new PairingChangedError();
+  if (route.localVaultMismatch) throw new LocalVaultMismatchError();
+  return compatFor(boundCompat, routeKey(route)) ?? { ok: false, update: 'desktop' };
+}
+
+/** Throws `SyncPausedError`, naming the paired desktop, when `method path` is closed to a pair
+ *  on different protocols for `route`. Before anything is sent, so a paused phone changes
+ *  nothing anywhere. */
+async function gateOrThrow(method: string, path: string, route: Route): Promise<void> {
+  if (route.localVaultMismatch) throw new LocalVaultMismatchError();
+  if (routeOpenToAnyProtocol(method, path)) return;
+  const compat = compatFor(boundCompat, routeKey(route));
+  if (compat?.ok) return;
+  const name = (await loadPairing().catch(() => null))?.desktopName;
+  gateRequest(compat, method, path, name);
+}
+
+/** Whether `method` can change the Vault on the desktop. */
+function isWrite(method: string): boolean {
+  const m = method.toUpperCase();
+  return m === 'POST' || m === 'PUT' || m === 'PATCH' || m === 'DELETE';
+}
+
+/** How long a write may lean on the last `/health` read for its route before reading it again.
+ *  Replacing the desktop with an older build (an install, then a restart) takes far longer. */
+export const WRITE_COMPAT_FRESH_MS = 1000;
+
+/** The last answer a write read about its route (`refreshCompat`), while it said "compatible". */
+let writeCheck: { key: string; generation: number; at: number } | null = null;
+
+/**
+ * v0.37.1 round 12 (review of round 11, finding 6): read the route's `/health` again before a
+ * write, unless a write read it within `WRITE_COMPAT_FRESH_MS`. The answer believed so far can be
+ * minutes old, and a desktop rolled back to a build from before ADR-0059 at the same address and
+ * token accepts a write with the token alone (it reads no protocol header and sends no 426).
+ * Fails closed: no answer drops the route and ends the request like an unreachable desktop, and
+ * an answer on another protocol (or none named) pauses sync. Nothing is sent before it returns.
+ */
+async function refreshCompat(route: Route): Promise<void> {
+  if (route.localVaultMismatch) throw new LocalVaultMismatchError();
+  const key = routeKey(route);
+  const now = Date.now();
+  if (writeCheck && writeCheck.key === key && writeCheck.generation === route.generation && now - writeCheck.at < WRITE_COMPAT_FRESH_MS) {
+    return;
+  }
+  writeCheck = null;
+  const probe = await probeHealth(route.base, route.token, route.vaultId, route.settingScope, ROUTE_CHECK_TIMEOUT_MS);
+  if (!isCurrentPairing(route.generation)) throw new PairingChangedError();
+  const a = probe.answer;
+  if (probe.result !== 'ok' || !a) {
+    syncTrace(`${route.base} did not confirm its sync protocol before a write (${probe.result}), route dropped`);
+    dropRoute(route);
+    throw new DesktopUnreachableError();
+  }
+  if (probe.vaultId !== route.vaultId) {
+    if (isRouteInUse(route)) await updateVaultId(route.vaultId, probe.vaultId, route.token);
+    throw new PairingChangedError();
+  }
+  // The answer is about the route in use, so the gate believes it too.
+  const next = acceptCompat(boundCompat, cached ? routeKey(cached) : null, { route: key, compat: a.compat, sentOrder: a.sentOrder });
+  if (next) boundCompat = next;
+  if (!a.compat.ok) {
+    syncTrace(`${route.base} now speaks another sync protocol: update the ${a.compat.update}`);
+    throw new SyncPausedError(a.compat.update, (await loadPairing().catch(() => null))?.desktopName);
+  }
+  // Only an answer the gate believed vouches for the next second of writes. One that lost to a
+  // newer answer (sent later, possibly a refusal) is no evidence: the gate reads the newer one.
+  if (next) writeCheck = { key, generation: route.generation, at: now };
+}
+
+/**
+ * v0.37.1 round 12 (review of round 11, finding 6): whether a setting may be sent to `base` with
+ * `token` now: the route in use for the current pairing, its protocol read again for the write
+ * (`refreshCompat`) and still this phone's. Never throws; false leaves the change pending.
+ */
+async function settingWriteAllowed(route: Route): Promise<boolean> {
+  if (!isRouteInUse(route)) return false;
+  try {
+    await refreshCompat(route);
+  } catch {
+    return false;
+  }
+  return isRouteInUse(route) && compatNow()?.ok === true;
+}
+
+/** A 426 naming the protocol mismatch: remember it for `route` (unless something newer about
+ *  that route is already known) and throw `SyncPausedError`. Returns normally for any other
+ *  answer. A desktop updated (or rolled back) between the probe and this request is the only
+ *  way to get here. */
+async function pauseOnRefusal(
+  status: number,
+  body: unknown,
+  route: { base: string; token: string },
+  sentOrder: number,
+): Promise<void> {
+  const refused = syncCompatFromRefusal(status, body);
+  if (!refused || refused.ok) return;
+  const next = acceptCompat(boundCompat, cached ? routeKey(cached) : null, { route: routeKey(route), compat: refused, sentOrder });
+  if (next) boundCompat = next;
+  syncTrace(`desktop refused this phone's sync protocol: update the ${refused.update}`);
+  throw new SyncPausedError(refused.update, (await loadPairing().catch(() => null))?.desktopName);
+}
+
+/** v0.37 (review of 2026-12-09, S4): whether the desktop's last `/health` answer served
+ *  `partialAcceptAfter`, i.e. it understands and can clear the Incomplete mark. Every route
+ *  check re-reads it, so a desktop changed mid-session is followed within a sync run. */
+let partialMarkKnown = false;
+
+/** Whether a push may carry `transcriptBy: 'mobile_partial'` (`pushedTranscriptBy`). Finds the
+ *  desktop first (a walk, if no route is cached yet), so the answer is about the desktop the push
+ *  goes to; throws `DesktopUnreachableError` like the push itself would. */
+export async function desktopTakesPartialMarkNow(): Promise<boolean> {
+  await resolveBaseUrl();
+  return partialMarkKnown;
+}
+
+/** v0.37 (review of 2026-12-09, F1): the same flag for a pull, which has already reached the
+ *  desktop through its own requests (no walk here). Read once per pulled row's write. */
+export function partialMarkKnownNow(): boolean {
+  return partialMarkKnown;
+}
+
+async function resolveBaseUrl(generation = getCredentialGeneration()): Promise<Route> {
+  // A bound request must still belong to the current pairing before looking for a route.
+  // Any re-pair during the walk also makes its answer stale.
+  if (!isCurrentPairing(generation)) throw new PairingChangedError();
+  if (cached && cached.generation === generation) return cached;
+  if (cached) {
+    // A route of the previous pairing: never used again, and nothing it learned is believed.
+    cached = null;
+    boundCompat = null;
+  }
   const pairing = await loadPairing();
+  if (!isCurrentPairing(generation)) throw new PairingChangedError();
   if (!pairing) throw new Error('not paired');
   // v0.31.1: a walk that just failed is believed for a few seconds (`lib/reachability.ts`),
   // or every request in an offline sync run walks again: ~90 s of "Syncing…" per run.
-  const key = pairingKey(pairing);
+  // Round 11: keyed by the pairing credential too, so a walk under a new pairing never joins
+  // one still running for the previous pairing at the same address.
+  const key = `${generation}|${pairingKey(pairing)}`;
   if (stillUnreachable(unreachable, key, Date.now())) throw new DesktopUnreachableError();
   // v0.31.14: a request arriving during a walk waits for it instead of starting its own.
-  return sharedWalk(key, () => walkTransports(pairing, key));
+  return sharedWalk(key, () => walkTransports(pairing, key, generation));
 }
 
 type StoredPairing = NonNullable<Awaited<ReturnType<typeof loadPairing>>>;
 
 const sharedWalk = createSharedWalk<Route>();
 
-async function walkTransports(pairing: StoredPairing, key: string): Promise<Route> {
+async function walkTransports(pairing: StoredPairing, key: string, generation: number): Promise<Route> {
   const started = Date.now();
   syncTrace('walk start');
   try {
-    const route = await walkOnce(pairing, key);
+    const route = await walkOnce(pairing, key, generation);
     syncTrace(`walk found ${route.base} after ${msSince(started)}`);
     return route;
   } catch (e) {
@@ -403,7 +851,35 @@ async function walkTransports(pairing: StoredPairing, key: string): Promise<Rout
   }
 }
 
-async function walkOnce(pairing: StoredPairing, key: string): Promise<Route> {
+async function walkOnce(pairing: StoredPairing, key: string, generation: number): Promise<Route> {
+  // v0.37.1 round 11 (review of round 10, finding 2): every answer is checked against the
+  // pairing the walk began under before anything is done with it. A probe of the previous
+  // pairing that answers after a re-pair installs no route, stores nothing, adopts and sends no
+  // setting, and never unpairs the new pairing on its 401: the walk ends, nothing sent.
+  const settingScope = await getVaultSettingScope(pairing.vaultId);
+  if (!isCurrentPairing(generation)) throw new PairingChangedError();
+  const install = async (base: string, probe: ProbeOutcome, lanAddr?: string): Promise<Route> => {
+    if (!isCurrentPairing(generation)) throw new PairingChangedError();
+    const localVaultId = await getDataVaultId();
+    if (!isCurrentPairing(generation)) throw new PairingChangedError();
+    const localVaultMismatch = localVaultId !== null && localVaultId !== pairing.vaultId;
+    if (!localVaultMismatch) {
+      if (lanAddr !== undefined) await updateLanAddr(lanAddr, pairing.token);
+      await adoptIdentity(pairing.token, pairing.vaultId, probe);
+    }
+    if (!isCurrentPairing(generation)) throw new PairingChangedError();
+    const route = found({
+      base,
+      token: pairing.token,
+      vaultId: localVaultMismatch ? pairing.vaultId : probe.vaultId,
+      localVaultMismatch,
+      settingScope,
+      lanFallbackEnabled: probe.lanFallbackEnabled,
+      generation,
+    });
+    adoptProbe(route, probe);
+    return route;
+  };
   // v0.21 D13: a 401 from ANY transport is conclusive and must stop the walk. The
   // desktop was found; it rejected us. Continuing to the next address would spend
   // three timeouts to reach the same answer and then report the wrong one.
@@ -411,32 +887,20 @@ async function walkOnce(pairing: StoredPairing, key: string): Promise<Route> {
   for (const addr of attempts) {
     if (!addr) continue;
     const base = `http://${addr}:${pairing.port}`;
-    const probe = await probeHealth(base, pairing.token, pairing.vaultId);
-    if (probe.result === 'unauthorized') return unpaired();
-    if (probe.result === 'ok') {
-      return found({
-        base,
-        token: pairing.token,
-        vaultId: probe.vaultId,
-        lanFallbackEnabled: probe.lanFallbackEnabled,
-      });
-    }
+    const probe = await probeHealth(base, pairing.token, pairing.vaultId, settingScope);
+    if (!isCurrentPairing(generation)) throw new PairingChangedError();
+    if (probe.result === 'unauthorized') return unpaired(generation);
+    if (probe.result === 'ok') return install(base, probe);
   }
 
   const rediscovered = await rediscoverViaZeroconf(pairing.vaultId);
+  if (!isCurrentPairing(generation)) throw new PairingChangedError();
   if (rediscovered) {
     const base = `http://${rediscovered}:${pairing.port}`;
-    const probe = await probeHealth(base, pairing.token, pairing.vaultId);
-    if (probe.result === 'unauthorized') return unpaired();
-    if (probe.result === 'ok') {
-      await updateLanAddr(rediscovered);
-      return found({
-        base,
-        token: pairing.token,
-        vaultId: probe.vaultId,
-        lanFallbackEnabled: probe.lanFallbackEnabled,
-      });
-    }
+    const probe = await probeHealth(base, pairing.token, pairing.vaultId, settingScope);
+    if (!isCurrentPairing(generation)) throw new PairingChangedError();
+    if (probe.result === 'unauthorized') return unpaired(generation);
+    if (probe.result === 'ok') return install(base, probe, rediscovered);
   }
   unreachable = { key, at: Date.now() };
   recovery.failed();
@@ -488,17 +952,28 @@ function found(route: Route): Route {
  */
 export async function checkCachedRoute(): Promise<void> {
   const route = cached;
-  if (!route) return;
-  const probe = await probeHealth(route.base, route.token, route.vaultId, ROUTE_CHECK_TIMEOUT_MS);
+  if (!route || !isCurrentPairing(route.generation)) return;
+  const probe = await probeHealth(route.base, route.token, route.vaultId, route.settingScope, ROUTE_CHECK_TIMEOUT_MS);
   if (probe.result !== 'ok') syncTrace(`cached route ${route.base} ${probe.result}, dropped`);
   // A walk may have cached a newer route while this probe was out; the answer in hand
   // describes the route it replaced, so it says nothing about the one now cached.
-  if (cached !== route) return;
-  const next = afterRouteCheck(route, probe);
+  // v0.37.1 round 11: nor does an answer about a pairing the phone has since left.
+  if (cached !== route || !isCurrentPairing(route.generation)) return;
+  try {
+    if (probe.result === 'ok' && !route.localVaultMismatch) await adoptIdentity(route.token, route.vaultId, probe);
+  } catch (e) {
+    dropRoute(route);
+    syncTrace(`could not save the desktop identity: ${String(e)}`);
+    return;
+  }
+  if (cached !== route || !isCurrentPairing(route.generation)) return;
+  const next = afterRouteCheck(route, route.localVaultMismatch ? { ...probe, vaultId: route.vaultId } : probe);
   if (next && next.lanFallbackEnabled !== route.lanFallbackEnabled) {
     syncTrace(`cached route ${route.base} lanFallback now ${next.lanFallbackEnabled}`);
   }
   cached = next;
+  // v0.37.1 round 10: the answer is about the route still in use, so it may be believed.
+  if (next) adoptProbe(next, probe);
 }
 
 /**
@@ -510,9 +985,10 @@ export async function checkCachedRoute(): Promise<void> {
  * here. `clearPairing` deleting an already-deleted key is a no-op, and the extra
  * store notification just re-renders a gate that is already redirecting.
  */
-function unpaired(): never {
-  cached = null;
-  void clearPairing();
+function unpaired(generation: number): never {
+  if (!isCurrentPairing(generation)) throw new PairingChangedError();
+  if (cached?.generation === generation) cached = null;
+  void clearPairing('revoked', generation).catch((e: unknown) => syncTrace(String(e)));
   throw new UnauthorizedError('this device is no longer paired with the desktop');
 }
 
@@ -535,9 +1011,26 @@ async function request<T>(
   },
   /** v0.31.24: 1 on the one resend after a restart refusal (`retryAfterRestart`). */
   attempt = 0,
+  /** v0.37.1 round 12 (review of round 11, finding 2): the pairing credential this request
+   *  belongs to (`getCredentialGeneration`), or undefined for whichever is current when the
+   *  route is found. A sync run binds every request to the pairing it started under. */
+  bound?: number,
 ): Promise<T> {
-  const { base, token, vaultId } = await resolveBaseUrl();
-  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  const route = await resolveBaseUrl(bound);
+  const { base, token, vaultId } = route;
+  const method = init?.method ?? 'GET';
+  // Round 12: a request bound to a previous pairing is never sent under the new one.
+  if (bound !== undefined && route.generation !== bound) throw new PairingChangedError();
+  // v0.37.1 round 12 (review of round 11, finding 6): a write is sent only after the route's
+  // compatibility was read again for it (`freshCompatFor`), so a desktop rolled back to an older
+  // build at the same address and token is caught before the write reaches it.
+  if (!routeOpenToAnyProtocol(method, path) && isWrite(method)) await refreshCompat(route);
+  // v0.37.1 round 10 (ADR-0059): nothing that reads or writes the Vault goes to a desktop on
+  // another sync protocol.
+  await gateOrThrow(method, path, route);
+  // v0.37.1 round 11 (review of round 10, finding 2): nor anything to a previous pairing.
+  if (!isCurrentPairing(route.generation)) throw new PairingChangedError();
+  const headers: Record<string, string> = authHeaders(token);
   let body: string | undefined;
   if (init?.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -549,6 +1042,7 @@ async function request<T>(
   const timer = controller === null ? null : setTimeout(() => controller.abort(), timeoutMs ?? 0);
   let res: Response;
   const sentAt = Date.now();
+  const sentOrder = nextSendOrder(); // v0.37.1 round 10: for a 426's place (`pauseOnRefusal`)
   try {
     res = await fetch(`${base}${path}`, {
       method: init?.method ?? 'GET',
@@ -568,7 +1062,7 @@ async function request<T>(
     // a transport change would drop the resolved base URL — and so buy a fresh
     // `/health` probe walk — every time the app leaves the screen.
     if (!init?.signal?.aborted) {
-      cached = null; // force re-resolution (transport may have changed) on the next call
+      dropRoute(route); // force re-resolution (transport may have changed) on the next call
     }
     // v0.31.8: our own limit ran out. Say so, rather than "Aborted", in Last error.
     if (controller?.signal.aborted) {
@@ -579,38 +1073,50 @@ async function request<T>(
     if (timer !== null) clearTimeout(timer);
   }
 
+  // v0.37.1 round 12 (review of round 11, finding 2): an answer that arrives after a re-pair is
+  // about the previous pairing's Vault. Nothing in it is read, retried or handed on: the caller
+  // would write it into the new Vault's database.
+  if (!isCurrentPairing(route.generation)) throw new PairingChangedError();
   // v0.21 D13: the token this device holds is dead. Not retryable, so don't leave it
   // to a caller's error branch — clear the pairing and let `PairingGate` take over.
   if (isTerminalAuthFailure(res.status)) {
+    // v0.37.1 round 11: a refusal of the previous pairing's token never unpairs the new one.
+    if (!isCurrentPairing(route.generation)) throw new PairingChangedError();
     // v0.30.2: unless a different Vault is the one refusing — then the address has
     // changed hands, not our credential. Drop the route and try again later.
     if (refusedByAnotherVault(res.headers.get(VAULT_ID_HEADER), vaultId)) {
-      cached = null;
+      dropRoute(route);
       throw new ApiError(res.status, 'a different Vault answered at this address');
     }
-    unpaired();
+    unpaired(route.generation);
   }
   // v0.31.24: a connection left over from before the desktop restarted phone sync.
   if (retryAfterRestart(res.status, res.headers.get(RESTARTED_HEADER), attempt)) {
     syncTrace(`${init?.method ?? 'GET'} ${path.split('?')[0]} refused by a restarted server, sending again`);
-    return request<T>(path, init, attempt + 1);
+    // Round 12: the resend belongs to the same pairing as the first send, never to one made since.
+    return request<T>(path, init, attempt + 1, bound ?? route.generation);
   }
   if (res.status === 409) {
     const current = (await res.json()) as TesseractObject;
+    if (!isCurrentPairing(route.generation)) throw new PairingChangedError(); // round 12
     throw new ConflictError(current);
   }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
+    if (!isCurrentPairing(route.generation)) throw new PairingChangedError();
+    await pauseOnRefusal(res.status, text, route, sentOrder);
     throw new ApiError(res.status, text);
   }
   if (res.status === 204 || res.headers.get('content-length') === '0') {
     return undefined as T;
   }
   const contentType = res.headers.get('content-type') ?? '';
-  if (contentType.includes('application/json')) {
-    return (await res.json()) as T;
-  }
-  return (await res.arrayBuffer()) as unknown as T;
+  const answer = contentType.includes('application/json')
+    ? ((await res.json()) as T)
+    : ((await res.arrayBuffer()) as unknown as T);
+  // Round 12: reading the body is another wait, and a re-pair can land in it too.
+  if (!isCurrentPairing(route.generation)) throw new PairingChangedError();
+  return answer;
 }
 
 /**
@@ -635,8 +1141,15 @@ async function uploadAttachment(
   mimeType: string | null,
   /** v0.31.14: called once the route is found, as the bytes start to go. */
   onTransferStart?: () => void,
+  /** v0.37.1 round 12: the pairing this upload belongs to (`request`'s `bound`). */
+  bound?: number,
 ): Promise<Attachment> {
-  const { base, token, vaultId } = await resolveBaseUrl();
+  const route = await resolveBaseUrl(bound);
+  const { base, token, vaultId } = route;
+  if (bound !== undefined && route.generation !== bound) throw new PairingChangedError(); // round 12
+  await refreshCompat(route); // v0.37.1 round 12 (review of round 11, finding 6)
+  await gateOrThrow('PUT', `/attachments/${id}`, route); // v0.37.1 round 10 (ADR-0059)
+  if (!isCurrentPairing(route.generation)) throw new PairingChangedError(); // round 11
   const file = new File(localPath);
   // Said here rather than by the native call: a file that is gone is not a network
   // failure, and the catch below would drop a working route for it.
@@ -645,7 +1158,9 @@ async function uploadAttachment(
   let answer: UploadResult;
   const sentAt = Date.now();
   syncTrace(`upload ${id} start (${file.size ?? '?'} bytes)`);
+  const sentOrder = nextSendOrder();
   onTransferStart?.();
+  if (!isCurrentPairing(route.generation)) throw new PairingChangedError();
   try {
     answer = await file.upload(url, { httpMethod: 'PUT', uploadType: UploadType.BINARY_CONTENT, headers });
   } catch (e) {
@@ -653,20 +1168,23 @@ async function uploadAttachment(
     // No answer, or the connection broke part-way. A desktop that refuses the token
     // can also end here: it answers 401 and closes while the file is still being
     // written. The walk this forces asks `/health` and unpairs then.
-    cached = null;
+    dropRoute(route);
     throw e;
   }
   syncTrace(`upload ${id} answered ${answer.status} after ${msSince(sentAt)}`);
+  // v0.37.1 round 12 (review of round 11, finding 2): an answer after a re-pair is not handed on.
+  if (!isCurrentPairing(route.generation)) throw new PairingChangedError();
   const outcome = uploadOutcome(answer, vaultId);
   switch (outcome.kind) {
     case 'ok':
       return outcome.attachment;
     case 'unauthorized':
-      return unpaired();
+      return unpaired(route.generation);
     case 'unreachable':
-      cached = null;
+      dropRoute(route);
       throw new ApiError(outcome.status, 'a different Vault answered at this address');
     case 'error':
+      await pauseOnRefusal(outcome.status, outcome.body, route, sentOrder);
       throw new ApiError(outcome.status, outcome.body);
   }
 }
@@ -681,8 +1199,12 @@ async function uploadAttachment(
  * On a failure part of a file may be left at `dest`; the caller removes it. No time
  * limit on the whole transfer; a connect or a read that stalls for 10 s ends it.
  */
-async function downloadAttachment(id: string, dest: File): Promise<void> {
-  const { base, token } = await resolveBaseUrl();
+async function downloadAttachment(id: string, dest: File, bound?: number): Promise<void> {
+  const route = await resolveBaseUrl(bound);
+  const { base, token } = route;
+  if (bound !== undefined && route.generation !== bound) throw new PairingChangedError(); // round 12
+  await gateOrThrow('GET', `/attachments/${id}`, route); // v0.37.1 round 10 (ADR-0059)
+  if (!isCurrentPairing(route.generation)) throw new PairingChangedError(); // round 11
   const { url, headers } = attachmentDownloadRequest(base, token, id);
   const sentAt = Date.now();
   try {
@@ -696,16 +1218,23 @@ async function downloadAttachment(id: string, dest: File): Promise<void> {
     await File.downloadFileAsync(url, dest, { headers, idempotent: true, signal: new AbortController().signal });
     syncTrace(`download ${id} done after ${msSince(sentAt)}`);
   } catch (e) {
+    if (!isCurrentPairing(route.generation)) throw new PairingChangedError();
     syncTrace(`download ${id} failed after ${msSince(sentAt)}: ${String(e)}`);
     const failure = downloadFailure(e);
-    if (failure.kind === 'error') throw new ApiError(failure.status, 'the desktop did not send the file');
-    cached = null;
+    if (failure.kind === 'error') {
+      // v0.37.1 round 10: a 426 here carries no body to read; dropping the route makes the next
+      // request probe again, which learns the protocol and pauses.
+      if (failure.status === 426) dropRoute(route);
+      throw new ApiError(failure.status, 'the desktop did not send the file');
+    }
+    dropRoute(route);
     if (failure.kind === 'no-answer') throw e;
     // A 401, and the download reports no headers to say which Vault sent it. The walk's
     // `/health` probe reads them: it unpairs (and throws) if our own Vault refused us.
     await resolveBaseUrl();
     throw new ApiError(401, 'a different Vault answered at this address');
   }
+  if (!isCurrentPairing(route.generation)) throw new PairingChangedError();
 }
 
 /**
@@ -733,25 +1262,31 @@ async function downloadAttachment(id: string, dest: File): Promise<void> {
  * `resolveBaseUrl` can still unpair on a 401 from its `/health` probe; that is a
  * desktop that already revoked this phone, so it is reported as a 401 here too.
  */
-export async function disconnectSelf(timeoutMs = 8000): Promise<{ status: number } | null> {
-  let base: string;
-  let token: string;
+export async function disconnectSelf(generation = getCredentialGeneration(), timeoutMs = 8000): Promise<{ status: number } | null> {
+  if (!isCurrentPairing(generation)) return null;
+  let route: Route;
   try {
-    ({ base, token } = await resolveBaseUrl());
+    route = await resolveBaseUrl(generation);
   } catch (e) {
     return e instanceof UnauthorizedError ? { status: 401 } : null;
   }
+  if (route.generation !== generation || !isCurrentPairing(generation)) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${base}/devices/me`, {
+    const res = await fetch(`${route.base}/devices/me`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
+      headers: authHeaders(route.token),
       signal: controller.signal,
     });
+    if (!isCurrentPairing(generation)) return null;
+    if (res.status === 401 && refusedByAnotherVault(res.headers.get(VAULT_ID_HEADER), route.vaultId)) {
+      dropRoute(route);
+      return null;
+    }
     return { status: res.status };
   } catch {
-    cached = null;
+    dropRoute(route);
     return null;
   } finally {
     clearTimeout(timer);
@@ -777,6 +1312,23 @@ export async function pairWithDesktop(
       throw new ApiError(res.status, text);
     }
     return (await res.json()) as PairResponse;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Release a newly issued token when the phone rejected the Vault change before committing it. */
+export async function revokeUncommittedPairing(addr: string, port: number, token: string): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ROUTE_CHECK_TIMEOUT_MS);
+  try {
+    await fetch(`http://${addr}:${port}/devices/me`, {
+      method: 'DELETE',
+      headers: authHeaders(token),
+      signal: controller.signal,
+    });
+  } catch {
+    // The phone can still ask for a new code if the desktop can no longer be reached.
   } finally {
     clearTimeout(timer);
   }
@@ -875,14 +1427,14 @@ function historyFailureOfRequestError(e: unknown): HistoryFailure {
  * the route and refuse while the desktop's local-Wi-Fi fallback is on. A route that
  * cannot be resolved is offline.
  */
-export async function historyRouteGate(): Promise<HistoryFailure | null> {
+export async function historyRouteGate(generation: number): Promise<HistoryFailure | null> {
   let resolved: { lanFallbackEnabled: boolean } | null;
   try {
-    resolved = await resolveBaseUrl();
+    resolved = await resolveBaseUrl(generation);
   } catch {
     resolved = null;
   }
-  return historyGate(resolved);
+  return historyGate(isCredentialCurrent(generation) ? resolved : null);
 }
 
 /**
@@ -894,12 +1446,12 @@ export async function historyRouteGate(): Promise<HistoryFailure | null> {
  * other call. Refused before sending while the cleartext LAN fallback is on
  * (`historyRouteGate`), and the desktop's own 403 reads the same way.
  */
-export function fetchNoteVersions(objectId: string): Promise<HistoryOutcome<ObjectVersionSummary[]>> {
+export function fetchNoteVersions(objectId: string, generation: number): Promise<HistoryOutcome<ObjectVersionSummary[]>> {
   return loadHistory(
-    () => request<ObjectVersionsResponse>(objectVersionsPath(objectId)),
+    () => request<ObjectVersionsResponse>(objectVersionsPath(objectId), undefined, 0, generation),
     parseVersionList,
     historyFailureOfRequestError,
-    historyRouteGate,
+    () => historyRouteGate(generation),
   );
 }
 
@@ -908,12 +1460,13 @@ export function fetchNoteVersions(objectId: string): Promise<HistoryOutcome<Obje
 export function fetchNoteVersion(
   objectId: string,
   versionId: string,
+  generation: number,
 ): Promise<HistoryOutcome<ObjectVersionResponse>> {
   return loadHistory(
-    () => request<ObjectVersionResponse>(objectVersionPath(objectId, versionId), { timeoutMs: PAGE_TIMEOUT_MS }),
+    () => request<ObjectVersionResponse>(objectVersionPath(objectId, versionId), { timeoutMs: PAGE_TIMEOUT_MS }, 0, generation),
     parseVersion,
     historyFailureOfRequestError,
-    historyRouteGate,
+    () => historyRouteGate(generation),
   );
 }
 
@@ -936,6 +1489,7 @@ export async function restoreNoteVersion(
   objectId: string,
   versionId: string,
   modifiedAt: number,
+  generation: number,
 ): Promise<RestoreCallResult> {
   const outcome = await loadHistory<TesseractObject | RestoreConflict>(
     () =>
@@ -943,7 +1497,7 @@ export async function restoreNoteVersion(
         method: 'POST',
         body: { modifiedAt } satisfies ObjectVersionRestoreRequest,
         timeoutMs: PAGE_TIMEOUT_MS,
-      }).catch((e: unknown) => {
+      }, 0, generation).catch((e: unknown) => {
         if (e instanceof ConflictError) return new RestoreConflict(e.current);
         throw e;
       }),
@@ -956,60 +1510,88 @@ export async function restoreNoteVersion(
       return parseRestoredObject(body, objectId);
     },
     historyFailureOfRequestError,
-    historyRouteGate,
+    () => historyRouteGate(generation),
   );
   if (!outcome.ok) return { kind: 'failed', reason: outcome.reason };
   if (outcome.value instanceof RestoreConflict) return { kind: 'conflict', current: outcome.value.current };
   return { kind: 'ok', object: outcome.value };
 }
 
-export const api = {
-  health: () => request<HealthResponse>('/health'),
+/**
+ * The desktop's routes. v0.37.1 round 12 (review of round 11, finding 2): `bound`, when given, ties
+ * every request to one pairing credential (`getCredentialGeneration`): a request made after the
+ * phone re-paired is refused before it is sent (`PairingChangedError`) instead of carrying the
+ * previous pairing's data to the new desktop. A sync run uses `apiForPairing` with the pairing it
+ * started under; everything else uses `api`, bound per request to the pairing current when its
+ * route is found.
+ */
+function makeApi(bound?: number) {
+  const req = <T>(path: string, init?: Parameters<typeof request>[1]) => request<T>(path, init, 0, bound);
+  return {
+    health: () => req<HealthResponse>('/health'),
 
-  // v0.20.2 (ADR-0028): `sinceId` is the composite cursor's tiebreaker — omitted on
-  // the first page of a run, then echoed from the previous page's `nextCursorId`.
-  listObjectsSince: (since: number, sinceId = '', limit = 500) =>
-    request<ObjectsPage>(
-      `/objects?since=${since}&sinceId=${encodeURIComponent(sinceId)}&limit=${limit}`,
-      { timeoutMs: PAGE_TIMEOUT_MS },
-    ),
-  pushObject: (obj: IncomingObject) => request<TesseractObject>('/objects', { method: 'POST', body: obj }),
-  patchObject: (id: string, patch: PatchRequest) =>
-    request<TesseractObject>(`/objects/${id}`, { method: 'PATCH', body: patch }),
+    // v0.20.2 (ADR-0028): `sinceId` is the composite cursor's tiebreaker — omitted on
+    // the first page of a run, then echoed from the previous page's `nextCursorId`.
+    listObjectsSince: (since: number, sinceId = '', limit = 500) =>
+      req<ObjectsPage>(
+        `/objects?since=${since}&sinceId=${encodeURIComponent(sinceId)}&limit=${limit}`,
+        { timeoutMs: PAGE_TIMEOUT_MS },
+      ),
+    pushObject: (obj: IncomingObject) => req<TesseractObject>('/objects', { method: 'POST', body: obj }),
+    patchObject: (id: string, patch: PatchRequest) =>
+      req<TesseractObject>(`/objects/${id}`, { method: 'PATCH', body: patch }),
 
-  listCollections: () => request<Collection[]>('/collections'),
+    listCollections: () => req<Collection[]>('/collections'),
 
-  listInsights: () => request<Insight[]>('/insights?status=pending'),
+    listInsights: () => req<Insight[]>('/insights?status=pending'),
 
-  listTombstonesSince: (since: number) =>
-    request<Tombstone[]>(`/tombstones?since=${since}`, { timeoutMs: PAGE_TIMEOUT_MS }),
+    listTombstonesSince: (since: number) =>
+      req<Tombstone[]>(`/tombstones?since=${since}`, { timeoutMs: PAGE_TIMEOUT_MS }),
 
-  listAttachments: (objectId: string) => request<Attachment[]>(`/objects/${objectId}/attachments`),
-  // v0.31.12: both take a file, never bytes. An attachment is not read into memory to
-  // move it (`uploadAttachment`, `downloadAttachment`); neither transfer has a time limit.
-  downloadAttachment,
-  putAttachment: uploadAttachment,
+    listAttachments: (objectId: string) => req<Attachment[]>(`/objects/${objectId}/attachments`),
+    // v0.31.12: both take a file, never bytes. An attachment is not read into memory to
+    // move it (`uploadAttachment`, `downloadAttachment`); neither transfer has a time limit.
+    downloadAttachment: (id: string, dest: File) => downloadAttachment(id, dest, bound),
+    putAttachment: (
+      id: string,
+      objectId: string,
+      localPath: string,
+      mimeType: string | null,
+      onTransferStart?: () => void,
+    ) => uploadAttachment(id, objectId, localPath, mimeType, onTransferStart, bound),
 
-  // v0.31.8: no limit — the desktop's Sync can take minutes (unused by the app today).
-  runSync: () => request<unknown>('/sync/run', { method: 'POST', timeoutMs: null }),
+    // v0.31.8: no limit — the desktop's Sync can take minutes (unused by the app today).
+    runSync: () => req<unknown>('/sync/run', { method: 'POST', timeoutMs: null }),
 
-  // v0.11 D11 amendment (never in v0.10's original contract — see
-  // docs/records/KNOWN_ISSUES.md §v0.10/§v0.11).
-  listTags: () => request<Tag[]>('/tags'),
-  listObjectTags: (objectId: string) => request<Tag[]>(`/objects/${objectId}/tags`),
-  addTag: (objectId: string, name: string) =>
-    request<Tag>(`/objects/${objectId}/tags`, { method: 'POST', body: { name } satisfies AddTagRequest }),
-  removeTag: (objectId: string, tagId: string) =>
-    request<void>(`/objects/${objectId}/tags/${tagId}`, { method: 'DELETE' }),
-  listRelationships: (objectId: string) => request<RelationshipList>(`/objects/${objectId}/relationships`),
+    // v0.11 D11 amendment (never in v0.10's original contract — see
+    // docs/records/KNOWN_ISSUES.md §v0.10/§v0.11).
+    listTags: () => req<Tag[]>('/tags'),
+    // v0.37.1 round 3: personal romanizations (a small table, read whole each sync).
+    listRomanizeOverrides: () => req<RomanizeOverridesBody>('/romanize-overrides'),
+    putRomanizeOverrides: (body: RomanizeOverridesBody) =>
+      req<RomanizeOverridesBody>('/romanize-overrides', { method: 'PUT', body }),
+    listObjectTags: (objectId: string) => req<Tag[]>(`/objects/${objectId}/tags`),
+    addTag: (objectId: string, name: string) =>
+      req<Tag>(`/objects/${objectId}/tags`, { method: 'POST', body: { name } satisfies AddTagRequest }),
+    removeTag: (objectId: string, tagId: string) =>
+      req<void>(`/objects/${objectId}/tags/${tagId}`, { method: 'DELETE' }),
+    listRelationships: (objectId: string) => req<RelationshipList>(`/objects/${objectId}/relationships`),
 
-  // v0.27 (ADR-0042). `sendSyncReport` is how the desktop learns anything true about
-  // this phone's queue; `pollCommands` is the parked long-poll that gives a desktop
-  // "Sync now" somewhere to land. Both are about the *device*, not the Vault.
-  sendSyncReport: (body: SyncReportRequest) =>
-    request<void>('/devices/me/sync-report', { method: 'POST', body }),
-  pollCommands: (signal: AbortSignal) =>
-    request<DeviceCommandsResponse>('/devices/me/commands', { signal }),
-};
+    // v0.27 (ADR-0042). `sendSyncReport` is how the desktop learns anything true about
+    // this phone's queue; `pollCommands` is the parked long-poll that gives a desktop
+    // "Sync now" somewhere to land. Both are about the *device*, not the Vault.
+    sendSyncReport: (body: SyncReportRequest) =>
+      req<void>('/devices/me/sync-report', { method: 'POST', body }),
+    pollCommands: (signal: AbortSignal) =>
+      req<DeviceCommandsResponse>('/devices/me/commands', { signal }),
+  };
+}
+
+export const api = makeApi();
+
+/** `api`, bound to the pairing credential `generation` (see `makeApi`). */
+export function apiForPairing(generation: number): ReturnType<typeof makeApi> {
+  return makeApi(generation);
+}
 
 export type { Relationship };
