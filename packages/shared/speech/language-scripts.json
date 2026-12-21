@@ -1,0 +1,42 @@
+{
+  "_about": "v0.37.1 — the writing systems each speech language may come back in, and the letters of each script. Read by packages/shared/src/language-scripts.ts and apps/desktop/src-tauri/src/ai/scripts.rs; scripts/lib/speech-languages-at-capture.test.ts keeps the codes equal to SPEECH_LANGUAGES and SPEECH_LANGUAGE_CODES. Script names are ISO 15924. Adding a language is one entry in languages. Both lists are arrays so their order (the rank of a language, the tie-break between scripts) is the same on both sides. Ranges are inclusive Unicode code points in hex. Jpan covers kana and the CJK ideographs, so Chinese characters count as Jpan. A letter in no listed script counts as Zzzz (unknown).",
+  "languages": [
+    { "code": "en", "name": "English", "scripts": ["Latn"] },
+    { "code": "hi", "name": "Hindi", "scripts": ["Deva"] },
+    { "code": "es", "name": "Spanish", "scripts": ["Latn"] },
+    { "code": "fr", "name": "French", "scripts": ["Latn"] },
+    { "code": "de", "name": "German", "scripts": ["Latn"] },
+    { "code": "pt", "name": "Portuguese", "scripts": ["Latn"] },
+    { "code": "it", "name": "Italian", "scripts": ["Latn"] },
+    { "code": "ja", "name": "Japanese", "scripts": ["Jpan"] }
+  ],
+  "_aboutDetectionStandIns": "Languages Whisper confuses with one the user can choose: a detected key counts as its value when the value is chosen and the key is not. Device run F2 (2026-12-16): a plain Hindi memo was detected as Urdu (ur 0.68, hi 0.30).",
+  "detectionStandIns": { "ur": "hi" },
+  "scripts": [
+    { "script": "Latn", "ranges": ["0041-005A", "0061-007A", "00AA-00AA", "00BA-00BA", "00C0-00D6", "00D8-00F6", "00F8-024F", "1E00-1EFF"] },
+    { "script": "Deva", "ranges": ["0900-097F", "A8E0-A8FF"] },
+    { "script": "Jpan", "ranges": ["3040-309F", "30A0-30FF", "31F0-31FF", "3400-4DBF", "4E00-9FFF", "F900-FAFF", "FF66-FF9F"] },
+    { "script": "Arab", "ranges": ["0600-06FF", "0750-077F", "08A0-08FF", "FB50-FDFF", "FE70-FEFF"] },
+    { "script": "Cyrl", "ranges": ["0400-052F"] },
+    { "script": "Grek", "ranges": ["0370-03FF", "1F00-1FFF"] },
+    { "script": "Hebr", "ranges": ["0590-05FF"] },
+    { "script": "Armn", "ranges": ["0530-058F"] },
+    { "script": "Geor", "ranges": ["10A0-10FF"] },
+    { "script": "Beng", "ranges": ["0980-09FF"] },
+    { "script": "Guru", "ranges": ["0A00-0A7F"] },
+    { "script": "Gujr", "ranges": ["0A80-0AFF"] },
+    { "script": "Orya", "ranges": ["0B00-0B7F"] },
+    { "script": "Taml", "ranges": ["0B80-0BFF"] },
+    { "script": "Telu", "ranges": ["0C00-0C7F"] },
+    { "script": "Knda", "ranges": ["0C80-0CFF"] },
+    { "script": "Mlym", "ranges": ["0D00-0D7F"] },
+    { "script": "Sinh", "ranges": ["0D80-0DFF"] },
+    { "script": "Thai", "ranges": ["0E00-0E7F"] },
+    { "script": "Laoo", "ranges": ["0E80-0EFF"] },
+    { "script": "Tibt", "ranges": ["0F00-0FFF"] },
+    { "script": "Mymr", "ranges": ["1000-109F"] },
+    { "script": "Ethi", "ranges": ["1200-139F"] },
+    { "script": "Khmr", "ranges": ["1780-17FF"] },
+    { "script": "Hang", "ranges": ["1100-11FF", "3130-318F", "AC00-D7AF"] }
+  ]
+}

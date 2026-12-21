@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "slots": [
+    { "slot": "text", "model": "embeddinggemma-300m-q8", "fixed": true },
+    { "slot": "image", "model": "siglip2-base-patch16-256-vision-fp16", "fixed": true },
+    { "slot": "audio", "model": "whisper-large-v3-turbo-q5_0", "fixed": false },
+    { "slot": "captioning", "model": "smolvlm2-2.2b-q4km", "fixed": false },
+    { "slot": "generative", "model": "qwen3-8b-q4km", "fixed": false }
+  ],
+  "runtimes": [
+    {
+      "runtime": "llama-server",
+      "variant": "vulkan",
+      "requires": null,
+      "release": "b11247",
+      "filename": "llama-b11247-bin-win-vulkan-x64.zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11247/llama-b11247-bin-win-vulkan-x64.zip",
+      "bytes": 33077827,
+      "sha256": "2b5f479629fea7d33fdec232a67284fa0265ebcb5e4e42e5519cf13d001c8552"
+    },
+    {
+      "runtime": "whisper-server",
+      "variant": "cuda-12.4",
+      "requires": "nvidia",
+      "release": "b5130",
+      "filename": "whisper-cublas-12.4.0-bin-x64.zip",
+      "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5130/whisper-cublas-12.4.0-bin-x64.zip",
+      "bytes": 674539285,
+      "sha256": "af520ddd034d985b55dfeea3e465ed93653ba2aee1a55e865033edc548c272a7"
+    },
+    {
+      "runtime": "whisper-server",
+      "variant": "cpu",
+      "requires": null,
+      "release": "b5130",
+      "filename": "whisper-bin-x64.zip",
+      "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5130/whisper-bin-x64.zip",
+      "bytes": 8573270,
+      "sha256": "f9ec6c52a2e949b62ab51fa21d0d497958f9e41c3010c157c4e42932d5316f3c"
+    }
+  ]
+}
