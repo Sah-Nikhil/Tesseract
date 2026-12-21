@@ -17,6 +17,7 @@ import { ThemePreferenceProvider, useThemeHydrated } from '@/lib/theme-preferenc
 import { PairingGate } from '@/components/pairing-gate';
 import { Splash } from '@/components/splash';
 import { runPipelineQueue } from '@/ai/pipeline';
+import { runOrphanAudioSweep } from '@/lib/orphan-audio-sweep';
 import { startAiSetup } from '@/ai/setup/setup';
 import { useCommandChannel } from '@/api/use-command-channel';
 import { useSyncTrigger } from '@/api/use-sync-trigger';
@@ -83,6 +84,13 @@ function useAiSetupStart(enabled: boolean) {
   }, [enabled]);
 }
 
+// v0.37.2: the one clean-up of deleted memos' left-over audio, after the launch like the rest.
+function useOrphanAudioSweep(enabled: boolean) {
+  useEffect(() => {
+    if (enabled) void runOrphanAudioSweep();
+  }, [enabled]);
+}
+
 // v0.35: a test build for UI review screenshots, holding only invented data
 // (`mock/ui-fixture.ts`). Set by the test build script and nothing else; a test
 // (`scripts/lib/mobile-ui-fixture.test.ts`) checks that.
@@ -132,6 +140,7 @@ export default function RootLayout() {
   // backstop, so this is a deferral with a ceiling, not a dependency.
   usePipelineForegroundTrigger(splashDone && !UI_FIXTURE);
   useAiSetupStart(splashDone && !UI_FIXTURE);
+  useOrphanAudioSweep(splashDone && !UI_FIXTURE);
   // Sync fix (post-v0.12): before this hook, on-capture was the ONLY sync
   // trigger — a capture made while the desktop was unreachable sat unpushed
   // until the next capture happened to retry it.
