@@ -2062,5 +2062,9 @@
  {
   "input": "चाट GPT,खोलो चाट GPT।",
   "output": "ChatGPT,kholo ChatGPT."
+ },
+ {
+  "input": "अभी चैट जीपीडी खोलो, चाट जीपीटी, चेट GPT और चैट जी पी डी, फिर जीपीडी और चाट खाते हैं",
+  "output": "abhi ChatGPT kholo, ChatGPT, ChatGPT aur ChatGPT, phir jipidi aur chaat khate hain"
  }
 ]

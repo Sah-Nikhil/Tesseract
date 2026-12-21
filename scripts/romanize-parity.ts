@@ -63,6 +63,8 @@ export const EDGE_CASES: string[] = [
   'चाट GPT, फिर चाट  GPT और चाट GPT4 इंसान अर्जुन करें',
   'चाट GPTजी खोलो, चाट GPTé चाट GPT\u0301 चाट GPT३ चाट GPT𐐀',
   'चाट GPT,खोलो चाट GPT।',
+  // v0.37.2: ChatGPT with its letters misheard (device run 2026-12-22).
+  'अभी चैट जीपीडी खोलो, चाट जीपीटी, चेट GPT और चैट जी पी डी, फिर जीपीडी और चाट खाते हैं',
 ];
 
 /** Round 5: the loanword gold set's sentences, tags removed. */
@@ -94,6 +96,8 @@ export const ROMANIZER_GOLD_HASH: Record<number, string> = {
   6: 'dcca4f5c8dd062935e960e631f7bbc824b9c956a22ed41e39a3113e365a1b965',
   // 7 (round 13 review): mixed-script phrase boundaries change only the edge cases.
   7: 'dcca4f5c8dd062935e960e631f7bbc824b9c956a22ed41e39a3113e365a1b965',
+  // 8 (v0.37.2): misheard forms of ChatGPT; pinned by an edge case, no gold-set sentence changes.
+  8: 'dcca4f5c8dd062935e960e631f7bbc824b9c956a22ed41e39a3113e365a1b965',
 };
 
 export function goldOutputsHash(): string {

@@ -32,7 +32,7 @@ export { normalizeDevanagari } from './devanagari';
  * fails until it is bumped. (Known limit: an older phone that echoes words romanized by an
  * earlier revision no longer "represents" the original and drops it on the desktop.)
  */
-export const ROMANIZER_REVISION = 7;
+export const ROMANIZER_REVISION = 8;
 // 2 (round 3, 2026-12-12): a memo's Latin text starts with a capital, and personal overrides
 // (learned Latin corrections) are applied. Phones re-derive (and back-fill old memos) once.
 // 3 (round 5, 2026-12-12): English loanwords spelled in Devanagari are written in English
@@ -47,6 +47,7 @@ export const ROMANIZER_REVISION = 7;
 // in English ("क्लाइन" → "client", "रिक्वार्मेंट्स" → "requirements"), "सेट अप" is "setup", and
 // "चाट GPT" is "ChatGPT" (`latinPhrases`). Phones re-derive once.
 // 7 (round 13 review): mixed-script phrases stop at Unicode word boundaries.
+// 8 (v0.37.2, device run 2026-12-22): misheard forms of ChatGPT ("चैट जीपीडी") are written as it.
 
 // --- The setting ---------------------------------------------------------------------
 

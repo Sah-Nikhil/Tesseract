@@ -147,7 +147,7 @@
  "words": {
   "एंड": "and", "एन्ड": "and", "एप": "app", "एप्स": "apps", "रफ": "rough", "रफ़": "rough", "बट": "but",
   "ओके": "ok", "हेलो": "hello", "हैलो": "hello", "बाय": "bye", "मैम": "ma'am", "मैडम": "madam",
-  "चैटजीपीटी": "ChatGPT", "चैटजीपीटि": "ChatGPT",
+  "चैटजीपीटी": "ChatGPT", "चैटजीपीटि": "ChatGPT", "चैटजीपीडी": "ChatGPT", "चाटजीपीटी": "ChatGPT",
   "व्हाट्सएप": "WhatsApp", "व्हाट्सऐप": "WhatsApp", "वॉट्सएप": "WhatsApp", "वॉट्सऐप": "WhatsApp", "व्हाट्सअप": "WhatsApp",
   "यूट्यूब": "YouTube", "गूगल": "Google", "इंस्टाग्राम": "Instagram", "इन्स्टाग्राम": "Instagram", "फेसबुक": "Facebook", "फ़ेसबुक": "Facebook",
   "ज़ूम": "Zoom", "जूम": "Zoom", "आईफोन": "iPhone", "आईफ़ोन": "iPhone", "एंड्रॉयड": "Android", "एंड्रॉइड": "Android", "एंड्रायड": "Android",
@@ -161,11 +161,14 @@
   "गूगलपे": "Google Pay", "फोनपे": "PhonePe", "फ़ोनपे": "PhonePe", "आईपैड": "iPad", "मैकबुक": "MacBook", "कॉलर": "collar", "हॉस्टल": "hostel", "स्क्रॉल": "scroll", "डॉन": "don", "कॉम": "com", "वॉल्ट": "vault", "फॉक्स": "fox", "फ़ॉक्स": "fox", "क्लॉस": "Claus", "स्ट्रॉस": "Strauss", "वॉन": "Von", "वाईफाई": "WiFi", "वाई-फाई": "WiFi", "वाईफ़ाई": "WiFi", "ब्लूटूथ": "Bluetooth", "व्यू": "view", "रिव्यू": "review", "रीव्यू": "review"
  },
  "latinPhrases": [
-  ["चाट", "GPT", "ChatGPT"], ["चैट", "GPT", "ChatGPT"]
+  ["चाट", "GPT", "ChatGPT"], ["चैट", "GPT", "ChatGPT"], ["चेट", "GPT", "ChatGPT"]
  ],
  "phrases": [
   ["सेट अप", "setup"],
   ["चैट जीपीटी", "ChatGPT"], ["चैट जी पी टी", "ChatGPT"], ["चैट जीपीटि", "ChatGPT"],
+  ["चैट जीपीडी", "ChatGPT"], ["चैट जीबीटी", "ChatGPT"], ["चैट जीबीडी", "ChatGPT"], ["चैट जीपीती", "ChatGPT"], ["चैट जीपिटी", "ChatGPT"], ["चैट जिपीटी", "ChatGPT"], ["चैट जी पी डी", "ChatGPT"], ["चैट जी बी टी", "ChatGPT"],
+  ["चाट जीपीटी", "ChatGPT"], ["चाट जीपीटि", "ChatGPT"], ["चाट जीपीडी", "ChatGPT"], ["चाट जीबीटी", "ChatGPT"], ["चाट जीबीडी", "ChatGPT"], ["चाट जीपीती", "ChatGPT"], ["चाट जीपिटी", "ChatGPT"], ["चाट जिपीटी", "ChatGPT"], ["चाट जी पी टी", "ChatGPT"], ["चाट जी पी डी", "ChatGPT"], ["चाट जी बी टी", "ChatGPT"],
+  ["चेट जीपीटी", "ChatGPT"], ["चेट जीपीटि", "ChatGPT"], ["चेट जीपीडी", "ChatGPT"], ["चेट जीबीटी", "ChatGPT"], ["चेट जीबीडी", "ChatGPT"], ["चेट जीपीती", "ChatGPT"], ["चेट जीपिटी", "ChatGPT"], ["चेट जिपीटी", "ChatGPT"], ["चेट जी पी टी", "ChatGPT"], ["चेट जी पी डी", "ChatGPT"], ["चेट जी बी टी", "ChatGPT"],
   ["व्हाट्स एप", "WhatsApp"], ["व्हाट्स ऐप", "WhatsApp"], ["वॉट्स एप", "WhatsApp"], ["वॉट्स ऐप", "WhatsApp"], ["व्हाट्स अप", "WhatsApp"],
   ["यू ट्यूब", "YouTube"], ["टेस्टर एक्ट", "Tesseract"], ["टेसर एक्ट", "Tesseract"], ["टेस्सर एक्ट", "Tesseract"],
   ["पावर पॉइंट", "PowerPoint"], ["लिंक्ड इन", "LinkedIn"], ["फेस बुक", "Facebook"], ["आई फोन", "iPhone"], ["आई फ़ोन", "iPhone"],
