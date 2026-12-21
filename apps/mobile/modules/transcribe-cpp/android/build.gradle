@@ -1,0 +1,44 @@
+// v0.37 (ADR-0056, 2026-12-07 amendment): transcribe.cpp as a production Expo module,
+// so the phone can run the Nemotron / SraVaani class of models whisper.rn cannot.
+// Shape copied from ../../pipeline-service/android/build.gradle (autolinked from
+// ./modules, no registration anywhere), plus a CMake build (CMakeLists.txt next to this
+// file) that fetches the pinned transcribe.cpp archive, checks its SHA-256 and builds one
+// .so per CPU variant. Android arm64 only; iOS is parked (docs/plans/ios-eas-lane.md).
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.v3sper.tesseract.transcribecpp'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.transcribecpp"
+  ndkVersion rootProject.ext.has('ndkVersion') ? rootProject.ext.ndkVersion : '27.1.12297006'
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+    ndk {
+      abiFilters 'arm64-v8a'
+    }
+    externalNativeBuild {
+      cmake {
+        abiFilters 'arm64-v8a'
+        arguments '-DANDROID_STL=c++_static'
+      }
+    }
+  }
+  externalNativeBuild {
+    cmake {
+      path 'CMakeLists.txt'
+      version '3.22.1'
+    }
+  }
+}
+
+// JVM unit tests for ModelLifecycle (pure Kotlin, no device):
+//   ./gradlew :transcribe-cpp:testReleaseUnitTest   (from apps/mobile/android)
+// Not part of `bun run test`; there is no Android/Kotlin step in CI.
+dependencies {
+  testImplementation 'junit:junit:4.13.2'
+}

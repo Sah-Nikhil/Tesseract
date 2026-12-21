@@ -1,0 +1,4 @@
+# The verified transcribe.cpp archive kept between builds (android/cmake/TranscribeCppSource.cmake).
+android/.transcribe-cpp/
+# Host check build output (host/CMakeLists.txt): never committed.
+host/build/
