@@ -4957,3 +4957,26 @@ captioning model (SmolVLM2) must be installed in the test AI folder. Plan:
       real colours in dark mode. TesseractTest reproduced a colour shift in imported PNG and SVG
       images. Retest after adopting the stable Excalidraw release that includes the fix.
       See the [v0.39 known issues](KNOWN_ISSUES.md#v039--drawings-are-read-not-their-coordinates-desktop).
+
+## v0.37.2 — Phone or Desktop: the Both transcription mode is retired
+
+Test build (`TesseractTest`) on a copy of a Vault whose `config.json` says
+`"transcriptionMode": "both"` (copy the real one, or edit the copy's file before the first
+launch), with the Tesseract Test phone paired. Plan: `docs/plans/v0.37.2-phone-or-desktop.md`.
+
+- [ ] First launch: the copy's `config.json` (and `tesseract.config.json` inside the Vault) now
+  say `"transcriptionMode": "phone"`; `transcriptionModeChangedAt` is the value it had before.
+  A second launch leaves both files untouched (modified time unchanged).
+- [ ] Settings → AI models → Voice memos: "Phone memos are transcribed by" shows Phone, offers
+  only Phone and Desktop, and the hint is one line in light and dark ("The phone transcribes at
+  once. Its transcript is final." / "This desktop transcribes once the phone reaches it.").
+- [ ] Switch to Desktop here: after the phone's next contact its Settings shows Desktop. Switch
+  back to Phone: the phone follows.
+- [ ] A v0.37.1 phone build (same sync protocol; anything older gets 426 and can't sync) still in
+  Both mode (if one is at hand): its next contact
+  turns its own setting to Phone; a short memo it captured before that, marked Draft, is still
+  re-transcribed here and the phone's "Draft" label goes once it syncs.
+- [ ] A short memo recorded on the updated phone arrives here final: no transcribe job is queued
+  for it in Insights → Background work, and it is titled straight away.
+- [ ] `scripts/api-smoke.ps1` passes its `PUT /settings/transcription-mode` step against the test
+  build (and a manual `{"mode":"both"}` PUT answers `{"mode":"phone",…}`).

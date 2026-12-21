@@ -828,6 +828,10 @@ GET  /health                           -> { ok, vaultId, version, syncProtocol, 
                                             value, "both" | "phone" | "desktop". The phone adopts it on every
                                             probe unless it holds a change of its own still to send. Optional in
                                             the TS type; a MISSING value (an older desktop) is read as "both".
+                                            v0.37.2 (ADR-0061): "phone" | "desktop" only — a v0.37.2 desktop never
+                                            serves "both", so an older phone adopts "phone" (its migration). A
+                                            v0.37.2 phone reads an older desktop's "both", and a missing or unknown
+                                            value, as "phone".
                                             `pendingJobs` lets the mobile client show sync-queue depth; deciding
                                             Tailscale-vs-LAN transport by calling this over each address in turn
                                             is the mobile client's job (v0.11) — v0.10 only exposes both
@@ -956,7 +960,7 @@ POST /objects/:id/versions/:versionId/restore <- ObjectVersionRestoreRequest { m
                                             it just saved. 403 on the cleartext
                                             fallback. Path builder `objectVersionRestorePath`.
 
-PUT  /settings/transcription-mode      <- { mode: "both" | "phone" | "desktop", changedAt?: ms }
+PUT  /settings/transcription-mode      <- { mode: "phone" | "desktop" (| "both" from a phone older than v0.37.2), changedAt?: ms }
                                        -> { mode, changedAt }      (204 before v0.31.22)
                                             v0.31.11 (ADR-0050). The phone changing who transcribes its memos.
                                             Writes config.json's `transcriptionMode` (through `mutate_config`,
@@ -971,6 +975,10 @@ PUT  /settings/transcription-mode      <- { mode: "both" | "phone" | "desktop", 
                                             phone's old behaviour.
                                             400 for any other body (not JSON, no `mode`, a non-string, an
                                             unknown value); nothing is written. Its own 4KB body limit.
+                                            v0.37.2 (ADR-0061): "both" is still accepted — an older phone sends it
+                                            — and is "phone" (`TranscriptionMode::parse`): a newest-wins write of
+                                            "phone", answered with what is stored, so that phone adopts Phone.
+                                            Never a 400, which would leave its change pending for ever.
 PUT  /settings/partial-accept-after    <- { value: "1h" | "6h" | "24h" | "3d" | "never", changedAt?: ms }
                                        -> { value, changedAt }
                                             v0.37 (ADR-0058 amendment 2026-12-08). The phone changing when an
@@ -1090,7 +1098,7 @@ interface VaultConfig {
   partialAcceptAfterChangedAt: number;             // v0.37: epoch ms, when `partialAcceptAfter` was last chosen (the mode's conflict rule). 0 = never
   hindiScript: "latin" | "devanagari";             // v0.37.1 (ADR-0060 amendment 2026-12-10): the script a Hindi transcript is shown in. Default "latin" ("kya kar rahe ho", natural Hinglish); unknown values read as "latin", writes of unknown values are refused. Served on /health; changed by update_settings or PUT /settings/hindi-script; a change mirrors into `vault_meta` and re-derives every Voice Memo that has a `transcript_original` and is not the user's (no clock moves), then emits settings-changed
   hindiScriptChangedAt: number;                    // v0.37.1: epoch ms, when `hindiScript` was last chosen (the mode's conflict rule). 0 = never
-  transcriptionMode: "both" | "phone" | "desktop"; // v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Default "both" (ADR-0049: the phone drafts, the desktop finalises). A missing or unknown value READS as "both" (a strict read would fail the whole file and open FirstRun); a WRITE of an unknown value is refused, by update_settings and by PUT /settings/transcription-mode alike. Served on /health. It decides what the phone writes at capture; the desktop acts on each memo's `transcript_by`, never on this field, so a change applies to memos captured from then on
+  transcriptionMode: "phone" | "desktop";          // v0.37.2 (ADR-0061): two values; "both" (the phone drafted, the desktop finalised) is retired. A stored "both" READS as "phone" and `vault::migrate_retired_both_mode` rewrites it once at launch (idempotent, `transcriptionModeChangedAt` kept, through `mutate_config`); the default is "phone". Before v0.37.2: "both" | "phone" | "desktop". v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Default "both" (ADR-0049: the phone drafts, the desktop finalises). A missing or unknown value READS as "both" (a strict read would fail the whole file and open FirstRun); a WRITE of an unknown value is refused, by update_settings and by PUT /settings/transcription-mode alike. Served on /health. It decides what the phone writes at capture; the desktop acts on each memo's `transcript_by`, never on this field, so a change applies to memos captured from then on
   versionHistoryDays: 7 | 30 | 90 | 365 | null; // v0.35 (ADR-0055): days of Note version history kept; null = forever. Default 30 — a MISSING field reads as 30, not forever, and any other unreadable value reads as 30 too (a strict read would fail the whole file). update_settings refuses any number but the four. The prune (startup, then daily) drops versions older than this, then thins what is left: all from the last 24 h, one per clock hour for 7 days, one per UTC day before that; never a Note's newest. A plain number so a plan gate can cap it later
 }
 ```
@@ -1267,6 +1275,9 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
   speech stage dropped, pushed again with a new `modified_at`, exactly as a memo captured in
   Desktop mode. No schema or HTTP API change: the desktop already transcribes a re-pushed
   `desktop_pending` memo (`queue_desktop_transcript`).
+  **Removed in v0.37.2 (ADR-0061):** Both is retired, so no memo is handed over; an uncovered
+  memo waits on the phone with its reason and an "Add <language> in AI setup" action, which opens
+  `/ai-setup?addLanguages=<codes>` (app-local route parameter, no API change).
 
 ### v0.6 — Relationships
 - Wikilink parsing: a Tiptap extension (or a regex pass on save) detecting `[[Object Title]]` and resolving to an `object_id`, writing a `relationships` row with `origin = 'manual_wikilink'`.
@@ -1967,3 +1978,28 @@ Plan: `docs/plans/v0.37.1-hindi-latin-script.md`.
   round 4) by `update_object` when a content patch of a drawing changes its reading state
   (`drawingReading` / `drawingReadingPending` / `drawingReadingFailed`; e.g. an Undo back to a read
   scene). A mounted editor re-reads `get_object` on it.
+
+### v0.37.2 — Phone or Desktop: the "Both" transcription mode is retired (both apps, ADR-0061)
+
+- **Config:** `config.json`'s `transcriptionMode` is `"phone"` | `"desktop"`; default `"phone"`.
+  A stored `"both"` reads as `"phone"` (`TranscriptionMode::parse`, serde alias), and
+  `vault::migrate_retired_both_mode` (called by `init_from_config`) rewrites the file once,
+  through `mutate_config` and the Vault mirror, keeping `transcriptionModeChangedAt`. Idempotent:
+  it writes only while the file says `"both"`.
+- **HTTP:** `/health` never serves `"both"`. `PUT /settings/transcription-mode` still accepts
+  `"both"` from an older phone and stores/answers `"phone"` (newest wins, as before).
+- **Phone schema:** `MIGRATION_23` — `UPDATE objects SET transcription_mode_at_capture = 'phone'
+  WHERE transcription_mode_at_capture = 'both'` (queued Both-mode memos become Phone-mode memos;
+  NULL already reads as `phone`). No column, no rebuild. The phone's stored setting (AsyncStorage
+  `transcription-mode`) and the AI setup record's `selection.mode` read `both` as `phone`; the
+  setting is written back once (`isLegacyStoredMode`), stamp and pending flag kept.
+- **Shared:** `TRANSCRIPTION_MODES = ['phone', 'desktop']`, `normalizeTranscriptionMode`,
+  `RETIRED_TRANSCRIPTION_MODE`. `TranscriptBy` and `IncomingObject.transcriptBy` keep
+  `'mobile_draft'`: older phones push it, the desktop stores and serves it, and this phone's
+  drafts made before the update are still in flight.
+- **Unchanged, for back-compat:** the desktop's draft handling (`queue_desktop_transcript`, held
+  enrichment, `KEEP_TRANSCRIPT`, Sync's draft ordering) and the phone's "Draft" label, the
+  `mobile_draft` push, and the draft-replaced Diagnostics record.
+- **Removed (phone):** `transcriptByAfterPhone`, `isDraftWindow`, `HAND_TO_DESKTOP_SQL` /
+  `handMemoToDesktop` and the `desktop` action of `memoSpeechAction`. The transcribe step writes
+  `transcript_by` NULL (which also clears an earlier `'mobile_partial'`).

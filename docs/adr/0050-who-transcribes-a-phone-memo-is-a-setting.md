@@ -1,7 +1,9 @@
 # 0050 — Who transcribes a phone memo is a setting with three values
 
 **Status:** accepted (2026-09-30); **amended 2026-10-03** (see the end of this file: the
-conflict rule was wrong). Builds on [ADR-0049](0049-the-phone-drafts-the-desktop-finalises.md)
+conflict rule was wrong). **The `both` value is superseded 2026-12-11 by
+[ADR-0061](0061-phone-or-desktop-the-both-mode-is-retired.md):** two values remain, `phone` and
+`desktop`; a stored or received `both` reads as `phone`. Everything else here stands. Builds on [ADR-0049](0049-the-phone-drafts-the-desktop-finalises.md)
 (which becomes the default value) and **amends [ADR-0043](0043-the-phone-transcribes-what-it-hears.md)**
 again: the user may choose that the phone transcribes nothing. Does not change
 [ADR-0009](0009-laptop-only-backend-for-v1.md)'s guarantee that a capture is never lost.

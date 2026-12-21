@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-12-19T22:59:59.618Z — 2162/2162 passed, 0 failed
+**Last run:** 2026-12-20T03:33:59.807Z — 3305/3305 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -1287,6 +1287,25 @@ script overwrites — it always reflects the most recent run, pass or fail.
   - Error:
     ```text
     
+    ```
+  - Triage:
+
+## Run 2026-12-20T03:28:39.377Z — 2 failed / 3301 passed (cargo 2/936, bun 0/1134, jest 0/1233)
+
+- [ ] **[v0.37]** `ai::romanize::tests::v0_37_1_the_overrides_route_emits_settings_changed_when_the_merge_notifies` (cargo)
+  - Error:
+    ```text
+    thread 'ai::romanize::tests::v0_37_1_the_overrides_route_emits_settings_changed_when_the_merge_notifies' (29900) panicked at src\ai\romanize.rs:2114:67:
+    called `Option::unwrap()` on a `None` value
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ```
+  - Triage:
+
+- [ ] **[v0.37]** `server::tests::v0_37_1_round10_the_gate_sits_inside_auth_and_names_the_device_to_update` (cargo)
+  - Error:
+    ```text
+    thread 'server::tests::v0_37_1_round10_the_gate_sits_inside_auth_and_names_the_device_to_update' (4508) panicked at src\server\mod.rs:912:67:
+    called `Option::unwrap()` on a `None` value
     ```
   - Triage:
 

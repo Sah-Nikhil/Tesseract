@@ -2,6 +2,13 @@
 
 **Status:** Accepted, 2026-12-05. Amends [ADR-0044](0044-the-desktop-gets-an-audio-slot.md) and [ADR-0049](0049-the-phone-drafts-the-desktop-finalises.md).
 
+**Superseded in part 2026-12-11 by [ADR-0061](0061-phone-or-desktop-the-both-mode-is-retired.md):**
+Both mode is retired, so what this ADR says about Both-mode drafts (a shortened-window or
+cut-short phone transcript as a draft, Windows finalising phone drafts) applies only to drafts
+still in flight and to phones older than v0.37.2, and the 2026-12-10 amendment's hand-off of an
+uncovered memo to the desktop is removed: an uncovered memo waits on the phone, and its bubble
+offers to add the language in AI setup.
+
 **Number:** written as 0056 on the v0.37 branch and renumbered to 0058 when `main` (which had
 taken 0056 for libopus) was merged in, 2026-12-10. The comments in the transcribe.cpp module's
 native sources (`apps/mobile/modules/transcribe-cpp/android/`) still say ADR-0056 and mean this
