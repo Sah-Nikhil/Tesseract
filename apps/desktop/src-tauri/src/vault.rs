@@ -288,9 +288,10 @@ pub struct VaultConfig {
     /// Settings screen (`update_settings`) or the phone
     /// (`PUT /settings/transcription-mode`) may change it.
     ///
-    /// Read leniently: a missing, unknown or non-string value is `both`. A strict
-    /// read would fail the whole file, and `read_config` returning `None` sends the
-    /// app to FirstRun.
+    /// Read leniently: a missing, unknown or non-string value is the default (`phone`
+    /// since v0.37.2, was `both`), and the retired `"both"` is `phone`. A strict read
+    /// would fail the whole file, and `read_config` returning `None` sends the app to
+    /// FirstRun.
     #[serde(default, deserialize_with = "lenient_transcription_mode")]
     pub transcription_mode: TranscriptionMode,
     /// v0.31.22: when `transcription_mode` was last chosen, in epoch ms, by whichever
@@ -392,32 +393,42 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-/// v0.31.11 (ADR-0050): the three values of `VaultConfig::transcription_mode`.
+/// v0.31.11 (ADR-0050): the values of `VaultConfig::transcription_mode`.
 ///
 /// The desktop only stores and serves the setting. What it transcribes is decided
 /// per memo, by the mark the phone put on it at capture (`objects.transcript_by`:
-/// `mobile_draft`, NULL or `desktop_pending`), so a memo captured before a mode
-/// change keeps the treatment it was captured with.
+/// NULL or `desktop_pending`; `mobile_draft` from a phone that still drafts), so a memo
+/// captured before a mode change keeps the treatment it was captured with.
+///
+/// v0.37.2 (ADR-0061): two values. The third, `both` (the phone drafted a short memo's
+/// transcript and this desktop replaced it, ADR-0049), is retired: `"both"` is read as
+/// `Phone` wherever it arrives — `config.json` (rewritten once by
+/// `migrate_retired_both_mode`), an older phone's `PUT /settings/transcription-mode` —
+/// and is never written or served again. The draft handling itself stays
+/// (`jobs::queue_desktop_transcript`): older phones keep sending drafts for weeks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TranscriptionMode {
-    /// The phone transcribes at once; a short-window transcript is a draft the
-    /// desktop replaces (ADR-0049). The default.
+    /// The phone's transcript is final, short window included. The default since
+    /// v0.37.2 (it was `both`).
     #[default]
-    Both,
-    /// The phone's transcript is final, short window included.
+    #[serde(alias = "both")]
     Phone,
     /// The phone transcribes nothing; the desktop does, once the audio arrives.
     Desktop,
 }
 
+/// v0.37.2: the retired value's spelling, still found in older `config.json` files and sent
+/// by phones that have not been updated.
+pub const RETIRED_TRANSCRIPTION_MODE: &str = "both";
+
 impl TranscriptionMode {
-    /// Strict: `None` for anything but the three spellings. Writers (the patch and
+    /// Strict: `None` for anything but the known spellings. Writers (the patch and
     /// the HTTP route) refuse an unknown value; only reading the file is lenient.
+    /// v0.37.2: the retired `"both"` is known, and is `Phone` (ADR-0061).
     pub fn parse(s: &str) -> Option<Self> {
         match s {
-            "both" => Some(Self::Both),
-            "phone" => Some(Self::Phone),
+            "phone" | RETIRED_TRANSCRIPTION_MODE => Some(Self::Phone),
             "desktop" => Some(Self::Desktop),
             _ => None,
         }
@@ -440,7 +451,8 @@ where
 /// comes back as an `Err` the handler turns into one `400`, where axum's own `Json`
 /// extractor would answer 400, 415 or 422 depending on which.
 pub fn transcription_mode_from_body(body: &[u8]) -> Result<(TranscriptionMode, Option<u64>), String> {
-    const EXPECTED: &str = "expected { \"mode\": \"both\" | \"phone\" | \"desktop\" }";
+    // v0.37.2: `"both"` is still accepted (an older phone sends it) and read as `"phone"`.
+    const EXPECTED: &str = "expected { \"mode\": \"phone\" | \"desktop\" }";
     let json: serde_json::Value =
         serde_json::from_slice(body).map_err(|_| format!("the body is not JSON; {EXPECTED}"))?;
     let mode = json
@@ -512,6 +524,45 @@ pub fn set_transcription_mode(
         changed_at: cfg.transcription_mode_changed_at,
         changed,
     })
+}
+
+/// v0.37.2 (ADR-0061): the one-time migration of the retired `both` mode. Run at every
+/// launch (`init_from_config`); it writes only when `config.json` still says `"both"`, so
+/// it is idempotent. The read already turns `"both"` into `Phone`; this makes the file say
+/// so, through `mutate_config` like every config write (the phone's PUT may land at the same
+/// moment), so `"both"` never reaches the Vault's mirror or a later reader again.
+///
+/// The stamp (`transcriptionModeChangedAt`) is **kept**: a migration stamped now would beat
+/// a newer real choice made on a phone that was away (and the phone maps its own `both` to
+/// `phone` without re-stamping either, so equal stamps never disagree). Returns whether it
+/// wrote.
+pub fn migrate_retired_both_mode(app: &AppHandle) -> bool {
+    let Ok(path) = config_path(app) else { return false };
+    migrate_retired_both_mode_at(&path, |cfg| remember_vault(app, cfg))
+}
+
+/// The migration over an explicit path, so a test runs it on a real file.
+fn migrate_retired_both_mode_at(path: &Path, mirror: impl FnOnce(&VaultConfig)) -> bool {
+    let says_both = |path: &Path| {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .is_some_and(|json| json.get("transcriptionMode").and_then(|v| v.as_str()) == Some(RETIRED_TRANSCRIPTION_MODE))
+    };
+    if !says_both(path) {
+        return false;
+    }
+    // Checked again under the lock: another writer may have rewritten the file meanwhile.
+    mutate_config_at(
+        path,
+        |_cfg| {
+            // `cfg` was read through the lenient reader, so its mode is already `Phone`.
+            Ok(if says_both(path) { Mutation::Write(true) } else { Mutation::Keep(false) })
+        },
+        mirror,
+    )
+    .map(|(_, wrote)| wrote)
+    .unwrap_or(false)
 }
 
 /// v0.37 (ADR-0058, 2026-12-08): the values of `VaultConfig::partial_accept_after`, in the
@@ -1354,6 +1405,8 @@ pub fn init_from_config(app: &AppHandle, state: &AppState) {
             cfg
         }
     };
+    // v0.37.2 (ADR-0061): a config still on the retired `both` mode says `phone` from now on.
+    migrate_retired_both_mode(app);
     let dir = PathBuf::from(&cfg.vault_path);
     if !dir.is_dir() {
         return;
@@ -2076,25 +2129,39 @@ mod tests {
     // --- v0.31.11 (ADR-0050): who transcribes a phone memo is a setting ---
 
     /// A config written before the field existed, and a fresh Vault, are both
-    /// `both` (ADR-0049's behaviour, unchanged for anyone who never chooses).
+    /// `phone` since v0.37.2 (ADR-0061; they were `both`, which is retired).
     #[test]
-    fn v0_31_11_transcription_mode_defaults_to_both() {
+    fn v0_37_2_transcription_mode_defaults_to_phone() {
         let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
         let cfg: VaultConfig = serde_json::from_str(old).unwrap();
-        assert_eq!(cfg.transcription_mode, TranscriptionMode::Both);
-        assert_eq!(fresh_config(Path::new("C:/vault"), None).transcription_mode, TranscriptionMode::Both);
+        assert_eq!(cfg.transcription_mode, TranscriptionMode::Phone);
+        assert_eq!(fresh_config(Path::new("C:/vault"), None).transcription_mode, TranscriptionMode::Phone);
+    }
+
+    /// v0.37.2 (ADR-0061): a config on the retired `both` reads as `phone`, stamp kept, and is
+    /// never written back as `both`.
+    #[test]
+    fn v0_37_2_a_stored_both_reads_as_phone_and_is_written_as_phone() {
+        let text = r#"{"vaultPath":"C:/vault","transcriptionMode":"both","transcriptionModeChangedAt":1234}"#;
+        let cfg: VaultConfig = serde_json::from_str(text).unwrap();
+        assert_eq!(cfg.transcription_mode, TranscriptionMode::Phone);
+        assert_eq!(cfg.transcription_mode_changed_at, 1234);
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["transcriptionMode"], "phone");
+        // The derived reader (used by nothing today) agrees with the lenient one.
+        assert_eq!(serde_json::from_str::<TranscriptionMode>(r#""both""#).unwrap(), TranscriptionMode::Phone);
     }
 
     /// An unknown value must not fail the file: `read_config` would return `None`
-    /// and the app would open FirstRun on a Vault that is fine. It reads as `both`,
-    /// whatever JSON type it is, and the rest of the config still loads.
+    /// and the app would open FirstRun on a Vault that is fine. It reads as the default
+    /// (`phone` since v0.37.2), whatever JSON type it is, and the rest of the config still
+    /// loads.
     #[test]
-    fn v0_31_11_an_unknown_transcription_mode_reads_as_both() {
+    fn v0_31_11_an_unknown_transcription_mode_reads_as_the_default() {
         for bad in [r#""laptop""#, r#""Desktop""#, r#""""#, "7", "null", "true", r#"{"mode":"phone"}"#] {
             let text = format!(r#"{{"vaultPath":"C:/vault","theme":"dark","transcriptionMode":{bad}}}"#);
             let cfg: VaultConfig = serde_json::from_str(&text)
                 .unwrap_or_else(|e| panic!("transcriptionMode {bad} failed the whole config: {e}"));
-            assert_eq!(cfg.transcription_mode, TranscriptionMode::Both, "{bad}");
+            assert_eq!(cfg.transcription_mode, TranscriptionMode::Phone, "{bad}");
             assert_eq!(cfg.theme, "dark", "the other fields still load");
         }
     }
@@ -2228,12 +2295,11 @@ mod tests {
         assert_eq!(serde_json::to_value(&cfg).unwrap()["hindiScript"], "devanagari");
     }
 
-    /// The three values survive a write and a read, spelled as the contract spells
-    /// them (`/health` and the phone read the same strings).
+    /// The values survive a write and a read, spelled as the contract spells them
+    /// (`/health` and the phone read the same strings). v0.37.2: two of them.
     #[test]
     fn v0_31_11_transcription_mode_round_trips_as_the_contract_strings() {
         for (mode, spelled) in [
-            (TranscriptionMode::Both, "both"),
             (TranscriptionMode::Phone, "phone"),
             (TranscriptionMode::Desktop, "desktop"),
         ] {
@@ -2250,10 +2316,10 @@ mod tests {
     /// `PUT /settings/transcription-mode`'s validation. The handler maps every
     /// `Err` here to a 400 and writes nothing.
     #[test]
-    fn v0_31_11_the_route_accepts_only_the_three_modes() {
+    fn v0_31_11_the_route_accepts_only_the_known_modes() {
         assert_eq!(
-            transcription_mode_from_body(br#"{"mode":"both"}"#),
-            Ok((TranscriptionMode::Both, None)),
+            transcription_mode_from_body(br#"{"mode":"desktop"}"#),
+            Ok((TranscriptionMode::Desktop, None)),
             "v0.31.22: a phone older than this phase sends no changedAt"
         );
         assert_eq!(
@@ -2274,6 +2340,7 @@ mod tests {
         for bad in [
             &br#"{"mode":"laptop"}"#[..],
             br#"{"mode":"Desktop"}"#,
+            br#"{"mode":"Both"}"#,
             br#"{"mode":" phone"}"#,
             br#"{"mode":""}"#,
             br#"{"mode":null}"#,
@@ -2478,7 +2545,7 @@ mod tests {
     /// user did", which is exactly the case where that is false.
     #[test]
     fn v0_31_22_the_newest_transcription_mode_change_wins() {
-        use TranscriptionMode::{Both, Desktop, Phone};
+        use TranscriptionMode::{Desktop, Phone};
 
         // The phone chose at 1000 while offline; the desktop chose at 2000. The phone's
         // PUT arrives now and must lose.
@@ -2492,6 +2559,70 @@ mod tests {
         assert!(!mode_change_wins((Phone, 1000), (Phone, 5000)));
         assert!(!mode_change_wins((Phone, 5000), (Phone, 1000)));
         // A config written before this phase stamps 0, so the first stamped change wins.
-        assert!(mode_change_wins((Both, 0), (Phone, 1)));
+        assert!(mode_change_wins((Desktop, 0), (Phone, 1)));
+    }
+
+    /// v0.37.2 (ADR-0061): a phone that has not been updated still sends `"both"`. It is a
+    /// newest-wins write of `phone` — never a 400, which would leave that phone's change
+    /// pending and re-sent on every probe — and the answer (`phone`) makes it adopt Phone.
+    #[test]
+    fn v0_37_2_an_older_phone_sending_both_is_stored_and_answered_as_phone() {
+        let (mode, at) = transcription_mode_from_body(br#"{"mode":"both","changedAt":3000}"#).unwrap();
+        assert_eq!((mode, at), (TranscriptionMode::Phone, Some(3000)));
+        let no_stamp = transcription_mode_from_body(br#"{"mode":"both"}"#).unwrap();
+        assert_eq!(no_stamp, (TranscriptionMode::Phone, None));
+        // Newer than a stored Desktop: it becomes Phone.
+        assert!(mode_change_wins((TranscriptionMode::Desktop, 2000), (mode, 3000)));
+        // Older than it: Desktop stays and is the answer.
+        assert!(!mode_change_wins((TranscriptionMode::Desktop, 4000), (mode, 3000)));
+        // Already Phone (every migrated desktop): not a write, and the answer is Phone.
+        assert!(!mode_change_wins((TranscriptionMode::Phone, 1000), (mode, 3000)));
+        // And the Settings patch reads it the same way, should an old UI build send it.
+        let mut cfg = fresh_config(Path::new("C:/vault"), None);
+        cfg.transcription_mode = TranscriptionMode::Desktop;
+        apply_transcription_mode(&mut cfg, "both").unwrap();
+        assert_eq!(cfg.transcription_mode, TranscriptionMode::Phone);
+    }
+
+    /// v0.37.2 (ADR-0061): `config.json` on the retired mode is rewritten once, as `phone`,
+    /// with its stamp and every other field kept; a second run, or a config on `phone` or
+    /// `desktop`, writes nothing.
+    #[test]
+    fn v0_37_2_the_both_mode_migration_rewrites_config_once() {
+        let dir = std::env::temp_dir().join(format!("tsr_retire_both_{}", Uuid::now_v7()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        fs::write(
+            &path,
+            r#"{"vaultPath":"C:/vault","theme":"dark","serverEnabled":true,"transcriptionMode":"both","transcriptionModeChangedAt":1234,"vaultId":"v-1"}"#,
+        )
+        .unwrap();
+
+        let mut mirrored = 0;
+        assert!(migrate_retired_both_mode_at(&path, |_| mirrored += 1), "the first run writes");
+        assert_eq!(mirrored, 1, "the Vault's mirror is refreshed with the file");
+        let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["transcriptionMode"], "phone");
+        assert_eq!(json["transcriptionModeChangedAt"], 1234, "the stamp is not moved");
+        assert_eq!(json["theme"], "dark");
+        assert_eq!(json["serverEnabled"], true);
+        assert_eq!(json["vaultId"], "v-1");
+
+        let after = fs::read_to_string(&path).unwrap();
+        assert!(!migrate_retired_both_mode_at(&path, |_| mirrored += 1), "a second run writes nothing");
+        assert_eq!(fs::read_to_string(&path).unwrap(), after);
+        assert_eq!(mirrored, 1);
+
+        for kept in ["phone", "desktop"] {
+            let text = format!(r#"{{"vaultPath":"C:/vault","transcriptionMode":"{kept}","transcriptionModeChangedAt":9}}"#);
+            fs::write(&path, &text).unwrap();
+            assert!(!migrate_retired_both_mode_at(&path, |_| mirrored += 1), "{kept} is left alone");
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+        // No config at all (FirstRun) is not an error.
+        let _ = fs::remove_file(&path);
+        assert!(!migrate_retired_both_mode_at(&path, |_| mirrored += 1));
+        assert_eq!(mirrored, 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

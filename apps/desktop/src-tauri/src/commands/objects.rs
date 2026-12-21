@@ -3087,6 +3087,37 @@ mod tests {
         assert_eq!(jobs_of(&v.conn, &fin, "transcribe"), 0, "a final transcript is not redone");
     }
 
+    /// v0.37.2 (ADR-0061): Both is retired, but a phone that has not been updated keeps
+    /// capturing in it and pushing short-window drafts for weeks. A v0.37.2 desktop (whose
+    /// own setting can no longer say `both`) still holds such a memo's title, transcribes it
+    /// once its audio is here, replaces the draft with its own transcript, and keeps that
+    /// against a late draft push: the server side of ADR-0049 is unchanged.
+    #[test]
+    fn v0_37_2_an_older_phones_draft_is_still_finalised() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "I'm going to go.", Some("mobile_draft"))).unwrap();
+        upload_audio(&v, &id);
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1, "the desktop transcribes the draft");
+        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 0, "no title from the draft");
+        assert_eq!(fetch_one(&v.conn, &id).unwrap().transcript_by.as_deref(), Some("mobile_draft"));
+
+        crate::jobs::write_desktop_transcript(&v.conn, &id, "Queue growth test. Water the fern.", now_ms()).unwrap();
+        let desktop = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(desktop.transcript_by.as_deref(), Some("desktop"));
+        let late = memo_push(&id, desktop.modified_at + 60_000, "I'm going to go.", Some("mobile_draft"));
+        let after = upsert_object_core(&v.conn, &late).unwrap();
+        assert_eq!(after.content, desktop.content, "a late draft never replaces the desktop's words");
+        assert_eq!(after.transcript_by.as_deref(), Some("desktop"));
+
+        // A new phone's push is final (no mark): nothing to redo, enriched at once.
+        let fin = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&fin, 100, "a short memo", None)).unwrap();
+        upload_audio(&v, &fin);
+        assert_eq!(jobs_of(&v.conn, &fin, "transcribe"), 0, "a Phone-mode transcript is final");
+        assert_eq!(jobs_of(&v.conn, &fin, "title_summary"), 1);
+    }
+
     /// Title, summary and embedding for a draft wait for the desktop's transcript (a
     /// final memo gets them at once), and a draft whose transcribe job failed for good
     /// is no longer held: it is enriched from the draft, with no new job beside it.

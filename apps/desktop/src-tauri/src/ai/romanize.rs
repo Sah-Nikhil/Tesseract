@@ -2109,7 +2109,8 @@ mod tests {
     /// notifies (the decision itself is tested above).
     #[test]
     fn v0_37_1_the_overrides_route_emits_settings_changed_when_the_merge_notifies() {
-        let src = include_str!("../server/handlers.rs");
+        // A Windows checkout can hold CRLF; the end of the function is found by an LF boundary.
+        let src = include_str!("../server/handlers.rs").replace("\r\n", "\n");
         let start = src.find("pub(crate) async fn put_romanize_overrides").unwrap();
         let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
         assert!(body.contains("merge_overrides_notify(conn, &body.overrides, &mut || changed = true)"));

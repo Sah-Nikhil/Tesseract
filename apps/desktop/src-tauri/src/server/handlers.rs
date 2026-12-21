@@ -68,9 +68,11 @@ pub(crate) struct HealthResponse {
     /// next probe instead of only at pairing time. Authenticated like the rest of
     /// `/health`, so only a paired phone ever sees it.
     desktop_name: Option<String>,
-    /// v0.31.11 (ADR-0050): who transcribes a phone memo, `"both"`, `"phone"` or
-    /// `"desktop"`. The phone reads it on every probe and adopts it unless it holds
-    /// a change of its own still to send (`PUT /settings/transcription-mode`).
+    /// v0.31.11 (ADR-0050): who transcribes a phone memo, `"phone"` or `"desktop"`
+    /// (v0.37.2, ADR-0061: never the retired `"both"`). The phone reads it on every probe
+    /// and adopts it unless it holds a change of its own still to send
+    /// (`PUT /settings/transcription-mode`). An older phone adopts `"phone"` from it, which
+    /// is its migration off Both.
     transcription_mode: crate::vault::TranscriptionMode,
     /// v0.31.22: when that mode was chosen, epoch ms. The phone compares it with the time
     /// of its own pending change and the newer one wins, instead of the phone's winning
@@ -1201,8 +1203,8 @@ mod tests {
     #[test]
     fn v0_31_11_health_carries_the_transcription_mode() {
         use crate::vault::TranscriptionMode;
+        // v0.37.2: two values; `"both"` is never served.
         for (mode, spelled) in [
-            (TranscriptionMode::Both, "both"),
             (TranscriptionMode::Phone, "phone"),
             (TranscriptionMode::Desktop, "desktop"),
         ] {

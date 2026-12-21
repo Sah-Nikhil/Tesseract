@@ -825,7 +825,7 @@ export interface VaultConfig {
   canvasOpenMode: CanvasOpenMode;
   canvasReadableZoom: number;
   // v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Default
-  // "both". The phone can change it too (`PUT /settings/transcription-mode`), which
+  // "phone" (v0.37.2, ADR-0061: "both" is retired and read as "phone"). The phone can change it too (`PUT /settings/transcription-mode`), which
   // arrives here as `SETTINGS_CHANGED_EVENT`.
   transcriptionMode: TranscriptionMode;
   // v0.37 (ADR-0058, 2026-12-08): when an incomplete phone transcript is kept as it is.

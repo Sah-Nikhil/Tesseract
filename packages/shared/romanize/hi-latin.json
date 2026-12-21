@@ -1,5 +1,5 @@
 {
-  "about": "v0.37.1 (ADR-0057, 2026-12-10 amendment): the data both Hindi romanizers read — packages/shared/src/hindi-script.ts (both apps' TypeScript) and apps/desktop/src-tauri/src/ai/romanize.rs (the desktop's Rust, through include_str!). Change it here only; romanize-parity.json (bun run romanize:parity) then pins what both must write. Vowel codes: a (inherent), A (aa), i, I (ii), u, U (uu), R (ri), e, E (ai), o, O (au).",
+  "about": "v0.37.1 (ADR-0060, 2026-12-10 amendment): the data both Hindi romanizers read — packages/shared/src/hindi-script.ts (both apps' TypeScript) and apps/desktop/src-tauri/src/ai/romanize.rs (the desktop's Rust, through include_str!). Change it here only; romanize-parity.json (bun run romanize:parity) then pins what both must write. Vowel codes: a (inherent), A (aa), i, I (ii), u, U (uu), R (ri), e, E (ai), o, O (au).",
   "consonants": {
     "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n",
     "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "n",
