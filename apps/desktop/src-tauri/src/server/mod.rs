@@ -907,13 +907,14 @@ mod tests {
     /// the report handler stores the desktop's sentence for an incompatible phone.
     #[test]
     fn v0_37_1_round10_the_gate_sits_inside_auth_and_names_the_device_to_update() {
-        let src = include_str!("mod.rs");
+        // A Windows checkout can hold CRLF; the scans below look for an LF function end.
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
         let start = src.find("fn authenticated(app: AppHandle)").unwrap();
         let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
         let gate = body.find("from_fn_with_state(app.clone(), compat_middleware)").expect("gate layered");
         let auth = body.find("from_fn_with_state(app, auth_middleware)").expect("auth layered");
         assert!(gate < auth, "auth must be the outer layer");
-        let handlers = include_str!("handlers.rs");
+        let handlers = include_str!("handlers.rs").replace("\r\n", "\n");
         let report = &handlers[handlers.find("pub(crate) async fn sync_report").unwrap()..];
         let report = &report[..report.find("\n}\n").unwrap()];
         assert!(report.contains("super::compat::device_status(compat)"));
