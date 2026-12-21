@@ -46,6 +46,9 @@ export interface MemoBubbleInput {
   /** v0.37: the stored `pipeline_error`, so a saved-but-incomplete transcript
    *  (`INCOMPLETE_TRANSCRIPT_REASON`) can be told from a failure. */
   pipelineError?: string | null;
+  /** v0.37.2: the desktop's reason for a transcription it gave up on (`desktopTranscribeError`,
+   *  pulled), or null. */
+  desktopTranscribeError?: string | null;
 }
 
 export type MemoStatus =
@@ -63,8 +66,9 @@ export interface MemoBubbleView {
   status: MemoStatus | null;
   /** `transcript` shows the text; `noTranscript` says there is none; `hidden` draws
    *  nothing because the status line ("Transcribing…") already answers it;
-   *  `waitingForDesktop` (v0.31.11) says the desktop is the one that will write it. */
-  body: 'transcript' | 'noTranscript' | 'hidden' | 'waitingForDesktop';
+   *  `waitingForDesktop` (v0.31.11) says the desktop is the one that will write it;
+   *  `desktopFailed` (v0.37.2) says the desktop tried and gave up (`desktopFailureText`). */
+  body: 'transcript' | 'noTranscript' | 'hidden' | 'waitingForDesktop' | 'desktopFailed';
   tags: string[];
   /** Whether `tags` are the phone's ungrounded draft (drawn with the draft dot). */
   draftTags: boolean;
@@ -131,8 +135,80 @@ export function isWaitingForDesktop(transcriptBy: TranscriptBy | null | undefine
   return !hasTranscript && transcriptBy === 'desktop_pending';
 }
 
-/** The line a memo shows in place of a transcript it does not have. */
-export function missingTranscriptLabel(transcriptBy: TranscriptBy | null | undefined, fallback: string): string {
+/** v0.37.2: what a memo says when the desktop gave up on transcribing it (any reason but a
+ *  wrong script, which says so in its own words). */
+export const DESKTOP_FAILED_LABEL = "The desktop couldn't transcribe this memo.";
+
+/** v0.37.2: the way out of a wrong-script failure. The phone has no way to ask the desktop to
+ *  run a memo again, so it points there: the desktop's Memo View shows the message with its own
+ *  "Transcribe again" (`MemoView.tsx`, `wrongScript`). */
+export const DESKTOP_RETRY_HINT = 'Transcribe it again on the desktop.';
+
+/** v0.37.2 review round 2 (S6): the way out of any other failure. The desktop's Memo View has no
+ *  per-memo button for it; the failed job is retried from Insights → Background work's "Retry
+ *  failed jobs" (`JobQueueView.tsx`), and the launch retry runs it again too. */
+export const DESKTOP_RETRY_FAILED_HINT = 'Retry it on the desktop: Insights → Background work → Retry failed jobs.';
+
+/** The hint under `desktopFailureText(reason)`. */
+export function desktopRetryHint(reason: string): string {
+  return isWrongScriptMessage(reason) ? DESKTOP_RETRY_HINT : DESKTOP_RETRY_FAILED_HINT;
+}
+
+/** Longest desktop reason shown as it is; longer ones are server output, not a sentence. */
+const READABLE_REASON_MAX = 100;
+
+/**
+ * v0.37.2: the desktop's reason as a short sentence ("No speech found in the recording."), or
+ * null when it is not one a person can read: empty, several lines, long, or carrying markup,
+ * JSON or a path (a model server's raw output). The job's reasons are lower-case fragments.
+ */
+export function readableDesktopReason(reason: string | null | undefined): string | null {
+  const text = (reason ?? '').trim().replace(/\.+$/, '');
+  if (text === '' || text.length > READABLE_REASON_MAX || /[\n\r{}<>[\]\\/`|]/.test(text) || /https?:/i.test(text)) {
+    return null;
+  }
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+}
+
+/**
+ * v0.37.2: the line a memo the desktop gave up on shows in place of its transcript. A
+ * wrong-script failure is the desktop's exact message ("Couldn't transcribe this memo in
+ * Hindi."), the same words the desktop and a Phone-mode memo show; any other failure is
+ * `DESKTOP_FAILED_LABEL`, followed by the reason when it reads as a sentence.
+ */
+export function desktopFailureText(reason: string): string {
+  if (isWrongScriptMessage(reason)) return reason.trim();
+  const readable = readableDesktopReason(reason);
+  return readable ? `${DESKTOP_FAILED_LABEL} ${readable}` : DESKTOP_FAILED_LABEL;
+}
+
+/**
+ * v0.37.2 review round 2 (S8): the desktop's reason, when a surface should show it — one rule for
+ * the Stream bubble and the memo screen. Only for a memo the phone left to the desktop
+ * (`desktop_pending`, the requested scope; the desktop serves it for no other memo either), only
+ * while there is no transcript, and never while this phone has a speech step of its own on the memo
+ * (queued, running or failed): that line is the truer one, as in the bubble's waiting rule.
+ */
+export function desktopFailureFor(memo: {
+  transcriptBy: TranscriptBy | null | undefined;
+  hasTranscript: boolean;
+  /** The mobile-local `pending_pipeline`. */
+  stage: string | null | undefined;
+  desktopTranscribeError: string | null | undefined;
+}): string | null {
+  if (memo.transcriptBy !== 'desktop_pending' || memo.hasTranscript || !memo.desktopTranscribeError) return null;
+  if (memo.stage != null && needsWhisper(parseStage(memo.stage).step)) return null;
+  return memo.desktopTranscribeError;
+}
+
+/** The line a memo shows in place of a transcript it does not have. v0.37.2: a failure the
+ *  desktop reported (already passed through `desktopFailureFor`) wins over waiting for it. */
+export function missingTranscriptLabel(
+  transcriptBy: TranscriptBy | null | undefined,
+  fallback: string,
+  desktopFailure?: string | null,
+): string {
+  if (desktopFailure) return `${desktopFailureText(desktopFailure)} ${desktopRetryHint(desktopFailure)}`;
   return isWaitingForDesktop(transcriptBy, false) ? WAITING_FOR_DESKTOP_LABEL : fallback;
 }
 
@@ -168,13 +244,22 @@ export function memoBubbleView(input: MemoBubbleInput): MemoBubbleView {
   // v0.31.11: a memo left for the desktop has no stage, so no status line, no retry
   // and no Whisper download to offer. Behind the phone's own transcribing line on
   // purpose: if this phone is somehow working on it, that is the truer thing to say.
+  // v0.37.2: a failure the desktop reported replaces the waiting line (and "No transcript"):
+  // the desktop tried and gave up, so nothing is coming until someone transcribes it again.
   const body: MemoBubbleView['body'] = input.hasTranscript
     ? 'transcript'
     : status !== null && needsWhisper(status.step)
       ? 'hidden'
-      : isWaitingForDesktop(input.transcriptBy, input.hasTranscript)
-        ? 'waitingForDesktop'
-        : 'noTranscript';
+      : desktopFailureFor({
+            transcriptBy: input.transcriptBy,
+            hasTranscript: input.hasTranscript,
+            stage,
+            desktopTranscribeError: input.desktopTranscribeError,
+          })
+        ? 'desktopFailed'
+        : isWaitingForDesktop(input.transcriptBy, input.hasTranscript)
+          ? 'waitingForDesktop'
+          : 'noTranscript';
 
   // Tags follow whoever wrote the title. A desktop-enriched memo shows the Vault's
   // tags, because the desktop replaces the phone's draft tags (v0.12 D5) and the

@@ -26,6 +26,7 @@ import { isStepAborted, NEVER_ABORTED, runEngineCall, StepAbortedError, type Ste
 import { readGgufLanguages, transcribeCpp } from './transcribeCpp'
 import { runTranscribeCpp, transcribeCppThreads } from './transcribeCppSpeech'
 import { recordTiming } from './timingLog'
+import { recordScriptCheck } from './scriptCheckLog'
 import type { TranscriptResult } from './types'
 import { audioCtxFor, audioSecondsOf, dropRepeatedSegments, WAV_HEAD_BYTES, wavDurationSeconds } from './whisperWindow'
 import { segmentsToStore, wholeMemoSegment } from '@/lib/transcript-segments'
@@ -339,12 +340,22 @@ export async function transcribeAudio(
   // languages use (Hindi heard as Urdu, written in Arabic script) is decoded again in the memo's
   // language, when the engine can be told that language at all; still wrong, nothing is stored
   // and the step fails with "Couldn't transcribe this memo in Hindi." (`WrongScriptError`).
+  // v0.37.2 (the user's decision of 2026-12-21): each such memo is counted, rescued or failed, in
+  // Diagnostics (`scriptCheckLog.ts`), to decide whether the script converter is worth building.
   const resolved = model
-  const retry = await retryInMemoScript(languages, language, run, (target) => takesLanguage(resolved.candidate, target), async (target) => {
-    const result = await runSpeech(resolved.candidate, resolved.path, wavPath, target, abort)
-    abort.throwIfAborted()
-    return result
-  })
+  const memoId = opts.memoId
+  const retry = await retryInMemoScript(
+    languages,
+    language,
+    run,
+    (target) => takesLanguage(resolved.candidate, target),
+    async (target) => {
+      const result = await runSpeech(resolved.candidate, resolved.path, wavPath, target, abort)
+      abort.throwIfAborted()
+      return result
+    },
+    memoId ? (check) => recordScriptCheck({ ...check, memoId, at: Date.now(), languages: [...languages] }) : undefined,
+  )
   run = retry.result
   const redecodeIn = retry.redecodedIn
   const totalLoadMs = retry.loadMs

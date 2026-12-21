@@ -9,6 +9,8 @@ import { useModelReadiness, useSetupLanguages } from '@/hooks/useModels';
 import { ADD_LANGUAGES_PARAM, coverageIncludes, uncoveredMemoPrompt } from '@/ai/setup/memoCoverage';
 import { missingModelLabel, needsWhisper, parseStage, stageLabel } from '@/ai/pipelineStage';
 import {
+  desktopFailureText,
+  desktopRetryHint,
   draftSupersededByDesktop,
   isIncompleteTranscriptMark,
   isWrongScriptMark,
@@ -233,6 +235,7 @@ function VoiceMemoBubble({
     speechWaitReason: speechWait?.reason ?? null,
     speechWaitAction: speechWait?.actionLabel ?? null,
     pipelineError: object.pipelineError,
+    desktopTranscribeError: object.desktopTranscribeError ?? null,
   });
 
   return (
@@ -284,7 +287,16 @@ function VoiceMemoBubble({
             ? transcript
             : view.body === 'waitingForDesktop'
               ? WAITING_FOR_DESKTOP_LABEL
-              : 'No transcript'}
+              : view.body === 'desktopFailed'
+                ? desktopFailureText(object.desktopTranscribeError ?? '')
+                : 'No transcript'}
+        </Text>
+      )}
+      {/* v0.37.2: the desktop gave up on this memo. Nothing on the phone can ask it to run the
+          memo again, so the hint says where on the desktop to do it; no tap here. */}
+      {view.body === 'desktopFailed' && (
+        <Text className="text-xs text-muted-foreground mt-0.5">
+          {desktopRetryHint(object.desktopTranscribeError ?? '')}
         </Text>
       )}
       {view.tags.length > 0 && (

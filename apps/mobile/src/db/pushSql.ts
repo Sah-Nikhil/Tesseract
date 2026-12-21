@@ -36,12 +36,39 @@ export const CLEAR_OBJECT_PUSH_SQL = 'UPDATE objects SET needs_push = 0 WHERE id
 export const CLEAR_ATTACHMENT_PUSH_SQL =
   'UPDATE attachments SET needs_push = 0, file_path = ? WHERE id = ? AND file_path = ?';
 
-/** Clear only metadata belonging to the revision acknowledged by the desktop. */
+/**
+ * v0.37.2 review round 2 (B2): the desktop's reason for a failed transcription, taken from an
+ * ordinary push answer, only while the phone's row is still the pending revision that was sent.
+ * A pull skips a row with something to push, so without this the answer is the only place a
+ * reason (or its clear) recorded while the row was pending arrives, and its watermark is already
+ * behind the phone's cursor. Run before `CLEAR_OBJECT_PUSH_SQL`, in the same transaction.
+ */
+export const APPLY_ACK_DESKTOP_ERROR_SQL =
+  'UPDATE objects SET desktop_transcribe_error = ? WHERE id = ? AND modified_at = ? AND needs_push = 1';
+
+/** `APPLY_ACK_DESKTOP_ERROR_SQL` for the answer's explicit null (the desktop cleared it). */
+export const CLEAR_ACK_DESKTOP_ERROR_SQL =
+  'UPDATE objects SET desktop_transcribe_error = NULL WHERE id = ? AND modified_at = ? AND needs_push = 1';
+
+/** v0.37.2 review round 2 (B2): the desktop-owned reason a push answer carries, read from the
+ *  answer as the push loop hands it over (`unknown`). Absent, or not a string or null: none. */
+export function answerDesktopError(answer: unknown): { desktopTranscribeError?: string | null } {
+  if (typeof answer !== 'object' || answer === null || !('desktopTranscribeError' in answer)) return {};
+  const value = (answer as { desktopTranscribeError: unknown }).desktopTranscribeError;
+  return typeof value === 'string' || value === null ? { desktopTranscribeError: value } : {};
+}
+
+/** Clear only metadata belonging to the revision acknowledged by the desktop. v0.37.2: and take
+ *  the answer's desktop-owned reason (`desktopTranscribeError`; null clears, absent keeps). */
 export async function acknowledgeObjectPush(
   execute: (sql: string, params: (string | number)[]) => Promise<{ rowsAffected?: number }>,
   id: string,
   modifiedAt: number,
+  answer?: { desktopTranscribeError?: string | null },
 ): Promise<void> {
+  const reason = answer?.desktopTranscribeError;
+  if (typeof reason === 'string') await execute(APPLY_ACK_DESKTOP_ERROR_SQL, [reason, id, modifiedAt]);
+  else if (reason === null) await execute(CLEAR_ACK_DESKTOP_ERROR_SQL, [id, modifiedAt]);
   const result = await execute(CLEAR_OBJECT_PUSH_SQL, [id, modifiedAt]);
   if ((result.rowsAffected ?? 0) === 0) return;
   await execute(DROP_SENT_CLEAR_SQL, [id]);

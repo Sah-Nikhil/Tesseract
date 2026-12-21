@@ -11,6 +11,8 @@ import { ScreenHeader } from '@/components/ui/screen-header';
 import { Text } from '@/components/ui/text';
 import { formatMs, formatTimingLine, isTimedStep, memoTotalMs } from '@/ai/pipelineTimings';
 import { clearTimings, getTimings, hydrateTimings, subscribeTimings } from '@/ai/timingLog';
+import { formatScriptCheckLine, formatScriptCounts } from '@/ai/scriptChecks';
+import { getScriptChecks, hydrateScriptChecks, subscribeScriptChecks } from '@/ai/scriptCheckLog';
 import { isLabBenchmarkRunning, isLabBuild, runLabBenchmark } from '@/ai/setup/labBenchmark';
 import { labHintParam, labVariantParam } from '@/ai/setup/labCatalog';
 
@@ -36,9 +38,11 @@ export default function DiagnosticsScreen() {
   // `&hint=native|none` sets its language-hint mode (run-lab.ps1 -Hint).
   const { run, only, variant, hint } = useLocalSearchParams<{ run?: string; only?: string; variant?: string; hint?: string }>();
   const timings = useSyncExternalStore(subscribeTimings, getTimings);
+  const scriptChecks = useSyncExternalStore(subscribeScriptChecks, getScriptChecks);
 
   useEffect(() => {
     void hydrateTimings();
+    void hydrateScriptChecks();
   }, []);
 
   // Newest first, so the first timed record's memo is the most recent run. v0.31.10:
@@ -97,6 +101,26 @@ export default function DiagnosticsScreen() {
             </GroupRow>
           </Group>
         )}
+        {/* v0.37.2 (the user's decision of 2026-12-21): memos first decoded in a script none of
+            their languages use (Hindi heard as Urdu). The numbers decide whether the script
+            converter is worth building, so they are never cleared with the timings. */}
+        {scriptChecks.since !== null ? (
+          <Group
+            label="Wrong-script transcripts"
+            footnote="Memos first written in a script none of their languages use, and how each ended."
+            className="mb-6"
+          >
+            <GroupRow>
+              <Text variant="overline">Since {new Date(scriptChecks.since).toLocaleDateString()}</Text>
+              <Text className="mb-2 mt-0.5">{formatScriptCounts(scriptChecks.counts)}</Text>
+              {scriptChecks.recent.map((e) => (
+                <View key={`${e.memoId}-${e.at}`} className="border-t border-hairline-bottom py-1.5">
+                  <Text variant="mono">{formatScriptCheckLine(e)}</Text>
+                </View>
+              ))}
+            </GroupRow>
+          </Group>
+        ) : null}
         {isLabBuild() ? <LabBenchmarkGroup
             autoStart={run === '1'}
             only={only}

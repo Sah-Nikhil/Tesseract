@@ -1,4 +1,10 @@
 import {
+  DESKTOP_FAILED_LABEL,
+  DESKTOP_RETRY_FAILED_HINT,
+  DESKTOP_RETRY_HINT,
+  desktopFailureFor,
+  desktopFailureText,
+  desktopRetryHint,
   INCOMPLETE_TRANSCRIPT_REASON,
   isDraftTranscript,
   isIncompleteTranscriptMark,
@@ -6,6 +12,7 @@ import {
   isWaitingForDesktop,
   memoBubbleView,
   missingTranscriptLabel,
+  readableDesktopReason,
   WAITING_FOR_DESKTOP_LABEL,
   type MemoBubbleInput,
 } from './memo-bubble';
@@ -280,5 +287,113 @@ describe('v0_37_1 a memo that could not be transcribed in its language', () => {
       transcriptBy: 'mobile_partial',
     });
     expect(v.incompleteActions).toBe(true);
+  });
+});
+
+// v0.37.2 (device run 2026-12-21, "Server failure"): the desktop gave up on a memo this phone
+// left to it, and the phone said "Waiting for the desktop to transcribe" for ever.
+describe('v0_37_2 a memo the desktop could not transcribe', () => {
+  const waiting: MemoBubbleInput = { ...base, transcriptBy: 'desktop_pending' };
+  const WRONG = "Couldn't transcribe this memo in Hindi.";
+
+  test('v0_37_2 the failure replaces the waiting line, with no status line or retry here', () => {
+    const v = memoBubbleView({ ...waiting, desktopTranscribeError: 'no speech found in the recording' });
+    expect(v.body).toBe('desktopFailed');
+    expect(v.status).toBeNull();
+    expect(memoBubbleView({ ...waiting, desktopTranscribeError: null }).body).toBe('waitingForDesktop');
+    expect(memoBubbleView(waiting).body).toBe('waitingForDesktop');
+  });
+
+  test('v0_37_2 a wrong-script failure shows the desktop\'s exact message and its Memo View retry', () => {
+    expect(desktopFailureText(WRONG)).toBe(WRONG);
+    expect(desktopRetryHint(WRONG)).toBe(DESKTOP_RETRY_HINT);
+    expect(missingTranscriptLabel('desktop_pending', 'No transcript yet', WRONG)).toBe(`${WRONG} ${DESKTOP_RETRY_HINT}`);
+  });
+
+  test('v0_37_2 any other failure points to the bulk retry, the desktop\'s only one for it (review S6)', () => {
+    expect(DESKTOP_RETRY_FAILED_HINT).toBe('Retry it on the desktop: Insights → Background work → Retry failed jobs.');
+    expect(desktopRetryHint('invalid audio')).toBe(DESKTOP_RETRY_FAILED_HINT);
+  });
+
+  test('v0_37_2 any other failure is a plain line, with the reason only when it reads as a sentence', () => {
+    expect(DESKTOP_FAILED_LABEL).toBe("The desktop couldn't transcribe this memo.");
+    expect(desktopFailureText('no speech found in the recording')).toBe(
+      "The desktop couldn't transcribe this memo. No speech found in the recording.",
+    );
+    expect(desktopFailureText('invalid audio.')).toBe("The desktop couldn't transcribe this memo. Invalid audio.");
+    for (const raw of [
+      'whisper-server /inference failed: {"error":"bad"}',
+      'line one\nline two',
+      'x'.repeat(101),
+      'see https://example.com',
+      '   ',
+    ]) {
+      expect(readableDesktopReason(raw)).toBeNull();
+      expect(desktopFailureText(raw)).toBe(DESKTOP_FAILED_LABEL);
+    }
+    expect(DESKTOP_RETRY_HINT).toBe('Transcribe it again on the desktop.');
+  });
+
+  test('v0_37_2 the memo screen says the same in place of its empty line', () => {
+    expect(missingTranscriptLabel('desktop_pending', 'No transcript yet', 'no speech found in the recording')).toBe(
+      "The desktop couldn't transcribe this memo. No speech found in the recording. " +
+        'Retry it on the desktop: Insights → Background work → Retry failed jobs.',
+    );
+    expect(missingTranscriptLabel('desktop_pending', 'No transcript yet', null)).toBe(WAITING_FOR_DESKTOP_LABEL);
+    expect(missingTranscriptLabel('desktop_pending', 'No transcript yet')).toBe(WAITING_FOR_DESKTOP_LABEL);
+  });
+
+  test('v0_37_2 a transcript, or this phone transcribing it, wins over the desktop\'s failure', () => {
+    expect(memoBubbleView({ ...waiting, hasTranscript: true, desktopTranscribeError: WRONG }).body).toBe('transcript');
+    expect(memoBubbleView({ ...waiting, stage: 'transcribe', desktopTranscribeError: WRONG }).body).toBe('hidden');
+  });
+
+  // Review round 2 (S8): one rule for both surfaces (`desktopFailureFor`), and only for a memo the
+  // phone left to the desktop.
+  const memo = (over: Partial<Parameters<typeof desktopFailureFor>[0]>) => ({
+    transcriptBy: 'desktop_pending' as const,
+    hasTranscript: false,
+    stage: null,
+    desktopTranscribeError: 'invalid audio',
+    ...over,
+  });
+
+  test('v0_37_2 only a memo left to the desktop shows the desktop\'s reason', () => {
+    expect(desktopFailureFor(memo({}))).toBe('invalid audio');
+    for (const by of [null, 'mobile_draft', 'mobile_partial', 'desktop', 'user'] as const) {
+      expect(desktopFailureFor(memo({ transcriptBy: by }))).toBeNull();
+      expect(memoBubbleView({ ...base, transcriptBy: by, desktopTranscribeError: 'invalid audio' }).body).not.toBe(
+        'desktopFailed',
+      );
+    }
+    expect(memoBubbleView({ ...base, desktopTranscribeError: 'invalid audio' }).body).toBe('noTranscript');
+  });
+
+  test('v0_37_2 the phone\'s own wrong-script failure on the memo wins, on both surfaces', () => {
+    const local = {
+      ...waiting,
+      stage: 'transcribe:failed',
+      pipelineError: WRONG,
+      desktopTranscribeError: 'invalid audio',
+    };
+    const v = memoBubbleView(local);
+    expect(v.status?.kind).toBe('wrongScript');
+    expect(v.body).toBe('hidden');
+    expect(desktopFailureFor(memo({ stage: 'transcribe:failed' }))).toBeNull();
+    expect(missingTranscriptLabel('desktop_pending', 'No transcript yet', desktopFailureFor(memo({ stage: 'transcribe' })))).toBe(
+      WAITING_FOR_DESKTOP_LABEL,
+    );
+  });
+
+  test('v0_37_2 an Incomplete transcript keeps its text and label, never the desktop\'s line', () => {
+    const v = memoBubbleView({
+      ...base,
+      hasTranscript: true,
+      transcriptBy: 'mobile_partial',
+      desktopTranscribeError: 'invalid audio',
+    });
+    expect(v.body).toBe('transcript');
+    expect(v.incompleteTranscript).toBe(true);
+    expect(desktopFailureFor(memo({ transcriptBy: 'mobile_partial', hasTranscript: true }))).toBeNull();
   });
 });

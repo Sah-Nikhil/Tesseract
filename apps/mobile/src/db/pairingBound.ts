@@ -17,7 +17,7 @@
 
 import { runsDirect } from './queuedWrites';
 import { DATA_VAULT_KEY } from './vaultSwitchSql';
-import { PairingChangedError } from '../lib/reachability';
+import { PairingChangedError, SyncRunSupersededError } from '../lib/reachability';
 
 type Result = { rows: Record<string, unknown>[] };
 type Exec<R> = (sql: string, params?: never[]) => Promise<R>;
@@ -33,7 +33,14 @@ export interface PairingBinding {
   vaultId: string;
   /** Whether the run's pairing credential is still this phone's (`getCredentialGeneration`). */
   isCurrent: () => boolean;
+  /** v0.37.2 (review B3): for a sync run, whether it is still the current run (`isCurrentRun`).
+   *  A run the stall watch gave up on, or one a newer run replaced, writes nothing more. Absent
+   *  for writes that belong to no run (History's one-note push). */
+  isRunCurrent?: () => boolean;
 }
+
+// v0.37.2 (review B3): defined beside `PairingChangedError`, re-exported for the writers here.
+export { SyncRunSupersededError };
 
 export const LOCAL_VAULT_MISMATCH_MESSAGE =
   'The notes on this phone belong to a different Vault. Open Settings → Desktop, disconnect, then scan a new pairing code to choose which notes to keep.';
@@ -48,9 +55,13 @@ export class LocalVaultMismatchError extends PairingChangedError {
  *  A phone that never recorded its Vault (paired before v0.31.15, not yet synced) passes. */
 export async function assertBound<R extends Result>(exec: Exec<R>, binding: PairingBinding): Promise<void> {
   if (!binding.isCurrent()) throw new PairingChangedError();
+  if (binding.isRunCurrent && !binding.isRunCurrent()) throw new SyncRunSupersededError();
   const r = await exec('SELECT value FROM sync_meta WHERE key = ?', [DATA_VAULT_KEY] as never[]);
   const stored = r.rows[0]?.value;
   if (!binding.isCurrent()) throw new PairingChangedError();
+  // v0.37.2 (review B3): checked again after the await, as the credential is. Past this point the
+  // write runs to commit inside its transaction, ahead of any newer run's (they queue behind it).
+  if (binding.isRunCurrent && !binding.isRunCurrent()) throw new SyncRunSupersededError();
   if (typeof stored === 'string' && stored !== '' && stored !== binding.vaultId) throw new LocalVaultMismatchError();
 }
 

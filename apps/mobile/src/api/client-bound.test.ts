@@ -541,3 +541,353 @@ test('History stages bound to a previous pairing do not use the new desktop rout
   await expect(client.restoreNoteVersion('n1', 'v1', 123, underA)).resolves.toEqual({ kind: 'failed', reason: 'offline' });
   expect(sent).toEqual([]);
 });
+
+// v0.37.2 review round 2 (blocker 1, should-fix 2): a sync run's own work stops when a newer run
+// replaces it. Its late probe adopts nothing (settings, desktop name), and a request or upload it
+// was preparing is never dispatched. `owner` stands in for `() => isCurrentRun(gen)`.
+describe('v0.37.2 a superseded sync run adopts and sends nothing more', () => {
+  const renamed = (extra: Record<string, unknown> = {}) =>
+    health('vault-a', 'Renamed Desktop', { hindiScript: 'devanagari', hindiScriptChangedAt: 100, ...extra });
+
+  test.each([
+    { current: true, adopted: true },
+    { current: false, adopted: false },
+  ])('v0_37_2 a route check answered after the run ended adopts nothing (run still current: $current)', async ({ current, adopted }) => {
+    let holdHealth = false;
+    const probe = holder();
+    const { store, client } = setup((url, token) =>
+      holdHealth && url.endsWith('/health') && token === 'token-a' ? probe.hold() : undefined,
+    );
+    const { hindiScriptStore } = jest.requireActual<typeof import('../lib/hindi-script-store')>('../lib/hindi-script-store');
+    await store.savePairing(PAIRING_A);
+    await client.api.listTags();
+    await flush();
+    expect(hindiScriptStore.get().value).toBe('latin');
+
+    let runIsCurrent = true;
+    holdHealth = true;
+    const check = client.checkCachedRoute(() => runIsCurrent);
+    await probe.sent;
+    runIsCurrent = current;
+    probe.release(renamed());
+    await check;
+    await flush();
+
+    expect(hindiScriptStore.get().value).toBe(adopted ? 'devanagari' : 'latin');
+    expect((await store.loadPairing())?.desktopName).toBe(adopted ? 'Renamed Desktop' : 'Desktop A');
+  });
+
+  test('v0_37_2 a desktop name waiting its turn in the pairing store is not saved once the run is replaced', async () => {
+    let renamedNow = false;
+    const { store, client } = setup((url, token) =>
+      renamedNow && url.endsWith('/health') && token === 'token-a' ? Promise.resolve(renamed()) : undefined,
+    );
+    await store.savePairing(PAIRING_A);
+    await client.api.listTags();
+    await flush();
+    renamedNow = true;
+    // The probe answers at once; the pairing store's read (inside its turn) is held.
+    const secure = jest.requireMock<{ getItemAsync: jest.Mock }>('expo-secure-store');
+    const read = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    secure.getItemAsync.mockImplementationOnce(async (k: string) => {
+      reading.resolve();
+      await read.promise;
+      return mockSecure.get(k) ?? null;
+    });
+    let runIsCurrent = true;
+    const check = client.checkCachedRoute(() => runIsCurrent);
+    await reading.promise;
+    runIsCurrent = false;
+    read.resolve();
+    await check;
+    await flush();
+    expect((await store.loadPairing())?.desktopName).toBe('Desktop A');
+  });
+
+  test('v0_37_2 a walk a superseded run started installs the route but adopts nothing', async () => {
+    const probe = holder();
+    const { store, client } = setup((url, token) => (url.endsWith('/health') && token === 'token-a' ? probe.hold() : undefined));
+    const { hindiScriptStore } = jest.requireActual<typeof import('../lib/hindi-script-store')>('../lib/hindi-script-store');
+    await store.savePairing(PAIRING_A);
+    let runIsCurrent = true;
+    const run = client.apiForPairing(store.getCredentialGeneration(), () => runIsCurrent);
+    const late = run.listTags().catch((e: unknown) => e);
+    await probe.sent;
+    runIsCurrent = false;
+    probe.release(renamed());
+    await late;
+    await flush();
+    expect(hindiScriptStore.get().value).toBe('latin');
+    expect((await store.loadPairing())?.desktopName).toBe('Desktop A');
+  });
+
+  test('v0_37_2 a push paused in its protocol check is never dispatched once the run is replaced', async () => {
+    let holdHealth = false;
+    const probe = holder();
+    const { sent, store, client, reach } = setup((url, token) =>
+      holdHealth && url.endsWith('/health') && token === 'token-a' ? probe.hold() : undefined,
+    );
+    await store.savePairing(PAIRING_A);
+    await client.api.listTags();
+    let runIsCurrent = true;
+    const run = client.apiForPairing(store.getCredentialGeneration(), () => runIsCurrent);
+    holdHealth = true;
+    const push = run.pushObject(OBJECT).catch((e: unknown) => e);
+    await probe.sent;
+    runIsCurrent = false;
+    probe.release(health('vault-a', 'Desktop A'));
+    const outcome = await push;
+    expect(outcome).toBeInstanceOf(reach.SyncRunSupersededError);
+    expect(sent.filter((r) => r.method === 'POST')).toEqual([]);
+  });
+
+  test('v0_37_2 an upload paused in its protocol check never starts the native transfer', async () => {
+    let holdHealth = false;
+    const probe = holder();
+    const { store, client, reach } = setup((url, token) =>
+      holdHealth && url.endsWith('/health') && token === 'token-a' ? probe.hold() : undefined,
+    );
+    await store.savePairing(PAIRING_A);
+    await client.api.listTags();
+    let runIsCurrent = true;
+    const run = client.apiForPairing(store.getCredentialGeneration(), () => runIsCurrent);
+    holdHealth = true;
+    const upload = run.putAttachment('f1', 'n1', 'file:///memo.m4a', 'audio/mp4').catch((e: unknown) => e);
+    await probe.sent;
+    runIsCurrent = false;
+    probe.release(health('vault-a', 'Desktop A'));
+    expect(await upload).toBeInstanceOf(reach.SyncRunSupersededError);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  test('v0_37_2 the user\'s own requests (no run) are not affected', async () => {
+    const { sent, store, client } = setup(() => undefined);
+    await store.savePairing(PAIRING_A);
+    await client.api.pushObject(OBJECT);
+    expect(sent.filter((r) => r.method === 'POST')).toHaveLength(1);
+  });
+});
+
+// v0.37.2 review round 3 (B1, S1, S2): the reviewer's three orderings, with the shipping client and
+// pairing store. A sync run's late answers have no side effects, while the user's own work keeps
+// its full power.
+describe('v0.37.2 round 5: late answers of a superseded run', () => {
+  const unauthorized = () => new Response('', { status: 401 });
+
+  test('v0_37_2 a 401 that answers a superseded run after its successor synced keeps the pairing', async () => {
+    const page = holder();
+    const { store, client } = setup((url, token) => (url.includes('/objects?') && token === 'token-a' ? page.hold() : undefined));
+    await store.savePairing(PAIRING_A);
+    await client.api.listTags();
+    const gen = store.getCredentialGeneration();
+    let aCurrent = true;
+    const runA = client.apiForPairing(gen, () => aCurrent);
+    const late = runA.listObjectsSince(0).catch((e: unknown) => e);
+    await page.sent;
+    aCurrent = false;
+    await expect(client.apiForPairing(gen, () => true).listTags()).resolves.toEqual([]);
+    page.release(unauthorized());
+    await late;
+    await flush();
+    expect(await store.loadPairing()).not.toBeNull();
+  });
+
+  test('v0_37_2 a current request\'s 401 still unpairs (the control)', async () => {
+    let revoked = false;
+    const { store, client } = setup((url, token) =>
+      revoked && token === 'token-a' && !url.endsWith('/health') ? Promise.resolve(unauthorized()) : undefined,
+    );
+    await store.savePairing(PAIRING_A);
+    await client.api.listTags();
+    revoked = true;
+    await expect(client.apiForPairing(store.getCredentialGeneration(), () => true).listTags()).rejects.toBeInstanceOf(
+      client.UnauthorizedError,
+    );
+    await flush();
+    expect(await store.loadPairing()).toBeNull();
+  });
+
+  test('v0_37_2 a revocation waiting its turn in the pairing store is dropped once its run is replaced', async () => {
+    let revoked = false;
+    const { store, client } = setup((url, token) =>
+      revoked && token === 'token-a' && !url.endsWith('/health') ? Promise.resolve(unauthorized()) : undefined,
+    );
+    await store.savePairing(PAIRING_A);
+    await client.api.listTags();
+    // Another pairing-store operation holds the queue (its read is held).
+    const secure = jest.requireMock<{ getItemAsync: jest.Mock }>('expo-secure-store');
+    const read = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    secure.getItemAsync.mockImplementationOnce(async (k: string) => {
+      reading.resolve();
+      await read.promise;
+      return mockSecure.get(k) ?? null;
+    });
+    const other = store.updateDesktopName('Desktop A again', 'token-a');
+    await reading.promise;
+    revoked = true;
+    let current = true;
+    const late = client.apiForPairing(store.getCredentialGeneration(), () => current).listTags().catch((e: unknown) => e);
+    await flush();
+    current = false;
+    read.resolve();
+    await other;
+    await late;
+    await flush();
+    expect(await store.loadPairing()).not.toBeNull();
+  });
+
+  test('v0_37_2 a current caller that joined a superseded run\'s walk acts on a revocation from a walk of its own', async () => {
+    const probe = holder();
+    let first = true;
+    const { sent, store, client } = setup((url, token) => {
+      if (!url.endsWith('/health') || token !== 'token-a') return undefined;
+      if (first) {
+        first = false;
+        return probe.hold();
+      }
+      return Promise.resolve(unauthorized());
+    });
+    await store.savePairing(PAIRING_A);
+    let aCurrent = true;
+    const runA = client.apiForPairing(store.getCredentialGeneration(), () => aCurrent).listTags().catch((e: unknown) => e);
+    await probe.sent;
+    aCurrent = false;
+    const joiner = client.api.listTags().catch((e: unknown) => e);
+    probe.release(unauthorized());
+    await runA;
+    expect(await joiner).toBeInstanceOf(client.UnauthorizedError);
+    await flush();
+    expect(sent.filter((r) => r.url.endsWith('/health'))).toHaveLength(2);
+    expect(await store.loadPairing()).toBeNull();
+  });
+
+  test('v0_37_2 a setting resend a superseded run started is neither dispatched nor acknowledged; the user\'s own send goes', async () => {
+    let holdHealth = 0;
+    const probe = holder();
+    const { sent, store, client } = setup((url, token) => {
+      if (url.endsWith('/health') && token === 'token-a') {
+        const body = health('vault-a', 'Desktop A', { hindiScript: 'latin', hindiScriptChangedAt: 100 });
+        if (holdHealth === 2) {
+          holdHealth = 0;
+          return probe.hold().then(() => body);
+        }
+        if (holdHealth === 1) holdHealth = 2;
+        return Promise.resolve(body);
+      }
+      if (url.endsWith('/settings/hindi-script')) return Promise.resolve(json({ value: 'devanagari', changedAt: Date.now() }));
+      return undefined;
+    });
+    const { hindiScriptStore } = jest.requireActual<typeof import('../lib/hindi-script-store')>('../lib/hindi-script-store');
+    await store.savePairing(PAIRING_A);
+    await client.api.listTags();
+    await flush();
+    await hindiScriptStore.forScope(PAIRING_A.vaultId).ready();
+    hindiScriptStore.forScope(PAIRING_A.vaultId).choose('devanagari');
+    expect(hindiScriptStore.forScope(PAIRING_A.vaultId).get().pending).toBe(true);
+
+    let runIsCurrent = true;
+    holdHealth = 1; // the route check answers; the resend's protocol re-read is held
+    await client.checkCachedRoute(() => runIsCurrent);
+    await probe.sent;
+    runIsCurrent = false;
+    probe.release(new Response());
+    await flush();
+    expect(sent.filter((r) => r.url.endsWith('/settings/hindi-script'))).toEqual([]);
+    expect(hindiScriptStore.forScope(PAIRING_A.vaultId).get().pending).toBe(true);
+
+    await client.pushHindiScript();
+    await flush();
+    expect(sent.filter((r) => r.url.endsWith('/settings/hindi-script'))).toHaveLength(1);
+    expect(hindiScriptStore.forScope(PAIRING_A.vaultId).get().pending).toBe(false);
+  });
+
+  /** Review round 4 (SF2): the run's resend reaches the desktop, and its reply is held. */
+  async function heldSettingReply() {
+    const put = holder();
+    let holdPut = true;
+    const harness = setup((url, token, method) => {
+      if (url.endsWith('/health') && token === 'token-a') {
+        return Promise.resolve(health('vault-a', 'Desktop A', { hindiScript: 'latin', hindiScriptChangedAt: 100 }));
+      }
+      if (url.endsWith('/settings/hindi-script') && method === 'PUT') {
+        const reply = json({ value: 'devanagari', changedAt: Date.now() });
+        if (holdPut) {
+          holdPut = false;
+          return put.hold().then(() => reply);
+        }
+        return Promise.resolve(reply);
+      }
+      return undefined;
+    });
+    const { hindiScriptStore } = jest.requireActual<typeof import('../lib/hindi-script-store')>('../lib/hindi-script-store');
+    await harness.store.savePairing(PAIRING_A);
+    await harness.client.api.listTags();
+    await flush();
+    const scoped = hindiScriptStore.forScope(PAIRING_A.vaultId);
+    await scoped.ready();
+    scoped.choose('devanagari');
+    let runIsCurrent = true;
+    await harness.client.checkCachedRoute(() => runIsCurrent);
+    await put.sent;
+    const puts = () => harness.sent.filter((r) => r.url.endsWith('/settings/hindi-script'));
+    return { ...harness, put, scoped, puts, supersede: () => (runIsCurrent = false) };
+  }
+
+  test('v0_37_2 a setting reply that lands after the probe\'s run was replaced is not adopted', async () => {
+    const { client, put, scoped, puts, supersede } = await heldSettingReply();
+    expect(puts()).toHaveLength(1);
+    supersede();
+    put.release(new Response());
+    await flush();
+    expect(scoped.get().pending).toBe(true);
+    // The change is still the user's to send: one more PUT, then it is settled.
+    await client.pushHindiScript();
+    await flush();
+    expect(puts()).toHaveLength(2);
+    expect(scoped.get().pending).toBe(false);
+  });
+
+  test('v0_37_2 a user send that joined the run\'s loop keeps it going after the run is replaced', async () => {
+    const { client, put, scoped, puts, supersede } = await heldSettingReply();
+    const userSend = client.pushHindiScript();
+    await flush();
+    supersede();
+    put.release(new Response());
+    await userSend;
+    await flush();
+    expect(puts()).toHaveLength(1);
+    expect(scoped.get().pending).toBe(false);
+  });
+
+  test('v0_37_2 a remint a superseded run\'s walk found: the current joiner succeeds and the identity converges', async () => {
+    const probe = holder();
+    let reminted = false;
+    const { store, client } = setup((url, token) => {
+      if (!url.endsWith('/health') || token !== 'token-a') return undefined;
+      if (!reminted) {
+        reminted = true;
+        return probe.hold();
+      }
+      return Promise.resolve(health('vault-reminted', 'Desktop A'));
+    });
+    const { commitVaultIdChange } = jest.requireMock<{ commitVaultIdChange: jest.Mock }>('../db/vault-switch');
+    commitVaultIdChange.mockClear();
+    await store.savePairing(PAIRING_A);
+    const gen = store.getCredentialGeneration();
+    let aCurrent = true;
+    const runA = client.apiForPairing(gen, () => aCurrent).listTags().catch((e: unknown) => e);
+    await probe.sent;
+    aCurrent = false;
+    const joiner = client.api.listTags();
+    probe.release(health('vault-reminted', 'Desktop A'));
+    await runA;
+    await expect(joiner).resolves.toEqual([]);
+    // Not settled by the superseded run: the current caller's next check adopts it durably.
+    await client.checkCachedRoute();
+    await flush();
+    expect(commitVaultIdChange).toHaveBeenCalledWith('vault-a', 'vault-reminted', expect.anything());
+    expect((await store.loadPairing())?.vaultId).toBe('vault-reminted');
+  });
+});

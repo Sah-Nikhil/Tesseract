@@ -45,10 +45,11 @@ import {
   pushedTranscriptVersion,
 } from '../lib/transcription-mode';
 import { pushedSpeechLanguages } from '../db/speechLanguages';
+import { answerDesktopError } from '../db/pushSql';
 import { pushedTranscriptOriginal, pushedUserEditAndView } from '../lib/hindi-transcript';
 import { hindiScriptStore } from '../lib/hindi-script-store';
 import { rederiveQueue } from '../lib/rederive-queue';
-import { isDesktopUnreachable, PairingChangedError } from '../lib/reachability';
+import { isDesktopUnreachable, PairingChangedError, SyncRunSupersededError, type RunOwner } from '../lib/reachability';
 import { isSyncPaused, SyncPausedError } from '../lib/sync-compat';
 import {
   SYNC_WATCH_INTERVAL_MS,
@@ -59,6 +60,9 @@ import {
 import { deleteCachedAttachmentFiles } from './attachments';
 import { reportSyncOutcome } from './sync-report';
 import { adoptDataVaultIfUnset } from '../db/vault-switch';
+import { LAST_SYNC_AT_KEY, LAST_SYNC_STATUS_KEY, recordSyncStatus } from '../db/syncStatusSql';
+import { holdPulledPageForDeviceTest, type HoldFiles } from '../lib/pull-hold';
+import { File as FsFile, Paths } from 'expo-file-system';
 import { assertBound, bindToPairing, LocalVaultMismatchError } from '../db/pairingBound';
 import { getCredentialGeneration, isCredentialCurrent, loadPairing } from '../lib/pairing-store';
 import { msSince, syncTrace } from './sync-trace';
@@ -70,9 +74,16 @@ function endsRun(e: unknown): boolean {
   return isDesktopUnreachable(e) || isSyncPaused(e);
 }
 
+/** `lib/pull-hold.ts`'s files, in the app's files dir. */
+function deviceHoldFiles(): HoldFiles {
+  return {
+    dirUri: Paths.document.uri,
+    exists: (name) => new FsFile(Paths.document, name).exists,
+    remove: (name) => new FsFile(Paths.document, name).delete(),
+  };
+}
+
 const CURSOR_KEY = 'tesseract.syncCursor';
-const LAST_SYNC_AT_KEY = 'tesseract.lastSyncAt';
-const LAST_SYNC_STATUS_KEY = 'tesseract.lastSyncStatus';
 
 // v0.11 D4 — a plain in-memory + AsyncStorage-backed cursor would need another
 // dependency; op-sqlite already gives us a durable KV surface via a one-row table,
@@ -186,6 +197,12 @@ function isCurrentRun(gen: number): boolean {
   return gen === runGeneration;
 }
 
+/** v0.37.2 (review round 2): whether no run started since the abandonment that bumped the run
+ *  number to `abandonedAt` (`runSync` bumps it again for every new run). */
+function abandonmentStillCurrent(abandonedAt: number): boolean {
+  return abandonedAt === runGeneration;
+}
+
 /** Marks a step of run `gen`: the watch's evidence that the run is moving, and a trace
  *  line. `transferring` exempts a file transfer from the watch. */
 function mark(gen: number, step: string, transferring = false): void {
@@ -234,7 +251,9 @@ function watchForStall(gen: number, pairingGeneration: number, run: Promise<Sync
       syncTrace(`run ${gen}: ${stalled.message}`);
       // The abandoned run may still finish; nothing it writes about itself counts now.
       runGeneration += 1;
-      void recordAbandoned(String(stalled), pairingGeneration);
+      // v0.37.2 (review round 2): the status belongs to this abandonment; a run started since
+      // owns the header, so the write is skipped once one has (`recordAbandoned`).
+      void recordAbandoned(String(stalled), pairingGeneration, runGeneration);
       reject(stalled);
     }, SYNC_WATCH_INTERVAL_MS);
     run.then(
@@ -252,15 +271,10 @@ function watchForStall(gen: number, pairingGeneration: number, run: Promise<Sync
 
 /** Last error for a run the watch gave up on: the header must not keep reading the run
  *  before it. Best effort, like every other status write. */
-async function recordAbandoned(status: string, pairingGeneration: number): Promise<void> {
+async function recordAbandoned(status: string, pairingGeneration: number, abandonedAt: number): Promise<void> {
   try {
     const db = await getDb();
-    await db.transaction(async (tx) => {
-      if (!isCredentialCurrent(pairingGeneration)) return;
-      await tx.execute('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?), (?, ?)', [
-        LAST_SYNC_AT_KEY, String(Date.now()), LAST_SYNC_STATUS_KEY, status,
-      ]);
-    });
+    await recordSyncStatus(db, status, Date.now(), () => isCredentialCurrent(pairingGeneration) && abandonmentStillCurrent(abandonedAt));
   } catch {
     // the trace line above still says it
   }
@@ -280,9 +294,17 @@ interface RunPairing {
   vaultId: string | undefined;
   db: DB;
   client: ReturnType<typeof apiForPairing>;
+  /** v0.37.2 (review round 2): the run's ownership of what it starts, or undefined (no run). */
+  owner?: RunOwner;
 }
 
-export async function pairingForRun(generation = getCredentialGeneration()): Promise<RunPairing> {
+export async function pairingForRun(
+  generation = getCredentialGeneration(),
+  // v0.37.2 (review B3): for a sync run, whether it is still the current run. Every write it makes
+  // checks this inside its own serialized transaction (`assertBound`), so a run the watch gave up
+  // on never writes a page, an acknowledgement or a cursor after a newer run's.
+  isRunCurrent?: () => boolean,
+): Promise<RunPairing> {
   if (!isCredentialCurrent(generation)) throw new PairingChangedError();
   const pairing = await loadPairing();
   const db = await getDb();
@@ -290,9 +312,17 @@ export async function pairingForRun(generation = getCredentialGeneration()): Pro
     // No pairing: no request can be sent either; an id no Vault has refuses every write.
     vaultId: pairing?.vaultId ?? '\u0000unpaired',
     isCurrent: () => isCredentialCurrent(generation),
+    isRunCurrent,
   };
   if (pairing) await assertBound(db.execute, binding);
-  return { generation, vaultId: pairing?.vaultId, db: bindToPairing(db, binding), client: apiForPairing(generation) };
+  return {
+    generation,
+    vaultId: pairing?.vaultId,
+    db: bindToPairing(db, binding),
+    // v0.37.2 (review round 2): the run's requests and the probes they send are its own too.
+    client: apiForPairing(generation, isRunCurrent),
+    owner: isRunCurrent,
+  };
 }
 
 async function runSyncRecorded(gen: number): Promise<SyncResult> {
@@ -300,15 +330,11 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
   // here, so a later pairing with another Vault knows to ask.
   mark(gen, 'load pairing');
   const generation = getCredentialGeneration();
-  const run = await pairingForRun().catch(async (e: unknown) => {
+  const run = await pairingForRun(generation, () => isCurrentRun(gen)).catch(async (e: unknown) => {
     if (e instanceof LocalVaultMismatchError && isCurrentRun(gen)) {
       const db = await getDb();
-      await db.transaction(async (tx) => {
-        if (!isCredentialCurrent(generation)) return;
-        await tx.execute('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?), (?, ?)', [
-          LAST_SYNC_AT_KEY, String(Date.now()), LAST_SYNC_STATUS_KEY, e.message,
-        ]);
-      });
+      // v0.37.2 (review round 2): checked again in the queued transaction, after its wait.
+      await recordSyncStatus(db, e.message, Date.now(), () => isCredentialCurrent(generation) && isCurrentRun(gen));
     }
     throw e;
   });
@@ -327,7 +353,7 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
   // answers. Without this the report below went to an address that died with airplane
   // mode and waited on it.
   mark(gen, 'check cached route');
-  await checkCachedRoute();
+  await checkCachedRoute(run.owner);
   // v0.27: say that a run has begun. This is the only way the desktop can ever show
   // "syncing right now" — it is not on this wire until the phone puts it there, and a
   // report sent only at the end could never tell an in-flight run from a finished one.
@@ -349,7 +375,11 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
     await reportSyncOutcome(status, client);
     return result;
   } catch (e) {
-    if (!isCurrentRun(gen)) throw e;
+    if (!isCurrentRun(gen)) {
+      // v0.37.2 (review round 3, S3): the trace the device check reads.
+      if (e instanceof SyncRunSupersededError) syncTrace(`run ${gen}: superseded, wrote nothing more (${e.message})`);
+      throw e;
+    }
     // Round 12: a run whose pairing has gone says nothing about itself: its status describes the
     // previous Vault, and the database it would be written to may already be the new one's.
     if (e instanceof PairingChangedError) throw e;
@@ -401,7 +431,7 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
  *  mobile-local column never gets added to it (D3/§6). Shared by the sync push loop and
  *  the single-note push (`pushOneNote`, v0.35 round 10). Async since v0.37: whether the
  *  Incomplete mark may go up depends on the desktop's `/health` answer. */
-async function incomingFor(obj: PendingRow): Promise<IncomingObject> {
+async function incomingFor(obj: PendingRow, owner?: RunOwner): Promise<IncomingObject> {
   return {
     id: obj.id,
     type: obj.type,
@@ -437,7 +467,7 @@ async function incomingFor(obj: PendingRow): Promise<IncomingObject> {
     ...pushedTranscriptBy(
       obj.type,
       obj.transcriptBy,
-      obj.transcriptBy === 'mobile_partial' && (await desktopTakesPartialMarkNow()),
+      obj.transcriptBy === 'mobile_partial' && (await desktopTakesPartialMarkNow(owner)),
     ),
     // v0.31.31 (ADR-0054): the transcript's segments, when it has some.
     ...pushedTranscriptSegments(obj.type, obj.transcriptSegments),
@@ -485,7 +515,7 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   // Otherwise nothing is pushed or pulled: every unsent row and file keeps `needs_push`, the
   // cursor stays where it was, and the run's status names the device to update.
   mark(gen, 'check sync protocol');
-  const compat = await syncCompatibilityNow(run.generation);
+  const compat = await syncCompatibilityNow(run.generation, run.owner);
   if (!compat.ok) throw new SyncPausedError(compat.update, (await loadPairing())?.desktopName);
 
   // 1. Push. v0.35 round 12: the loop and how it reads each answer are `lib/push-loop.ts`.
@@ -505,10 +535,12 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   const pushStep = await pushPendingRows(pending, {
     onRow: (n, total) => mark(gen, `push ${n}/${total}`),
     send: async (row) => {
+      // v0.37.2 (review B3): a run the watch gave up on sends nothing more; `endsRun` ends it.
+      if (!isCurrentRun(gen)) throw new SyncRunSupersededError();
       // A restore waits for a push already sent; an older snapshot must never be sent
       // after the restore has changed the note, even if the desktop clock is behind.
       return sendPendingSnapshot(noteWriteGate, pushStamp, row.id, async () => {
-        const incoming = await incomingFor(row);
+        const incoming = await incomingFor(row, run.owner);
         sentPayloads.set(row.id, incoming);
         return api.pushObject(incoming);
       });
@@ -530,7 +562,8 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
         keptByDesktop.push({ obj: stored, sentModifiedAt: row.modifiedAt });
         return;
       }
-      await noteWriteGate.syncWrite(row.id, () => clearNeedsPush(db, row.id, row.modifiedAt));
+      // v0.37.2 review round 2 (B2): the answer's desktop-owned reason goes in with the ack.
+      await noteWriteGate.syncWrite(row.id, () => clearNeedsPush(db, row.id, row.modifiedAt, answerDesktopError(answer)));
     },
     keepRefused: async (row, current) => {
       syncTrace(`run ${gen}: push ${row.id} refused, desktop row is newer; kept pending`);
@@ -547,6 +580,8 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   let uploadNo = 0;
   for (const att of pendingAttachments) {
     uploadNo += 1;
+    // v0.37.2 (review B3): nor uploads anything more.
+    if (!isCurrentRun(gen)) throw new SyncRunSupersededError();
     if (!att.localPath) continue;
     // The route is found before the transfer starts; only the transfer is exempt.
     mark(gen, `upload ${uploadNo}/${pendingAttachments.length}`);
@@ -618,6 +653,8 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
       );
       if (!written) syncTrace(`run ${gen}: push ${obj.id} answered with the desktop's transcript; edited since, kept`);
     } catch (e) {
+      // v0.37.2 (review round 2): a superseded run stops here, not at its next fetch.
+      if (e instanceof SyncRunSupersededError) throw e;
       errors.push(`kept ${obj.id}: ${String(e)}`);
     }
   }
@@ -635,6 +672,7 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
       syncTrace(`run ${gen}: push ${row.id} refused, desktop row is newer; ${taken ? 'took it' : 'edited since, kept'}`);
     } catch (e) {
       // Nothing committed: the row is still pending and is sent again next run.
+      if (e instanceof SyncRunSupersededError) throw e; // v0.37.2 (review round 2)
       errors.push(`take ${row.id}: ${String(e)}`);
     }
   }
@@ -664,9 +702,13 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   let stamp = noteWriteGate.pullStamp();
   const loop = await pullAllPages({
     since: pullStart(cursor, await getRepullFrom(db)),
-    fetchPage: (since, sinceId) => {
+    fetchPage: async (since, sinceId) => {
       stamp = noteWriteGate.pullStamp();
-      return api.listObjectsSince(since, sinceId);
+      const page = await api.listObjectsSince(since, sinceId);
+      // v0.37.2 (review round 3, S3): the test app's device hook for the superseded-run check; a
+      // no-op anywhere else (`lib/pull-hold.ts`).
+      await holdPulledPageForDeviceTest(deviceHoldFiles, (line) => syncTrace(`run ${gen}: ${line}`));
+      return page;
     },
     store: async (obj) => {
       if (obj.type === 'voice_memo') pulledMemoIds.push(obj.id);

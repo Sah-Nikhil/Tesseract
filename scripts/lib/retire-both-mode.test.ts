@@ -70,7 +70,7 @@ describe("v0_37_2 migration 23 retires the Both mode on the phone", () => {
   test("v0_37_2 a queued Both-mode memo becomes a Phone-mode memo; nothing else changes", async () => {
     const db = await phoneAt22();
     await runMigrations(adapter(db), MIGRATIONS);
-    expect(version(db)).toBe(23);
+    expect(version(db)).toBe(MIGRATIONS[MIGRATIONS.length - 1][0]);
     expect(modes(db)).toEqual({
       "queued-both": { mode: "phone", by: null, modified: 2 },
       "queued-phone": { mode: "phone", by: null, modified: 2 },
@@ -102,7 +102,7 @@ describe("v0_37_2 migration 23 retires the Both mode on the phone", () => {
     db.run("UPDATE objects SET transcription_mode_at_capture = 'phone' WHERE transcription_mode_at_capture = 'both'");
     db.run("PRAGMA user_version = 19");
     await runMigrations(adapter(db), MIGRATIONS);
-    expect(version(db)).toBe(23);
+    expect(version(db)).toBe(MIGRATIONS[MIGRATIONS.length - 1][0]);
     const cols = (db.query("PRAGMA table_info(romanize_overrides)").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toEqual(["word", "latin", "updated_at", "needs_push", "deleted"]);
     expect(modes(db)["queued-both"]).toEqual({ mode: "phone", by: null, modified: 2 });

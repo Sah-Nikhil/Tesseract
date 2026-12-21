@@ -77,7 +77,7 @@ describe("v0_37 the desktop finalises a memo in its speech languages", () => {
   test("v0_37 the transcript and the timing pass both send the memo's language", () => {
     // v0.37.1 (F2): the memo's known languages, from which `Transcriber::memo_language` picks.
     expect(has(jobsRs, "memo_languages(conn, obj_id)?")).toBe(true);
-    expect(has(transcribeRs, "let transcript = self.transcribe(pcm, &language).await?;")).toBe(true);
+    expect(has(transcribeRs, "let transcript = match self.transcribe(pcm, &language).await {")).toBe(true);
     expect(has(timingsRs, "t.transcribe_timed(&pcm, &language).await?")).toBe(true);
     expect(has(transcribeRs, 'fields.push(("language", language.to_string()));')).toBe(true);
   });
@@ -108,7 +108,10 @@ describe("v0_37_1 a memo with several languages is decoded in one of them", () =
   });
 
   test("v0_37_1 the desktop's transcript and timing pass detect among the memo's languages", () => {
-    expect(has(jobsRs, "t.transcribe_memo(&pcm, &languages).await?.0")).toBe(true);
+    expect(has(jobsRs, "t.transcribe_memo(&pcm, &languages).await")).toBe(true);
+    // v0.37.2: the wrong-script count is recorded before the result is used.
+    expect(has(jobsRs, "record_script_check(app, obj_id, &languages, check);")).toBe(true);
+    expect(has(jobsRs, "let transcript = settled?.0;")).toBe(true);
     expect(has(timingsRs, "t.timing_language(&pcm, &languages,")).toBe(true);
     // Neither sends the memo's bare decode rule ('auto' for several) any more.
     expect(has(jobsRs, "t.transcribe(&pcm, &language)")).toBe(false);
@@ -117,19 +120,20 @@ describe("v0_37_1 a memo with several languages is decoded in one of them", () =
 
   test("v0_37_1 the phone checks every decode's script before keeping it", () => {
     expect(has(transcription, "detectedLanguage: result.language")).toBe(true);
-    expect(
-      has(transcription, "await retryInMemoScript(languages, language, run, (target) => takesLanguage(resolved.candidate, target),"),
-    ).toBe(true);
+    expect(has(transcription, "const retry = await retryInMemoScript(")).toBe(true);
+    expect(has(transcription, "(target) => takesLanguage(resolved.candidate, target),")).toBe(true);
+    // v0.37.2: each wrong-script memo is counted for Diagnostics.
+    expect(has(transcription, "recordScriptCheck({ ...check, memoId, at: Date.now(), languages: [...languages] })")).toBe(true);
     expect(has(transcription, "runSpeech(resolved.candidate, resolved.path, wavPath, target, abort)")).toBe(true);
     expect(has(transcription, "run = retry.result")).toBe(true);
-    expect(has(scriptRetry, "await settleScript(languages, language, first, takesLanguage, run)")).toBe(true);
+    expect(has(scriptRetry, "await settleScript(languages, language, first, takesLanguage, run, onCheck)")).toBe(true);
     // A transcript still in the wrong script ends the step at once, with its message stored.
     expect(has(speechErrors, "e instanceof WrongScriptError")).toBe(true);
   });
 
   test("v0_37_1 the desktop checks the transcript's script and fails a wrong one at once", () => {
     expect(
-      has(transcribeRs, "crate::ai::scripts::settle_script(allowed, &language, transcript, None, |again| self.transcribe(pcm, again)).await"),
+      has(transcribeRs, "crate::ai::scripts::settle_script_checked(allowed, &language, transcript, None, |again| self.transcribe(pcm, again)).await"),
     ).toBe(true);
     expect(has(jobsRs, "crate::ai::scripts::is_wrong_script_message(e)")).toBe(true);
   });

@@ -111,13 +111,16 @@ describe("v0_37 a new phone with an older desktop", () => {
     const client = readFileSync(join(MOBILE, "api", "client.ts"), "utf8").split("\r\n").join("\n");
     // v0.37.1 round 10 (review of round 10, finding 1): read from the answer once its route is
     // the one in use and nothing newer about it is known (`adoptProbe`).
-    expect(client.includes("if (a.body) partialMarkKnown = desktopTakesPartialMark(a.body);")).toBe(true);
-    const fn = client.slice(client.indexOf("export async function desktopTakesPartialMarkNow()"));
-    expect(fn.slice(0, fn.indexOf("\n}\n")).includes("await resolveBaseUrl();")).toBe(true);
+    // v0.37.2 round 5 (review round 3, S2): kept with the route it was read for, and believed only
+    // for the route in use.
+    expect(client.includes("if (a.body) partialMark = { route: key, known: desktopTakesPartialMark(a.body) };")).toBe(true);
+    expect(client.includes("partialMark.route === routeKey(cached) && partialMark.known")).toBe(true);
+    const fn = client.slice(client.indexOf("export async function desktopTakesPartialMarkNow("));
+    expect(fn.slice(0, fn.indexOf("\n}\n")).includes("await resolveBaseUrl(undefined, owner);")).toBe(true);
     const sync = readFileSync(join(MOBILE, "api", "sync.ts"), "utf8").split("\r\n").join("\n");
     expect(
       sync.includes(
-        "...pushedTranscriptBy(\n      obj.type,\n      obj.transcriptBy,\n      obj.transcriptBy === 'mobile_partial' && (await desktopTakesPartialMarkNow()),\n    ),",
+        "...pushedTranscriptBy(\n      obj.type,\n      obj.transcriptBy,\n      obj.transcriptBy === 'mobile_partial' && (await desktopTakesPartialMarkNow(owner)),\n    ),",
       ),
     ).toBe(true);
     // The only call: no other push sends the mark unconditionally.
