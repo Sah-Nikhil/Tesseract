@@ -3812,7 +3812,7 @@ docs/plans/one-tap-ai-setup.md step 6.
   Offline transcription shows no "Suggested change" card and an unchanged headline; no crash.
 - [ ] Diagnostics' timing list still renders; a memo transcribed on a trial model is recorded with
   `trial`; ordinary memos carry `thermalStatus` and their capture languages.
-- [ ] Timing history survives relaunch: record a memo, relaunch, record another; Diagnostics shows
+- [x] Timing history survives relaunch: record a memo, relaunch, record another; Diagnostics shows
   both sessions. Launching with a memo queued also keeps earlier sessions' records.
 - [ ] The card (test build with a measurement row) appears above Status in Settings → AI setup,
   not in onboarding; text wraps; buttons have a 48 dp hit area; light and dark.
@@ -3840,7 +3840,7 @@ docs/plans/one-tap-ai-setup.md step 6.
   offer) Switch are dimmed and ignore taps, and the line reads "3 memos still transcribing — you
   can change this when they're done". It counts down as each finishes, reads "1 memo still
   transcribing — you can change this when it's done", then disappears and the controls work.
-- [ ] A memo waiting to auto-retry after a failed attempt (its bubble shows the reason, the queue
+- [x] A memo waiting to auto-retry after a failed attempt (its bubble shows the reason, the queue
   screen the retry) keeps the gate shut through the 30 s / 2 min waits; the gate opens once it
   succeeds or fails for good.
 - [ ] An Incomplete memo (transcribe.cpp cut short) and a memo whose transcription failed for
@@ -3956,40 +3956,40 @@ actually worked here):
   not available, restart the phone mid-recording (`adb reboot`): no record or a non-user reason,
   so the recording is kept.
 
-- [ ] Record 10 s or more, crash the app (above), reopen: the Stream shows "Recording interrupted
+- [x] Record 10 s or more, crash the app (above), reopen: the Stream shows "Recording interrupted
   at 0:1x" above the composer with Resume / Finish / Discard; logcat shows `CRASH` for the
   recording's pid and `kept tesseract-rec-…-p1.wav`. Close and reopen the app (force-stop is fine
   now): the card is still there.
 - [ ] Finish: the card goes, a memo of about the recorded length appears, dated when the
   recording started, plays, and transcribes normally (both whisper.rn and transcribe.cpp models).
   Once synced, the desktop plays it (uploaded as `audio/wav`) and its Transcribe again works.
-- [ ] Resume: the strip's clock starts at the interrupted length and runs on. Finish it: one memo
+- [x] Resume: the strip's clock starts at the interrupted length and runs on. Finish it: one memo
   whose length is both parts together, which plays straight through from the first part into the
   second, and transcribes both parts' words.
-- [ ] Resume, then the X: a toast says the new part was discarded and the card is back with the
+- [x] Resume, then the X: a toast says the new part was discarded and the card is back with the
   first part's length. Discard on the card asks for a second tap, then the card goes and no memo
   appears.
-- [ ] Resume, then crash again: the card comes back with both parts' length; Finish joins them.
-- [ ] Record, `am force-stop` the app mid-recording, reopen: no card, no memo; logcat shows
+- [x] Resume, then crash again: the card comes back with both parts' length; Finish joins them.
+- [x] Record, `am force-stop` the app mid-recording, reopen: no card, no memo; logcat shows
   `USER_REQUESTED` with this part's `[token]` and "user close", and the part deleted. If it shows
   a card instead, copy the description from logcat into this row.
 - [ ] Record, swipe the app away from recents mid-recording, reopen: no card, no memo; logcat
   shows "task removed (swipe)". Same after a resumed part: only the new part goes, the card
   keeps the first part.
-- [ ] Install a newer test APK over the app while it records (`adb install -r`), reopen: the
+- [x] Install a newer test APK over the app while it records (`adb install -r`), reopen: the
   card is there (an update is never a user close).
 - [ ] With a recording running, reopen the Stream (rebuild the tree): no card while it records;
   the orphan path still applies (its memo appears as before).
-- [ ] A recording cut off under a second shows no card.
+- [x] A recording cut off under a second shows no card.
 - [ ] Finish, and kill the app right after tapping it (`am crash` within a second): at the next
   launch the memo appears once (not twice) and the card is gone; logcat shows "replaying the
   finish of …".
-- [ ] An earlier build's leftover (`files/<uuid>.wav` from before this version, as the 2026-12-12
+- [x] An earlier build's leftover (`files/<uuid>.wav` from before this version, as the 2026-12-12
   run left one): after installing this build it shows as a card (never discarded automatically:
   it has no process id); Discard removes it. Its separate `<uuid>.m4a` stays in the files dir
   (logged "earlier build's AAC left alone").
 - [ ] Notifications denied: Resume still asks for them first, and records either way.
-- [ ] In light and dark: the card's text, icons and buttons read clearly; Discard is red.
+- [x] In light and dark: the card's text, icons and buttons read clearly; Discard is red.
 - [ ] (fix round 4) A memo whose audio is its WAV plays after it is transcribed, in Phone mode
   with the phone offline during the transcribe; after "Keep this text" on such an Incomplete memo
   it still plays.
@@ -4007,52 +4007,52 @@ with the test desktop. Plan: `docs/plans/v0.37.1-hindi-latin-script.md`.
 
 - [ ] Settings → Voice memo models shows "Hindi transcripts in" (Latin / देवनागरी), Latin by
   default; the segmented control fits on one row in light and dark.
-- [ ] Record a Hindi memo in Phone mode: the bubble and the memo screen show natural Hinglish
+- [x] Record a Hindi memo in Phone mode: the bubble and the memo screen show natural Hinglish
   ("kya kar rahe ho"), English words unchanged; tapping a line plays from it.
-- [ ] Keyword search for a Latin word of it finds the memo.
-- [ ] Switch to देवनागरी: the memo shows Devanagari at once (bubble, memo screen, Timeline);
+- [x] Keyword search for a Latin word of it finds the memo.
+- [x] Switch to देवनागरी: the memo shows Devanagari at once (bubble, memo screen, Timeline);
   switch back: the Latin words return exactly. Nothing is re-sent (the sync dot stays settled).
 - [ ] Edit the memo's transcript, then switch: the edited words stay and the memo screen says
   why. An English memo never changes.
-- [ ] Change the setting on the desktop: after the phone's next sync its Settings shows the new
+- [x] Change the setting on the desktop: after the phone's next sync its Settings shows the new
   value and its Hindi memos follow. Change it here offline: "pending" shows until the desktop is
   reached, then the desktop follows.
 - [ ] A Both-mode Hindi memo: the phone's draft and the desktop's final both show in the chosen
   script.
-- [ ] Setup's language notes say Hindi is shown in Latin letters unless Devanagari is chosen in
+- [x] Setup's language notes say Hindi is shown in Latin letters unless Devanagari is chosen in
   Settings.
 
 ### v0.37.1 round 3 — learned spellings, the original offered, old memos, the capital
 
-- [ ] A Hindi memo's Latin text starts with a capital letter.
+- [x] A Hindi memo's Latin text starts with a capital letter.
 - [ ] Correct one romanized word in a memo's Latin transcript here: after a sync the desktop's
   memos with that word use the new spelling, and later memos on the phone do too.
-- [ ] (round 4) Switch to देवनागरी: a memo edited in Latin says "You edited this in Latin. Show
+- [x] (round 4) Switch to देवनागरी: a memo edited in Latin says "You edited this in Latin. Show
   the original Devanagari instead?"; "Show the original Devanagari" shows it at once (no
   question) with "Back to my edit", which brings the Latin edit back exactly, paragraphs and
   punctuation included. The choice reaches the other device after a sync. Switching the setting
   to Latin shows the edit again; back to देवनागरी, the memo shows what was chosen.
-- [ ] (round 4) Edit the memo while its original shows: the new words become its edit.
+- [x] (round 4) Edit the memo while its original shows: the new words become its edit.
 - [ ] An old memo transcribed in Devanagari before this version shows in Latin after the first
   sync with this build; a hand-edited one is untouched.
 
 ### v0.37.1 round 5 — English words inside Hindi are written in English
 
-- [ ] Record a Hinglish memo with English words in it (a client call, a lawyer, an app, the
+- [x] Record a Hinglish memo with English words in it (a client call, a lawyer, an app, the
   setup, requirements, ChatGPT): the Latin transcript shows those words in English, the Hindi
   words in Hinglish, and the desktop shows the same text after a sync.
 - [ ] Hindi words like "bas", "kal", "par", "aap", "sari" stay Hindi.
 - [ ] The first sync after installing this build re-derives older Hindi memos once (the
   romanizer's revision is 3): their English words change to English, nothing else, dates unchanged.
-- [ ] Settings → About → Licences lists "CMU Pronouncing Dictionary" and "SCOWL word lists"
+- [x] Settings → About → Licences lists "CMU Pronouncing Dictionary" and "SCOWL word lists"
   with their licence texts.
 
 ### v0.37.1 round 6 — learned spellings only on yes; list and delete
 
-- [ ] Edit a Hindi memo's transcript here: a misheard word fixed ("aaya" → "aayi") is not asked
+- [x] Edit a Hindi memo's transcript here: a misheard word fixed ("aaya" → "aayi") is not asked
   about; a spelling fix ("bahut" → "bohot") shows "Always write बहुत as ‘bohot’?" with Yes / No
   under the transcript after Save. No keeps nothing.
-- [ ] Yes → "Spelling kept for new memos"; no other memo changes; the desktop has it after a
+- [x] Yes → "Spelling kept for new memos"; no other memo changes; the desktop has it after a
   sync (its Settings list).
 - [ ] Settings → Voice memo models → Learned spellings lists it with Delete; Delete removes it
   here and, after a sync, on the desktop.
@@ -4062,11 +4062,11 @@ with the test desktop. Plan: `docs/plans/v0.37.1-hindi-latin-script.md`.
 
 - [ ] Keep a spelling here; older memos keep their old spelling after a sync and after
   switching Hindi to देवनागरी and back; a newly recorded memo uses it.
-- [ ] Delete a spelling on the desktop with this phone's Settings open: after a sync the list
+- [x] Delete a spelling on the desktop with this phone's Settings open: after a sync the list
   here no longer shows it.
 - [ ] On a memo edited before this version, the first "Show the original Devanagari" here also
   shows the original on the desktop after a sync.
-- [ ] Settings → About → Licences lists "FrequencyWords (Hindi)" with its CC BY-SA 4.0 text behind "Show licence".
+- [x] Settings → About → Licences lists "FrequencyWords (Hindi)" with its CC BY-SA 4.0 text behind "Show licence".
 
 ### v0.37.1 round 8 — a peer never deletes an original
 
@@ -4230,7 +4230,7 @@ only. A wrong-script memo is hard to produce on purpose: the device run's Hindi 
   no transcript, the plain line "Couldn't transcribe this memo in Hindi." (not red) and "Transcribe
   again"; the recording still plays. Tapping "Transcribe again" runs the step once more. Light and
   dark.
-- [ ] **transcribe.cpp (SraVaani / Nemotron).** With a transcribe.cpp Hindi model active, a Hindi
+- [x] **transcribe.cpp (SraVaani / Nemotron).** With a transcribe.cpp Hindi model active, a Hindi
   memo never shows Arabic script; a model that cannot be told the language fails with the line
   above instead of storing the wrong script.
 
@@ -4268,26 +4268,26 @@ The Tesseract Test phone in Desktop mode, paired with the v0.37.2 test desktop. 
 cannot transcribe: a recording with invalid audio (the run's `desktop_pending` fixture), or a
 Hindi memo the desktop transcribes in the wrong script.
 
-- [ ] Record (or replay) the failing memo in Desktop mode. While the desktop is still trying (its
+- [x] Record (or replay) the failing memo in Desktop mode. While the desktop is still trying (its
   first two attempts) the bubble says "Waiting for the desktop to transcribe".
-- [ ] Once the desktop's job has failed for good (Insights → Background work shows it failed),
+- [x] Once the desktop's job has failed for good (Insights → Background work shows it failed),
   sync: the bubble says "The desktop couldn't transcribe this memo." (with the reason when it is a
   short sentence) and "Retry it on the desktop: Insights → Background work → Retry failed jobs."
   under it, in light and dark — muted text, no red, nothing tappable. The memo screen says the
   same in place of the transcript, also when it was already open during the sync.
-- [ ] The wrong-script memo says "Couldn't transcribe this memo in Hindi." and "Transcribe it
+- [x] The wrong-script memo says "Couldn't transcribe this memo in Hindi." and "Transcribe it
   again on the desktop."
-- [ ] On the desktop, press the wrong-script memo's "Transcribe again" (Memo View), and Insights →
+- [x] On the desktop, press the wrong-script memo's "Transcribe again" (Memo View), and Insights →
   Background work → "Retry failed jobs" for the other: after the next sync the phone says
   "Waiting for the desktop to transcribe" again; when the desktop's transcript lands, the phone
   shows it.
-- [ ] Rename the failing memo on the phone while offline, then sync once: the failure line shows
+- [x] Rename the failing memo on the phone while offline, then sync once: the failure line shows
   after that one sync (it arrives with the push's answer).
-- [ ] Upgrade path: with the failing memo already failed on a v0.37.2 desktop and this phone still
+- [x] Upgrade path: with the failing memo already failed on a v0.37.2 desktop and this phone still
   on an older build that synced since, install the v0.37.2 phone build, then restart the desktop:
   the first sync after the desktop's launch shows the failure (its launch re-stamp), with nothing
   else changed on the desktop. Before that restart the phone may still say "Waiting…".
-- [ ] (rounds 3–6, B3) An old page held past the stall watch, in the **test app only** (its page
+- [x] (rounds 3–6, B3) An old page held past the stall watch, in the **test app only** (its page
   hold, `lib/pull-hold.ts`; a proxy delay does not work: the page request's own 30 s limit fires
   before the watch's 90 s). **Needs a debuggable test APK** (`run-as` refuses otherwise:
   "package not debuggable"): build it with `debuggable true` on `buildTypes.release` in the
@@ -4306,6 +4306,16 @@ Hindi memo the desktop transcribes in the wrong script.
   sync run replaced this one; …)", and M still reads "New" after that, after the next sync and after
   a relaunch.
 
+- [ ] (device run 2026-12-22) In Phone mode record 5 s of silence and wait until its transcription
+  has failed for good ("no speech found"). Sync, then trash the memo on the desktop and delete it
+  permanently there. After the next sync the memo is gone here and so are its files:
+  `adb shell run-as com.v3sper.tesseract.test ls files/memos` lists neither (debuggable test APK).
+- [x] (the clean-up of older left-overs) On a phone that has a deleted memo's marker, plant two files
+  in `files/memos` before the first launch of this version: one named after the deleted memo's time
+  (`<created_at>-abc123.wav`), one with a time no memo or marker is near. After the launch logcat
+  shows "recorder: left-over audio: 1 removed, 0 failed, 1 kept with no deletion marker", only the
+  first file is gone, and every memo still plays. A relaunch logs no such line.
+
 **A crash ends the recording at once (v0.37.2 addition, device run 2026-12-21 "Prolonged
 microphone capture").** Needs a test APK with `RecorderCrashStop.kt`. Android shows its crash
 dialog only on a second crash within about two minutes, and the bug needs the dialog. To get it on
@@ -4314,23 +4324,23 @@ with `0` afterwards). Leave the dialog alone until each row says otherwise. Watc
 `adb logcat -s TesseractShare`, and see whether the mic is in use with
 `adb shell dumpsys audio | grep -A 8 "recording activity"` or the green dot in the status bar.
 
-- [ ] Launch: logcat shows "recorder: crash stop installed" (not "NOT installed").
-- [ ] Record 10 s, `adb shell am crash com.v3sper.tesseract.test`, note the time: logcat shows
+- [x] Launch: logcat shows "recorder: crash stop installed" (not "NOT installed").
+- [x] Record 10 s, `adb shell am crash com.v3sper.tesseract.test`, note the time: logcat shows
   "recorder: crash: recording stopped in N ms", the green dot goes within about a second and
   dumpsys lists no active recording for the app, while the crash dialog is still up.
-- [ ] Leave that dialog up for a minute, close it, reopen the app: the card shows the length up to
+- [x] Leave that dialog up for a minute, close it, reopen the app: the card shows the length up to
   the crash (about 0:10, never 1:10), and logcat shows `CRASH` with the part's `[token]`.
-- [ ] Resume that recording, record 10 s more, crash it the same way, wait a minute, reopen: the
+- [x] Resume that recording, record 10 s more, crash it the same way, wait a minute, reopen: the
   mic stopped at once again and the card shows both parts (about 0:20). Finish: one memo that
   plays through both parts to the last words before each crash.
-- [ ] Crash while the recording is paused: the same, and the card has the length before the pause.
-- [ ] Crash right after tapping the mic (within half a second): the mic is off within about four
+- [x] Crash while the recording is paused: the same, and the card has the length before the pause.
+- [x] Crash right after tapping the mic (within half a second): the mic is off within about four
   seconds whatever the card shows, and the app still reports the crash.
 - [ ] Crash, then swipe the app from recents while the dialog is up: the card is there (the
   recording had ended with the crash, so the swipe does not discard it).
-- [ ] Crash with nothing recording: the usual crash dialog, no `recorder: crash` line, and the app
+- [x] Crash with nothing recording: the usual crash dialog, no `recorder: crash` line, and the app
   opens normally afterwards.
-- [ ] No crash: record, pause, resume and finish a memo of 30 s, then cancel another with the X.
+- [x] No crash: record, pause, resume and finish a memo of 30 s, then cancel another with the X.
   Both work as before and no `recorder: crash` line appears.
 - [ ] A fatal JS error while recording stops the mic too. Nothing in the app causes one on demand,
   so this needs a throwaway build that throws from a timer.

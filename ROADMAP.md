@@ -6759,5 +6759,17 @@ back-compat and the decisions to confirm).
 - [x] **A crash ends the recording at once** (device run 2026-12-21, "Prolonged microphone capture"):
       `RecorderCrashStop.kt` closes the recorder before Android's crash handler, whose dialog kept
       the process and the microphone alive for up to five minutes (ADR-0058, 2026-12-22).
-- [ ] **Work the crash rows** in `mobile_test.md` § v0.37.2 on a new test APK.
+- [x] **The crash rows** in `mobile_test.md` § v0.37.2, device run 2026-12-22: the mic closed about
+      0.1 s after a crash with the dialog up. Not run: the recents swipe and a fatal JS error.
+- [x] **A permanently deleted memo takes its transcription WAV with it** (`DELETED_OBJECT_FILES_SQL`),
+      left-overs of earlier deletes are removed once (`db/orphanAudio.ts`, by Deletion Marker only),
+      and **an unchanged `tesseract.config.json` is not rewritten at launch** (D4967).
+- [x] **Hindi heard as English** (ADR-0060, 2026-12-22; plan § "Hindi heard as English"): when
+      Whisper is under 0.9 sure of English, the desktop also decodes the memo's first 30 s in its
+      other language and uses the clearly more confident one. Hindi decoded as English: 7 → 1 of 418
+      FLEURS clips, 41 → 10 of 418 three-second ones; no English clip of 1,477 moved. Desktop only:
+      the phone's engines report no probabilities or confidence.
+- [x] **Misheard ChatGPT** ("चैट जीपीडी") is written as ChatGPT.
+- [ ] **Work the "Hindi heard as English" rows** in `user_test.md` § v0.37.2.
+**Suite (after Hindi heard as English and the audio clean-up, 2026-12-22):** cargo 964, bun 1184, jest 1274 (3422).
 **Suite (after the crash fix, 2026-12-22):** cargo 950, bun 1170, jest 1274 (3394).

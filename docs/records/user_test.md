@@ -4710,7 +4710,7 @@ model active (a debug override or a production-build row) and a memo that stops 
   *before* yours: your edit stays. An edit the phone makes after yours replaces it.
 - [ ] (fix round 4) Edit an Incomplete memo's transcript here: the label goes and the memo is
   titled from your words; it is never auto-accepted later.
-- [ ] (fix round 4) A rescued phone recording (Desktop mode) is transcribed here.
+- [x] (fix round 4) A rescued phone recording (Desktop mode) is transcribed here.
 - [ ] (fix round 6) With the phone offline, edit a memo's transcript on the phone, then edit
   it here, then rename it on the phone. After the phone syncs: your words here stay, and the
   phone's new name shows.
@@ -4733,14 +4733,14 @@ including Hindi, and a desktop Whisper model that writes Hindi (Both or Desktop 
 - [ ] Edit the memo's transcript, save, then switch the setting: the edited words stay, and the
   memo says "You edited this transcript, so it stays as you wrote it…". An English memo never
   changes and shows no such line.
-- [ ] Change the setting on the phone: after the phone's next contact this desktop's Settings
+- [x] Change the setting on the phone: after the phone's next contact this desktop's Settings
   shows it and its Hindi memos follow. Change it here: the phone follows after its next sync.
-- [ ] A Phone-mode Hindi memo transcribed on the phone arrives here in this desktop's script.
-- [ ] `scripts/api-smoke.ps1` passes its `PUT /settings/hindi-script` step against the test build.
+- [x] A Phone-mode Hindi memo transcribed on the phone arrives here in this desktop's script.
+- [x] `scripts/api-smoke.ps1` passes its `PUT /settings/hindi-script` step against the test build.
 
 ### v0.37.1 round 3 — learned spellings, the original offered, old memos, the capital
 
-- [ ] A Hindi memo's Latin text starts with a capital letter; only the first.
+- [x] A Hindi memo's Latin text starts with a capital letter; only the first.
 - [ ] Edit a Hindi memo's Latin transcript, changing one romanized word to its English spelling
   ("kupan" → "coupon"; round 5 already writes "television" for टेलीविजन): other memos with that word show the new spelling at once, and so
   does the next memo transcribed; the phone shows it after its next sync. Adding or removing a
@@ -4754,7 +4754,7 @@ including Hindi, and a desktop Whisper model that writes Hindi (Both or Desktop 
 - [ ] A memo transcribed in Devanagari before this version (a copy of an older test Vault)
   shows in Latin after the first launch, and back in Devanagari when switched; a hand-edited one
   is untouched; its date does not change.
-- [ ] `scripts/api-smoke.ps1` passes its `/romanize-overrides` step.
+- [x] `scripts/api-smoke.ps1` passes its `/romanize-overrides` step.
 
 ### v0.37.1 round 5 — English words inside Hindi are written in English
 
@@ -4776,7 +4776,7 @@ including Hindi, and a desktop Whisper model that writes Hindi (Both or Desktop 
   spelling is asked about: "Always write बहुत as ‘bohot’?". No → nothing kept.
 - [ ] Yes → "Spelling kept for new memos"; other memos are unchanged; the next memo with बहुत
   shows "bohot"; the phone shows the spelling in its Settings after a sync.
-- [ ] Settings → AI models → Voice memos → Learned spellings lists it; Delete removes it, and
+- [x] Settings → AI models → Voice memos → Learned spellings lists it; Delete removes it, and
   after a sync the phone's list loses it too; new memos are spelled by the rules again.
 - [ ] A memo shown in Devanagari with "Show the original Devanagari" has tappable lines.
 - [ ] A Hindi memo pushed by an older (v0.37) phone shows in Latin as soon as it arrives.
@@ -4785,7 +4785,7 @@ including Hindi, and a desktop Whisper model that writes Hindi (Both or Desktop 
 
 - [ ] Keep a spelling ("bohot" for बहुत). Memos transcribed before it keep "bahut" after a sync,
   closing and reopening the Vault, and switching to देवनागरी and back; new memos say "bohot".
-- [ ] Delete that spelling: memos transcribed while it was kept still say "bohot"; new ones
+- [x] Delete that spelling: memos transcribed while it was kept still say "bohot"; new ones
   "bahut".
 - [ ] A Hindi memo you edited keeps "Show the original Devanagari" after the phone renames it.
 - [ ] "मैंने कलम उठाई" shows "maine kalam uthai" (not "column"); "मटर" stays "matar".
@@ -4884,7 +4884,7 @@ TesseractTest desktop yet; the fixes are covered by automated tests only.
 - [ ] **English words in Hindi memos (F3).** The memo "अभी चाट GPT खोलो … क्लाइन कॉल का सेट अप … रिक्वार्मेंट्स"
   shows "ChatGPT", "client", "setup", "requirements" in Latin on the desktop and in search; the
   Devanagari view is unchanged. A Vault reopen re-derives older memos the same way.
-- [ ] **`scripts/api-smoke.ps1` runs past the sync gate (F1).** `pwsh scripts/api-smoke.ps1 -Code
+- [x] **`scripts/api-smoke.ps1` runs past the sync gate (F1).** `pwsh scripts/api-smoke.ps1 -Code
   <code> -HostName <tailscale ip> -Port 7415 -KeepDevice` against the TesseractTest desktop: it prints
   "Sync protocol 1 (x-tesseract-sync-protocol)" and passes `GET /objects`, `PUT
   /settings/hindi-script` and `/romanize-overrides`. Revoke the "api-smoke" device afterwards.
@@ -4967,24 +4967,24 @@ launch), with the Tesseract Test phone paired. Plan: `docs/plans/v0.37.2-phone-o
 - [ ] First launch: the copy's `config.json` (and `tesseract.config.json` inside the Vault) now
   say `"transcriptionMode": "phone"`; `transcriptionModeChangedAt` is the value it had before.
   A second launch leaves both files untouched (modified time unchanged).
-- [ ] Settings → AI models → Voice memos: "Phone memos are transcribed by" shows Phone, offers
+- [x] Settings → AI models → Voice memos: "Phone memos are transcribed by" shows Phone, offers
   only Phone and Desktop, and the hint is one line in light and dark ("The phone transcribes at
   once. Its transcript is final." / "This desktop transcribes once the phone reaches it.").
-- [ ] Switch to Desktop here: after the phone's next contact its Settings shows Desktop. Switch
+- [x] Switch to Desktop here: after the phone's next contact its Settings shows Desktop. Switch
   back to Phone: the phone follows.
 - [ ] A v0.37.1 phone build (same sync protocol; anything older gets 426 and can't sync) still in
   Both mode (if one is at hand): its next contact
   turns its own setting to Phone; a short memo it captured before that, marked Draft, is still
   re-transcribed here and the phone's "Draft" label goes once it syncs.
-- [ ] A short memo recorded on the updated phone arrives here final: no transcribe job is queued
+- [x] A short memo recorded on the updated phone arrives here final: no transcribe job is queued
   for it in Insights → Background work, and it is titled straight away.
-- [ ] `scripts/api-smoke.ps1` passes its `PUT /settings/transcription-mode` step against the test
+- [x] `scripts/api-smoke.ps1` passes its `PUT /settings/transcription-mode` step against the test
   build (and a manual `{"mode":"both"}` PUT answers `{"mode":"phone",…}`).
 
 **Desktop failure reaches the phone (v0.37.2 addition, device run 2026-12-21 "Server failure").**
 Same test build and Vault copy, the Tesseract Test phone paired in Desktop mode.
 
-- [ ] First launch of a Vault copy that already holds a phone memo whose transcribe job failed
+- [x] First launch of a Vault copy that already holds a phone memo whose transcribe job failed
   for good (e.g. the run's `desktop_pending` fixture, or a wrong-script Hindi memo): the launch
   retry re-runs an ordinary failure (the phone shows "Waiting…" again until it fails again); a
   wrong-script one stays failed, and the phone shows "Couldn't transcribe this memo in Hindi."
@@ -4994,9 +4994,24 @@ Same test build and Vault copy, the Tesseract Test phone paired in Desktop mode.
   only after the third (Insights → Background work: failed).
 - [ ] A wrong-script memo: "Transcribe again" on the Memo View; the phone's line goes back to
   waiting after its next sync, and a successful transcript replaces it on the phone.
-- [ ] An ordinary failure (no "Transcribe again" on the Memo View): Insights → Background work →
+- [x] An ordinary failure (no "Transcribe again" on the Memo View): Insights → Background work →
   "Retry failed jobs"; the phone's line goes back to waiting after its next sync.
-- [ ] Trash such a memo, relaunch, restore it: the phone shows its failure line again.
-- [ ] (round 3, Q2 c) Relaunch with a wrong-script memo waiting: Insights → Background work still
+- [x] Trash such a memo, relaunch, restore it: the phone shows its failure line again.
+- [x] (round 3, Q2 c) Relaunch with a wrong-script memo waiting: Insights → Background work still
   shows it failed, and the phone's next sync pulls it again (its failure line stays). Relaunch
   again: no other memo is re-sent (the phone's pull is small).
+
+**Hindi heard as English (v0.37.2 addition, 2026-12-22).** Same test build and Vault copy, the
+phone in Desktop mode with English and Hindi chosen. Each check is a line in `language-checks.jsonl`
+in the test build's app data folder; a memo Whisper is sure of has none.
+
+- [ ] Re-transcribe the memo that starts in English and goes on in Hindi (the crash-test memo,
+  2026-12): it comes back in Hindi, shown in the Vault's script, not as an English paraphrase, and
+  the file gains a line with `"kept":"hi"`.
+- [ ] Record five short Hindi memos (2–4 s) in Desktop mode: none comes back as an English sentence.
+- [ ] Record five short English memos: all stay English, and any line they add says `"kept":"en"`.
+- [ ] Record 5 s of silence: it ends as it did before this change ("no speech found", or a stray
+  English word), never as a Hindi word.
+- [ ] A long clear English memo takes no longer than before and adds no line.
+- [ ] The Memo View's line times still work on the re-transcribed Hindi memo (the timing pass uses
+  the same language).

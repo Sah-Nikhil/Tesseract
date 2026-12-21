@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-12-21T21:16:16.246Z — 3394/3394 passed, 0 failed
+**Last run:** 2026-12-21T22:46:57.601Z — 3413/3413 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -1379,3 +1379,24 @@ script overwrites — it always reflects the most recent run, pass or fail.
           at <anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\v0.37.2-phone-or-desktop\scripts\lib\sync-protocol.test.ts:127:34)
     ```
   - Triage: the same scan file pinned `adoptProbe(next, probe)`; round 4 passes the run's owner on purpose (`adoptProbe(next, probe, owner)`). The scan was updated, keeping its guard-before-adoption order check; it passed in the next run (2026-12-21T05:37:46). Fixed, not a defect.
+## Run 2026-12-21T22:44:38.151Z — 1 failed / 3412 passed (cargo 0/964, bun 1/1175, jest 0/1274)
+
+- [x] **[v0.37]** `v0_37_1 the desktop's transcript and timing pass detect among the memo's languages [0.42ms]` (bun)
+  - Error:
+    ```text
+    bun test v1.5.0 (9749a871a)
+    scripts\lib\speech-languages-at-capture.test.ts:
+    108 |   });
+    109 | 
+    110 |   test("v0_37_1 the desktop's transcript and timing pass detect among the memo's languages", () => {
+    111 |     expect(has(jobsRs, "t.transcribe_memo(&pcm, &languages).await")).toBe(true);
+    112 |     // v0.37.2: the wrong-script count is recorded before the result is used.
+    113 |     expect(has(jobsRs, "record_script_check(app, obj_id, &languages, check);")).toBe(true);
+                                                                                          ^
+    error: expect(received).toBe(expected)
+    Expected: true
+    Received: false
+          at <anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\v0.37.2-phone-or-desktop\scripts\lib\speech-languages-at-capture.test.ts:113:81)
+    ```
+  - Triage: fixed same session (Hindi heard as English) — the source-scan test looked for `record_script_check`, renamed `record_check`; it now also pins that the language check is called and recorded.
+
