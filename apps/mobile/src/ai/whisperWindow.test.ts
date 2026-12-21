@@ -3,8 +3,6 @@ import {
   audioSecondsOf,
   dropRepeatedSegments,
   FULL_WINDOW,
-  isDraftWindow,
-  MODEL_WINDOW_POSITIONS,
   POSITIONS_PER_SECOND,
   wavDurationSeconds,
   WINDOW_STEPS,
@@ -143,29 +141,6 @@ describe('v0_31_2 dropRepeatedSegments', () => {
   it('leaves a clean transcript untouched', () => {
     const clean = [seg(' One.', 0), seg(' Two.', 100)]
     expect(dropRepeatedSegments(clean)).toEqual(clean)
-  })
-})
-
-describe('v0_31_10 isDraftWindow', () => {
-  it('marks a transcript made on a shortened window as a draft', () => {
-    expect(isDraftWindow(512)).toBe(true)
-    expect(isDraftWindow(768)).toBe(true)
-    expect(isDraftWindow(MODEL_WINDOW_POSITIONS - 1)).toBe(true)
-  })
-
-  it('treats the full window, however it is spelled, as final', () => {
-    expect(isDraftWindow(FULL_WINDOW)).toBe(false)
-    expect(isDraftWindow(MODEL_WINDOW_POSITIONS)).toBe(false)
-    expect(isDraftWindow(2000)).toBe(false)
-    expect(isDraftWindow(-1)).toBe(false)
-    expect(isDraftWindow(Number.NaN)).toBe(false)
-  })
-
-  it('agrees with audioCtxFor: every memo of 14 s or less is a draft, anything longer is not', () => {
-    expect(isDraftWindow(audioCtxFor(5))).toBe(true)
-    expect(isDraftWindow(audioCtxFor(14))).toBe(true)
-    expect(isDraftWindow(audioCtxFor(14.01))).toBe(false)
-    expect(isDraftWindow(audioCtxFor(null))).toBe(false)
   })
 })
 

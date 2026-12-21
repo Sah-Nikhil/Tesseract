@@ -40,6 +40,9 @@ export interface MemoBubbleInput {
   /** v0.37: why no installed speech model may transcribe this memo (its capture languages are
    *  not covered), or null. Shown on the waiting line, which still opens AI setup. */
   speechWaitReason?: string | null;
+  /** v0.37.2 fix round (review S2): the one-tap action offered with that reason ("Add Hindi in
+   *  AI setup"), or null. Only shown together with a reason. */
+  speechWaitAction?: string | null;
   /** v0.37: the stored `pipeline_error`, so a saved-but-incomplete transcript
    *  (`INCOMPLETE_TRANSCRIPT_REASON`) can be told from a failure. */
   pipelineError?: string | null;
@@ -53,7 +56,7 @@ export type MemoStatus =
   /** v0.37.1: the transcript stayed in a script none of the memo's languages use, so nothing was
    *  stored. A plain line ("Couldn't transcribe this memo in Hindi.") and "Transcribe again". */
   | { kind: 'wrongScript'; step: PipelineStep }
-  | { kind: 'needsModel'; step: PipelineStep; reason?: string };
+  | { kind: 'needsModel'; step: PipelineStep; reason?: string; action?: string };
 
 export interface MemoBubbleView {
   /** The one line under the memo saying what the phone is still doing, or null. */
@@ -155,7 +158,9 @@ export function memoBubbleView(input: MemoBubbleInput): MemoBubbleView {
           : { kind: 'failed', step }
       : !modelReady
         ? needsWhisper(step) && input.speechWaitReason
-          ? { kind: 'needsModel', step, reason: input.speechWaitReason }
+          ? input.speechWaitAction
+            ? { kind: 'needsModel', step, reason: input.speechWaitReason, action: input.speechWaitAction }
+            : { kind: 'needsModel', step, reason: input.speechWaitReason }
           : { kind: 'needsModel', step }
         : { kind: 'working', step };
   }

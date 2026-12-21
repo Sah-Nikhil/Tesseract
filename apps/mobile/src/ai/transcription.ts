@@ -272,9 +272,9 @@ function takesLanguage(candidate: SpeechCandidate, language: string): boolean {
  * trial promotion, no trial verdict, no timing record — and a result that arrives late is
  * discarded (`StepAbortedError`), so the pipeline cannot apply it either.
  *
- * v0.31.10: returns the `audioCtx` it used, so the caller can mark a short-window transcript
- * as a draft (`isDraftWindow`, ADR-0049). Ownership is unchanged by the model choice: the
- * caller still decides with `transcriptByAfterPhone(modeAtCapture, audioCtx)`.
+ * v0.31.10: returns the `audioCtx` it used (for the timing record and self-tuning, which learns
+ * only from full-window runs). Since v0.37.2 (ADR-0061) a phone transcript is final whatever the
+ * window: no caller marks a short-window one as a draft any more.
  */
 export async function transcribeAudio(
   wavPath: string,

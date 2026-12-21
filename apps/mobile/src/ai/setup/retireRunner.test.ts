@@ -52,7 +52,6 @@ const row = (stage: string | null, languages: string[] = ['en']): SpeechQueueRow
   stage,
   transcriptBy: null,
   speechLanguages: languages,
-  modeAtCapture: 'phone',
 });
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));

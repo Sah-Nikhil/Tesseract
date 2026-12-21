@@ -9,7 +9,6 @@ import {
   applyTranscript,
   clearMissingWav,
   getContentText,
-  handMemoToDesktop,
   listAttachmentsForObject,
   listPendingPipeline,
   loadOverrides,
@@ -25,8 +24,7 @@ import { wrapPlainText } from '@/lib/tiptap'
 import { currentHindiScript } from '@/lib/hindi-script-store'
 import { recognizerTranscript } from '@tesseract/shared'
 import { INCOMPLETE_TRANSCRIPT_REASON } from '@/lib/memo-bubble'
-import { keepsWavForRerun, transcriptByAfterPhone } from '@/lib/transcription-mode'
-import { currentTranscriptionMode } from '@/lib/transcription-mode-store'
+import { keepsWavForRerun } from '@/lib/transcription-mode'
 import {
   addPipelineStopListener,
   startPipelineService,
@@ -347,23 +345,16 @@ export async function runPipelineQueue(): Promise<void> {
       // disk for a transcription that cannot run.
       // One-tap AI setup: the same resolver the transcribe step loads from.
       // v0.37: and only a model covering the memo's capture languages counts. A memo no
-      // installed model covers waits (Phone mode, a download on the way, or no model at all),
-      // or goes to the desktop when it was captured in Both mode (`memoCoverage.ts`); a model
-      // is never handed a memo in a language it lacks.
+      // installed model covers waits, with its reason (`memoCoverage.ts`); a model is never
+      // handed a memo in a language it lacks. (v0.37.2: a Both-mode memo used to be handed to
+      // the desktop here instead; Both is retired, ADR-0061.)
       if (needsWhisper(step)) {
         const action = memoSpeechAction({
           languages: row.speechLanguages,
           covered: isSpeechReady(row.speechLanguages),
           anyInstalled: isSpeechReady(),
           coveringQueued: isCoveringSpeechQueued(row.speechLanguages),
-          modeAtCapture: row.modeAtCapture,
         })
-        if (action.kind === 'desktop') {
-          const handed = await handMemoToDesktop(db, row.id)
-          trace(`hand ${row.id} to the desktop (${row.speechLanguages.join(',')}): ${handed ? action.reason : 'row changed meanwhile'}`)
-          if (!handed) modelMissingFor.add(row.id)
-          continue
-        }
         if (action.kind === 'wait') {
           trace(`skip ${row.id}: ${action.reason}`)
           modelMissingFor.add(row.id)
@@ -437,10 +428,10 @@ export async function runPipelineQueue(): Promise<void> {
           // `wavIsMissing` already rejected a null path; this narrows it for TS.
           const wavPath = row.wavPath ?? ''
           // A shared voice note reaches here too: `decode` wrote its WAV and moved it on
-          // to this step, so it is drafted by the same rule.
+          // to this step, and takes the same transcription step as a recording.
           // v0.37 (ADR-0060): in the languages fixed when the memo was captured, never the
           // setting as it is now, for the reason the mode below is read from the memo.
-          const { transcript, audioCtx, segments, incomplete, modelId } = await modelGate.run(() =>
+          const { transcript, segments, incomplete, modelId } = await modelGate.run(() =>
             transcribeAudio(wavPath, {
               memoId: row.id,
               languages: row.speechLanguages,
@@ -457,20 +448,16 @@ export async function runPipelineQueue(): Promise<void> {
                 : 'no speech found in the recording',
             )
           }
-          // v0.31.10 (ADR-0049): a shortened window makes this a draft, which the
-          // desktop re-transcribes on the full window and replaces. The full window
-          // (memos over 14 s) is final, as before.
-          // v0.31.11 (ADR-0050): unless the mode is `phone`, where every transcript
-          // this phone makes is final.
-          // v0.31.20: from the memo, not from the setting. The setting may have changed
-          // while this memo sat in the queue, and ADR-0050 says a mode change never
-          // rewrites memos already captured.
-          // v0.37: a transcript an engine cut short (transcribe.cpp `partial`). In Phone mode
-          // nothing will replace it, so it is saved with a visible mark instead of as final:
+          // v0.37.2 (ADR-0061): every transcript this phone makes is final (`transcript_by`
+          // NULL), short window included. Until then a short-window or cut-short transcript of
+          // a memo captured in Both mode was a draft (`'mobile_draft'`) the desktop replaced
+          // (ADR-0049); queued Both-mode memos were migrated to Phone (phone migration 23).
+          // v0.37: a transcript an engine cut short (transcribe.cpp `partial`). Nothing will
+          // replace it, so it is saved with a visible mark instead of as final:
           // the text is kept, the WAV is kept so the step can be run again, and the step
           // ends as a terminal failure with `INCOMPLETE_TRANSCRIPT_REASON`, which the bubble
           // shows as "may be incomplete — tap to transcribe again" (the ordinary retry,
-          // `retryPipelineStage`). In Both mode it is a draft the desktop replaces (below).
+          // `retryPipelineStage`).
           // v0.37.1 (ADR-0060, 2026-12-10): Hindi comes out of every engine in Devanagari. That
           // text is kept as the memo's original; the memo shows it, and its lines, in the
           // Vault's Hindi script (Latin by default). English is stored as it is, with no original.
@@ -492,11 +479,9 @@ export async function runPipelineQueue(): Promise<void> {
             if (!wavStillNeeded) await releaseWav(db, row.id, wavPath)
             return
           }
-          if (incomplete) trace(`transcribe ${row.id}: the engine stopped early; stored as a draft`)
-          const transcriptBy = transcriptByAfterPhone(row.modeAtCapture, audioCtx, { incomplete: incomplete === true })
           // v0.31.31 (ADR-0054): with its segments, so its lines can be tapped.
           abort.throwIfAborted()
-          const applied = await applyTranscript(db, row.id, wrapPlainText(shown.text), transcriptBy, shown.segments, shown.original)
+          const applied = await applyTranscript(db, row.id, wrapPlainText(shown.text), null, shown.segments, shown.original)
           // v0.37 (review of 2026-12-10, B1): proof only when this model's words were written. A
           // memo whose transcript is the user's or the desktop's (pulled while this step ran), or
           // that is gone, moves on without them and proves nothing.
@@ -566,7 +551,7 @@ export async function runPipelineQueue(): Promise<void> {
     currentMemoId = null
     emitActivity()
     // v0.37 (review of 2026-12-10, S5): a memo that deferred the previous model's deletion may
-    // have left the queue during this drain (handed to or superseded by the desktop), with no
+    // have left the queue during this drain (superseded by the desktop), with no
     // saved transcript to trigger another look. Decide again now.
     void settlePreviousSpeechModel(modelGate)
     if (rerunRequested && !cancelled) {

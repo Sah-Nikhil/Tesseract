@@ -429,7 +429,7 @@ describe("v0_37 MIGRATION_17 (when a memo's words were last edited, review N-a)"
 const m18 = MIGRATIONS.find((m) => m[0] === 18)?.[1];
 
 describe('v0_37_1 MIGRATION_18 (a memo keeps what the recognizer wrote, ADR-0060)', () => {
-  it('v0_37_1 is registered at key 18, exactly once, and is now the highest', () => {
+  it('v0_37_1 is registered at key 18, exactly once', () => {
     expect(m18).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
@@ -486,20 +486,46 @@ describe('v0_37_1 MIGRATION_21 (deleting a learned spelling, round 6)', () => {
   });
 
   it('v0_37_1 adds the tombstone flag named as on the desktop (0031), not deleted by default', () => {
-    expect(m21).toEqual(['ALTER TABLE romanize_overrides ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0']);
+    expect(m21).toHaveLength(2);
+    expect((m21 ?? [])[1]).toBe('ALTER TABLE romanize_overrides ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
+  });
+
+  it('v0_37_2 first creates the table if a pre-merge v0.37.2 build skipped 19, with the same columns', () => {
+    const create = (m21 ?? [])[0] ?? '';
+    expect(create.startsWith('CREATE TABLE IF NOT EXISTS romanize_overrides (')).toBe(true);
+    expect(create.replace('CREATE TABLE IF NOT EXISTS ', '')).toBe((m19 ?? [])[0]?.replace('CREATE TABLE ', ''));
   });
 });
 
 const m22 = MIGRATIONS.find((m) => m[0] === 22)?.[1];
 
 describe('v0_37_1 MIGRATION_22 (a stale original, round 8)', () => {
-  it('v0_37_1 is registered at key 22, exactly once, and is now the highest', () => {
+  it('v0_37_1 is registered at key 22, exactly once', () => {
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys.filter((n) => n === 22)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(22);
+    // v0.37.2: no longer the highest (MIGRATION_23 follows).
   });
 
   it('v0_37_1 adds the stale mark named as on the desktop (0032), not stale by default', () => {
     expect(m22).toEqual(['ALTER TABLE objects ADD COLUMN transcript_original_stale INTEGER NOT NULL DEFAULT 0']);
+  });
+});
+
+const m23 = MIGRATIONS.find((m) => m[0] === 23)?.[1];
+
+describe('v0_37_2 MIGRATION_23 (queued Both-mode memos become Phone-mode memos, ADR-0061)', () => {
+  it('v0_37_2 is registered at key 23, exactly once, and is now the highest', () => {
+    expect(m23).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.filter((n) => n === 23)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(23);
+  });
+
+  it('v0_37_2 rewrites only the retired value, with no rebuild', () => {
+    // What it does to real rows runs on bun's SQLite in scripts/lib/retire-both-mode.test.ts.
+    expect(m23).toEqual([
+      "UPDATE objects SET transcription_mode_at_capture = 'phone' WHERE transcription_mode_at_capture = 'both'",
+    ]);
   });
 });

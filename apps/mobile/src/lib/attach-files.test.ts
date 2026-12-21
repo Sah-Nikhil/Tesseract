@@ -121,7 +121,7 @@ describe('v0_31_13 the pick after the drain', () => {
         }),
       );
       if ('error' in r) throw new Error(r.error);
-      return planShare(r.entry, 'both');
+      return planShare(r.entry, 'phone');
     };
     expect(entryFor('IMG_1.jpg', 'image/jpeg')).toMatchObject({ id: ID, type: 'image', title: null, pendingPipeline: null });
     expect(entryFor('Q3 report.pdf', 'application/pdf')).toMatchObject({ type: 'pdf', title: 'Q3 report' });

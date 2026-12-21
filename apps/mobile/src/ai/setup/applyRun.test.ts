@@ -192,7 +192,7 @@ describe('v0_37 Apply commits the mode as it is at the commit', () => {
       artifactIds: [SMALL],
       installedIds: [],
       now: 100,
-      mode: 'both',
+      mode: 'phone',
     });
     const h = harness(queued);
     h.ctl.mode = 'phone';

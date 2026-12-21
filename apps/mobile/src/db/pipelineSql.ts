@@ -209,9 +209,10 @@ export const APPLY_MOLD_SQL =
  * `IS`, not `=`: `transcript_by` is NULL on most memos (a final phone transcript).
  *
  * v0.37: the desktop's transcript is kept the same way (`TRANSCRIPT_KEPT`, review finding 2): a
- * Both-mode draft that finishes after the desktop's text was pulled never replaces it.
+ * phone run that finishes after the desktop's text was pulled never replaces it.
  *
- * Parameters: content JSON, content text, transcript_by (`'mobile_draft'` or NULL),
+ * Parameters: content JSON, content text, transcript_by (NULL: since v0.37.2, ADR-0061, every
+ * phone transcript is final; it also clears an earlier run's `'mobile_partial'` mark),
  * segments JSON (or NULL; v0.31.31, ADR-0054 — kept with the user's words as they are), id.
  * Returns one row, `applied` (1 = the phone's words were written), or none for a missing memo.
  */
@@ -246,8 +247,7 @@ export const APPLY_TRANSCRIPT_SQL =
  * WAV is kept (`wav_path` untouched) so the step can run again, and the step ends as a terminal
  * failure whose reason is the mark (`INCOMPLETE_TRANSCRIPT_REASON`, read by `memoBubbleView`).
  * The ordinary retry (`retryPipelineStage`) re-runs it; a complete run then applies
- * `APPLY_TRANSCRIPT_SQL`, which clears the reason. Not handed to the desktop
- * (`HAND_TO_DESKTOP_SQL` takes only untranscribed memos). The mark is `transcript_by =
+ * `APPLY_TRANSCRIPT_SQL`, which clears the reason. The mark is `transcript_by =
  * 'mobile_partial'` (v0.37 review finding 3), not the reason; the reason only says what the
  * first stop was. Params: content, content_text, segments, reason, id.
  */
@@ -353,22 +353,3 @@ export const QUEUE_SHARED_CAPTURE_SQL =
   'UPDATE objects SET pending_pipeline = ? ' +
   'WHERE id = ? AND pending_pipeline IS NULL AND content IS NULL AND deleted_at IS NULL';
 
-/**
- * v0.37 (one-tap setup, ADR-0050): a Both-mode memo whose languages no model on this phone
- * transcribes is handed to the desktop, exactly as if it had been captured in Desktop mode:
- * `transcript_by = 'desktop_pending'`, the speech stage dropped, pushed again with a new
- * `modified_at` so the desktop's upsert takes the mark and queues its own transcription
- * (`queue_desktop_transcript`). Only a memo the phone has not transcribed (no text, no owner)
- * still waiting on a speech step (`transcribe` / `decode`, any attempt) changes, so a late
- * hand-off can never touch a transcript. The WAV is left on disk (deleting it is not this
- * statement's business, and a later setup may still want it); `pipeline_error` is cleared because
- * nothing failed.
- *
- * Parameters: modified_at (now), id.
- */
-export const HAND_TO_DESKTOP_SQL =
-  "UPDATE objects SET transcript_by = 'desktop_pending', needs_push = 1, modified_at = MAX(?, modified_at + 1), " +
-  'pending_pipeline = NULL, pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL, ' +
-  'pipeline_priority = NULL ' +
-  "WHERE id = ? AND (pending_pipeline LIKE 'transcribe%' OR pending_pipeline LIKE 'decode%') " +
-  "AND transcript_by IS NULL AND COALESCE(content_text, '') = '' AND deleted_at IS NULL";

@@ -5,8 +5,8 @@ import { partialAcceptHint, type ObjectType, type TesseractObject } from '@tesse
 import { View, Text, Pressable, useCSSVariable } from '@/tw';
 import { AudioPlayer } from '@/components/ui/audio-player';
 import { flattenTiptap } from '@/db/flatten';
-import { useModelReadiness } from '@/hooks/useModels';
-import { coverageIncludes, uncoveredMemoReason } from '@/ai/setup/memoCoverage';
+import { useModelReadiness, useSetupLanguages } from '@/hooks/useModels';
+import { ADD_LANGUAGES_PARAM, coverageIncludes, uncoveredMemoPrompt } from '@/ai/setup/memoCoverage';
 import { missingModelLabel, needsWhisper, parseStage, stageLabel } from '@/ai/pipelineStage';
 import {
   draftSupersededByDesktop,
@@ -143,6 +143,25 @@ function MemoStatusLine({
     );
   }
   // D8: models not downloaded yet — offer setup rather than a perpetual spinner.
+  // v0.37.2 fix round (review S2): a memo no installed model covers says why on one line and
+  // offers the fix as its own tappable line ("Add Hindi in AI setup"), which opens AI setup with
+  // that language picked. Nothing else moves it: Phone mode has no hand-off (plan D3).
+  if (status.kind === 'needsModel' && status.reason && status.action) {
+    return (
+      <View className="mt-1">
+        <Text className="text-muted-foreground text-xs">{status.reason}</Text>
+        <Pressable
+          onPress={onSetup}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={status.action}
+          className="mt-0.5 self-start"
+        >
+          <Text className="text-accent-text text-xs font-medium">{status.action}</Text>
+        </Pressable>
+      </View>
+    );
+  }
   if (status.kind === 'needsModel') {
     return (
       <Pressable
@@ -195,8 +214,10 @@ function VoiceMemoBubble({
   // v0.37: ready only when a model the queue could use covers this memo's capture languages,
   // the same rule the queue applies (`memoCoverage.ts`).
   const whisperReady = coverageIncludes(readiness.speechCoverage, object.speechLanguages);
-  const speechWaitReason =
-    !whisperReady && readiness.speechId !== null ? uncoveredMemoReason(object.speechLanguages) : null;
+  // v0.37.2 fix round (review S2): why it waits, and the one tap that fixes it.
+  const setupLanguages = useSetupLanguages();
+  const speechWait =
+    !whisperReady && readiness.speechId !== null ? uncoveredMemoPrompt(object.speechLanguages, setupLanguages) : null;
   const qwenReady = readiness.titles;
 
   const transcript = object.content ? flattenTiptap(object.content) : '';
@@ -209,7 +230,8 @@ function VoiceMemoBubble({
     draftTags: object.draftTags,
     syncedTags: object.syncedTags,
     transcriptBy: object.transcriptBy ?? null,
-    speechWaitReason,
+    speechWaitReason: speechWait?.reason ?? null,
+    speechWaitAction: speechWait?.actionLabel ?? null,
     pipelineError: object.pipelineError,
   });
 
@@ -290,7 +312,11 @@ function VoiceMemoBubble({
           status={view.status}
           error={object.pipelineError}
           onRetry={() => onRetryPipeline?.(object.id)}
-          onSetup={() => router.push('/ai-setup')}
+          onSetup={() =>
+            speechWait && speechWait.addLanguages.length > 0
+              ? router.push({ pathname: '/ai-setup', params: { [ADD_LANGUAGES_PARAM]: speechWait.addLanguages.join(',') } })
+              : router.push('/ai-setup')
+          }
         />
       )}
     </BubbleContent>

@@ -13,6 +13,12 @@ import { setupStatusView, type SetupStatusView } from '@/ai/setup/statusView';
 import { getDb } from '@/db';
 import { getWifiOnlyPref, setWifiOnlyPref } from '@/db/queries';
 
+/** v0.37.2 fix round (review S2): the languages chosen in AI setup, for a memo's "Add Hindi in AI
+ *  setup" prompt. Same store and snapshot as `useAiSetup`, so a list of bubbles shares one read. */
+export function useSetupLanguages(): readonly string[] {
+  return useSyncExternalStore(setupStore.subscribe, setupSnapshot, setupSnapshot).state.languages;
+}
+
 /** Which models the next memo would use. Re-renders only when that changes. */
 export function useModelReadiness(): ModelReadiness {
   return useSyncExternalStore(subscribeReadiness, readinessSnapshot, readinessSnapshot);

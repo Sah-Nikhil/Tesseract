@@ -33,7 +33,8 @@ export interface SpeechEngineRun {
   transcript: string;
   /** Seconds of audio: the WAV's own length, else the engine's best figure; 0 = unknown. */
   durationSeconds: number;
-  /** The encoder window used (0 = the full window). A shortened one makes a draft (ADR-0049). */
+  /** The encoder window used (0 = the full window). Recorded for timings and self-tuning; since
+   *  v0.37.2 (ADR-0061) a shortened one no longer makes a draft. */
   audioCtx: number;
   droppedRepeats: number;
   loadMs: number;
@@ -41,7 +42,7 @@ export interface SpeechEngineRun {
   /** Lines with start times (ADR-0054); a whole-memo line when the engine has no times. */
   segments: TranscriptSegment[];
   /** The engine stopped early (transcribe.cpp: length cap or repetition) and kept its text. The
-   *  transcript is not complete; the pipeline stores it as a draft where one can be replaced. */
+   *  transcript is not complete; the pipeline saves it with the Incomplete mark (never a draft). */
   partial?: boolean;
   /** transcribe.cpp rejected the language hint and ran again without it (two passes timed). */
   languageIgnored?: boolean;

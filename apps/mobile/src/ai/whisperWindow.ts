@@ -32,17 +32,6 @@ export const WINDOW_STEPS: readonly (readonly [number, number])[] = [
  *  or `FULL_WINDOW`, encodes all of it. */
 export const MODEL_WINDOW_POSITIONS = 1500
 
-/**
- * v0.31.10 (ADR-0049): whether a transcript made with this `audioCtx` is a draft, i.e.
- * the window was shortened below the model's own. whisper.cpp calls `audio_ctx`
- * experimental and the model was trained only on the full window; on the test phone a
- * short window repeated or invented words, so the desktop re-transcribes these memos
- * on the full window and its transcript replaces the phone's (`transcript_by`).
- */
-export function isDraftWindow(audioCtx: number): boolean {
-  return Number.isFinite(audioCtx) && audioCtx > FULL_WINDOW && audioCtx < MODEL_WINDOW_POSITIONS
-}
-
 /** The `audioCtx` to transcribe a memo of `durationS` seconds with. Unknown → full. */
 export function audioCtxFor(durationS: number | null): number {
   if (durationS === null || !Number.isFinite(durationS) || durationS <= 0) return FULL_WINDOW
@@ -127,8 +116,8 @@ function normalise(text: string): string {
  * 2026-09-30 the phone ended "Short chair test. / Pick up the dry cleaning on Friday." with
  * "Short chair test." again, which neither rule above catches. A one-word line that comes
  * back later ("Yes." … "Yes.") is kept: people do say that twice, and one word repeated
- * costs nothing if it was invented. The desktop's full-window transcript replaces a
- * short-window one anyway (ADR-0049); this is for the draft the user reads first.
+ * costs nothing if it was invented. Since v0.37.2 (ADR-0061) nothing replaces a short-window
+ * transcript (the desktop used to, ADR-0049), so this is the only guard it gets.
  */
 export function dropRepeatedSegments<T extends { text: string }>(segments: readonly T[]): T[] {
   const kept: T[] = []
