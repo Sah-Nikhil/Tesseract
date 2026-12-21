@@ -53,6 +53,8 @@ base64 = "0.22"
 pdf-extract = "0.7"
 # v0.7 Insights: normalized Levenshtein for tag-duplicate name matching (D6).
 strsim = "0.11"
+# Unicode letter, mark and number categories shared with the TypeScript romanizer.
+regex = "1"
 # v0.4/v0.7.5 SigLIP2 image embeddings (v0.4 D2): in-process ONNX Runtime, no
 # subprocess. `download-binaries`+`copy-dylibs` (both default) fetch/link the
 # onnxruntime dylib at build time — no manual fetch script needed, unlike
@@ -75,7 +77,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # and a C compiler; on Windows set `CMAKE` to Visual Studio's cmake.exe). Pinned exactly:
 # the adapter's 0.3 series targets symphonia 0.6. libopus is BSD-3-Clause, so its notice
 # ships in THIRD_PARTY_NOTICES (Settings → About → Third-party licences).
-symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac", "ogg"] }
+#
+# v0.37 (review of 2026-12-09, S3): and WAV (`wav` + `pcm`): a recording the phone rescued after
+# an app kill, or an orphan with no AAC copy, uploads its WAV as the memo's audio.
+symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac", "ogg", "wav", "pcm"] }
 symphonia-adapter-libopus = { version = "=0.2.9", features = ["bundled"] }
 # v0.10 Desktop backend/infra (ADR-0009): local HTTP API surface for the future
 # mobile client. axum inside the existing Tauri/tokio runtime (D1).

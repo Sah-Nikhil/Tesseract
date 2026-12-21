@@ -51,6 +51,10 @@ pub(crate) struct HealthResponse {
     ok: bool,
     vault_id: String,
     version: String,
+    /// v0.37.1 round 10 (ADR-0059): the sync protocol this desktop speaks. A phone that knows
+    /// the field syncs only when it equals its own; one that finds it missing (every desktop
+    /// before this) pauses and asks for the desktop to be updated.
+    sync_protocol: u32,
     server_time: i64,
     pending_jobs: i64,
     /// v0.25 D6: whether the cleartext local-network fallback is still on.
@@ -72,6 +76,14 @@ pub(crate) struct HealthResponse {
     /// of its own pending change and the newer one wins, instead of the phone's winning
     /// just because it arrives last.
     transcription_mode_changed_at: u64,
+    /// v0.37 (ADR-0058, 2026-12-08): when an incomplete phone transcript is kept as it is
+    /// (`"1h"` … `"never"`), and when that was chosen. The phone adopts it like the mode.
+    partial_accept_after: String,
+    partial_accept_after_changed_at: u64,
+    /// v0.37.1 (ADR-0060, 2026-12-10): the script a Hindi transcript is shown in (`"latin"` or
+    /// `"devanagari"`), and when that was chosen. The phone adopts it like the mode.
+    hindi_script: String,
+    hindi_script_changed_at: u64,
 }
 
 pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthResponse>, ApiError> {
@@ -85,13 +97,108 @@ pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthRe
         ok: true,
         vault_id,
         version: env!("CARGO_PKG_VERSION").to_string(),
+        sync_protocol: super::compat::SYNC_PROTOCOL,
         server_time: crate::commands::objects::now_ms(),
         pending_jobs,
         lan_fallback_enabled: cfg.allow_lan_fallback,
         desktop_name: super::desktop_name(),
         transcription_mode: cfg.transcription_mode,
         transcription_mode_changed_at: cfg.transcription_mode_changed_at,
+        partial_accept_after: cfg.partial_accept_after.clone(),
+        partial_accept_after_changed_at: cfg.partial_accept_after_changed_at,
+        hindi_script: cfg.hindi_script.clone(),
+        hindi_script_changed_at: cfg.hindi_script_changed_at,
     }))
+}
+
+// --- PUT /settings/partial-accept-after (v0.37, ADR-0058 2026-12-08 amendment) ---
+
+/// The phone changing when an incomplete transcript is kept as it is. The same shape and
+/// conflict rule as `PUT /settings/transcription-mode`: the body is checked by the pure
+/// `vault::partial_accept_after_from_body` (one `400` for every bad body), the newer change
+/// wins, and the answer is the value that won.
+pub(crate) async fn set_partial_accept_after(
+    State(app): State<AppHandle>,
+    body: axum::body::Bytes,
+) -> Result<Json<StoredPartialAcceptAfterResponse>, ApiError> {
+    let (value, changed_at) = crate::vault::partial_accept_after_from_body(&body)
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
+    let changed_at = changed_at.unwrap_or_else(|| crate::commands::objects::now_ms() as u64);
+    let stored = crate::vault::set_partial_accept_after(&app, &value, changed_at)?;
+    if stored.changed {
+        let _ = app.emit(crate::vault::SETTINGS_CHANGED_EVENT, ());
+    }
+    Ok(Json(StoredPartialAcceptAfterResponse { value: stored.value, changed_at: stored.changed_at }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StoredPartialAcceptAfterResponse {
+    value: String,
+    changed_at: u64,
+}
+
+// --- PUT /settings/hindi-script (v0.37.1, ADR-0060 2026-12-10 amendment) ---
+
+/// The phone changing the script Hindi transcripts are shown in. The same shape and conflict
+/// rule as `PUT /settings/transcription-mode`; a change that wins re-derives every memo that
+/// follows the setting (`vault::set_hindi_script`), on this desktop's copy only.
+pub(crate) async fn set_hindi_script(
+    State(app): State<AppHandle>,
+    body: axum::body::Bytes,
+) -> Result<Json<StoredHindiScriptResponse>, ApiError> {
+    let (value, changed_at) =
+        crate::vault::hindi_script_from_body(&body).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
+    let changed_at = changed_at.unwrap_or_else(|| crate::commands::objects::now_ms() as u64);
+    let stored = crate::vault::set_hindi_script(&app, &value, changed_at)?;
+    if stored.changed {
+        let _ = app.emit(crate::vault::SETTINGS_CHANGED_EVENT, ());
+    }
+    Ok(Json(StoredHindiScriptResponse { value: stored.value, changed_at: stored.changed_at }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StoredHindiScriptResponse {
+    value: String,
+    changed_at: u64,
+}
+
+// --- GET / PUT /romanize-overrides (v0.37.1 round 3, ADR-0060 2026-12-12 amendment) ---
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RomanizeOverridesBody {
+    overrides: Vec<crate::ai::romanize::RomanizeOverride>,
+}
+
+/// The phone reads every learned spelling on each sync (a small table).
+pub(crate) async fn list_romanize_overrides(State(app): State<AppHandle>) -> Result<Json<RomanizeOverridesBody>, ApiError> {
+    let state = app.state::<AppState>();
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
+    Ok(Json(RomanizeOverridesBody { overrides: crate::ai::romanize::list_overrides(conn)? }))
+}
+
+/// The phone sends the spellings it learned and (round 6) the ones it deleted; per word the
+/// newer `updatedAt` wins. Round 6: no memo is re-derived (learned spellings apply to new memos
+/// only); a change tells the desktop's UI, so an open Settings list refreshes (review N-2).
+/// Answers with every spelling and tombstone.
+pub(crate) async fn put_romanize_overrides(
+    State(app): State<AppHandle>,
+    Json(body): Json<RomanizeOverridesBody>,
+) -> Result<Json<RomanizeOverridesBody>, ApiError> {
+    let state = app.state::<AppState>();
+    let mut changed = false;
+    let overrides = {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
+        crate::ai::romanize::merge_overrides_notify(conn, &body.overrides, &mut || changed = true)?
+    };
+    if changed {
+        let _ = app.emit(crate::vault::SETTINGS_CHANGED_EVENT, ());
+    }
+    Ok(Json(RomanizeOverridesBody { overrides }))
 }
 
 // --- PUT /settings/transcription-mode (v0.31.11, ADR-0050) ---
@@ -980,9 +1087,14 @@ pub(crate) struct SyncReport {
 pub(crate) async fn sync_report(
     State(app): State<AppHandle>,
     axum::Extension(caller): axum::Extension<super::CallerDevice>,
+    axum::Extension(compat): axum::Extension<super::compat::PeerCompat>,
     Json(body): Json<SyncReport>,
 ) -> Result<StatusCode, ApiError> {
     let now = crate::commands::objects::now_ms();
+    // v0.37.1 round 10 (ADR-0059): a phone on another sync protocol can still report (its
+    // pending counts are true), but its status is the desktop's sentence naming the device to
+    // update. An older phone could only say "API error 426".
+    let status = super::compat::device_status(compat).map_or(body.status, str::to_string);
     {
         let state = app.state::<AppState>();
         let guard = state.db.lock().unwrap();
@@ -991,7 +1103,7 @@ pub(crate) async fn sync_report(
             conn,
             &caller.0,
             now,
-            &body.status,
+            &status,
             body.pending_objects,
             body.pending_attachments,
         )
@@ -1098,17 +1210,27 @@ mod tests {
                 ok: true,
                 vault_id: "v".to_string(),
                 version: "0.0.0".to_string(),
+                sync_protocol: super::super::compat::SYNC_PROTOCOL,
                 server_time: 1,
                 pending_jobs: 0,
                 lan_fallback_enabled: false,
                 desktop_name: None,
                 transcription_mode: mode,
                 transcription_mode_changed_at: 4242,
+                partial_accept_after: "6h".to_string(),
+                partial_accept_after_changed_at: 77,
+                hindi_script: "devanagari".to_string(),
+                hindi_script_changed_at: 88,
             })
             .unwrap();
             assert_eq!(body["transcriptionMode"], spelled);
             // v0.31.22: the phone compares this with its own pending change.
             assert_eq!(body["transcriptionModeChangedAt"], 4242);
+            // v0.37.1: and the Hindi script, the same way.
+            assert_eq!(body["hindiScript"], "devanagari");
+            assert_eq!(body["hindiScriptChangedAt"], 88);
+            // v0.37.1 round 10 (ADR-0059): the protocol, under the name the phone reads.
+            assert_eq!(body["syncProtocol"], super::super::compat::SYNC_PROTOCOL);
         }
     }
     /// v0.31.21: the upload goes to disk a chunk at a time, and the cap is counted across

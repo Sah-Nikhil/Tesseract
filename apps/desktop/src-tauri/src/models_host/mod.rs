@@ -136,15 +136,18 @@ pub fn audio_model_path(app: &AppHandle) -> Option<PathBuf> {
 /// that fails must say which. A generic spawn error would send the user to the
 /// wrong half of Settings.
 pub fn audio_slot_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
-    let bin = whisper_server_path(app).ok_or(
-        // v0.30.4: "engine", matching the row it sends the user to.
-        "the transcription engine is not installed — download it in Settings → AI models",
-    )?;
-    let model = audio_model_path(app).ok_or(
-        "the transcription model is not downloaded — get it in Settings → AI models",
-    )?;
+    let bin = whisper_server_path(app).ok_or(AUDIO_ENGINE_MISSING)?;
+    let model = audio_model_path(app).ok_or(AUDIO_MODEL_MISSING)?;
     Ok((bin, model))
 }
+
+/// The two reasons `audio_slot_paths` gives. Named so that `jobs::wake_waiting_jobs`
+/// matches exactly the jobs that failed for want of the slot, and no others.
+/// v0.30.4: "engine", matching the row it sends the user to.
+pub(crate) const AUDIO_ENGINE_MISSING: &str =
+    "the transcription engine is not installed — download it in Settings → AI models";
+pub(crate) const AUDIO_MODEL_MISSING: &str =
+    "the transcription model is not downloaded — get it in Settings → AI models";
 
 /// First `.gguf` in `{ai_root}/models/text/` (D8 — hand-placed, not bundled).
 pub fn text_model_path(app: &AppHandle) -> Option<PathBuf> {

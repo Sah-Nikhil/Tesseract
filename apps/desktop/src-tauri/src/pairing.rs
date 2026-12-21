@@ -400,6 +400,20 @@ pub fn record_sync_report(
     )
 }
 
+/// v0.37.1 round 10 (ADR-0059): the sync protocol gate refused this device. Its row says which
+/// device needs the update (`server::compat::device_status`), so Settings → Phone sync can name
+/// it even for a phone too old to report anything but "API error 426". The counts are left as
+/// the phone last reported them. Written only when the status changes, so a refused sync run's
+/// dozen requests cost one write; `revoked_at IS NULL` like every device write.
+pub fn record_incompatible_peer(conn: &Connection, id: &str, now: i64, status: &str) -> rusqlite::Result<usize> {
+    let status = clamp_sync_status(status);
+    conn.execute(
+        "UPDATE devices SET last_sync_at = ?1, last_sync_status = ?2 \
+         WHERE id = ?3 AND revoked_at IS NULL AND last_sync_status IS NOT ?2",
+        params![now, status, id],
+    )
+}
+
 pub fn rename_device_core(conn: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
     let name = name.trim();
     if name.is_empty() {
@@ -990,5 +1004,23 @@ mod tests {
         let listed = &list_devices_core(&v.conn).unwrap()[0];
         assert_eq!(listed.last_sync_status.as_deref(), Some("Network request failed"));
         assert_eq!(listed.last_sync_at, Some(2_000), "the newest report replaces the last");
+    }
+
+    /// v0.37.1 round 10 (ADR-0059): the gate's record names the device to update, writes once per
+    /// change (a refused run is a dozen requests), keeps the reported counts, and never touches a
+    /// revoked row.
+    #[test]
+    fn v0_37_1_round10_an_incompatible_peer_is_recorded_once_per_change() {
+        let v = TestVault::new();
+        let (d, _t) = register_device_core(&v.conn, "Pixel", "android", 1_000).unwrap();
+        record_sync_report(&v.conn, &d.id, 1_000, "ok", 3, 1).unwrap();
+        assert_eq!(record_incompatible_peer(&v.conn, &d.id, 2_000, "update the phone").unwrap(), 1);
+        assert_eq!(record_incompatible_peer(&v.conn, &d.id, 3_000, "update the phone").unwrap(), 0);
+        let listed = list_devices_core(&v.conn).unwrap().into_iter().find(|x| x.id == d.id).unwrap();
+        assert_eq!(listed.last_sync_status.as_deref(), Some("update the phone"));
+        assert_eq!((listed.last_sync_at, listed.pending_objects, listed.pending_attachments), (Some(2_000), Some(3), Some(1)));
+        assert_eq!(record_incompatible_peer(&v.conn, &d.id, 4_000, "update the desktop").unwrap(), 1);
+        revoke_device_core(&v.conn, &d.id, 5_000).unwrap();
+        assert_eq!(record_incompatible_peer(&v.conn, &d.id, 6_000, "update the phone").unwrap(), 0);
     }
 }

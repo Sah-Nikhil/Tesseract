@@ -431,6 +431,27 @@ mod tests {
         );
     }
 
+    /// v0.37 (review of 2026-12-09, S3): the phone's rescued recording is a WAV — audio-studio's
+    /// 16 kHz mono PCM16, whose header the phone completes from the file length before upload.
+    /// The real fixture (`scripts/lib/fixtures/crashed-recording.wav`: sizes still 0, 1.5 s of
+    /// a 440 Hz tone at about -20 dB, one stray byte) is repaired here exactly as the phone does
+    /// it (`apps/mobile/src/lib/wav-repair.ts`), then decoded as the transcribe job would.
+    const CRASHED_RECORDING: &[u8] = include_bytes!("../../../../../scripts/lib/fixtures/crashed-recording.wav");
+
+    #[test]
+    fn v0_37_decodes_the_phones_rescued_wav_recording() {
+        let mut wav = CRASHED_RECORDING.to_vec();
+        assert_eq!(&wav[40..44], &[0, 0, 0, 0], "the fixture must be the unrepaired file");
+        let data = ((wav.len() - 44) / 2 * 2) as u32;
+        wav[4..8].copy_from_slice(&(36 + data).to_le_bytes());
+        wav[40..44].copy_from_slice(&data.to_le_bytes());
+        let pcm = decode_to_mono_16k(wav, Some("wav")).expect("a 16 kHz mono PCM16 WAV must decode");
+        assert_eq!(pcm.sample_rate, WHISPER_SAMPLE_RATE);
+        assert_eq!(pcm.samples.len(), 24_000, "1.5 s at 16 kHz, the stray byte dropped");
+        let peak = pcm.samples.iter().fold(0f32, |a, s| a.max(s.abs()));
+        assert!((0.08..=0.1).contains(&peak), "expected the fixture's 3000/32768 tone, got {peak}");
+    }
+
     #[test]
     fn v0_28_decodes_a_real_aac_lc_m4a_at_the_rate_the_phone_records() {
         let pcm = decode_to_mono_16k(TONE_16K.to_vec(), Some("m4a"))

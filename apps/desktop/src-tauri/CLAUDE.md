@@ -38,14 +38,31 @@ success while doing nothing. The rules below are the ones that have already caus
   function, same hold, same guard. The desktop acts on the memo's `transcript_by`, never
   on `transcriptionMode`; that setting is only stored, served on `/health` and changed by
   `PUT /settings/transcription-mode`, which emits `settings-changed` when it writes.
+- **An incomplete phone transcript is never titled** (v0.37, ADR-0058 2026-12-08):
+  `transcript_by = 'mobile_partial'`. `KEEP_TRANSCRIPT` keeps a `'desktop'` transcript against it;
+  `enqueue_enrichment` and `drain_title_summary` (`title_held_for_partial`) make no title while it
+  stands; a push without `transcriptBy` clears it, and clearing it any way (that, the desktop's own
+  transcript via `transcribe_memo_again` → `queue_retranscribe`, or `accept_stale_partials` in the
+  20 s loop after `partialAcceptAfter`, counted from `transcript_flagged_at`) queues a
+  `title_summary` outright, as does a phone push that changes the words of a titled memo. When the
+  upsert's last-write-wins refuses a voice memo push, its transcript fields alone are applied if
+  newer than `phone_transcript_at` (migration 0027), so a rename here is neither undone by the
+  phone's title nor allowed to swallow its complete re-run. `phone_transcript_at` is the transcript version:
+  stamped by the first push and by `set_memo_transcript_core`, so a phone edit made before a
+  desktop hand edit never replaces it (fix round 4). `accept_stale_partials` starts the clock of
+  a mark that has none (an older desktop stored it). A `'user'` push carries `transcriptVersion`
+  (fix round 6): `KEEP_TRANSCRIPT` keeps stored `'user'` words when it is not newer than
+  `phone_transcript_at`, even when the push wins LWW for a rename; the pull and the push answer
+  serve it (`transcript_versions_for_objects`, attached outside `COLS`, which `canvas.rs` extends
+  by position).
 - **A memo's timings travel with its words** (v0.31.31, ADR-0054). Anything that writes a voice
   memo's `content` must set `transcript_segments` to the segments of those words or NULL — never
   leave the old ones (`write_desktop_transcript`, `set_memo_transcript_core`, the upsert).
   Their texts joined are the transcript; the screens check it and draw no lines otherwise. The
   timing run (`memo_timings`, job `segment_memo`) never changes `content`.
 - **The desktop's transcript request has timestamps off** (v0.31.33, ADR-0054 amended
-  2026-10-12): `ai::transcribe::inference_fields(false)` is the pre-v0.31.31 request, pinned by a
-  test. Timestamps on that request changed the words (the 28:30 memo grew 43% with junk). Timings
+  2026-10-12): `ai::transcribe::inference_fields(false, language)` is the pre-v0.31.31 request
+  plus a trailing `language`, pinned by a test. Timestamps on that request changed the words (the 28:30 memo grew 43% with junk). Timings
   come only from `Transcriber::transcribe_timed`, inside a `segment_memo` job;
   `finish_transcribe_job` queues one on success (`memo_timings::enqueue_after_transcript`,
   `sync_jobs.auto = 1`). Such a job is **no run's**: every run query (`current_run_start`,
@@ -68,6 +85,23 @@ success while doing nothing. The rules below are the ones that have already caus
 - **Sync can't see Objects that have no embedding yet** — both passes join
   `object_embeddings_text`. `SyncSummary.awaiting_embedding` is the only thing that tells a
   stalled queue from an empty Vault. Any new count over that join needs the same.
+- **A memo is decoded in its own languages** (v0.37, ADR-0060). The phone fixes them at
+  capture and pushes them (`objects.speech_languages`, migration 0034); `jobs::memo_decode_language`
+  turns them into whisper-server's per-request `language` (one code forced, several `auto`,
+  NULL `en`) for both the transcribe job and the timing pass. `-l en` stays the spawn default.
+  Only `ai::transcribe::SPEECH_LANGUAGE_CODES` is ever sent (whisper-server checks `-l` at start,
+  never a request's field); `scripts/lib/speech-languages-at-capture.test.ts` keeps it equal to
+  the phone's `SPEECH_LANGUAGES`.
+- **A Hindi transcript is shown in the Vault's script, derived from what Whisper wrote** (v0.37.1,
+  ADR-0060 amended 2026-12-10). `objects.transcript_original` keeps the recognizer's text and
+  lines (only when they hold Devanagari); `content` / `transcript_segments` hold them as shown
+  (`ai::romanize`, Latin by default). Any writer of a memo's transcript must store both, or call
+  `romanize::rederive_one` after it, and read the script from `vault_meta`
+  (`romanize::current_script`), never from `config.json` directly. Re-deriving never moves
+  `modified_at` or `synced_at`: the phone re-derives its own copy. A `'user'` transcript is
+  frozen. The rules are `packages/shared/romanize/hi-latin.json`, shared with the TypeScript
+  copy; after changing either copy run `bun run romanize:parity` (the parity test fails
+  otherwise).
 
 ## Model servers (`models_host/`, `ai/`)
 
@@ -89,9 +123,21 @@ success while doing nothing. The rules below are the ones that have already caus
   the exe exists passes for a stale copy.
 - **Keep the server's error output.** `StderrTail` keeps the last 8 lines (600 characters)
   for the job's error. Never guess the cause of a crash in the message.
-- **When a download depends on how a vendor publishes releases, fix every caller.**
-  llama.cpp's `/releases/latest` has no Windows build, so both pickers and
-  `scripts/fetch-llama-server.ps1` walk the release list instead (v0.28.3).
+- **Runtimes download from pinned, hashed archives** (one-tap AI setup, `ai::catalog`,
+  `packages/shared/ai-setup/desktop-windows.json`): llama.cpp `b11247` Vulkan and
+  whisper.cpp `b5130` cuBLAS/CPU. The in-app release walkers are gone; only
+  `scripts/fetch-llama-server.ps1` still walks the list (v0.28.3). Every recommended model
+  URL names a HuggingFace revision with its sha256 and bytes; the audio model is read from
+  `packages/shared/ai-setup/whisper-turbo.json`. Changing a pin means re-checking the hash
+  against a full download.
+- **Every download goes through `ai::download::install_model` / `install_runtime`**: one
+  writer per file (`AiFileLocks`, also refused during `set_ai_data_dir`), size + sha256
+  before rename/unzip, a short `.part` kept for resume, a bad one deleted. They call
+  `jobs::wake_ready_jobs`, which revives only jobs whose `last_error` is a missing-model
+  reason (`AUDIO_ENGINE_MISSING`, `AUDIO_MODEL_MISSING`, `TRANSCRIBER_START_FAILED`,
+  `GENERATIVE_MISSING`) — use those constants, never a new literal, at those sites.
+- **The one-tap installer (`ai::setup`) is app-lifetime** and Windows-only; its status is
+  `AppState.ai_setup`. Done means every item installed, not zero bytes left.
 - **Bound every model input and output.** The embedding limit is the batch size (`-b`/`-ub`,
   from `EMBED_UBATCH`), not `-c`. `EMBED_MAX_CHARS` is applied in
   `TextEmbedder::embed_with_prefix`, not in `jobs::embed_input_for` (that string also feeds
@@ -109,7 +155,9 @@ success while doing nothing. The rules below are the ones that have already caus
   transcribe long audio differently.
 - **Audio decoding (`ai::audio`) is a pure function over bytes.** It uses `symphonia` with the
   `isomp4` and `aac` features — drop either and decoding silently stops working, which only
-  the committed `.m4a` fixtures catch. Phone recordings are already 16 kHz mono. AAC decoding
+  the committed `.m4a` fixtures catch — plus `wav` and `pcm` (v0.37): a recording the phone
+  rescued after an app kill uploads its WAV (`audio/wav` → `attachments/<id>.wav`), tested on
+  the committed `scripts/lib/fixtures/crashed-recording.wav`. Phone recordings are already 16 kHz mono. AAC decoding
   can exceed ±1.0, so `to_wav_16bit_mono` must clamp.
 - **A voice memo's `content` is Tiptap JSON, not text.** Anything reading `objects.content`
   must check `content_format` and type first.

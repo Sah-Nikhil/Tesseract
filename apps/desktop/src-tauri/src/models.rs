@@ -70,6 +70,34 @@ pub struct TesseractObject {
     /// JSON in the column, an array over IPC and the pull). `None` when there are none:
     /// an edited transcript, an older memo the timing job hasn't reached, any other type.
     pub transcript_segments: Option<Vec<TranscriptSegment>>,
+    /// v0.37 (review of 2026-12-09, N-a): the version of a `'user'` transcript's words
+    /// (`objects.phone_transcript_at`), attached only for a voice memo whose transcript is the
+    /// user's, by the sync pull and the push answer (`transcript_versions_for_objects`). Absent
+    /// from the wire otherwise, so every other payload is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_version: Option<i64>,
+    /// v0.37.1 (ADR-0060, 2026-12-10): what the recognizer wrote, in its own script
+    /// (`objects.transcript_original`), when it held Devanagari. Attached for voice memos by
+    /// `fetch_one` (the memo screen tells an edited Hindi transcript by it) and the sync pull
+    /// (the phone re-derives its copy from it). Absent otherwise: absent and `null` both mean
+    /// "no original", so every other payload is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Fix round 1 (B1): `Some(None)` serialises as an explicit `null` — "these words have no
+    /// original" — which a capable phone acts on; `None` (any other type, and every caller but
+    /// these two) leaves the key out.
+    pub transcript_original: Option<Option<crate::ai::romanize::TranscriptOriginal>>,
+    /// v0.37.1 round 8: `true` when the stored original no longer matches the words (it is kept,
+    /// and served as `null`, so nothing derives over the words from it). Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_original_stale: Option<bool>,
+    /// v0.37.1 round 4 (ADR-0060, 2026-12-12): the user's kept edit of the transcript
+    /// (`objects.transcript_user_edit`) and which of edit and original the memo shows
+    /// (`objects.transcript_view`: `null` = the edit, `"original"`). Attached like
+    /// `transcript_original` (every voice memo, `null` included, by `fetch_one` and the pull).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_user_edit: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_view: Option<Option<String>>,
     /// v0.15 Part A2: this Object's tags, attached only by the `GET /objects` sync
     /// pull (`list_since_core`'s post-processing pass) — every other caller
     /// (desktop UI list/get/create/update, canvas listing, `with_tags`'s own
@@ -247,6 +275,45 @@ pub struct IncomingObject {
     /// where the push's `content` is applied, and a `'user'` push clears them anyway.
     #[serde(default, deserialize_with = "double_option")]
     pub transcript_segments: Option<Option<Vec<TranscriptSegment>>>,
+    /// v0.37 (ADR-0060): the languages the user had chosen on the phone when this voice memo
+    /// was captured (codes, `["en","hi"]`). Stored in `objects.speech_languages` and used by
+    /// the transcribe job (`ai::transcribe::decode_language`). Absent from older phones and
+    /// non-memo pushes; the upsert COALESCEs, so absent never clears a stored value, and a
+    /// memo with none decodes in English as before.
+    #[serde(default)]
+    pub speech_languages: Option<Vec<String>>,
+    /// v0.37 (review of 2026-12-09, N-a): when the pushed `'user'` transcript's words were
+    /// last edited (the phone's edit, or the desktop version it pulled). Read only with
+    /// `transcript_by = 'user'`. Absent from older phones: the whole-row rule applies.
+    #[serde(default)]
+    pub transcript_version: Option<i64>,
+    /// v0.37.1 (ADR-0060, 2026-12-10): the recognizer's own text and lines for a voice memo
+    /// whose transcript holds Devanagari (`objects.transcript_original`). Stored wherever the
+    /// push's transcript is stored (`KEEP_TRANSCRIPT` keeps the desktop's); absent from a push
+    /// that has none, or from an older phone, which clears it, so a stale original can never
+    /// re-derive over newer words.
+    ///
+    /// Fix round 1 (B1): absent and `null` are different. A v0.37.1 phone sends the field on
+    /// every voice memo push — the original, or `null` for "the recognizer's words have none"
+    /// — and the desktop stores exactly that. Absent is an older phone, which knows nothing of
+    /// originals: its push keeps the stored one while its words are still one of the original's
+    /// shown forms (a rename, a pin, an echo of the words it pulled), and clears it otherwise.
+    #[serde(default, deserialize_with = "double_option")]
+    pub transcript_original: Option<Option<crate::ai::romanize::TranscriptOriginal>>,
+    /// v0.37.1 round 8: the phone's original no longer matches its words (sent with a `null`
+    /// original). This desktop then keeps its own copy, marked stale. Absent = false.
+    #[serde(default)]
+    pub transcript_original_stale: Option<bool>,
+    /// v0.37.1 round 4: the user's kept edit and the memo's view (`null` = the edit,
+    /// `"original"`), sent by a v0.37.1 phone on every voice memo push. The edit is stored
+    /// wherever the pushed transcript is (`KEEP_TRANSCRIPT` keeps the stored one); `null` or
+    /// absent keep the stored edit while the pushed words are still the edit or the original,
+    /// and clear it for new words (`incoming_user_edit_column`). The view follows the row's
+    /// last-write-wins; absent (an older phone) keeps the stored view on the same words.
+    #[serde(default, deserialize_with = "double_option")]
+    pub transcript_user_edit: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub transcript_view: Option<Option<String>>,
 }
 
 /// Mirrors `@tesseract/shared` `Tombstone` (v0.10, ADR-0014): `GET /tombstones` —

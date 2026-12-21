@@ -39,6 +39,11 @@ pub fn whisper_args(model_path: &std::path::Path) -> Vec<String> {
         // Same reason as there: 'auto' mis-detects accented English and
         // hallucinates. Both devices must make the same choice or one
         // memo reads differently depending on which machine got it.
+        //
+        // v0.37 (ADR-0060): this is now only the default. Every `/inference` request
+        // carries its memo's own `language` field (`inference_fields`), which
+        // whisper-server b5130 applies to that request alone; English stays the answer
+        // for a memo with no languages, so the spawn is unchanged.
         "-l".into(),
         "en".into(),
         // The transcript is prose for `content`, not a subtitle track.
@@ -111,22 +116,71 @@ impl Transcriber {
     /// 28:30 memo grew from 10,460 to 14,938 characters of quoted fragments, while the
     /// quality `-mc 0` was measured for had timestamps off. Timings come from a second
     /// pass, [`Transcriber::transcribe_timed`], run by the `segment_memo` job.
-    pub async fn transcribe(&self, pcm: &crate::ai::audio::Pcm) -> Result<String, String> {
-        let body = self.infer(pcm, false).await?;
+    ///
+    /// v0.37 (ADR-0060): `language` is the memo's decode language, from
+    /// [`decode_language`] — a code, or `"auto"`.
+    pub async fn transcribe(&self, pcm: &crate::ai::audio::Pcm, language: &str) -> Result<String, String> {
+        let body = self.infer(pcm, inference_fields(false, language)).await?;
         parse_transcript(&body)
+    }
+
+    /// v0.37.1 (device run F2): the language a memo is decoded in, from the codes it was captured
+    /// with (`known_languages`). None is English and one is forced, as [`decode_language`] says.
+    /// Several used to be `"auto"`, and Whisper then picked any of its 99 languages: a plain Hindi
+    /// memo came out as Urdu in Arabic script. Now a detection pass ranks the languages and the
+    /// most probable of the memo's own is used. When detection fails or says nothing usable, the
+    /// answer is `"auto"` as before, and [`Transcriber::transcribe_memo`] still checks the script
+    /// of what comes back.
+    pub async fn memo_language(&self, pcm: &crate::ai::audio::Pcm, allowed: &[&str]) -> String {
+        let rule = decode_for(allowed);
+        if rule != "auto" {
+            return rule;
+        }
+        match self.infer(pcm, detection_fields()).await {
+            Ok(body) => pick_detected_language(&body, allowed).unwrap_or(rule),
+            Err(e) => {
+                eprintln!("[transcribe] language detection failed, decoding with auto: {e}");
+                rule
+            }
+        }
+    }
+
+    /// v0.37.1 (F2): the language of the timing pass (`memo_timings`), which must be the one the
+    /// stored transcript was written in, or the two never align: the one memo language written in
+    /// the stored text's script ([`stored_text_language`]: Devanagari → Hindi); otherwise the
+    /// same choice as the transcript ([`Transcriber::memo_language`]).
+    pub async fn timing_language(&self, pcm: &crate::ai::audio::Pcm, allowed: &[&str], stored: &str) -> String {
+        if let Some(language) = stored_text_language(allowed, stored) {
+            return language.to_string();
+        }
+        self.memo_language(pcm, allowed).await
+    }
+
+    /// v0.37.1: the transcript of a memo captured in `allowed`, in its language
+    /// ([`Transcriber::memo_language`]), and only in one of its languages' scripts
+    /// ([`crate::ai::scripts::settle_script`], the user's decision of 2026-12-16): a transcript in
+    /// another script (Hindi heard as Urdu, in Arabic script) is decoded again in the memo's
+    /// language; still wrong, the error is "Couldn't transcribe this memo in Hindi." and nothing
+    /// is stored. Returns the transcript and the language that wrote it.
+    pub async fn transcribe_memo(&self, pcm: &crate::ai::audio::Pcm, allowed: &[&str]) -> Result<(String, String), String> {
+        let language = self.memo_language(pcm, allowed).await;
+        let transcript = self.transcribe(pcm, &language).await?;
+        crate::ai::scripts::settle_script(allowed, &language, transcript, None, |again| self.transcribe(pcm, again)).await
     }
 
     /// v0.31.31 (ADR-0054): the timing pass only (`memo_timings`). Asks for
     /// `verbose_json` with timestamps on, so each segment comes back with its start and
     /// end. The words of this reply are never stored: the job aligns its timings onto
     /// the stored transcript and keeps them only on a close match.
-    pub async fn transcribe_timed(&self, pcm: &crate::ai::audio::Pcm) -> Result<Transcript, String> {
-        let body = self.infer(pcm, true).await?;
+    /// v0.37: in the memo's language too, or a Hindi transcript would be timed against an
+    /// English re-run and never align.
+    pub async fn transcribe_timed(&self, pcm: &crate::ai::audio::Pcm, language: &str) -> Result<Transcript, String> {
+        let body = self.infer(pcm, inference_fields(true, language)).await?;
         Transcript::from_reply(&body)
     }
 
-    /// One POST to `/inference`, returning the reply's body.
-    async fn infer(&self, pcm: &crate::ai::audio::Pcm, timed: bool) -> Result<String, String> {
+    /// One POST to `/inference` with these text fields after the audio, returning the reply's body.
+    async fn infer(&self, pcm: &crate::ai::audio::Pcm, fields: Vec<(&'static str, String)>) -> Result<String, String> {
         if pcm.samples.is_empty() {
             return Err("the recording decoded to no audio".to_string());
         }
@@ -138,7 +192,7 @@ impl Transcriber {
             .file_name("audio.wav")
             .mime_str("audio/wav")
             .map_err(|e| e.to_string())?;
-        let form = inference_fields(timed)
+        let form = fields
             .into_iter()
             .fold(reqwest::multipart::Form::new().part("file", part), |f, (k, v)| f.text(k, v));
 
@@ -184,15 +238,166 @@ impl Transcriber {
 /// The text fields of an `/inference` request, after the audio file, in order. A pure
 /// function so the request's shape has a test.
 ///
-/// - `timed = false`, the transcript (v0.31.33): byte-for-byte the pre-v0.31.31 request,
-///   `json` and temperature 0. No `no_timestamps` field, so the server's `-nt` holds.
+/// - `timed = false`, the transcript (v0.31.33): the pre-v0.31.31 request, `json` and
+///   temperature 0. No `no_timestamps` field, so the server's `-nt` holds.
 /// - `timed = true`, the timing pass only (v0.31.31): `verbose_json` with
 ///   `no_timestamps=false`, so the reply carries each segment's start and end.
-pub fn inference_fields(timed: bool) -> Vec<(&'static str, &'static str)> {
-    if timed {
-        vec![("response_format", "verbose_json"), ("no_timestamps", "false"), ("temperature", "0.0")]
+/// - Both end with `language` (v0.37, ADR-0060): the memo's decode language. whisper-server
+///   b5130 copies its spawn defaults for each request and then applies the request's own
+///   fields, `language` among them (`examples/server/server.cpp`: the copy at 841–842, the
+///   field at 558–561), so it overrides `-l en` for that request only. `"en"` is exactly what
+///   the spawn default already did.
+pub fn inference_fields(timed: bool, language: &str) -> Vec<(&'static str, String)> {
+    let mut fields: Vec<(&'static str, String)> = if timed {
+        vec![
+            ("response_format", "verbose_json".into()),
+            ("no_timestamps", "false".into()),
+            ("temperature", "0.0".into()),
+        ]
     } else {
-        vec![("response_format", "json"), ("temperature", "0.0")]
+        vec![("response_format", "json".into()), ("temperature", "0.0".into())]
+    };
+    fields.push(("language", language.to_string()));
+    fields
+}
+
+/// v0.37 (ADR-0060): the languages setup offers on the phone, by code — `SPEECH_LANGUAGES` in
+/// `packages/shared/src/speech-setup.ts`. `scripts/lib/speech-languages-at-capture.test.ts`
+/// keeps the two lists equal.
+///
+/// Only these codes are ever sent to whisper-server. It checks `-l` when it starts
+/// (server.cpp 654–657) but not a request's `language` field, so an unknown code from a
+/// future or damaged phone must stop here.
+pub const SPEECH_LANGUAGE_CODES: [&str; 8] = ["en", "hi", "es", "fr", "de", "pt", "it", "ja"];
+
+/// v0.37 (ADR-0060): the language whisper-server decodes a memo in, from its stored
+/// `objects.speech_languages` (a JSON array of codes, fixed on the phone at capture).
+///
+/// - NULL — a desktop recording (no picker here), a memo from an older phone, or one from
+///   before 0034 — is `"en"`, exactly as before.
+/// - One known language is forced, the same rule as the phone (`speechDecodeLanguage`).
+/// - Several mean Whisper detects which one each memo is in: `"auto"`.
+/// - Unreadable JSON or no known codes is `"en"`.
+///
+/// Mixed Hindi-English in Latin script (ADR-0060) has no conversion step yet: such a memo
+/// decodes as above, like on the phone.
+///
+/// v0.37.1: jobs now call [`Transcriber::memo_language`], which detects among several languages
+/// instead of sending `"auto"`; this stays the rule for none and one ([`decode_for`]).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn decode_language(stored: Option<&str>) -> String {
+    decode_for(&known_languages(stored))
+}
+
+/// [`decode_language`] from the known codes: none is English, one is forced, several `"auto"`.
+pub fn decode_for(allowed: &[&str]) -> String {
+    match allowed {
+        [] => "en".to_string(),
+        [one] => (*one).to_string(),
+        _ => "auto".to_string(),
+    }
+}
+
+/// v0.37.1 (device run F2): the known codes in a memo's stored `speech_languages`, in
+/// [`SPEECH_LANGUAGE_CODES`] order. Unreadable JSON or no known code is empty.
+pub fn known_languages(stored: Option<&str>) -> Vec<&'static str> {
+    let codes: Vec<String> = stored
+        .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+        .unwrap_or_default();
+    SPEECH_LANGUAGE_CODES.into_iter().filter(|c| codes.iter().any(|x| x == c)).collect()
+}
+
+/// Whisper's full language names (`whisper_lang_str_full`) for the codes this file knows, and the
+/// detection stand-ins (`language-scripts.json`'s `detectionStandIns`), so a reply that names its
+/// language in full can still be read.
+const WHISPER_NAMES: [(&str, &str); 9] = [
+    ("english", "en"),
+    ("hindi", "hi"),
+    ("spanish", "es"),
+    ("french", "fr"),
+    ("german", "de"),
+    ("portuguese", "pt"),
+    ("italian", "it"),
+    ("japanese", "ja"),
+    ("urdu", "ur"),
+];
+
+/// v0.37.1 (F2): the fields of the detection request: whisper-server b5130 detects the language
+/// of the first 30 s and stops (`detect_language`, the request's own copy of `-dl`), and its
+/// `verbose_json` reply carries `language_probabilities` by code. Checked on the test desktop's
+/// build on 2026-12-16: the user's Hindi memo came back `{"ur":0.676,"hi":0.301,"en":0.006,…}`.
+pub fn detection_fields() -> Vec<(&'static str, String)> {
+    vec![
+        ("response_format", "verbose_json".into()),
+        ("detect_language", "true".into()),
+        ("temperature", "0.0".into()),
+        ("language", "auto".into()),
+    ]
+}
+
+/// v0.37.1 (F2): the memo's language from a detection reply, restricted to the languages it was
+/// captured with: the most probable of `allowed` (`language_probabilities`), else the detected
+/// language when it is allowed or stands in for an allowed one (`detected_language`, then
+/// `language`, in full names). `None` when the reply says nothing usable.
+pub fn pick_detected_language(body: &str, allowed: &[&str]) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
+    if let Some(probs) = val.get("language_probabilities").and_then(|p| p.as_object()) {
+        let mut best: Option<(&str, f64)> = None;
+        for &code in allowed {
+            if let Some(p) = probs.get(code).and_then(|p| p.as_f64()) {
+                if best.is_none_or(|(_, b)| p > b) {
+                    best = Some((code, p));
+                }
+            }
+        }
+        if let Some((code, _)) = best {
+            return Some(code.to_string());
+        }
+    }
+    for field in ["detected_language", "language"] {
+        let Some(name) = val.get(field).and_then(|n| n.as_str()) else { continue };
+        let name = name.trim().to_ascii_lowercase();
+        let code = WHISPER_NAMES.iter().find(|(n, c)| *n == name || *c == name).map(|(_, c)| *c);
+        if let Some(code) = code {
+            if let Some(chosen) = crate::ai::scripts::allowed_or_stand_in(code, allowed) {
+                return Some(chosen.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// v0.37.1: the one language of the memo written in the stored text's dominant script, when the
+/// memo has several and exactly one matches (Devanagari with English and Hindi → Hindi). Latin with
+/// English and Spanish matches two, so the timing pass detects as the transcript did.
+pub fn stored_text_language(allowed: &[&str], stored: &str) -> Option<&'static str> {
+    if allowed.len() < 2 {
+        return None;
+    }
+    let script = crate::ai::scripts::dominant_script(stored)?;
+    let mut matching = crate::ai::scripts::table_codes()
+        .into_iter()
+        .filter(|c| allowed.contains(c) && crate::ai::scripts::language_scripts(c).contains(&script));
+    let one = matching.next()?;
+    matching.next().is_none().then_some(one)
+}
+
+/// v0.37: what the push's `speechLanguages` is stored as. The phone's list is kept as sent
+/// (so a desktop that later learns a language can use it), but only in a safe shape: short
+/// lowercase letter codes, no repeats, at most 16. Nothing usable is `None`, which the
+/// upsert's COALESCE turns into "keep what is stored".
+pub fn speech_languages_column(languages: &[String]) -> Option<String> {
+    let mut kept: Vec<&str> = Vec::new();
+    for l in languages {
+        let ok = (2..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_lowercase());
+        if ok && !kept.contains(&l.as_str()) && kept.len() < 16 {
+            kept.push(l);
+        }
+    }
+    if kept.is_empty() {
+        None
+    } else {
+        serde_json::to_string(&kept).ok()
     }
 }
 
@@ -373,20 +578,138 @@ mod tests {
     /// of junk). Only the timing pass asks for `verbose_json` with timestamps.
     #[test]
     fn v0_31_33_the_transcript_request_has_timestamps_off_as_before_v0_31_31() {
+        let fields = |timed: bool| inference_fields(timed, "en");
+        // v0.37: plus the memo's language last; "en" is what the spawn's `-l en` already did.
         assert_eq!(
-            inference_fields(false),
-            vec![("response_format", "json"), ("temperature", "0.0")],
-            "the pre-v0.31.31 request, exactly"
+            fields(false),
+            vec![("response_format", "json".to_string()), ("temperature", "0.0".into()), ("language", "en".into())],
+            "the pre-v0.31.31 request, plus the language"
         );
         assert!(
-            !inference_fields(false).iter().any(|(k, _)| *k == "no_timestamps"),
+            !fields(false).iter().any(|(k, _)| *k == "no_timestamps"),
             "the server's -nt must hold for the transcript"
         );
         assert_eq!(
-            inference_fields(true),
-            vec![("response_format", "verbose_json"), ("no_timestamps", "false"), ("temperature", "0.0")],
+            fields(true),
+            vec![
+                ("response_format", "verbose_json".to_string()),
+                ("no_timestamps", "false".into()),
+                ("temperature", "0.0".into()),
+                ("language", "en".into()),
+            ],
             "the timing pass asks for timestamps"
         );
+    }
+
+    /// v0.37 (ADR-0060): a memo is decoded in the languages it was captured with. NULL (a
+    /// desktop recording, an older phone, a memo from before 0034) stays English; one
+    /// language is forced; several are detected ('auto'); anything unknown never reaches
+    /// whisper-server, which does not check a request's language.
+    #[test]
+    fn v0_37_the_decode_language_comes_from_the_memo() {
+        assert_eq!(decode_language(None), "en", "NULL is English, as before");
+        assert_eq!(decode_language(Some(r#"["en"]"#)), "en");
+        assert_eq!(decode_language(Some(r#"["hi"]"#)), "hi", "one language is forced");
+        assert_eq!(decode_language(Some(r#"["en","hi"]"#)), "auto", "several are detected");
+        assert_eq!(decode_language(Some(r#"["hi","en","hi"]"#)), "auto");
+        assert_eq!(decode_language(Some(r#"["hi","xx"]"#)), "hi", "an unknown code is dropped");
+        assert_eq!(decode_language(Some(r#"["xx"]"#)), "en", "nothing known is English");
+        assert_eq!(decode_language(Some("[]")), "en");
+        assert_eq!(decode_language(Some("not json")), "en");
+    }
+
+    /// v0.37: the request carries the memo's language, for the transcript and the timing pass.
+    #[test]
+    fn v0_37_every_request_carries_the_memo_language() {
+        for timed in [false, true] {
+            let hi = inference_fields(timed, &decode_language(Some(r#"["hi"]"#)));
+            assert_eq!(hi.last(), Some(&("language", "hi".to_string())));
+            let both = inference_fields(timed, &decode_language(Some(r#"["en","hi"]"#)));
+            assert_eq!(both.last(), Some(&("language", "auto".to_string())));
+            let old = inference_fields(timed, &decode_language(None));
+            assert_eq!(old.last(), Some(&("language", "en".to_string())));
+        }
+    }
+
+    /// The detection reply whisper-server gave for the user's plain Hindi memo on 2026-12-16
+    /// (device run F2), word for word. `"auto"` then wrote it in Urdu (Arabic script).
+    const HINDI_MEMO_DETECTION: &str = r#"{"task":"transcribe","language":"urdu","duration":8.128000259399414,"text":"","segments":[],"detected_language":"urdu","detected_language_probability":0.6755263805389404,"language_probabilities":{"en":0.006156453397125006,"ar":0.0010008146055042744,"hi":0.30091243982315063,"cs":0.004481893498450518,"ur":0.6755263805389404,"fa":0.001231515547260642}}"#;
+
+    /// v0.37.1 (device run F2): with English and Hindi chosen, a memo Whisper ranks as Urdu is
+    /// decoded in Hindi: the most probable of the memo's own languages, never another one.
+    #[test]
+    fn v0_37_1_detection_picks_among_the_memos_own_languages() {
+        let both = known_languages(Some(r#"["en","hi"]"#));
+        assert_eq!(both, vec!["en", "hi"]);
+        assert_eq!(pick_detected_language(HINDI_MEMO_DETECTION, &both).as_deref(), Some("hi"));
+        assert_eq!(pick_detected_language(HINDI_MEMO_DETECTION, &["en", "es"]).as_deref(), Some("en"));
+        // No probabilities (an older build): the detected name, or the language it stands in for.
+        let named = r#"{"language":"urdu","detected_language":"urdu","text":""}"#;
+        assert_eq!(pick_detected_language(named, &both).as_deref(), Some("hi"));
+        assert_eq!(pick_detected_language(named, &["en", "es"]), None, "Urdu stands in only for Hindi");
+        assert_eq!(pick_detected_language(r#"{"language":"english"}"#, &both).as_deref(), Some("en"));
+        assert_eq!(pick_detected_language("not json", &both), None);
+        assert_eq!(pick_detected_language(r#"{"text":"x"}"#, &both), None);
+    }
+
+    /// v0.37.1 (F2): the detection request asks only for the language, as `verbose_json`.
+    #[test]
+    fn v0_37_1_the_detection_request_stops_after_detecting() {
+        let f = detection_fields();
+        assert!(f.contains(&("detect_language", "true".to_string())));
+        assert!(f.contains(&("response_format", "verbose_json".to_string())));
+        assert_eq!(decode_for(&[]), "en");
+        assert_eq!(decode_for(&["hi"]), "hi");
+        assert_eq!(decode_for(&["en", "hi"]), "auto");
+    }
+
+    /// v0.37.1 (the user's decision of 2026-12-16): the real detection reply for the user's Hindi
+    /// memo picks Hindi; a Hindi decode that still comes back in Arabic script is the failure
+    /// message, and an `"auto"` decode in Arabic script (detection gave no answer) is decoded again
+    /// in Hindi. Whisper's Urdu reply is the one from the device run.
+    #[tokio::test]
+    async fn v0_37_1_hindi_written_in_arabic_script_is_decoded_again_in_hindi() {
+        let urdu = "میں آج بہت تھگیا ہوں کل بات کرتے ہیں بس اتنا ہی";
+        let devanagari = "मैं आज बहुत थक गया हूँ";
+        let both = known_languages(Some(r#"["en","hi"]"#));
+        let used = pick_detected_language(HINDI_MEMO_DETECTION, &both).unwrap();
+        assert_eq!(used, "hi");
+        let asked = std::sync::Mutex::new(Vec::<String>::new());
+        let run = |l: &'static str| {
+            asked.lock().unwrap().push(l.to_string());
+            std::future::ready(Ok::<_, String>(devanagari.to_string()))
+        };
+        let forced = crate::ai::scripts::settle_script(&both, &used, urdu.to_string(), None, run).await;
+        assert_eq!(forced, Err("Couldn't transcribe this memo in Hindi.".to_string()), "Hindi was already forced");
+        assert!(asked.lock().unwrap().is_empty());
+        let run = |l: &'static str| {
+            asked.lock().unwrap().push(l.to_string());
+            std::future::ready(Ok::<_, String>(devanagari.to_string()))
+        };
+        let auto = crate::ai::scripts::settle_script(&both, "auto", urdu.to_string(), None, run).await;
+        assert_eq!(auto, Ok((devanagari.to_string(), "hi".to_string())));
+        assert_eq!(*asked.lock().unwrap(), vec!["hi".to_string()]);
+    }
+
+    /// v0.37.1: the timing pass decodes in the stored text's language when its script names one.
+    #[test]
+    fn v0_37_1_the_timing_pass_follows_the_stored_texts_script() {
+        assert_eq!(stored_text_language(&["en", "hi"], "मैं आज बहुत थक गया हूँ"), Some("hi"));
+        assert_eq!(stored_text_language(&["en", "hi"], "Remember the milk"), Some("en"));
+        assert_eq!(stored_text_language(&["en", "es"], "Hola, qué tal"), None, "two Latin languages: detect");
+        assert_eq!(stored_text_language(&["en", "ja"], "こんにちは"), Some("ja"));
+        assert_eq!(stored_text_language(&["hi"], "मैं"), None, "one language is forced anyway");
+        assert_eq!(stored_text_language(&["en", "hi"], ""), None);
+    }
+
+    /// v0.37: what the push stores — the phone's codes in a safe shape, or nothing.
+    #[test]
+    fn v0_37_the_pushed_languages_are_stored_in_a_safe_shape() {
+        let s = |v: &[&str]| speech_languages_column(&v.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+        assert_eq!(s(&["en", "hi"]).as_deref(), Some(r#"["en","hi"]"#));
+        assert_eq!(s(&["hi", "hi"]).as_deref(), Some(r#"["hi"]"#));
+        assert_eq!(s(&["EN", "e\"n", "", "toolong"]), None, "nothing usable keeps what is stored");
+        assert_eq!(s(&[]), None);
     }
 
     /// v0.31.31 (ADR-0054): a `verbose_json` reply gives timed segments in ms, and the

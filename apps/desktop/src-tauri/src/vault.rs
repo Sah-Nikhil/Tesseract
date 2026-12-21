@@ -50,6 +50,14 @@ pub struct AppState {
     /// `cancel_download`; the streaming download loop drains its own key each
     /// chunk and bails, so the flag never lingers into a later re-download.
     pub cancel_downloads: Mutex<std::collections::HashSet<String>>,
+    /// One-tap AI setup: which files are being written under the AI folder, and
+    /// whether it is being moved (`ai::download::AiFileLocks`). Downloads and
+    /// `set_ai_data_dir` each refuse while the other runs.
+    pub ai_files: Mutex<crate::ai::download::AiFileLocks>,
+    /// One-tap AI setup: the installer's status, app-lifetime so it outlives any
+    /// screen (`ai::setup`), and its Stop flag.
+    pub ai_setup: Mutex<crate::ai::setup::SetupStatus>,
+    pub ai_setup_stop: std::sync::atomic::AtomicBool,
     /// v0.21 D2 (ADR-0032): the pairing code currently displayed as a QR, if any.
     /// **In memory on purpose** — a code must not survive a restart, and there is
     /// never more than one outstanding, so there is nothing to persist and nowhere
@@ -81,6 +89,9 @@ impl AppState {
             mdns_daemon: Mutex::new(None),
             known_removable: Mutex::new(std::collections::HashSet::new()),
             cancel_downloads: Mutex::new(std::collections::HashSet::new()),
+            ai_files: Mutex::new(crate::ai::download::AiFileLocks::default()),
+            ai_setup: Mutex::new(crate::ai::setup::SetupStatus::idle()),
+            ai_setup_stop: std::sync::atomic::AtomicBool::new(false),
             pairing_code: Mutex::new(None),
             pending_pair: Mutex::new(None),
         }
@@ -296,6 +307,28 @@ pub struct VaultConfig {
     /// `0` on a config written before this phase, so the first stamped change wins.
     #[serde(default)]
     pub transcription_mode_changed_at: u64,
+    /// v0.37 (ADR-0058, 2026-12-08 amendment): how long an incomplete phone transcript
+    /// (`transcript_by = 'mobile_partial'`) waits for "Transcribe again" or "Keep this text"
+    /// before the desktop keeps it as it is (`jobs::accept_stale_partials`): `"1h"`, `"6h"`,
+    /// `"24h"` (the default), `"3d"` or `"never"`. Vault-level, like the transcription mode:
+    /// served on `/health`, changed by Settings or `PUT /settings/partial-accept-after`, the
+    /// newer change wins. Read leniently (anything else is the default).
+    #[serde(default = "default_partial_accept_after", deserialize_with = "lenient_partial_accept_after")]
+    pub partial_accept_after: String,
+    /// v0.37: when `partial_accept_after` was last chosen, epoch ms (`0`: never).
+    #[serde(default)]
+    pub partial_accept_after_changed_at: u64,
+    /// v0.37.1 (ADR-0060, 2026-12-10 amendment): the script a Hindi transcript is shown in,
+    /// `"latin"` (the default: "kya kar rahe ho") or `"devanagari"`. Vault-level like the
+    /// transcription mode: served on `/health`, changed by Settings or `PUT
+    /// /settings/hindi-script`, the newer change wins. Mirrored into the database's
+    /// `vault_meta` (`ai::romanize::apply_script`), where the transcript writers read it.
+    /// Read leniently (anything else is Latin).
+    #[serde(default = "default_hindi_script", deserialize_with = "lenient_hindi_script")]
+    pub hindi_script: String,
+    /// v0.37.1: when `hindi_script` was last chosen, epoch ms (`0`: never).
+    #[serde(default)]
+    pub hindi_script_changed_at: u64,
     /// v0.31.23: how long the last re-tag run took per Object, in seconds, for the
     /// estimate Rebuild AI tags shows before it starts. Written by the drain
     /// (`jobs::drain_retags`) from `RETAG_TIMING_MIN_SAMPLE` Objects or more; `None`
@@ -479,6 +512,209 @@ pub fn set_transcription_mode(
         changed_at: cfg.transcription_mode_changed_at,
         changed,
     })
+}
+
+/// v0.37 (ADR-0058, 2026-12-08): the values of `VaultConfig::partial_accept_after`, in the
+/// order the controls show them. Mirrored by `packages/shared/src/partial-transcript.ts`.
+pub const PARTIAL_ACCEPT_AFTER_VALUES: [&str; 5] = ["1h", "6h", "24h", "3d", "never"];
+pub const DEFAULT_PARTIAL_ACCEPT_AFTER: &str = "24h";
+
+fn default_partial_accept_after() -> String {
+    DEFAULT_PARTIAL_ACCEPT_AFTER.to_string()
+}
+
+/// Strict: `None` for anything but the five spellings (writers refuse; the file reads leniently).
+pub fn parse_partial_accept_after(s: &str) -> Option<&'static str> {
+    PARTIAL_ACCEPT_AFTER_VALUES.iter().copied().find(|v| *v == s)
+}
+
+fn lenient_partial_accept_after<'de, D>(d: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(raw.as_str().and_then(parse_partial_accept_after).unwrap_or(DEFAULT_PARTIAL_ACCEPT_AFTER).to_string())
+}
+
+/// The wait in milliseconds; `None` for `"never"` (and, defensively, anything unknown).
+pub fn partial_accept_after_ms(v: &str) -> Option<i64> {
+    const HOUR: i64 = 60 * 60 * 1000;
+    match v {
+        "1h" => Some(HOUR),
+        "6h" => Some(6 * HOUR),
+        "24h" => Some(24 * HOUR),
+        "3d" => Some(72 * HOUR),
+        _ => None,
+    }
+}
+
+/// v0.37: the body of `PUT /settings/partial-accept-after`, `{ "value": "…", "changedAt"?: n }`.
+/// Pure over the raw bytes, like `transcription_mode_from_body`: every bad body is one `400`.
+pub fn partial_accept_after_from_body(body: &[u8]) -> Result<(String, Option<u64>), String> {
+    const EXPECTED: &str = "expected { \"value\": \"1h\" | \"6h\" | \"24h\" | \"3d\" | \"never\" }";
+    let json: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| format!("the body is not JSON; {EXPECTED}"))?;
+    let value = json
+        .get("value")
+        .and_then(|m| m.as_str())
+        .ok_or_else(|| format!("no value given; {EXPECTED}"))?;
+    let value = parse_partial_accept_after(value).ok_or_else(|| format!("unknown value; {EXPECTED}"))?;
+    Ok((value.to_string(), json.get("changedAt").and_then(|v| v.as_u64())))
+}
+
+/// v0.37: the stored threshold after a phone write, as `/settings/partial-accept-after` answers.
+pub struct StoredPartialAcceptAfter {
+    pub value: String,
+    pub changed_at: u64,
+    pub changed: bool,
+}
+
+/// v0.37: the same conflict rule as the transcription mode (`mode_change_wins`): the newer
+/// change wins, a tie goes to the incoming (phone) change, the value already stored is no write.
+fn setting_change_wins(stored: (&str, u64), incoming: (&str, u64)) -> bool {
+    incoming.1 >= stored.1 && incoming.0 != stored.0
+}
+
+pub fn set_partial_accept_after(app: &AppHandle, value: &str, changed_at: u64) -> Result<StoredPartialAcceptAfter, String> {
+    let value = parse_partial_accept_after(value).ok_or_else(|| format!("unknown value: {value}"))?;
+    let (cfg, changed) = mutate_config(app, |cfg| {
+        if !setting_change_wins((&cfg.partial_accept_after, cfg.partial_accept_after_changed_at), (value, changed_at)) {
+            return Ok(Mutation::Keep(false));
+        }
+        cfg.partial_accept_after = value.to_string();
+        cfg.partial_accept_after_changed_at = changed_at;
+        Ok(Mutation::Write(true))
+    })?;
+    Ok(StoredPartialAcceptAfter {
+        value: cfg.partial_accept_after.clone(),
+        changed_at: cfg.partial_accept_after_changed_at,
+        changed,
+    })
+}
+
+/// v0.37.1 (ADR-0060, 2026-12-10): the values of `VaultConfig::hindi_script`. Mirrored by
+/// `packages/shared/src/hindi-script.ts`.
+pub const HINDI_SCRIPT_VALUES: [&str; 2] = ["latin", "devanagari"];
+
+fn default_hindi_script() -> String {
+    "latin".to_string()
+}
+
+/// Strict: `None` for anything but the two spellings (writers refuse; the file reads leniently).
+pub fn parse_hindi_script(s: &str) -> Option<&'static str> {
+    HINDI_SCRIPT_VALUES.iter().copied().find(|v| *v == s)
+}
+
+fn lenient_hindi_script<'de, D>(d: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(raw.as_str().and_then(parse_hindi_script).unwrap_or("latin").to_string())
+}
+
+/// v0.37.1: the body of `PUT /settings/hindi-script`, `{ "value": "latin" | "devanagari",
+/// "changedAt"?: n }`. Pure over the raw bytes: every bad body is one `400`.
+pub fn hindi_script_from_body(body: &[u8]) -> Result<(String, Option<u64>), String> {
+    const EXPECTED: &str = "expected { \"value\": \"latin\" | \"devanagari\" }";
+    let json: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| format!("the body is not JSON; {EXPECTED}"))?;
+    let value = json
+        .get("value")
+        .and_then(|m| m.as_str())
+        .ok_or_else(|| format!("no value given; {EXPECTED}"))?;
+    let value = parse_hindi_script(value).ok_or_else(|| format!("unknown value; {EXPECTED}"))?;
+    Ok((value.to_string(), json.get("changedAt").and_then(|v| v.as_u64())))
+}
+
+/// v0.37.1: the stored script after a phone write, as `/settings/hindi-script` answers.
+pub struct StoredHindiScript {
+    pub value: String,
+    pub changed_at: u64,
+    pub changed: bool,
+}
+
+/// v0.37.1 fix round 1 (S5): what an incoming choice of the script does to the stored one.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ScriptUpdate {
+    /// Older than the stored choice: nothing changes.
+    Keep,
+    /// The value already stored, chosen again later: only its time moves, so an older choice
+    /// of the other value arriving afterwards (another phone, offline) still loses.
+    Stamp,
+    /// A newer choice of the other value: stored, and every memo is re-derived.
+    Change,
+}
+
+/// The transcription mode's order (newer wins, a tie to the incoming change), except that a
+/// newer choice of the same value advances the stored time (`ScriptUpdate::Stamp`).
+pub(crate) fn hindi_script_update(stored: (&str, u64), incoming: (&str, u64)) -> ScriptUpdate {
+    if incoming.1 < stored.1 {
+        ScriptUpdate::Keep
+    } else if incoming.0 != stored.0 {
+        ScriptUpdate::Change
+    } else if incoming.1 > stored.1 {
+        ScriptUpdate::Stamp
+    } else {
+        ScriptUpdate::Keep
+    }
+}
+
+/// v0.37.1: the phone's change, ordered by `hindi_script_update`. A change that won is
+/// mirrored into the database and re-derives every memo (`apply_hindi_script_to_db`).
+pub fn set_hindi_script(app: &AppHandle, value: &str, changed_at: u64) -> Result<StoredHindiScript, String> {
+    let value = parse_hindi_script(value).ok_or_else(|| format!("unknown value: {value}"))?;
+    let (cfg, changed) = mutate_config(app, |cfg| {
+        match hindi_script_update((&cfg.hindi_script, cfg.hindi_script_changed_at), (value, changed_at)) {
+            ScriptUpdate::Keep => Ok(Mutation::Keep(false)),
+            ScriptUpdate::Stamp => {
+                cfg.hindi_script_changed_at = changed_at;
+                Ok(Mutation::Write(false))
+            }
+            ScriptUpdate::Change => {
+                cfg.hindi_script = value.to_string();
+                cfg.hindi_script_changed_at = changed_at;
+                Ok(Mutation::Write(true))
+            }
+        }
+    })?;
+    if changed {
+        apply_hindi_script_to_db(app);
+    }
+    Ok(StoredHindiScript { value: cfg.hindi_script.clone(), changed_at: cfg.hindi_script_changed_at, changed })
+}
+
+/// v0.37.1: mirror the script into the open Vault's database and bring every memo that follows
+/// it in line. Best effort: no Vault open (first run) is nothing to do, and a failure leaves the
+/// memos as they were, which is never wrong, only not yet converted (the next Vault open runs it
+/// again).
+///
+/// Fix round 1 (S4): the script applied is the one `config.json` holds *now*, read while the
+/// database lock is held, never a caller's snapshot. Two writers that committed in one order
+/// can reach here in the other; each applies whatever was committed last, so the later of the
+/// two leaves the mirror and the memos on the final setting.
+pub fn apply_hindi_script_to_db(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let guard = state.db.lock().unwrap();
+    if let Some(conn) = guard.as_ref() {
+        if let Err(e) = apply_committed_script(conn, || read_config(app).map(|c| c.hindi_script)) {
+            eprintln!("hindi script: re-deriving transcripts failed: {e}");
+        }
+    }
+}
+
+/// `apply_hindi_script_to_db`'s body over a connection: reads the committed script and applies
+/// it. Fix round 2 (NEW-2): a config that can't be read (a locked or half-written file) applies
+/// nothing — never Latin by default, which would rewrite a Devanagari Vault. The mirror and the
+/// memos stay as they are, which is never wrong; the next change or Vault open applies again.
+pub(crate) fn apply_committed_script(
+    conn: &Connection,
+    committed: impl FnOnce() -> Option<String>,
+) -> Result<usize, String> {
+    let Some(script) = committed() else {
+        return Ok(0);
+    };
+    crate::ai::romanize::apply_script(conn, crate::ai::romanize::HindiScript::parse(&script))
 }
 
 /// v0.30.7: see `VaultConfig::canvas_open_mode`.
@@ -886,6 +1122,12 @@ pub struct SettingsPatch {
     /// sentence instead of failing the whole patch inside serde.
     #[serde(default)]
     pub transcription_mode: Option<String>,
+    /// v0.37: `"1h"`, `"6h"`, `"24h"`, `"3d"` or `"never"`; refused otherwise.
+    #[serde(default)]
+    pub partial_accept_after: Option<String>,
+    /// v0.37.1: `"latin"` or `"devanagari"`; refused otherwise.
+    #[serde(default)]
+    pub hindi_script: Option<String>,
     /// v0.35 (ADR-0055): 7, 30, 90, 365, or `null` for forever. Absent leaves it alone.
     #[serde(default, deserialize_with = "present_option")]
     pub version_history_days: Option<Option<u32>>,
@@ -908,6 +1150,8 @@ pub struct SettingsEffects {
     was_enabled: bool,
     /// Either of the two fields that decide which address `server::start` binds.
     rebind_requested: bool,
+    /// v0.37.1: the Hindi script changed, so the memos are re-derived after the write.
+    script_changed: bool,
 }
 
 /// v0.31.19: the patch applied to a config in memory, split out of `update_settings` so
@@ -917,9 +1161,10 @@ fn apply_settings_patch(
     cfg: &mut VaultConfig,
     patch: SettingsPatch,
 ) -> Result<SettingsEffects, String> {
-    let effects = SettingsEffects {
+    let mut effects = SettingsEffects {
         was_enabled: cfg.server_enabled,
         rebind_requested: patch.server_port.is_some() || patch.allow_lan_fallback.is_some(),
+        script_changed: false,
     };
     if let Some(v) = patch.server_enabled {
         cfg.server_enabled = v;
@@ -995,6 +1240,23 @@ fn apply_settings_patch(
             cfg.transcription_mode_changed_at = crate::commands::objects::now_ms() as u64;
         }
     }
+    if let Some(v) = patch.partial_accept_after.as_deref() {
+        // v0.37: stamped like the mode, so the phone adopts this one on its next probe.
+        let v = parse_partial_accept_after(v).ok_or_else(|| format!("unknown partial accept value: {v}"))?;
+        if cfg.partial_accept_after != v {
+            cfg.partial_accept_after = v.to_string();
+            cfg.partial_accept_after_changed_at = crate::commands::objects::now_ms() as u64;
+        }
+    }
+    if let Some(v) = patch.hindi_script.as_deref() {
+        // v0.37.1: stamped like the mode, so the phone adopts this one on its next probe.
+        let v = parse_hindi_script(v).ok_or_else(|| format!("unknown Hindi script: {v}"))?;
+        if cfg.hindi_script != v {
+            cfg.hindi_script = v.to_string();
+            cfg.hindi_script_changed_at = crate::commands::objects::now_ms() as u64;
+            effects.script_changed = true;
+        }
+    }
     if let Some(days) = patch.version_history_days {
         apply_version_history_days(cfg, days)?;
     }
@@ -1008,6 +1270,9 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     // this write, nor this patch by it. The lock is released before the awaits below.
     let (cfg, effects) =
         mutate_config(&app, |cfg| apply_settings_patch(cfg, patch).map(Mutation::Write))?;
+    if effects.script_changed {
+        apply_hindi_script_to_db(&app);
+    }
 
     // D1: toggling (or port-changing while on) drives the server lifecycle.
     // v0.21 D14: `allow_lan_fallback` joins that list, because it decides which
@@ -1028,7 +1293,10 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     Ok(cfg)
 }
 
-fn open_vault(app: &AppHandle, state: &AppState, dir: &Path) -> Result<(), String> {
+/// Fix round 1 (S3): `hindi_script` is the script of the Vault being opened — the config it is
+/// opened with, which for a Vault adopted on first run is its mirror's, not the app's previous
+/// (or default) config.
+fn open_vault(app: &AppHandle, state: &AppState, dir: &Path, hindi_script: &str) -> Result<(), String> {
     // Self-heal: only first-run choose_vault created `attachments/`. A vault opened from
     // a saved config (or made by an older build / by hand) may lack it, which would make
     // every file import fail on a missing directory. Ensure it exists on every open.
@@ -1048,6 +1316,11 @@ fn open_vault(app: &AppHandle, state: &AppState, dir: &Path) -> Result<(), Strin
     let _ = crate::insights::maybe_enqueue_on_start(&conn);
     // v0.8.5 D6: ditto for the Trash purge.
     let _ = crate::trash::maybe_enqueue_on_start(&conn);
+    // v0.37.1 (ADR-0060, 2026-12-10): mirror the Hindi script into the database (its writers
+    // read it there) and finish any re-derive a crash or an older build left undone.
+    if let Err(e) = crate::ai::romanize::apply_script(&conn, crate::ai::romanize::HindiScript::parse(hindi_script)) {
+        eprintln!("hindi script: re-deriving transcripts on open failed: {e}");
+    }
     *state.db.lock().unwrap() = Some(conn);
     *state.vault.lock().unwrap() = Some(dir.to_path_buf());
     // Let the asset protocol serve inline Note images from this Vault (v0.2, D5).
@@ -1085,7 +1358,7 @@ pub fn init_from_config(app: &AppHandle, state: &AppState) {
     if !dir.is_dir() {
         return;
     }
-    if open_vault(app, state, &dir).is_err() {
+    if open_vault(app, state, &dir, &cfg.hindi_script).is_err() {
         return;
     }
     // v0.30.2: a config written by an older build has neither breadcrumb yet, and
@@ -1137,13 +1410,14 @@ pub fn choose_vault(
         fs::create_dir_all(ai).map_err(|e| e.to_string())?;
     }
 
-    open_vault(&app, &state, &dir)?;
-
     // v0.30.2 (ADR-0046): a folder that already is a Vault keeps its own identity.
     // Minting a fresh config here is what orphaned every paired phone when an
     // uninstall deleted app data and the user pointed FirstRun back at the same
     // folder — the `vaultId` those phones check against is in the mirror.
+    // v0.37.1 fix round 1 (S3): decided before the open, so the open derives the adopted
+    // Vault's memos in its own Hindi script, not the previous or default one.
     let cfg = adopt_or_create(&dir, ai_dir);
+    open_vault(&app, &state, &dir, &cfg.hindi_script)?;
     write_config(&app, &cfg)?;
     // v0.30.2: an adopted Vault can arrive with Phone sync already on, and nothing
     // else starts the server until the next launch — `init_from_config` found no config
@@ -1210,6 +1484,10 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         canvas_readable_zoom: default_canvas_readable_zoom(),
         transcription_mode: TranscriptionMode::default(),
         transcription_mode_changed_at: 0,
+        partial_accept_after: default_partial_accept_after(),
+        partial_accept_after_changed_at: 0,
+        hindi_script: default_hindi_script(),
+        hindi_script_changed_at: 0,
         retag_seconds_per_object: None,
         version_history_days: default_version_history_days(),
     }
@@ -1235,6 +1513,10 @@ pub async fn set_ai_data_dir(
     if old_root == new_root {
         return Ok(cfg); // no-op — already there
     }
+    // One-tap AI setup: refused while any model or runtime is downloading (the move
+    // would copy a half-written `.part` and the download would carry on into the old
+    // folder), and no download can start until the move ends. Released on every exit.
+    let _move = crate::ai::download::claim_move(&app)?;
 
     // Windows file locks: every AI host must release its handle on the model/bin
     // files before we try to move them. Set back to `None` (not just shut down) —
@@ -1815,6 +2097,135 @@ mod tests {
             assert_eq!(cfg.transcription_mode, TranscriptionMode::Both, "{bad}");
             assert_eq!(cfg.theme, "dark", "the other fields still load");
         }
+    }
+
+    /// v0.37 (ADR-0058, 2026-12-08): the incomplete-transcript threshold — five values,
+    /// 24 h by default, an unknown value reads as the default without failing the file, the
+    /// body parser refuses anything else, the newer change wins and the patch stamps it.
+    #[test]
+    fn v0_37_partial_accept_after_reads_writes_and_orders_like_the_mode() {
+        let fresh = fresh_config(Path::new("C:/vault"), None);
+        assert_eq!(fresh.partial_accept_after, "24h");
+        for bad in [r#""2h""#, "7", "null", r#""""#] {
+            let text = format!(r#"{{"vaultPath":"C:/vault","theme":"dark","partialAcceptAfter":{bad}}}"#);
+            let cfg: VaultConfig = serde_json::from_str(&text).unwrap();
+            assert_eq!(cfg.partial_accept_after, "24h", "{bad}");
+        }
+        let cfg: VaultConfig = serde_json::from_str(r#"{"vaultPath":"C:/vault","partialAcceptAfter":"3d"}"#).unwrap();
+        assert_eq!(cfg.partial_accept_after, "3d");
+        assert_eq!(partial_accept_after_ms("1h"), Some(3_600_000));
+        assert_eq!(partial_accept_after_ms("never"), None);
+
+        assert_eq!(partial_accept_after_from_body(br#"{"value":"6h","changedAt":5}"#).unwrap(), ("6h".to_string(), Some(5)));
+        assert_eq!(partial_accept_after_from_body(br#"{"value":"never"}"#).unwrap(), ("never".to_string(), None));
+        for bad in [&br#"{"value":"2h"}"#[..], br#"{"value":1}"#, b"{}", b"not json"] {
+            assert!(partial_accept_after_from_body(bad).is_err());
+        }
+
+        assert!(setting_change_wins(("24h", 10), ("1h", 10)), "a tie goes to the incoming change");
+        assert!(!setting_change_wins(("24h", 10), ("1h", 9)), "an older change loses");
+        assert!(!setting_change_wins(("24h", 10), ("24h", 99)), "the stored value is no write");
+
+        let mut cfg = fresh_config(Path::new("C:/vault"), None);
+        let patch: SettingsPatch = serde_json::from_str(r#"{"partialAcceptAfter":"6h"}"#).unwrap();
+        apply_settings_patch(&mut cfg, patch).unwrap();
+        assert_eq!(cfg.partial_accept_after, "6h");
+        assert!(cfg.partial_accept_after_changed_at > 0, "stamped, so the phone adopts it");
+        let patch: SettingsPatch = serde_json::from_str(r#"{"partialAcceptAfter":"2h"}"#).unwrap();
+        assert!(apply_settings_patch(&mut cfg, patch).is_err());
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["partialAcceptAfter"], "6h");
+    }
+
+    /// v0.37.1 fix round 1 (S5): a newer choice of the value already stored advances its time,
+    /// so an older choice of the other value (another phone, delayed) still loses; only a
+    /// change of value re-derives.
+    #[test]
+    fn v0_37_1_a_newer_choice_of_the_same_script_advances_its_clock() {
+        assert_eq!(hindi_script_update(("latin", 100), ("latin", 300)), ScriptUpdate::Stamp);
+        assert_eq!(hindi_script_update(("latin", 300), ("devanagari", 200)), ScriptUpdate::Keep, "the delayed older choice loses");
+        assert_eq!(hindi_script_update(("latin", 100), ("devanagari", 200)), ScriptUpdate::Change);
+        assert_eq!(hindi_script_update(("latin", 100), ("devanagari", 100)), ScriptUpdate::Change, "a tie goes to the phone");
+        assert_eq!(hindi_script_update(("latin", 100), ("latin", 100)), ScriptUpdate::Keep);
+        assert_eq!(hindi_script_update(("latin", 100), ("latin", 50)), ScriptUpdate::Keep);
+    }
+
+    /// v0.37.1 fix round 1 (S4): the mirror takes the committed setting, not the caller's
+    /// snapshot. A phone write committed Devanagari, then a Settings change committed Latin and
+    /// applied it; the phone write's late apply must leave Latin, as `config.json` says.
+    #[test]
+    fn v0_37_1_a_late_apply_uses_the_committed_script_not_its_snapshot() {
+        use crate::ai::romanize::{current_script, HindiScript};
+        let v = crate::test_support::TestVault::new();
+        apply_committed_script(&v.conn, || Some("latin".to_string())).unwrap();
+        // The late, stale apply: its own value was "devanagari"; what is committed is "latin".
+        apply_committed_script(&v.conn, || Some("latin".to_string())).unwrap();
+        assert_eq!(current_script(&v.conn), HindiScript::Latin);
+        apply_committed_script(&v.conn, || Some("devanagari".to_string())).unwrap();
+        assert_eq!(current_script(&v.conn), HindiScript::Devanagari);
+        // Fix round 2 (NEW-2): a config that can't be read changes nothing — not Latin.
+        assert_eq!(apply_committed_script(&v.conn, || None).unwrap(), 0);
+        assert_eq!(current_script(&v.conn), HindiScript::Devanagari, "an unreadable config applies nothing");
+        // And `apply_hindi_script_to_db` reads it under the database lock, not from a parameter.
+        let src = include_str!("vault.rs").replace("\r\n", "\n");
+        let body = &src[src.find("pub fn apply_hindi_script_to_db(app: &AppHandle)").expect("no script parameter")..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.find("state.db.lock()").unwrap() < body.find("read_config(app)").unwrap());
+    }
+
+    /// v0.37.1 fix round 1 (S3): choosing an existing Vault on first run derives it in that
+    /// Vault's own script: its config is adopted before the open, and the open applies it.
+    #[test]
+    fn v0_37_1_an_adopted_vault_is_opened_in_its_own_hindi_script() {
+        let root = v0_30_2_tmp("hindi-adopt");
+        let vault = v0_30_2_vault_in(&root);
+        let mut mirror = fresh_config(&vault, None);
+        mirror.hindi_script = "devanagari".to_string();
+        write_config_to(&vault.join(VAULT_CONFIG_MIRROR), &mirror).unwrap();
+        assert_eq!(adopt_or_create(&vault, None).hindi_script, "devanagari");
+        let src = include_str!("vault.rs").replace("\r\n", "\n");
+        let body = &src[src.find("pub fn choose_vault(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let adopt = body.find("let cfg = adopt_or_create(&dir, ai_dir);").expect("adopted");
+        let open = body.find("open_vault(&app, &state, &dir, &cfg.hindi_script)?;").expect("opened with its script");
+        assert!(adopt < open, "the config is adopted before the open");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    /// v0.37.1 (ADR-0060, 2026-12-10): the Hindi script reads leniently (Latin unless it says
+    /// Devanagari), the phone's body is checked strictly, a Settings change is stamped and asks
+    /// for the memos to be re-derived, and the newer change wins like the mode's.
+    #[test]
+    fn v0_37_1_hindi_script_reads_writes_and_orders_like_the_mode() {
+        let fresh: VaultConfig = serde_json::from_str(r#"{"vaultPath":"C:/vault"}"#).unwrap();
+        assert_eq!((fresh.hindi_script.as_str(), fresh.hindi_script_changed_at), ("latin", 0));
+        for bad in [r#""Devanagari""#, "3", "null", r#""roman""#] {
+            let text = format!(r#"{{"vaultPath":"C:/vault","hindiScript":{bad}}}"#);
+            let cfg: VaultConfig = serde_json::from_str(&text).unwrap();
+            assert_eq!(cfg.hindi_script, "latin", "{bad}");
+        }
+        let cfg: VaultConfig = serde_json::from_str(r#"{"vaultPath":"C:/vault","hindiScript":"devanagari"}"#).unwrap();
+        assert_eq!(cfg.hindi_script, "devanagari");
+
+        assert_eq!(hindi_script_from_body(br#"{"value":"devanagari","changedAt":5}"#).unwrap(), ("devanagari".to_string(), Some(5)));
+        assert_eq!(hindi_script_from_body(br#"{"value":"latin"}"#).unwrap(), ("latin".to_string(), None));
+        for bad in [&br#"{"value":"Latin"}"#[..], br#"{}"#, b"not json"] {
+            assert!(hindi_script_from_body(bad).is_err());
+        }
+        assert!(setting_change_wins(("latin", 10), ("devanagari", 10)), "a tie goes to the phone");
+        assert!(!setting_change_wins(("latin", 10), ("devanagari", 9)), "an older change loses");
+
+        let mut cfg = fresh;
+        let patch: SettingsPatch = serde_json::from_str(r#"{"hindiScript":"devanagari"}"#).unwrap();
+        let effects = apply_settings_patch(&mut cfg, patch).unwrap();
+        assert!(effects.script_changed, "the memos are re-derived after the write");
+        assert_eq!(cfg.hindi_script, "devanagari");
+        assert!(cfg.hindi_script_changed_at > 0, "stamped, so the phone adopts it");
+        let same: SettingsPatch = serde_json::from_str(r#"{"hindiScript":"devanagari"}"#).unwrap();
+        assert!(!apply_settings_patch(&mut cfg, same).unwrap().script_changed);
+        let bad: SettingsPatch = serde_json::from_str(r#"{"hindiScript":"roman"}"#).unwrap();
+        assert!(apply_settings_patch(&mut cfg, bad).is_err());
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["hindiScript"], "devanagari");
     }
 
     /// The three values survive a write and a read, spelled as the contract spells

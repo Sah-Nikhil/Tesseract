@@ -1,9 +1,14 @@
 //! v0.5 generative layer: slot registry, prompts, chat runtime, downloads.
 
 pub mod audio;
+pub mod catalog;
 pub mod chat;
 pub mod download;
 pub mod prompts;
+pub mod loanwords;
+pub mod romanize;
+pub mod scripts;
+pub mod setup;
 pub mod slots;
 pub mod transcribe;
 

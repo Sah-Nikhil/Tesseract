@@ -495,6 +495,15 @@ mod tests {
             ("sync_report", "the phone's own queue counts"),
             ("revoke_self", "a device row"),
             ("set_transcription_mode", "config.json; emits settings-changed"),
+            ("set_partial_accept_after", "config.json (v0.37); emits settings-changed"),
+            (
+                "put_romanize_overrides",
+                "romanize_overrides (v0.37.1 round 3; round 6 deletes); no transcript is re-derived",
+            ),
+            (
+                "set_hindi_script",
+                "config.json (v0.37.1); re-derives transcripts on this desktop with no clock moved; emits settings-changed",
+            ),
         ];
         let router = router.replace("\r\n", "\n");
         let handlers_src = handlers_src.replace("\r\n", "\n");
