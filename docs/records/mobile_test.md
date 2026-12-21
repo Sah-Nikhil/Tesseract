@@ -4305,3 +4305,32 @@ Hindi memo the desktop transcribes in the wrong script.
   "sync: run A: test hold: released…" and then "sync: run A: superseded, wrote nothing more (a newer
   sync run replaced this one; …)", and M still reads "New" after that, after the next sync and after
   a relaunch.
+
+**A crash ends the recording at once (v0.37.2 addition, device run 2026-12-21 "Prolonged
+microphone capture").** Needs a test APK with `RecorderCrashStop.kt`. Android shows its crash
+dialog only on a second crash within about two minutes, and the bug needs the dialog. To get it on
+the first crash: `adb shell settings put secure show_first_crash_dialog_dev_option 1` (put it back
+with `0` afterwards). Leave the dialog alone until each row says otherwise. Watch
+`adb logcat -s TesseractShare`, and see whether the mic is in use with
+`adb shell dumpsys audio | grep -A 8 "recording activity"` or the green dot in the status bar.
+
+- [ ] Launch: logcat shows "recorder: crash stop installed" (not "NOT installed").
+- [ ] Record 10 s, `adb shell am crash com.v3sper.tesseract.test`, note the time: logcat shows
+  "recorder: crash: recording stopped in N ms", the green dot goes within about a second and
+  dumpsys lists no active recording for the app, while the crash dialog is still up.
+- [ ] Leave that dialog up for a minute, close it, reopen the app: the card shows the length up to
+  the crash (about 0:10, never 1:10), and logcat shows `CRASH` with the part's `[token]`.
+- [ ] Resume that recording, record 10 s more, crash it the same way, wait a minute, reopen: the
+  mic stopped at once again and the card shows both parts (about 0:20). Finish: one memo that
+  plays through both parts to the last words before each crash.
+- [ ] Crash while the recording is paused: the same, and the card has the length before the pause.
+- [ ] Crash right after tapping the mic (within half a second): the mic is off within about four
+  seconds whatever the card shows, and the app still reports the crash.
+- [ ] Crash, then swipe the app from recents while the dialog is up: the card is there (the
+  recording had ended with the crash, so the swipe does not discard it).
+- [ ] Crash with nothing recording: the usual crash dialog, no `recorder: crash` line, and the app
+  opens normally afterwards.
+- [ ] No crash: record, pause, resume and finish a memo of 30 s, then cancel another with the X.
+  Both work as before and no `recorder: crash` line appears.
+- [ ] A fatal JS error while recording stops the mic too. Nothing in the app causes one on demand,
+  so this needs a throwaway build that throws from a timer.

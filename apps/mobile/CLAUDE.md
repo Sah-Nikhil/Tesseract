@@ -357,6 +357,17 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `scripts/lib/crashed-recording.test.ts`. Every decision logs `recorder:` lines
   (`adb logcat -s TesseractShare`). On a phone: `adb shell am force-stop` should log a
   "from pid" description (discarded); see `mobile_test.md` § v0.37.
+- **A crash ends the recording at once** (v0.37.2, ADR-0058 2026-12-22). Android's own
+  uncaught-exception handler waits for the crash dialog before it kills the process (five minutes
+  at most; the dialog shows on a second crash within about two minutes), and audio-studio's
+  recording thread kept the mic open meanwhile. `RecorderCrashStop.kt` (pipeline-service,
+  installed in the module's `OnCreate`) closes the recorder first, then **always** calls the
+  previous handler; it kills the process if the recorder is still open after 3 s. A fatal JS error
+  comes the same way (a release build rethrows it as a `JavascriptException`), so there is no
+  `ErrorUtils` hook. audio-studio is reached by name (`AudioRecorderManager.getInstance`,
+  `isRecording`, `cleanup`): `scripts/lib/recorder-crash-stop.test.ts` fails when an upgrade
+  renames one. Never call `setDefaultUncaughtExceptionHandler` anywhere else. Logcat:
+  "recorder: crash stop installed" at launch, "recorder: crash: recording stopped in N ms".
 - **A step deletes a WAV only through `releaseWav`** (v0.37 fix round 4, `db/wavRelease.ts`):
   never one that is also the memo's attachment (an interrupted recording, an orphan with no AAC) —
   that file is the recording. `scripts/lib/wav-release.test.ts` runs every path and scans for
