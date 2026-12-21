@@ -54,6 +54,11 @@ class RecorderTaskWatchService : Service() {
 
     @Volatile private var token: String? = null
 
+    /** v0.37.2: the recording ended without a stop from JS (a crash): no marker for it. */
+    fun forgetToken() {
+      token = null
+    }
+
     /** False when Android refuses the start (a background start, an OEM policy). */
     fun start(context: Context, token: String): Boolean =
       try {

@@ -35,6 +35,8 @@ class PipelineServiceModule : Module() {
     Events("onStopRequested")
 
     OnCreate {
+      // v0.37.2: before any recording can start (a module is created with the JS runtime).
+      RecorderCrashStop.install()
       PipelineForegroundService.onStopRequested = { sendEvent("onStopRequested", Bundle()) }
     }
 
