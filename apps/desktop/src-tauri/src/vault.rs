@@ -1363,6 +1363,9 @@ fn open_vault(app: &AppHandle, state: &AppState, dir: &Path, hindi_script: &str)
     // repeating version would be the wrong shape. The failure reason survives the
     // reset, so anything that fails again is still visible and still explained.
     let _ = crate::jobs::retry_failed_on_launch(&conn);
+    // v0.37.2: and re-send the phone every memo the desktop still gave up on (after the retry,
+    // which re-queues the ordinary failures).
+    let _ = crate::jobs::restamp_failed_waiting_memos(&conn);
     // v0.7 D1: app-start trigger — enqueue an Insights scan if the last one is stale.
     let _ = crate::insights::maybe_enqueue_on_start(&conn);
     // v0.8.5 D6: ditto for the Trash purge.

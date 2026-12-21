@@ -476,6 +476,20 @@ pub(crate) async fn list_objects(
     let state = app.state::<AppState>();
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
+    let page = list_objects_page(conn, since, since_id, limit, crate::commands::objects::now_ms())?;
+    Ok(Json(page))
+}
+
+/// One pull page, with `serverTime` = `now` (the wall clock, read while the caller holds the
+/// database lock). v0.37.2: split out of `list_objects` so a test can pull with a fixed clock
+/// and see exactly which later writes the next pull (`since = serverTime`, exclusive) misses.
+pub(crate) fn list_objects_page(
+    conn: &rusqlite::Connection,
+    since: i64,
+    since_id: &str,
+    limit: i64,
+    now: i64,
+) -> Result<ObjectsPage, String> {
     let objects = crate::commands::objects::list_since_core(conn, since, since_id, limit)?;
     let (next_cursor, next_cursor_id) = if objects.len() as i64 >= limit {
         match objects.last() {
@@ -488,12 +502,7 @@ pub(crate) async fn list_objects(
     } else {
         (None, None)
     };
-    Ok(Json(ObjectsPage {
-        objects,
-        server_time: crate::commands::objects::now_ms(),
-        next_cursor,
-        next_cursor_id,
-    }))
+    Ok(ObjectsPage { objects, server_time: now, next_cursor, next_cursor_id })
 }
 
 /// v0.36: every write route below runs its write through `announce::write_announced`, so

@@ -13,6 +13,7 @@ import {
   scriptFits,
   scriptTableName,
   settleScript,
+  type ScriptCheck,
   WrongScriptError,
   wrongScriptJobMessage,
   wrongScriptMessage,
@@ -139,5 +140,55 @@ describe('v0_37_1 settleScript runs the rule end to end', () => {
     const r = runner({ transcript: DEVANAGARI });
     expect(await message(settleScript(['hi'], 'hi', { transcript: URDU }, yes, r.run))).toContain('in Hindi');
     expect(r.asked).toEqual([]);
+  });
+});
+
+describe('v0_37_2 settleScript reports how each wrong-script memo ended', () => {
+  const run = (out: Run) => () => Promise.resolve(out);
+  const yes = () => true;
+  const heard = () => {
+    const checks: ScriptCheck[] = [];
+    return { checks, onCheck: (c: ScriptCheck) => checks.push(c) };
+  };
+
+  it('v0_37_2 a first decode that fits reports nothing', async () => {
+    const h = heard();
+    await settleScript(['en', 'hi'], 'auto', { transcript: 'Remember to buy oat milk.' }, yes, run({ transcript: 'x' }), h.onCheck);
+    expect(h.checks).toEqual([]);
+  });
+
+  it('v0_37_2 rescued by the second decode: redecoded, from Arabic script, in Hindi', async () => {
+    const h = heard();
+    await settleScript(['en', 'hi'], 'auto', { transcript: URDU }, yes, run({ transcript: DEVANAGARI }), h.onCheck);
+    expect(h.checks).toEqual([{ outcome: 'redecoded', firstScript: 'Arab', language: 'hi' }]);
+  });
+
+  it('v0_37_2 still wrong: failed is reported before the error', async () => {
+    const h = heard();
+    const settled = settleScript(['en', 'hi'], 'auto', { transcript: URDU }, yes, run({ transcript: URDU }), h.onCheck);
+    expect(await settled.then(() => null, (e: unknown) => e)).toBeInstanceOf(WrongScriptError);
+    expect(h.checks).toEqual([{ outcome: 'failed', firstScript: 'Arab', language: 'hi' }]);
+  });
+
+  it('v0_37_2 no second decode possible: one failed report', async () => {
+    const h = heard();
+    const settled = settleScript(['en', 'hi'], 'auto', { transcript: URDU }, () => false, run({ transcript: DEVANAGARI }), h.onCheck);
+    expect(await settled.then(() => null, (e: unknown) => e)).toBeInstanceOf(WrongScriptError);
+    expect(h.checks).toEqual([{ outcome: 'failed', firstScript: 'Arab', language: 'hi' }]);
+  });
+
+  it('v0_37_2 a second decode that errors: its error, and no report (no script was judged)', async () => {
+    const h = heard();
+    const boom = new Error('engine crashed');
+    const settled = settleScript(['en', 'hi'], 'auto', { transcript: URDU }, yes, () => Promise.reject(boom), h.onCheck);
+    expect(await settled.then(() => null, (e: unknown) => e)).toBe(boom);
+    expect(h.checks).toEqual([]);
+  });
+
+  it('v0_37_2 a listener that throws changes nothing', async () => {
+    const out = await settleScript(['en', 'hi'], 'auto', { transcript: URDU }, yes, run({ transcript: DEVANAGARI }), () => {
+      throw new Error('storage full');
+    });
+    expect(out.transcript).toBe(DEVANAGARI);
   });
 });

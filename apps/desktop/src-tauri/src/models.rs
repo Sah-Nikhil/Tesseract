@@ -70,6 +70,13 @@ pub struct TesseractObject {
     /// JSON in the column, an array over IPC and the pull). `None` when there are none:
     /// an edited transcript, an older memo the timing job hasn't reached, any other type.
     pub transcript_segments: Option<Vec<TranscriptSegment>>,
+    /// v0.37.2: why the desktop could not transcribe this voice memo
+    /// (`objects.desktop_transcribe_error`, migration 0035): the reason of its newest
+    /// `transcribe` job while that job has failed for good, else `None`. Serialised as `null`
+    /// when unset, on every read path, so a phone waiting on the desktop learns of the failure
+    /// and of its end. Desktop-owned: `IncomingObject` has no such field, so a push never
+    /// writes it (`jobs::refresh_desktop_transcribe_error` is its only writer).
+    pub desktop_transcribe_error: Option<String>,
     /// v0.37 (review of 2026-12-09, N-a): the version of a `'user'` transcript's words
     /// (`objects.phone_transcript_at`), attached only for a voice memo whose transcript is the
     /// user's, by the sync pull and the push answer (`transcript_versions_for_objects`). Absent

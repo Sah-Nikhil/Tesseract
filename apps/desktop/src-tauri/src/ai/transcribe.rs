@@ -158,14 +158,22 @@ impl Transcriber {
 
     /// v0.37.1: the transcript of a memo captured in `allowed`, in its language
     /// ([`Transcriber::memo_language`]), and only in one of its languages' scripts
-    /// ([`crate::ai::scripts::settle_script`], the user's decision of 2026-12-16): a transcript in
+    /// ([`crate::ai::scripts::settle_script_checked`], the user's decision of 2026-12-16): a transcript in
     /// another script (Hindi heard as Urdu, in Arabic script) is decoded again in the memo's
     /// language; still wrong, the error is "Couldn't transcribe this memo in Hindi." and nothing
-    /// is stored. Returns the transcript and the language that wrote it.
-    pub async fn transcribe_memo(&self, pcm: &crate::ai::audio::Pcm, allowed: &[&str]) -> Result<(String, String), String> {
+    /// is stored. Returns the transcript and the language that wrote it, and (v0.37.2) how a
+    /// wrong-script memo ended, for the count (`jobs::record_script_check`).
+    pub async fn transcribe_memo(
+        &self,
+        pcm: &crate::ai::audio::Pcm,
+        allowed: &[&str],
+    ) -> (Result<(String, String), String>, Option<crate::ai::scripts::ScriptCheck>) {
         let language = self.memo_language(pcm, allowed).await;
-        let transcript = self.transcribe(pcm, &language).await?;
-        crate::ai::scripts::settle_script(allowed, &language, transcript, None, |again| self.transcribe(pcm, again)).await
+        let transcript = match self.transcribe(pcm, &language).await {
+            Ok(t) => t,
+            Err(e) => return (Err(e), None),
+        };
+        crate::ai::scripts::settle_script_checked(allowed, &language, transcript, None, |again| self.transcribe(pcm, again)).await
     }
 
     /// v0.31.31 (ADR-0054): the timing pass only (`memo_timings`). Asks for

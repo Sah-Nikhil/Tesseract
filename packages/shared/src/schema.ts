@@ -146,6 +146,13 @@ export interface TesseractObject {
   // (null included) by a v0.37.1 desktop; absent from older ones.
   transcriptUserEdit?: string | null;
   transcriptView?: 'original' | null;
+  // v0.37.2: why the desktop could not transcribe this voice memo — the reason of its newest
+  // transcribe job while that job has failed for good (`objects.desktop_transcribe_error`,
+  // desktop migration 0035), else null. Desktop-owned: served on the pull and the push answer,
+  // never sent by the phone, and ignored by the desktop if a push carries it. A phone that left
+  // the memo to the desktop shows it instead of "Waiting for the desktop to transcribe".
+  // Optional: an older desktop never sends it (the phone keeps what it has).
+  desktopTranscribeError?: string | null;
   // v0.15 Part A2: present only on `GET /objects` sync-pull payloads
   // (`list_since_core`'s enriched response) — absent (not present as a key at all,
   // `serde`'s `skip_serializing_if`) on every other TesseractObject-returning

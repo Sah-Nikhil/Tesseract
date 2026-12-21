@@ -39,6 +39,18 @@ success while doing nothing. The rules below are the ones that have already caus
   function, same hold, same guard. The desktop acts on the memo's `transcript_by`, never
   on `transcriptionMode`; that setting is only stored, served on `/health` and changed by
   `PUT /settings/transcription-mode`, which emits `settings-changed` when it writes.
+- **A transcription that failed for good is told to the phone** (v0.37.2, migration 0035):
+  `objects.desktop_transcribe_error` is derived by one rule, `jobs::DESKTOP_TRANSCRIBE_ERROR_RULE`
+  (a `desktop_pending` memo with no pending transcribe job of any age → its latest failed job's
+  reason), which migration 0035 spells word for word (a test compares them). Never write it by
+  hand. Anything that changes a memo's `transcribe` jobs or its `transcript_by` calls
+  `refresh_desktop_transcribe_error` **in the same savepoint or transaction**
+  (`finish_transcribe_job`, `insert_job`, `queue_retranscribe`, `queue_desktop_transcript`,
+  `set_memo_transcript_core`, and `refresh_all_transcribe_errors` inside `retry_failed_where` /
+  `wake_waiting_jobs`); a new path that re-queues or deletes such a job must too. Its clock is
+  `next_watermark_after` (strictly above now; plain `next_watermark` can equal a pull's
+  `serverTime`, KNOWN_ISSUES 2026-12-21), never `modified_at`. It is in `COLS` (index 23):
+  append after it, never before. A rebuild of `sync_jobs` must recreate `idx_sync_jobs_transcribe`.
 - **`transcriptionMode` is `phone` or `desktop`** (v0.37.2, ADR-0061). `"both"` is read as
   `Phone` everywhere (`TranscriptionMode::parse`, serde alias) — an older phone's PUT included,
   which must stay a write of `phone`, never a 400 — and is never served or written;
