@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { TesseractMark } from "@/components/TesseractMark";
 import { Switch } from "@/components/ui/switch";
 import * as api from "../lib/api";
-import { isDevBuild, supportsCloseToTray } from "../lib/platform";
+import { isDevBuild, supportsCloseToTray, supportsOneTapAiSetup } from "../lib/platform";
+import { requestAiSetupOffer } from "../lib/aiSetup";
 import {
   Empty,
   EmptyContent,
@@ -79,6 +80,11 @@ export default function FirstRun() {
         return;
       }
     }
+    // One-tap AI setup: offered once the app is open, not here. This screen unmounts
+    // the moment `choose_vault` succeeds, so anything it started or showed would go
+    // with it; the flag is read by App's `AiSetupOffer`, which only shows on Windows
+    // and only when something is missing from the folder chosen below.
+    requestAiSetupOffer();
     chooseVault.mutate(
       { path: vaultPath, aiDir },
       {
@@ -213,8 +219,9 @@ export default function FirstRun() {
           </EmptyMedia>
           <EmptyTitle>Where should AI models go?</EmptyTitle>
           <EmptyDescription>
-            Local AI models (embeddings, generation, captioning) are multi-GB files. Pick where
-            they should live — you can change this later in Settings.
+            Local AI models (search, titles, captions, transcription) are multi-GB files. Pick
+            where they should live — you can change this later in Settings.
+            {supportsOneTapAiSetup && " Next, Tesseract offers to download them in the background."}
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>

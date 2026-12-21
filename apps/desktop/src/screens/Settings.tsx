@@ -50,7 +50,7 @@ import { useDevices, useServerStatus, useSetAiDataDir, useSettings } from "../li
 import {
   deviceLink,
   fmtDay,
-  linkPhrase,
+  deviceStatusLine,
   toneFor,
   visibleDeviceIds,
   withStop,
@@ -76,6 +76,8 @@ import {
 } from "../lib/transcriptionMode";
 import { cn, segmentedGroup, segmentedItem } from "../lib/utils";
 import KeyboardSection from "../components/KeyboardSection";
+import { AiSetupRow, useAiSetup } from "../components/AiSetup";
+import { isSetupRunning } from "../lib/aiSetup";
 import StartupSection from "../components/StartupSection";
 import ThirdPartyLicences from "../components/ThirdPartyLicences";
 import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
@@ -86,6 +88,17 @@ import { disconnectWarning } from "../lib/disconnect-warning";
 import { fmtSnapshot } from "../lib/backup";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
+import {
+  FORGET_SPELLING_ACTION,
+  HINDI_SCRIPT_OPTIONS,
+  hindiScriptHint,
+  LEARNED_SPELLINGS_EMPTY,
+  LEARNED_SPELLINGS_HINT,
+  LEARNED_SPELLINGS_LABEL,
+  PARTIAL_ACCEPT_AFTER_OPTIONS,
+  parseHindiScript,
+  parsePartialAcceptAfter,
+} from "@tesseract/shared";
 
 // Settings declutter: a slot is named for what it does for the user, never for the
 // technique ("Text embedding", "SigLIP2 — image↔image similarity"). The model names
@@ -443,6 +456,11 @@ function ModelsSection() {
   const status = useQuery({ queryKey: ["modelStatus"], queryFn: api.modelStatus });
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
   const setAiDataDir = useSetAiDataDir();
+  // One-tap AI setup: on Windows the "Recommended models" row is the app-lifetime
+  // installer (`components/AiSetup.tsx`); elsewhere the screen-bound loop below stays.
+  const setup = useAiSetup();
+  const oneTap = setup.data?.supported === true;
+  const setupRunning = isSetupRunning(setup.data);
   const [progress, setProgress] = useState<Record<string, DownloadProgress>>({});
   const [bulkBusy, setBulkBusy] = useState(false);
   // Set on the click, not on the first progress event: between the two, a second
@@ -467,7 +485,12 @@ function ModelsSection() {
         ...prev,
         [`${e.payload.slot}:${e.payload.modelId}`]: e.payload,
       }));
-      if (e.payload.done) void qc.invalidateQueries({ queryKey: ["slots"] });
+      if (e.payload.done) {
+        void qc.invalidateQueries({ queryKey: ["slots"] });
+        // A runtime finished by the installer: the engine rows read this.
+        if (e.payload.slot === "server") void qc.invalidateQueries({ queryKey: ["modelStatus"] });
+        void qc.invalidateQueries({ queryKey: ["aiSetup"] });
+      }
     });
     return () => {
       void un.then((f) => f());
@@ -504,7 +527,8 @@ function ModelsSection() {
   const bulkCurrent = useRef<{ slot: string; id: string } | null>(null);
   // Disable moving the AI folder while anything is mid-download (bulk fetch or
   // any individual model/server download) — the move would race the write.
-  const anyDownloading = bulkBusy || engineBusy !== null || Object.values(progress).some(isActiveDownload);
+  const anyDownloading =
+    bulkBusy || setupRunning || engineBusy !== null || Object.values(progress).some(isActiveDownload);
 
   const downloadEngine = async () => {
     setEngineBusy("llama");
@@ -630,6 +654,29 @@ function ModelsSection() {
   // the same control and can change this too; that change arrives as
   // `settings-changed` (App.tsx), which refetches the `["settings"]` query read here.
   const transcriptionMode = asTranscriptionMode(settings.data?.transcriptionMode);
+  // v0.37 (ADR-0058, 2026-12-08): when an incomplete phone transcript is kept as it is. One
+  // Vault-level value; the phone shows the same control, and its change arrives here as
+  // `settings-changed` like the mode's.
+  const partialAcceptAfter = parsePartialAcceptAfter(settings.data?.partialAcceptAfter);
+  const setPartialAcceptAfter = async (v: string) => {
+    try {
+      await api.updateSettings({ partialAcceptAfter: parsePartialAcceptAfter(v) });
+      await qc.invalidateQueries({ queryKey: ["settings"] });
+    } catch (e) {
+      toast.error(`Couldn't save that: ${String(e)}`);
+    }
+  };
+  // v0.37.1 (ADR-0060, 2026-12-10): the script Hindi transcripts are shown in. Rust re-derives
+  // every Hindi memo nobody edited before the answer, so every list and memo is read again.
+  const hindiScript = parseHindiScript(settings.data?.hindiScript);
+  const setHindiScript = async (v: string) => {
+    try {
+      await api.updateSettings({ hindiScript: parseHindiScript(v) });
+      await qc.invalidateQueries();
+    } catch (e) {
+      toast.error(`Couldn't save that: ${String(e)}`);
+    }
+  };
   const setTranscriptionMode = async (v: string) => {
     try {
       await api.updateSettings({ transcriptionMode: asTranscriptionMode(v) });
@@ -691,30 +738,34 @@ function ModelsSection() {
             </>
           }
         />
-        <SettingRow
-          label="Recommended models"
-          control={
-            nothingToGet ? (
-              <span className="inline-flex items-center gap-1 text-xs text-success">
-                <Check size={13} /> Installed
-              </span>
-            ) : bulkBusy ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-muted-foreground hover:text-destructive"
-                onClick={stopAllDefaults}
-              >
-                <CircleStop /> Stop all
-              </Button>
-            ) : (
-              <Button size="sm" onClick={() => void downloadAllDefaults()} disabled={anyDownloading}>
-                <Download />
-                {bulkLabel}
-              </Button>
-            )
-          }
-        />
+        {oneTap && setup.data ? (
+          <AiSetupRow status={setup.data} disabled={setAiDataDir.isPending} />
+        ) : (
+          <SettingRow
+            label="Recommended models"
+            control={
+              nothingToGet ? (
+                <span className="inline-flex items-center gap-1 text-xs text-success">
+                  <Check size={13} /> Installed
+                </span>
+              ) : bulkBusy ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground hover:text-destructive"
+                  onClick={stopAllDefaults}
+                >
+                  <CircleStop /> Stop all
+                </Button>
+              ) : (
+                <Button size="sm" onClick={() => void downloadAllDefaults()} disabled={anyDownloading}>
+                  <Download />
+                  {bulkLabel}
+                </Button>
+              )
+            }
+          />
+        )}
         {whisperMissing && (
           <SettingRow
             label="Transcription engine"
@@ -776,6 +827,48 @@ function ModelsSection() {
             </Select>
           }
         />
+        <SettingRow
+          label="Keep incomplete transcripts after"
+          hint="If nobody transcribes it again or keeps it, it is titled as it is."
+          control={
+            <Select
+              value={partialAcceptAfter}
+              onValueChange={(v) => void setPartialAcceptAfter(v)}
+              disabled={!settings.data}
+            >
+              <SelectTrigger size="sm" aria-label="Keep incomplete transcripts after" className="w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PARTIAL_ACCEPT_AFTER_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
+        <SettingRow
+          label="Hindi transcripts in"
+          hint={hindiScriptHint(hindiScript)}
+          control={
+            <Select value={hindiScript} onValueChange={(v) => void setHindiScript(v)} disabled={!settings.data}>
+              <SelectTrigger size="sm" aria-label="Hindi transcripts in" className="w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {HINDI_SCRIPT_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
+        {/* v0.37.1 round 6: the spellings learned from corrections, each deletable. */}
+        <LearnedSpellingsRow />
       </SettingsGroup>
 
       {slots.data?.map((s) => (
@@ -1035,7 +1128,7 @@ function DeviceRow({
         )}
         <div className="text-[12px] text-muted-foreground">
           {platformLabel(device.platform)} ·{" "}
-          {revoked ? `disconnected ${fmtDay(device.revokedAt, now)}` : linkPhrase(link, device, now)}
+          {revoked ? `disconnected ${fmtDay(device.revokedAt, now)}` : deviceStatusLine(link, device, now)}
           {!revoked && device.connected ? " · connected" : ""}
         </div>
       </div>
@@ -1876,5 +1969,41 @@ export default function Settings({
         </main>
       </div>
     </div>
+  );
+}
+
+/** v0.37.1 round 6 (ADR-0060, 2026-12-13): the spellings the user said yes to, newest first,
+ *  each deletable. A delete syncs to the phone and changes no memo already written. */
+function LearnedSpellingsRow() {
+  const qc = useQueryClient();
+  const spellings = useQuery({ queryKey: ["learned-spellings"], queryFn: api.listLearnedSpellings });
+  const forget = async (word: string) => {
+    try {
+      await api.forgetSpelling(word);
+      await qc.invalidateQueries({ queryKey: ["learned-spellings"] });
+    } catch (e) {
+      toast.error(`Couldn't delete that: ${String(e)}`);
+    }
+  };
+  const rows = spellings.data ?? [];
+  return (
+    <SettingRow label={LEARNED_SPELLINGS_LABEL} hint={LEARNED_SPELLINGS_HINT}>
+      <div className="mt-2 flex flex-col gap-1" data-testid="learned-spellings">
+        {rows.length === 0 ? (
+          <div className="text-[12px] text-muted-foreground">{LEARNED_SPELLINGS_EMPTY}</div>
+        ) : (
+          rows.map((s) => (
+            <div key={s.word} className="flex items-center justify-between gap-2 text-[13px]">
+              <span>
+                {s.word} → {s.latin}
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => void forget(s.word)}>
+                {FORGET_SPELLING_ACTION}
+              </Button>
+            </div>
+          ))
+        )}
+      </div>
+    </SettingRow>
   );
 }

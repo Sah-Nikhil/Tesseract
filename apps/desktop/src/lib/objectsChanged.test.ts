@@ -16,6 +16,7 @@ import { invalidateObjectViews } from "./queries";
 const NOT_OBJECT_QUERY_KEYS: Record<string, string> = {
   vault: "whether a Vault is open",
   settings: "config.json (settings-changed covers a phone change)",
+  "learned-spellings": "romanize_overrides (v0.37.1 round 6), no Object; a phone change emits settings-changed, which re-reads every query",
   modelStatus: "AI model files",
   slots: "AI model servers",
   insightsCount: "a count for the rail badge (refreshed by objects-changed and insights-changed too)",
@@ -35,6 +36,7 @@ const NOT_OBJECT_QUERY_KEYS: Record<string, string> = {
   snapshots: "backup snapshots",
   "third-party-licences": "the bundled licence list (v0.36.1), fixed for the build",
   AUTOSTART_KEY: "the OS's launch-at-login switch",
+  SETUP_KEY: "the one-tap AI setup's download status (v0.37; ai-setup events cover it)",
 };
 
 function sourceFiles(dir: string): string[] {

@@ -229,6 +229,30 @@ export const useSetMemoTranscript = () => {
   });
 };
 
+/** v0.37.1 round 4: "Show the original Devanagari" / "Back to my edit". */
+export const useSetTranscriptView = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, view }: { id: string; view: "edit" | "original" }) => api.setTranscriptView(id, view),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+/** v0.37: the desktop's "Transcribe again" on an incomplete memo. v0.37.1: also on a memo whose
+ *  transcription stayed in the wrong script; the queued job replaces the failed one, so the
+ *  memo's failed jobs are read again. */
+export const useTranscribeMemoAgain = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.transcribeMemoAgain(id),
+    onSuccess: () => {
+      invalidateObjectViews(qc);
+      void qc.invalidateQueries({ queryKey: ["failedJobsForObject"] });
+      void qc.invalidateQueries({ queryKey: ["failedJobs"] });
+    },
+  });
+};
+
 export const useDeleteObject = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -405,11 +429,14 @@ export const invalidateQueueViews = (qc: QueryClient) => {
  * wrong trade. No polling here: the panel is opened deliberately, and the
  * `JOBS_FAILED_EVENT` listener invalidates it when anything changes.
  */
-export const useObjectFailedJobs = (objectId: string | null) =>
+/** `refetchInterval` (v0.37.1): the Memo View polls, so a transcription that fails while it is
+ *  open shows its message without a reopen. */
+export const useObjectFailedJobs = (objectId: string | null, refetchInterval?: number) =>
   useQuery({
     queryKey: ["failedJobsForObject", objectId],
     queryFn: () => api.failedJobsForObject(objectId as string),
     enabled: !!objectId,
+    ...(refetchInterval ? { refetchInterval } : {}),
   });
 
 // §5.3: approving/dismissing removes the card optimistically; errors restore it.

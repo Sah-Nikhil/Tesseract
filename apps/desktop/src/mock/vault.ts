@@ -216,6 +216,24 @@ export const OBJECTS: CanvasObject[] = [
     extTask: { status: "open", dueDate: FIXED_NOW + 2 * DAY },
     createdAt: FIXED_NOW - 30 * HOUR,
   }),
+  // v0.37 (ADR-0058, 2026-12-08): a Phone-mode memo whose transcription stopped early. It
+  // shows "Incomplete" and offers "Transcribe again"; no AI title is made from it.
+  seed({
+    id: "obj-memo-partial",
+    type: "voice_memo",
+    // A title the user typed on the phone: no AI title is made while it is Incomplete.
+    title: "Garden plan",
+    content: doc("So the plan for the garden is to put the tomatoes along the south wall and"),
+    transcriptBy: "mobile_partial",
+    source: "capture_stream",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 330,
+    canvasY: 650,
+    durationMs: 96_000,
+    attachmentPath: "C:/Vault/attachments/garden.m4a",
+    createdAt: FIXED_NOW - 3 * HOUR,
+    modifiedAt: FIXED_NOW - 3 * HOUR,
+  }),
   seed({
     id: FIELD_CANVAS_OBJECT_ID,
     type: "custom_canvas",
@@ -688,6 +706,14 @@ export const ATTACHMENTS: Attachment[] = [
     createdAt: FIXED_NOW - 22 * HOUR,
   },
   {
+    id: "att-garden",
+    objectId: "obj-memo-partial",
+    filePath: "C:/Vault/attachments/garden.m4a",
+    mimeType: "audio/mp4",
+    extractedText: null,
+    createdAt: FIXED_NOW - 3 * HOUR,
+  },
+  {
     id: "att-desk",
     objectId: "obj-image-desk",
     filePath: "C:/Vault/attachments/desk.png",
@@ -766,6 +792,8 @@ export const SETTINGS: VaultConfig = {
   canvasOpenMode: "readable",
   canvasReadableZoom: 0.75,
   transcriptionMode: "both",
+  partialAcceptAfter: "24h",
+  hindiScript: "latin",
   versionHistoryDays: 30,
 };
 
@@ -906,6 +934,27 @@ export const SLOTS = [
     models: [{ id: "clip-vit-b32", label: "CLIP ViT-B/32", sizeMb: 338, installed: true }],
   },
 ];
+
+// One-tap AI setup (Windows): the AI engine is installed and the bundle's models
+// partly so, which is the state the Settings row has most to say about. Nothing
+// advances it — there is no download in the mock.
+export const AI_SETUP_STATUS = {
+  supported: true,
+  phase: "idle",
+  items: [
+    { key: "server:llama-server", kind: "runtime", slot: "server", id: "llama-server", label: "AI engine", bytes: 33_077_827, remaining: 0, state: "installed", error: null },
+    { key: "server:whisper-server", kind: "runtime", slot: "server", id: "whisper-server", label: "Transcription engine", bytes: 8_573_270, remaining: 8_573_270, state: "waiting", error: null },
+    { key: "text:embeddinggemma-300m-q8", kind: "model", slot: "text", id: "embeddinggemma-300m-q8", label: "EmbeddingGemma 300m (Q8_0)", bytes: 328_577_056, remaining: 0, state: "installed", error: null },
+    { key: "audio:whisper-large-v3-turbo-q5_0", kind: "model", slot: "audio", id: "whisper-large-v3-turbo-q5_0", label: "Whisper large-v3-turbo (Q5_0)", bytes: 574_041_195, remaining: 574_041_195, state: "waiting", error: null },
+  ],
+  remainingBytes: 8_573_270 + 574_041_195,
+  neededBytes: 637_000_000,
+  freeBytes: 120_000_000_000,
+  runDownloaded: 0,
+  runTotal: 0,
+  current: null,
+  error: null,
+};
 
 // --- Backup ----------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-import { SYNC_STATUS_OK, SYNC_STATUS_RUNNING } from "@tesseract/shared";
+import { isSyncPausedStatus, SYNC_STATUS_OK, SYNC_STATUS_RUNNING } from "@tesseract/shared";
 
 import type { Device } from "./api";
 
@@ -30,6 +30,9 @@ export type DeviceLink =
   | "syncing"
   /** The phone's last run ended with an error, in the phone's own words. */
   | "failed"
+  /** v0.37.1 round 10 (ADR-0059): the phone and this desktop speak different sync protocols.
+   *  Nothing is wrong with either; one of them needs updating, and the status says which. */
+  | "paused"
   /** The phone has rows or binaries it has not managed to send yet. */
   | "pending"
   /** Nothing wrong was reported, but the report is old enough not to be a claim. */
@@ -66,6 +69,7 @@ const TONES: Record<DeviceLink, DeviceTone> = {
   never: "muted-foreground",
   syncing: "info",
   failed: "destructive",
+  paused: "warn",
   pending: "warn",
   stale: "warn",
   ok: "success",
@@ -86,6 +90,7 @@ const SEVERITY: Record<DeviceLink, number> = {
   stale: 3,
   pending: 3,
   failed: 4,
+  paused: 4,
   unpaired: 5,
   off: 6,
   down: 7,
@@ -140,6 +145,10 @@ export function deviceLink(d: Device, now: number): DeviceLink {
     // knew when it started, which is the most that can honestly be claimed — and
     // never treat it as a failure, because being backgrounded mid-sync is ordinary
     // phone behaviour rather than a fault.
+  } else if (isSyncPausedStatus(status)) {
+    // v0.37.1 round 10 (ADR-0059): written by this desktop's gate or reported by a phone that
+    // knows the protocol. An update to make, not a failure.
+    return "paused";
   } else if (status !== SYNC_STATUS_OK) {
     return "failed";
   }
@@ -258,6 +267,8 @@ export function linkPhrase(link: DeviceLink, device: Device | null, now: number)
       return "syncing";
     case "failed":
       return "sync failed";
+    case "paused":
+      return "sync paused, update needed";
     case "pending": {
       const n = device ? pendingCount(device) : 0;
       return `${n} waiting`;
@@ -269,6 +280,17 @@ export function linkPhrase(link: DeviceLink, device: Device | null, now: number)
       // only honest thing to say without one.
       return device?.lastSyncAt == null ? "never synced" : `synced ${formatAgo(device.lastSyncAt, now)}`;
   }
+}
+
+/**
+ * v0.37.1 round 10 (review of round 10, finding 4): Settings → Phone sync's line for one phone.
+ * A paused pair shows the whole sentence that says which device to update (the desktop's gate
+ * or the phone wrote it); "sync failed" would send the user looking for a fault that isn't
+ * there. Everything else is `linkPhrase`.
+ */
+export function deviceStatusLine(link: DeviceLink, device: Device | null, now: number): string {
+  if (link === "paused" && device && isSyncPausedStatus(device.lastSyncStatus)) return device.lastSyncStatus ?? "";
+  return linkPhrase(link, device, now);
 }
 
 /**

@@ -6,6 +6,8 @@ import {
   STALE_AFTER_MS,
   deriveDeviceLink,
   deviceLink,
+  deviceStatusLine,
+  linkPhrase,
   formatAgo,
   visibleDeviceIds,
   withStop,
@@ -209,5 +211,30 @@ describe("v0_27 formatAgo", () => {
 
   it("reads a future timestamp as `just now` rather than a negative age", () => {
     expect(formatAgo(NOW + 10_000, NOW)).toBe("just now");
+  });
+});
+
+// v0.37.1 round 10 (review of round 10, finding 4): a phone on another sync protocol. The gate
+// writes the sentence on its row (`server::compat::device_status`), and Settings → Phone sync
+// showed "sync failed" over it, which says nothing about which device to update.
+describe("v0_37_1 a paused phone says which device to update", () => {
+  const sentence =
+    "Sync paused: update Tesseract on this phone. It is older than this desktop. Its unsynced changes stay on the phone until it is updated.";
+  it("v0_37_1 is paused, amber, and its row shows the update instruction in full", () => {
+    const d = phone({ lastSyncStatus: sentence, pendingObjects: 4 });
+    expect(deviceLink(d, NOW)).toBe("paused");
+    expect(deviceStatusLine("paused", d, NOW)).toBe(sentence);
+    expect(linkPhrase("paused", d, NOW)).toBe("sync paused, update needed");
+    const pill = deriveDeviceLink({ serverEnabled: true, devices: [d], now: NOW });
+    expect(pill.tone).toBe("warn");
+    expect(pill.label).toBe("Pixel 8 · sync paused, update needed");
+    // A phone's own wording (it names the desktop) is paused too.
+    const own = phone({ lastSyncStatus: "Sync paused: update Tesseract on Studio. It is older than this phone. Your unsynced changes stay on this phone and sync once both match." });
+    expect(deviceStatusLine(deviceLink(own, NOW), own, NOW)).toContain("update Tesseract on Studio");
+  });
+  it("v0_37_1 a real failure is still a failure, worded as before", () => {
+    const d = phone({ lastSyncStatus: "Error: API error 426" });
+    expect(deviceLink(d, NOW)).toBe("failed");
+    expect(deviceStatusLine("failed", d, NOW)).toBe("sync failed");
   });
 });

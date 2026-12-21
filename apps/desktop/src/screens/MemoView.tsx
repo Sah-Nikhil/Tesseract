@@ -1,17 +1,40 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowLeft, Copy, PanelRight, Pencil } from "lucide-react";
+import { ArrowLeft, Copy, PanelRight, Pencil, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   activeLineIndex,
   canSaveTranscript,
   formatDuration,
+  FROZEN_SCRIPT_NOTE,
   markTerms,
+  BACK_TO_EDIT_ACTION,
+  OFFER_ORIGINAL_ACTION,
+  OFFER_ORIGINAL_NOTE,
+  parseHindiScript,
+  SHOWING_ORIGINAL_NOTE,
+  STALE_ORIGINAL_NOTE,
+  transcriptViewOffer,
   transcriptDraft,
   transcriptLines,
   type MatchTerm,
+  answerSpellingAsk,
+  SPELLING_KEPT,
+  SPELLING_NO,
+  SPELLING_YES,
+  spellingQuestion,
+  wrongScriptJobMessage,
 } from "@tesseract/shared";
-import { useAttachments, useObject, useSetMemoTranscript } from "../lib/queries";
+import * as api from "../lib/api";
+import {
+  useAttachments,
+  useObject,
+  useObjectFailedJobs,
+  useSetMemoTranscript,
+  useSetTranscriptView,
+  useSettings,
+  useTranscribeMemoAgain,
+} from "../lib/queries";
 import { contentBlocks } from "../lib/tiptap";
 import { cn, nativeControl } from "../lib/utils";
 import AudioPlayer, { type AudioPlayerHandle } from "../components/AudioPlayer";
@@ -65,6 +88,19 @@ export default function MemoView({
   // v0.31.31: the edit in progress, or null while the transcript is only shown.
   const [draft, setDraft] = useState<string | null>(null);
   const saveTranscript = useSetMemoTranscript();
+  // v0.37.1 round 6 (ADR-0060, 2026-12-13): corrections of the last save that look like
+  // spelling fixes, asked about one by one; nothing is learned without a yes.
+  const [asks, setAsks] = useState<api.LearnedSpelling[]>([]);
+  // Round 7 (review S6): a Yes being stored; its buttons wait.
+  const [answering, setAnswering] = useState(false);
+  const retranscribe = useTranscribeMemoAgain();
+  // v0.37.1 (the user's decision of 2026-12-16): a transcription that stayed in the wrong script
+  // stored nothing; its failed job carries the message the memo shows ("Couldn't transcribe this
+  // memo in Hindi."), with Transcribe again.
+  const failedJobs = useObjectFailedJobs(memoId, 5000);
+  // v0.37.1 round 3: the Hindi script, for the "Show the original Devanagari" offer.
+  const settings = useSettings();
+  const setView = useSetTranscriptView();
   // v0.31.31 (ADR-0054): the player a tapped line drives, and where it is.
   const player = useRef<AudioPlayerHandle>(null);
   const [positionMs, setPositionMs] = useState(0);
@@ -123,13 +159,56 @@ export default function MemoView({
       .catch((e) => toast.error(`Couldn't copy: ${e}`));
   };
 
+  const transcribeAgain = async () => {
+    try {
+      await retranscribe.mutateAsync(memo.id);
+      toast("Transcribing again on this computer");
+    } catch (e) {
+      toast.error(`Couldn't transcribe it again: ${String(e)}`);
+    }
+  };
+
+  const wrongScript = wrongScriptJobMessage(failedJobs.data);
   const editing = draft !== null;
   const saveable = editing && canSaveTranscript(paragraphs, draft) && !saveTranscript.isPending;
+  // v0.37.1 round 4 (the user's decision of 2026-12-12): with Devanagari chosen, an edited Hindi
+  // memo shows its kept edit or its original, by its synced view. Nothing is replaced, so no
+  // confirmation.
+  const offer = editing
+    ? null
+    : transcriptViewOffer(
+        parseHindiScript(settings.data?.hindiScript),
+        memo.transcriptOriginal ?? null,
+        memo.transcriptBy,
+        memo.transcriptView,
+        paragraphs.join("\n"),
+        memo.transcriptOriginalStale,
+      );
+  const chooseView = async (view: "edit" | "original") => {
+    try {
+      await setView.mutateAsync({ id: memo.id, view });
+    } catch (e) {
+      toast.error(`Couldn't switch the transcript: ${String(e)}`);
+    }
+  };
+  // Round 7 (review S6): the question stays until the spelling is stored or the answer is No.
+  const answerAsk = async (a: api.LearnedSpelling, keep: boolean) => {
+    if (answering) return;
+    setAnswering(true);
+    const r = await answerSpellingAsk(asks, a, keep, (x) => api.learnSpelling(x.word, x.latin));
+    setAsks(r.asks);
+    setAnswering(false);
+    if (r.error) toast.error(`Couldn't keep the spelling: ${r.error}`);
+    if (r.kept) toast(SPELLING_KEPT);
+  };
   const saveEdit = async () => {
     if (draft === null || !saveable) return;
     try {
+      // Round 6: asked after the save, computed before it (while the memo shows its derived Latin).
+      const suggestions = await api.memoSpellingSuggestions(memo.id, draft).catch(() => []);
       await saveTranscript.mutateAsync({ id: memo.id, text: draft });
       setDraft(null);
+      setAsks(suggestions);
       toast("Transcript saved");
     } catch (e) {
       // The edit stays in the box, so nothing typed is lost to a failed save.
@@ -247,6 +326,17 @@ export default function MemoView({
               >
                 <span style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
                   <span className="section-label">Transcript</span>
+                  {/* v0.37 (ADR-0058, 2026-12-08): the phone's engine stopped early. No title
+                      or summary is made from these words until it is transcribed again or
+                      kept (on the phone, or automatically after the Vault's threshold). */}
+                  {memo.transcriptBy === "mobile_partial" && (
+                    <span
+                      className="text-[11px] text-warn"
+                      title="The phone's transcription stopped early. No title is made from it until it is transcribed again or kept."
+                    >
+                      Incomplete
+                    </span>
+                  )}
                   {memo.transcriptBy === "user" && (
                     <span
                       className="text-[11px] text-muted-foreground"
@@ -273,6 +363,21 @@ export default function MemoView({
                 ) : (
                   transcript && (
                     <span style={{ display: "flex", gap: 6 }}>
+                      {memo.transcriptBy === "mobile_partial" && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void transcribeAgain()}
+                          disabled={retranscribe.isPending || !audio}
+                          title={
+                            audio
+                              ? "Transcribe the recording again on this computer. The complete text replaces this."
+                              : "The recording hasn't reached this computer yet."
+                          }
+                        >
+                          <RotateCcw /> Transcribe again
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"
@@ -344,11 +449,67 @@ export default function MemoView({
                     </p>
                   ))}
                 </div>
-              ) : (
+              ) : wrongScript ? null : (
                 <div style={{ fontSize: 13, color: "var(--muted-foreground)" }}>
                   No transcript. Either the phone hasn't finished transcribing this memo yet, or
                   the recording produced nothing to transcribe.
                 </div>
+              )}
+              {wrongScript && !editing && (
+                <p className="mt-1 flex items-center gap-2 text-[13px] text-muted-foreground" data-testid="memo-wrong-script">
+                  <span>{wrongScript}</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void transcribeAgain()}
+                    disabled={retranscribe.isPending || !audio}
+                    title={
+                      audio
+                        ? "Transcribe the recording again on this computer."
+                        : "The recording hasn't reached this computer yet."
+                    }
+                  >
+                    <RotateCcw /> Transcribe again
+                  </Button>
+                </p>
+              )}
+              {asks.map((a) => (
+                <p key={a.word} className="mt-1 flex items-center gap-2 text-[13px]" data-testid="memo-spelling-ask">
+                  <span>{spellingQuestion(a.word, a.latin)}</span>
+                  <Button size="sm" disabled={answering} onClick={() => void answerAsk(a, true)}>
+                    {SPELLING_YES}
+                  </Button>
+                  <Button variant="ghost" size="sm" disabled={answering} onClick={() => void answerAsk(a, false)}>
+                    {SPELLING_NO}
+                  </Button>
+                </p>
+              ))}
+              {/* v0.37.1 (ADR-0060, 2026-12-10): an edited Hindi transcript no longer follows
+                  the Hindi script setting; say so where the user would look for the change. */}
+              {offer === "show-original" || offer === "back-to-edit" ? (
+                <p className="mt-1 flex items-center gap-2 text-[12px] text-muted-foreground" data-testid="memo-offer-original">
+                  <span>{offer === "show-original" ? OFFER_ORIGINAL_NOTE : SHOWING_ORIGINAL_NOTE}</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void chooseView(offer === "show-original" ? "original" : "edit")}
+                    disabled={setView.isPending}
+                  >
+                    {offer === "show-original" ? OFFER_ORIGINAL_ACTION : BACK_TO_EDIT_ACTION}
+                  </Button>
+                </p>
+              ) : (
+                offer === "frozen" ? (
+                  <p className="mt-1 text-[12px] text-muted-foreground" data-testid="memo-script-frozen">
+                    {FROZEN_SCRIPT_NOTE}
+                  </p>
+                ) : (
+                  offer === "stale" && (
+                    <p className="mt-1 text-[12px] text-muted-foreground" data-testid="memo-original-stale">
+                      {STALE_ORIGINAL_NOTE}
+                    </p>
+                  )
+                )
               )}
             </div>
           </div>

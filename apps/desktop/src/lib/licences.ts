@@ -11,7 +11,7 @@ export const licencePanelId = (c: LicenceComponent) =>
   `licence-${c.kind}-${c.name}-${c.version}`.replace(/[^\w-]/g, "-");
 
 /** What the kind badge says. `c` alone reads as a typo. */
-export const KIND_LABEL: Record<LicenceKind, string> = { crate: "crate", c: "C library", npm: "npm", font: "font" };
+export const KIND_LABEL: Record<LicenceKind, string> = { crate: "crate", c: "C library", npm: "npm", font: "font", data: "word list" };
 
 /** Name, version, SPDX id or licence name: whatever someone types to find a row. */
 export function licenceMatches(c: LicenceComponent, query: string): boolean {

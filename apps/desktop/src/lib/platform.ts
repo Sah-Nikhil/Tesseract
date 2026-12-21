@@ -27,3 +27,8 @@ export const isDevBuild = import.meta.env.DEV;
 // then the row is not rendered there rather than shipping a switch whose label is
 // wrong on half the platforms it appears on.
 export const supportsCloseToTray = !isMacOS;
+
+// One-tap AI setup is Windows-only: macOS has no verified runtime installer yet. Rust
+// is the authority (`AiSetupStatus.supported`, `cfg!(windows)`); this constant only
+// picks first run's wording before that status can be asked for.
+export const supportsOneTapAiSetup = !isMacOS;
