@@ -15,6 +15,18 @@ describe('v0_31_1 downloadFailureMessage', () => {
     );
   });
 
+  it('v0_37 names expo-file-system 56’s HTTP refusal (a private model repo answers 401), not a dropped connection', () => {
+    // `processDownloadResponse` throws UnableToDownloadException("HTTP 401"); `onResponse` wraps
+    // it once more, and the module rejects with Expo's own wrapper around that.
+    const raw =
+      "Call to function 'FileSystemDownloadTask.downloadAsync' has been rejected.\n→ Caused by: Unable to download a file: Unable to download a file: HTTP 401";
+    expect(downloadFailureMessage(raw)).toBe('The download server refused the file (HTTP 401). Try again later.');
+    // The older download path's wording (`FileSystemDownload.kt`).
+    expect(downloadFailureMessage('Unable to download a file: response has status: 403')).toBe(
+      'The download server refused the file (HTTP 403). Try again later.',
+    );
+  });
+
   it("keeps an unknown reason but drops Expo's wrapper", () => {
     expect(
       downloadFailureMessage("Call to function 'X.start' has been rejected.\n→ Caused by: No space left on device"),

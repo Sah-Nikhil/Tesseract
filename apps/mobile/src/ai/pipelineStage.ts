@@ -44,6 +44,18 @@ export function nextStageOnFailure(raw: string): string {
   return attempts >= MAX_AUTO_RETRIES ? `${parsed.step}:failed` : `${parsed.step}:${attempts}`;
 }
 
+/**
+ * v0.37 (the user's decision of 2026-12-08): the stage a failure leaves, and when to try again.
+ * A `terminal` failure (`isTerminalStepError`: a recording the engine cannot read, or one longer
+ * than its limit) ends the step on this attempt with no retry; anything else takes the ordinary
+ * attempt count and backoff.
+ */
+export function stageAfterFailure(raw: string, terminal: boolean): { stage: string; delayMs: number } {
+  if (terminal) return { stage: `${parseStage(raw).step}:failed`, delayMs: 0 };
+  const stage = nextStageOnFailure(raw);
+  return { stage, delayMs: nextRetryDelayMs(parseStage(stage).attempts) };
+}
+
 // --- v0.26 (ADR-0041) ---
 
 /** Backoff after a failed attempt, keyed on the attempt count the failure produced
@@ -152,10 +164,20 @@ export function stepTimeoutReason(step: PipelineStep, ms: number): string {
 }
 
 /** `promise`, or a `StepTimeoutError` once `ms` has passed. The timer is cleared
- * either way, so a finished step leaves nothing behind to fire later. */
-export function withDeadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+ * either way, so a finished step leaves nothing behind to fire later.
+ *
+ * v0.37: `onTimeout` runs when the deadline fires, before the rejection — the pipeline aborts
+ * the step's `StepAbort` there, which stops the native model job and makes every later write of
+ * that step a no-op (`ai/stepAbort.ts`). */
+export function withDeadline<T>(promise: Promise<T>, ms: number, message: string, onTimeout?: () => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new StepTimeoutError(message)), ms);
+    const timer = setTimeout(() => {
+      try {
+        onTimeout?.();
+      } finally {
+        reject(new StepTimeoutError(message));
+      }
+    }, ms);
     promise.then(
       (v) => {
         clearTimeout(timer);
@@ -167,6 +189,22 @@ export function withDeadline<T>(promise: Promise<T>, ms: number, message: string
       },
     );
   });
+}
+
+/** v0.37 (review of 2026-12-10, N1): a timed-out step ends the drain (the call it gave up on may
+ * still hold a model), and before this nothing started the next one until the app came to the
+ * foreground, a memo was captured or a model changed. So the queue stalled with its memos still
+ * counted by the model-change gate ("1 memo still transcribing") while nothing ran. The drain now
+ * starts again on its own this long after a timeout: the memo's own retry wait (30 s, then
+ * 2 min), and never sooner than 30 s, which also gives a stuck native call time to settle.
+ *
+ * Bounded like the retry path: a resume happens only after a timeout, and every timeout spends
+ * one of the memo's `MAX_AUTO_RETRIES` attempts (`stageAfterFailure`), so each memo causes at
+ * most three. */
+export const TIMEOUT_RESUME_MIN_MS = 30_000;
+
+export function resumeAfterTimeoutMs(retryDelayMs: number): number {
+  return Math.max(TIMEOUT_RESUME_MIN_MS, Number.isFinite(retryDelayMs) ? retryDelayMs : 0);
 }
 
 /** v0.31: the reason a `decode` row fails terminally, on the first attempt. The shared

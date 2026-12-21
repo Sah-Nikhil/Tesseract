@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * v0.26 (ADR-0041): the three-call surface `ai/pipeline.ts` drives —
@@ -62,6 +65,64 @@ class PipelineServiceModule : Module() {
       } catch (_: Throwable) {
         false
       }
+    }
+
+    // One-tap AI setup: device facts for the speech-model ranker (DeviceProbe.kt).
+    Function("hardwareProfile") {
+      val context = appContext.reactContext ?: return@Function null
+      DeviceProbe.hardwareProfile(context)
+    }
+
+    // A coroutine on the IO dispatcher, not a plain AsyncFunction: those share Expo's one
+    // native queue, and hashing a 1.8 GB file there would stall SecureStore and every file
+    // move behind it for seconds (apps/mobile/CLAUDE.md, "Expo async calls share one thread").
+    AsyncFunction("sha256File") Coroutine { path: String ->
+      withContext(Dispatchers.IO) { DeviceProbe.sha256File(path) }
+    }
+
+    // Atomic same-folder replace for promoting a verified model (DeviceProbe.renameAtomic).
+    AsyncFunction("renameFile") Coroutine { from: String, to: String ->
+      withContext(Dispatchers.IO) {
+        DeviceProbe.renameAtomic(from, to)
+        true
+      }
+    }
+
+    Function("memorySnapshot") {
+      val context = appContext.reactContext ?: return@Function null
+      DeviceProbe.memorySnapshot(context)
+    }
+
+    Function("resetPeakRss") { DeviceProbe.resetPeakRss() }
+
+    // v0.37 (ADR-0058, 2026-12-12): who ended a cut-off recording (DeviceProbe.recentExits).
+    Function("processId") { DeviceProbe.processId() }
+
+    Function("recentExits") { max: Int ->
+      val context = appContext.reactContext ?: return@Function null
+      DeviceProbe.recentExits(context, max)
+    }
+
+    // v0.37 fix round 1: the recording part's token in this process's exit record, and the
+    // swipe watch (RecorderTaskWatchService) that writes the task-removal marker.
+    Function("setRecordingToken") { token: String ->
+      val context = appContext.reactContext ?: return@Function false
+      DeviceProbe.setRecordingToken(context, token)
+    }
+
+    Function("startTaskWatch") { token: String ->
+      val context = appContext.reactContext ?: return@Function false
+      RecorderTaskWatchService.start(context, token)
+    }
+
+    Function("stopTaskWatch") {
+      val context = appContext.reactContext ?: return@Function false
+      RecorderTaskWatchService.stop(context)
+    }
+
+    Function("labDir") {
+      val context = appContext.reactContext ?: return@Function null
+      DeviceProbe.labDir(context)
     }
   }
 

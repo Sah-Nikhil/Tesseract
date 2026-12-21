@@ -1,9 +1,8 @@
 import { initLlama, type LlamaContext } from 'llama.rn'
-import { ensureModel, MODELS } from './modelManager'
 import { leakedThinking, parseMold, type MoldResult } from './moldParse'
 import { MOLD_SYSTEM_PROMPT } from './prompts/moldPrompt'
 import { recordTiming } from './timingLog'
-import type { ModelDownloadProgress } from './types'
+import { resolveTitleModelPath } from './setup/resolver'
 
 export type { MoldResult }
 
@@ -33,11 +32,12 @@ const MAX_TRANSCRIPT_CHARS = 12_000
  */
 export async function moldTranscript(
   transcript: string,
-  opts?: { memoId?: string; onModelProgress?: (p: ModelDownloadProgress) => void },
+  opts?: { memoId?: string },
 ): Promise<MoldResult> {
-  const modelPath = await ensureModel(MODELS.qwen3, opts?.onModelProgress)
+  // One-tap AI setup: the same resolver the pipeline's readiness check used.
+  const modelPath = resolveTitleModelPath()
+  if (!modelPath) throw new Error('the title model is not installed')
 
-  // Timed from after ensureModel — see transcription.ts for why the download is out.
   const loadStart = Date.now()
   const ctx = await initLlama({ model: modelPath, n_ctx: 2048, n_gpu_layers: 0 })
   const loadMs = Date.now() - loadStart

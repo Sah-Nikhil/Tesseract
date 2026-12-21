@@ -1,11 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
-import {
-  appendTiming,
-  formatTimingLine,
-  MAX_TIMINGS,
-  type PipelineTiming,
-} from './pipelineTimings'
+import { formatTimingLine, type PipelineTiming } from './pipelineTimings'
+import { createTimingStore } from './timingStore'
 
 /**
  * v0.21.2 — the store behind `pipelineTimings.ts`'s pure helpers.
@@ -17,64 +13,41 @@ import {
  * *after* a slow run, and a pipeline that takes minutes is exactly the one Android
  * is most likely to kill before you get to look. Writes are fire-and-forget: losing
  * a diagnostics record is never worth failing a pipeline step over.
+ *
+ * One-tap AI setup (plan step 6) learns the phone's speed from this history, so the read and
+ * early writes are merged, never raced (`timingStore.ts`).
  */
 const STORAGE_KEY = 'tesseract-pipeline-timings'
 
-let timings: readonly PipelineTiming[] = []
-let hydrated = false
-const listeners = new Set<() => void>()
-
-function emit(): void {
-  for (const l of listeners) l()
-}
+const store = createTimingStore({
+  read: () => AsyncStorage.getItem(STORAGE_KEY),
+  write: (value) => AsyncStorage.setItem(STORAGE_KEY, value),
+  remove: () => AsyncStorage.removeItem(STORAGE_KEY),
+})
 
 /** `useSyncExternalStore` pair — same shape as `use-sync-activity.ts`'s. */
 export function subscribeTimings(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
+  return store.subscribe(listener)
 }
 
 /** Stable reference between writes, as useSyncExternalStore requires. */
 export function getTimings(): readonly PipelineTiming[] {
-  return timings
+  return store.get()
 }
 
-/**
- * Load persisted records. Call once from a screen that displays them.
- *
- * Deliberately a no-op once anything has been recorded this session: a hydrate that
- * resolved after a live `recordTiming` would otherwise overwrite the fresh record
- * with the stale list. Losing history on a launch that immediately transcribed is
- * the harmless side of that trade.
- */
-export async function hydrateTimings(): Promise<void> {
-  if (hydrated || timings.length > 0) return
-  hydrated = true
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY)
-    if (!raw) return
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return
-    if (timings.length > 0) return
-    timings = (parsed as PipelineTiming[]).slice(0, MAX_TIMINGS)
-    emit()
-  } catch {
-    // A corrupt or unreadable diagnostics blob is not worth surfacing.
-  }
+/** Load the persisted history and merge anything recorded meanwhile. Safe to call from
+ *  anywhere, any number of times: every caller shares the one read and resolves once the
+ *  full history is in. */
+export function hydrateTimings(): Promise<void> {
+  return store.hydrate()
 }
 
 /** Record one completed step: keep it, log it, persist it. Never throws. */
 export function recordTiming(entry: PipelineTiming): void {
-  timings = appendTiming(timings, entry)
-  emit()
+  store.record(entry)
   console.log(`[pipeline] ${entry.memoId.slice(0, 8)} ${formatTimingLine(entry)}`)
-  void AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(timings)).catch(() => {})
 }
 
 export function clearTimings(): void {
-  timings = []
-  emit()
-  void AsyncStorage.removeItem(STORAGE_KEY).catch(() => {})
+  store.clear()
 }

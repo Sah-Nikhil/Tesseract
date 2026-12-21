@@ -24,6 +24,33 @@ export type TranscribeDetail = {
   audioCtx?: number
   /** v0.31.2: segments dropped for repeating the one before (`dropRepeatedSegments`). */
   droppedRepeats?: number
+  /** One-tap AI setup: the speech model that ran (catalog id). Optional: older records
+   *  predate the choice and all ran large-v3-turbo. */
+  modelId?: string
+  /** One-tap AI setup, plan step 6: this run was a model's trial load, or the fallback run after
+   *  a trial failed to load. Not an ordinary memo, so the speed learning skips it. */
+  trial?: boolean
+  /** One-tap AI setup, plan step 6: `PowerManager.THERMAL_STATUS_*` read as the run ended
+   *  (0 none, 1 light, 2 moderate …; -1 unknown). A throttled run is not this phone's speed. */
+  thermalStatus?: number
+  /** One-tap AI setup, plan step 6: the memo's capture languages it was decoded in
+   *  (`objects.speech_languages`, ADR-0060). Speed is learned per language set; a record without
+   *  it reads as `['en']`, like a memo with NULL `speech_languages`. */
+  languages?: string[]
+  /** v0.37: the engine stopped early (transcribe.cpp `partial`): its time is not a full decode
+   *  of the memo, so the speed learning skips it. */
+  partial?: boolean
+  /** v0.37: transcribe.cpp rejected the language hint and ran again without it, so the compute
+   *  time covers two passes. Recorded so a speed figure can be filtered; not skipped today. */
+  languageIgnored?: boolean
+  /** v0.37: the first engine was called wrongly (transcribe.cpp `ARGS`, our bug) and this run is
+   *  the same-job fallback on another runtime: the model that failed, and its error. */
+  fellBackFrom?: string
+  engineError?: string
+  /** v0.37.1: the first decode came back in a script none of the memo's languages use and the
+   *  memo was decoded again in this language. The times cover both passes, so the speed learning
+   *  skips the row. */
+  redecodedIn?: string
 }
 
 export type MoldDetail = {
@@ -126,7 +153,16 @@ export function formatTimingLine(t: PipelineTiming): string {
     const window = ctx > 0 ? ` · ${Math.round(ctx / POSITIONS_PER_SECOND)}s window` : ''
     const repeats = t.detail.droppedRepeats ?? 0
     const dropped = repeats > 0 ? ` · ${repeats} repeat${repeats === 1 ? '' : 's'} dropped` : ''
-    return `${head} · ${Math.round(t.detail.audioSeconds)}s audio${rt} · ${t.detail.transcriptChars} chars${window}${dropped}`
+    const model = t.detail.modelId ? ` · ${t.detail.modelId}` : ''
+    // v0.37: an engine bug that sent the memo to another runtime stays visible in Diagnostics.
+    const fellBack = t.detail.fellBackFrom
+      ? ` · ENGINE ERROR in ${t.detail.fellBackFrom}, fell back${t.detail.engineError ? `: ${t.detail.engineError}` : ''}`
+      : ''
+    const partial = t.detail.partial ? ' · stopped early' : ''
+    // v0.37.1: a second pass in the memo's language (two passes in these times).
+    const again = t.detail.redecodedIn ? ` · decoded again in ${t.detail.redecodedIn}` : ''
+    const ignored = t.detail.languageIgnored ? ' · language hint rejected' : ''
+    return `${head} · ${Math.round(t.detail.audioSeconds)}s audio${rt} · ${t.detail.transcriptChars} chars${window}${dropped}${model}${partial}${again}${ignored}${fellBack}`
   }
   const d = t.detail
   const flags = [

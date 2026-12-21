@@ -6,10 +6,13 @@ import {
   nextStageOnFailure,
   parseStage,
   queueNotificationText,
+  resumeAfterTimeoutMs,
+  stageAfterFailure,
   stageLabel,
   STEP_DEADLINE_CAP_MS,
   stepDeadlineMs,
   StepTimeoutError,
+  TIMEOUT_RESUME_MIN_MS,
   withDeadline,
 } from './pipelineStage';
 
@@ -148,5 +151,63 @@ describe('v0_30_3 missingModelLabel', () => {
 
   test('v0_30_3 a memo waiting on Whisper still asks to set up transcription', () => {
     expect(missingModelLabel('transcribe')).toBe('Tap to set up transcription');
+  });
+});
+
+describe('v0_37 the step deadline aborts the model call', () => {
+  test('v0_37 onTimeout runs when the deadline fires, before the rejection, and never on time', async () => {
+    const events: string[] = [];
+    const never = new Promise<string>(() => undefined);
+    await expect(
+      withDeadline(never, 20, 'gave up', () => events.push('aborted')).catch((e: unknown) => {
+        events.push('rejected');
+        throw e;
+      }),
+    ).rejects.toBeInstanceOf(StepTimeoutError);
+    expect(events).toEqual(['aborted', 'rejected']);
+    let fired = false;
+    await withDeadline(Promise.resolve('ok'), 1000, 'gave up', () => {
+      fired = true;
+    });
+    expect(fired).toBe(false);
+  });
+});
+
+describe('v0_37 a recording the engine cannot use fails at once', () => {
+  test('v0_37 terminal: the step ends on this attempt with no retry wait', () => {
+    expect(stageAfterFailure('transcribe', true)).toEqual({ stage: 'transcribe:failed', delayMs: 0 });
+    expect(stageAfterFailure('transcribe:1', true)).toEqual({ stage: 'transcribe:failed', delayMs: 0 });
+  });
+
+  test('v0_37 anything else keeps the ordinary attempts and backoff', () => {
+    expect(stageAfterFailure('transcribe', false)).toEqual({ stage: nextStageOnFailure('transcribe'), delayMs: nextRetryDelayMs(1) });
+    expect(stageAfterFailure('transcribe', false).delayMs).toBeGreaterThan(0);
+  });
+});
+
+describe('v0_37 the queue resumes on its own after a step timeout (review 2026-12-10, N1)', () => {
+  it('waits the memo’s own retry delay, never less than 30 s', () => {
+    expect(TIMEOUT_RESUME_MIN_MS).toBe(30_000);
+    // First timeout: transcribe -> transcribe:1, retry in 30 s.
+    const first = stageAfterFailure('transcribe', false);
+    expect(resumeAfterTimeoutMs(first.delayMs)).toBe(30_000);
+    // Second: transcribe:1 -> transcribe:2, retry in 2 min.
+    const second = stageAfterFailure('transcribe:1', false);
+    expect(resumeAfterTimeoutMs(second.delayMs)).toBe(120_000);
+    // Third: failed for good, no retry; the queue still resumes for the memos behind it.
+    const third = stageAfterFailure('transcribe:2', false);
+    expect(third.stage).toBe('transcribe:failed');
+    expect(resumeAfterTimeoutMs(third.delayMs)).toBe(30_000);
+    expect(resumeAfterTimeoutMs(Number.NaN)).toBe(30_000);
+  });
+
+  it('bounded: a memo can time out at most MAX_AUTO_RETRIES times, so it causes at most that many resumes', () => {
+    let stage = 'transcribe';
+    let resumes = 0;
+    while (!stage.endsWith(':failed')) {
+      stage = stageAfterFailure(stage, false).stage;
+      resumes += 1;
+    }
+    expect(resumes).toBe(MAX_AUTO_RETRIES);
   });
 });
