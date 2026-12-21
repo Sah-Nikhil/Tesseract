@@ -1,0 +1,845 @@
+{
+ "about": "v0.37.1 round 6: corrections a user might make to one word of a derived Latin transcript. 'word': the recognizer heard a different word (gender, number, a similar word; the first rows are the round-3 review's B-1 table) and nothing should be asked; 'spelling': the same word spelled the user's way, which should be asked. 'dev' cases were used while writing the classifier's rules; 'test' cases were written afterwards and scored once. Scored by scripts/romanize-eval.ts --learn (false asks, missed asks).",
+ "cases": [
+  {
+   "hi": "था",
+   "edit": "thi",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "आया",
+   "edit": "aayi",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "का",
+   "edit": "ki",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "मैं",
+   "edit": "mein",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "से",
+   "edit": "pe",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "है",
+   "edit": "hain",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "आया",
+   "edit": "gaya",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "खाया",
+   "edit": "banaya",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "लड़का",
+   "edit": "ladki",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "के",
+   "edit": "ki",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "की",
+   "edit": "ke",
+   "kind": "word",
+   "source": "review B-1 table",
+   "split": "dev"
+  },
+  {
+   "hi": "रहा",
+   "edit": "rahi",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "गया",
+   "edit": "gayi",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "करो",
+   "edit": "karein",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "देखा",
+   "edit": "dekhi",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "अच्छा",
+   "edit": "acchi",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "बड़ा",
+   "edit": "badi",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "मेरा",
+   "edit": "meri",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "उसका",
+   "edit": "uski",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "जाता",
+   "edit": "jaati",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "होगा",
+   "edit": "hogi",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "सकता",
+   "edit": "sakti",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "बोला",
+   "edit": "boli",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "चला",
+   "edit": "chali",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "यहाँ",
+   "edit": "wahan",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "अभी",
+   "edit": "kabhi",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "सुबह",
+   "edit": "shaam",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "दिन",
+   "edit": "raat",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "पानी",
+   "edit": "khana",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "घर",
+   "edit": "office",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "कमरा",
+   "edit": "kamre",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "लड़की",
+   "edit": "ladke",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "बच्चा",
+   "edit": "bacche",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "पैसा",
+   "edit": "paise",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "किताब",
+   "edit": "kitaben",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "बाज़ार",
+   "edit": "market",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "आसमान",
+   "edit": "zameen",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "दुकान",
+   "edit": "makaan",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "शादी",
+   "edit": "party",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "भाई",
+   "edit": "behen",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "कल",
+   "edit": "parso",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "सफेद",
+   "edit": "kaala",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "मेहमान",
+   "edit": "rishtedaar",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "तुम्हारा",
+   "edit": "hamara",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "जगहों",
+   "edit": "shaharon",
+   "kind": "word",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "बहुत",
+   "edit": "bohot",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "अच्छा",
+   "edit": "achha",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "ठीक",
+   "edit": "thik",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "किताब",
+   "edit": "kitaab",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "ज़िंदगी",
+   "edit": "jindagi",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "दिल्ली",
+   "edit": "Delhi",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "धन्यवाद",
+   "edit": "dhanyavaad",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "ज़रूर",
+   "edit": "zaroor",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "दुकान",
+   "edit": "dukaan",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "सब्ज़ी",
+   "edit": "sabji",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "इंतज़ार",
+   "edit": "intezaar",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "बाज़ार",
+   "edit": "bazaar",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "सफेद",
+   "edit": "safed",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "जगहों",
+   "edit": "jagahon",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "श्रद्धांजलि",
+   "edit": "shraddhanjali",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "कूपन",
+   "edit": "coupon",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "सॉल्यूशन",
+   "edit": "solution",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "गाड़ी",
+   "edit": "gaadi",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "गुड़गांव",
+   "edit": "Gurgaon",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "बेंगलुरु",
+   "edit": "Bengaluru",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "ऑटोरिक्शा",
+   "edit": "autorickshaw",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "प्लंबर",
+   "edit": "plumber",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "एक्सपायर",
+   "edit": "expire",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "इंश्योरेंस",
+   "edit": "insurance",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "शेड्यूल",
+   "edit": "schedule",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "डेवलपर",
+   "edit": "developer",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "मेहमान",
+   "edit": "mehmaan",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "आसमान",
+   "edit": "asmaan",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "बच्चा",
+   "edit": "bachcha",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "अनीता",
+   "edit": "Anitha",
+   "kind": "spelling",
+   "source": "written for this set",
+   "split": "dev"
+  },
+  {
+   "hi": "बैठा",
+   "edit": "baithi",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "लिखा",
+   "edit": "likhi",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "पढ़ा",
+   "edit": "padhi",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "सोया",
+   "edit": "soyi",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "मिला",
+   "edit": "mili",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "कहा",
+   "edit": "kahi",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "खाना",
+   "edit": "peena",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "ऊपर",
+   "edit": "neeche",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "दादी",
+   "edit": "nani",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "बेटा",
+   "edit": "beti",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "राजा",
+   "edit": "rani",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "सोना",
+   "edit": "jaagna",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "पैर",
+   "edit": "haath",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "लाल",
+   "edit": "peela",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "रोटी",
+   "edit": "chawal",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "मीठा",
+   "edit": "namkeen",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "काला",
+   "edit": "gora",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "बाहर",
+   "edit": "andar",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "हफ्ता",
+   "edit": "mahina",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "नया",
+   "edit": "purana",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "लंबा",
+   "edit": "lambi",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "छोटा",
+   "edit": "chhoti",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "गरम",
+   "edit": "thanda",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "मौसम",
+   "edit": "mahaul",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "दोस्ती",
+   "edit": "dushmani",
+   "kind": "word",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "मोहल्ला",
+   "edit": "muhalla",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "ज़्यादा",
+   "edit": "jyada",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "खिड़की",
+   "edit": "khirki",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "पकौड़ा",
+   "edit": "pakoda",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "दरवाज़ा",
+   "edit": "darwaaja",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "ख़ूबसूरत",
+   "edit": "khoobsurat",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "परेशान",
+   "edit": "pareshaan",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "कोशिश",
+   "edit": "koshis",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "नमस्ते",
+   "edit": "namastey",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "ज़रूरत",
+   "edit": "zaroorat",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "तकलीफ़",
+   "edit": "takleef",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "इलाज",
+   "edit": "ilaaj",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "सुकून",
+   "edit": "sukoon",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "वक़्त",
+   "edit": "waqt",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "ग़ुस्सा",
+   "edit": "ghussa",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "फ़िक्र",
+   "edit": "fikr",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "पहाड़",
+   "edit": "pahaad",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "मीठा",
+   "edit": "meetha",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "बाहर",
+   "edit": "baahar",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  },
+  {
+   "hi": "लाल",
+   "edit": "lal",
+   "kind": "spelling",
+   "source": "written for this set, held out",
+   "split": "test"
+  }
+ ]
+}
