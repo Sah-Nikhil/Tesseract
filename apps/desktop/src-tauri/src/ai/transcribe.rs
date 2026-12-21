@@ -19,8 +19,20 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::ai::heard_language::{heard_fields, settle_language, LanguageCheck};
 use crate::models_host::supervisor::{LlamaServer, ReadyProbe};
 use crate::sync::config;
+
+/// What [`Transcriber::transcribe_memo`] made of one memo.
+pub struct MemoDecode {
+    /// The transcript and the language that wrote it, or why there is none.
+    pub settled: Result<(String, String), String>,
+    /// How a transcript in the wrong script ended; `None` for one that fitted at once.
+    pub script_check: Option<crate::ai::scripts::ScriptCheck>,
+    /// v0.37.2: how a memo Whisper was not sure is English was settled; `None` when it was sure,
+    /// heard another language, or a decode failed.
+    pub language_check: Option<LanguageCheck>,
+}
 
 /// One transcription slot.
 pub struct Transcriber {
@@ -131,16 +143,28 @@ impl Transcriber {
     /// most probable of the memo's own is used. When detection fails or says nothing usable, the
     /// answer is `"auto"` as before, and [`Transcriber::transcribe_memo`] still checks the script
     /// of what comes back.
-    pub async fn memo_language(&self, pcm: &crate::ai::audio::Pcm, allowed: &[&str]) -> String {
+    ///
+    /// v0.37.2: English that Whisper was not sure of is checked against the memo's other language
+    /// before it is used ([`crate::ai::heard_language`]); the second value says how, when it ran.
+    pub async fn memo_language(
+        &self,
+        pcm: &crate::ai::audio::Pcm,
+        allowed: &[&'static str],
+    ) -> (String, Option<LanguageCheck>) {
         let rule = decode_for(allowed);
         if rule != "auto" {
-            return rule;
+            return (rule, None);
         }
         match self.infer(pcm, detection_fields()).await {
-            Ok(body) => pick_detected_language(&body, allowed).unwrap_or(rule),
+            Ok(body) => match pick_detected_language(&body, allowed) {
+                Some(picked) => {
+                    settle_language(&body, allowed, picked, |language| self.infer(pcm, heard_fields(language))).await
+                }
+                None => (rule, None),
+            },
             Err(e) => {
                 eprintln!("[transcribe] language detection failed, decoding with auto: {e}");
-                rule
+                (rule, None)
             }
         }
     }
@@ -149,11 +173,11 @@ impl Transcriber {
     /// stored transcript was written in, or the two never align: the one memo language written in
     /// the stored text's script ([`stored_text_language`]: Devanagari → Hindi); otherwise the
     /// same choice as the transcript ([`Transcriber::memo_language`]).
-    pub async fn timing_language(&self, pcm: &crate::ai::audio::Pcm, allowed: &[&str], stored: &str) -> String {
+    pub async fn timing_language(&self, pcm: &crate::ai::audio::Pcm, allowed: &[&'static str], stored: &str) -> String {
         if let Some(language) = stored_text_language(allowed, stored) {
             return language.to_string();
         }
-        self.memo_language(pcm, allowed).await
+        self.memo_language(pcm, allowed).await.0
     }
 
     /// v0.37.1: the transcript of a memo captured in `allowed`, in its language
@@ -161,19 +185,17 @@ impl Transcriber {
     /// ([`crate::ai::scripts::settle_script_checked`], the user's decision of 2026-12-16): a transcript in
     /// another script (Hindi heard as Urdu, in Arabic script) is decoded again in the memo's
     /// language; still wrong, the error is "Couldn't transcribe this memo in Hindi." and nothing
-    /// is stored. Returns the transcript and the language that wrote it, and (v0.37.2) how a
-    /// wrong-script memo ended, for the count (`jobs::record_script_check`).
-    pub async fn transcribe_memo(
-        &self,
-        pcm: &crate::ai::audio::Pcm,
-        allowed: &[&str],
-    ) -> (Result<(String, String), String>, Option<crate::ai::scripts::ScriptCheck>) {
-        let language = self.memo_language(pcm, allowed).await;
+    /// is stored. Returns the transcript and the language that wrote it, and (v0.37.2) how the
+    /// memo's language and a wrong script were settled, for the record (`jobs`).
+    pub async fn transcribe_memo(&self, pcm: &crate::ai::audio::Pcm, allowed: &[&'static str]) -> MemoDecode {
+        let (language, language_check) = self.memo_language(pcm, allowed).await;
         let transcript = match self.transcribe(pcm, &language).await {
             Ok(t) => t,
-            Err(e) => return (Err(e), None),
+            Err(e) => return MemoDecode { settled: Err(e), script_check: None, language_check },
         };
-        crate::ai::scripts::settle_script_checked(allowed, &language, transcript, None, |again| self.transcribe(pcm, again)).await
+        let (settled, script_check) =
+            crate::ai::scripts::settle_script_checked(allowed, &language, transcript, None, |again| self.transcribe(pcm, again)).await;
+        MemoDecode { settled, script_check, language_check }
     }
 
     /// v0.31.31 (ADR-0054): the timing pass only (`memo_timings`). Asks for
