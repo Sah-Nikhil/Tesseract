@@ -1055,7 +1055,14 @@ pub fn write_config_to(path: &Path, cfg: &VaultConfig) -> Result<(), String> {
 /// The temp file is a sibling, so the rename is never a cross-volume move, and it is
 /// flushed before the rename: without that the rename can be committed ahead of the bytes
 /// and leave an empty file behind, which is the same failure by another route.
+///
+/// v0.37.2: a file that already holds these bytes is left alone. `remember_vault` runs at every
+/// launch, and rewriting an unchanged mirror moved its modified time inside the user's folder,
+/// which a backup or sync tool watching the Vault takes for a change (device runs, 2026-12-20).
 fn write_json_atomically(path: &Path, json: &str) -> Result<(), String> {
+    if fs::read(path).is_ok_and(|current| current == json.as_bytes()) {
+        return Ok(());
+    }
     let tmp = path.with_extension("tmp");
     let write = || -> std::io::Result<()> {
         let mut file = fs::File::create(&tmp)?;
@@ -2082,6 +2089,27 @@ mod tests {
         assert!(recover_config_from(&pointer).is_none());
         assert!(recover_config_from(&root.join("never-written.json")).is_none());
         fs::remove_dir_all(&root).ok();
+    }
+
+    /// v0.37.2 (D4967): every launch refreshes the mirror, and an unchanged one keeps its modified
+    /// time; a changed setting still writes it.
+    #[test]
+    fn v0_37_2_an_unchanged_mirror_is_not_rewritten() {
+        let dir = std::env::temp_dir().join(format!("tesseract-mirror-{}", uuid::Uuid::now_v7()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(VAULT_CONFIG_MIRROR);
+        let mut cfg = fresh_config(&dir, None);
+        write_config_to(&path, &cfg).unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        let modified = || fs::metadata(&path).unwrap().modified().unwrap();
+        write_config_to(&path, &cfg).unwrap();
+        assert_eq!(modified(), old, "the same settings must not touch the file");
+        cfg.vault_id = Some("another".into());
+        write_config_to(&path, &cfg).unwrap();
+        assert_ne!(modified(), old);
+        assert_eq!(fs::read_to_string(&path).unwrap(), serde_json::to_string_pretty(&cfg).unwrap());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The folder moved after the mirror was written, and the AI folder it named no
