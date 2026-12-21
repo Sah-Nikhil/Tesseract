@@ -4310,6 +4310,8 @@ Hindi memo the desktop transcribes in the wrong script.
   has failed for good ("no speech found"). Sync, then trash the memo on the desktop and delete it
   permanently there. After the next sync the memo is gone here and so are its files:
   `adb shell run-as com.v3sper.tesseract.test ls files/memos` lists neither (debuggable test APK).
+  (2026-12-22, desktop `0dd6fca1`: passed with a transcribed memo, whose WAV went on the next sync while
+  the other 7 recordings stayed. Not yet tried with one that failed for good.)
 - [x] (the clean-up of older left-overs) On a phone that has a deleted memo's marker, plant two files
   in `files/memos` before the first launch of this version: one named after the deleted memo's time
   (`<created_at>-abc123.wav`), one with a time no memo or marker is near. After the launch logcat

@@ -4964,9 +4964,10 @@ Test build (`TesseractTest`) on a copy of a Vault whose `config.json` says
 `"transcriptionMode": "both"` (copy the real one, or edit the copy's file before the first
 launch), with the Tesseract Test phone paired. Plan: `docs/plans/v0.37.2-phone-or-desktop.md`.
 
-- [ ] First launch: the copy's `config.json` (and `tesseract.config.json` inside the Vault) now
+- [x] First launch: the copy's `config.json` (and `tesseract.config.json` inside the Vault) now
   say `"transcriptionMode": "phone"`; `transcriptionModeChangedAt` is the value it had before.
   A second launch leaves both files untouched (modified time unchanged).
+  (Second half 2026-12-22, build `0dd6fca1`: two launches, both files' modified time unchanged.)
 - [x] Settings → AI models → Voice memos: "Phone memos are transcribed by" shows Phone, offers
   only Phone and Desktop, and the hint is one line in light and dark ("The phone transcribes at
   once. Its transcript is final." / "This desktop transcribes once the phone reaches it.").
@@ -5005,13 +5006,20 @@ Same test build and Vault copy, the Tesseract Test phone paired in Desktop mode.
 phone in Desktop mode with English and Hindi chosen. Each check is a line in `language-checks.jsonl`
 in the test build's app data folder; a memo Whisper is sure of has none.
 
-- [ ] Re-transcribe the memo that starts in English and goes on in Hindi (the crash-test memo,
+- [x] Re-transcribe the memo that starts in English and goes on in Hindi (the crash-test memo,
   2026-12): it comes back in Hindi, shown in the Vault's script, not as an English paraphrase, and
   the file gains a line with `"kept":"hi"`.
+  (2026-12-22, build `0dd6fca1`: sent again as a new memo; Hindi in Latin letters, `"kept":"hi"`.)
 - [ ] Record five short Hindi memos (2–4 s) in Desktop mode: none comes back as an English sentence.
-- [ ] Record five short English memos: all stay English, and any line they add says `"kept":"en"`.
-- [ ] Record 5 s of silence: it ends as it did before this change ("no speech found", or a stray
+  (2026-12-22: 16 of 16 randomly drawn 3 s clips came back in Hindi. Of the five hardest of 418, picked on
+  purpose, one did, three stayed English and one had no speech found, as the lab run predicted. Not yet spoken.)
+- [x] Record five short English memos: all stay English, and any line they add says `"kept":"en"`.
+  (2026-12-22: five recorded clips the model was unsure of, 1–2.5 s, sent in instead of spoken.)
+- [x] Record 5 s of silence: it ends as it did before this change ("no speech found", or a stray
   English word), never as a Hindi word.
+  (2026-12-22: 4 s of silence came out as "you".)
 - [ ] A long clear English memo takes no longer than before and adds no line.
+  (2026-12-22: 29 s clip, no line added; its time was not measured.)
 - [ ] The Memo View's line times still work on the re-transcribed Hindi memo (the timing pass uses
   the same language).
+  (2026-12-22: the Hindi memo got four timed lines; tapping a line was not tried.)
