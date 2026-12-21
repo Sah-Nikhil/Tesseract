@@ -3161,3 +3161,60 @@ Still open:
   13 did not change it.
 - **Device-run side observations not addressed:** the stale `voice_memo_recording` notification
   (N2) and the desktop summary written from the pre-edit transcript (N4).
+
+## 2026-12-21 — Two general sync gaps found while reviewing the desktop-failure field (v0.37.2; B1 open, B3 fixed)
+
+Found by the independent review of the v0.37.2 desktop-failure addition
+(`tmp/review/desktop-failure-REVIEW.md`, B1 and B3). Both predate it and affect more than the new
+field. B1 was fixed only for the new field's writes (the general gap stays open, below). B3 was
+fixed in general in v0.37.2, at the user's decision (rounds 3 and 4, below).
+
+- **A pull-clock write in a pull's own millisecond can be skipped (B1).** `GET /objects` answers
+  with `serverTime` = the wall clock T, read under the database lock
+  (`server::handlers::list_objects_page`), and the phone's next pull asks for rows strictly above T.
+  `commands::objects::next_watermark` returns `max(now, max watermark + 1)`. A write landing in
+  that same millisecond after the lock is released, while every stored watermark is below T, gets
+  exactly T, and no later pull sees it until the row changes again. This applies to every
+  `next_watermark` writer (`touch_tag_links`, `touch_tag_members`, `fill_missing_duration`,
+  `write_desktop_transcript`'s same-words branch, the filing writers) and to every
+  `modified_at = now` write. v0.37.2 floors only the desktop-failure field's writes and migration
+  0035 at `now + 1` (`next_watermark_after`, tested with a fixed clock). The general fix is to make
+  `next_watermark` itself `max(now + 1, max + 1)` (or to record each page's issued `serverTime`
+  and allocate above it), and to treat `modified_at = now` writes the same way. **Status:** open.
+- **An abandoned pull run can write over a newer run's rows (B3).** The watchdog
+  (`watchForStall`, `api/sync.ts`) gives up on a stalled run and lets the next trigger start
+  another, but the abandoned run may still finish. Its row writes (`upsertFromServer`, guarded only
+  by `needs_push = 0`) carry no run generation. If it resumes after its successor has committed a
+  newer value and moved the cursor past it, the older value wins and nothing re-pulls the row.
+  This holds for every pulled column, not only `desktop_transcribe_error`. The cursor guard runs
+  after the row writes. A general fix guards pull stores against superseded generations inside
+  the serialized write, or orders them by a server watermark stored per row. **Status:** ✅ fixed
+  in v0.37.2 (review round 3, the user's decision of 2026-12-21). A sync run's pairing binding
+  (`bindToPairing`) also checks that the run is still the current one (`isRunCurrent`), inside
+  every serialized write after any gate wait, and refuses with `SyncRunSupersededError`. The
+  abandoned run then stores no row, acknowledgement or cursor, and its push and upload loops stop
+  before the next send. Real-SQLite tests in `scripts/lib/superseded-sync-run.test.ts` cover the
+  transcription-failure field and a title, also under op-sqlite's transaction queue (round 4).
+  Round 4 (re-review) carries the run through everything else the run starts: its requests and
+  uploads are checked at dispatch, after every wait (`request`/`uploadAttachment`'s `owner`); its
+  `/health` probes (the cached-route check, a walk it starts, a write's protocol re-read) adopt
+  the desktop's settings, name, Vault id and LAN address only while it is current (checked again
+  in each setting store's `learn` and in the pairing store's turn); its Last-error writes are
+  checked inside their queued transaction (`db/syncStatusSql.ts`); and the push loop ends at the
+  first supersession instead of carrying on. Jest tests in `api/client-bound.test.ts`. A request
+  already on the wire is not recalled, and the user's own setting changes and History's one-note
+  push belong to no run. Round 5 (third review) closes the late answers: a superseded run's 401
+  no longer unpairs (rechecked inside the pairing store's turn), its late errors drop no route and
+  record no 426, a probe-started setting send stops (no dispatch, no late acknowledgement) once its
+  owners are gone while a user's joined send still goes, and a remint a superseded run's walk saw
+  converges at the next current check (the route keeps the stored Vault id until then). The
+  reviewer's three orderings are committed Jest regressions. Not checked on a device (the
+  `mobile_test.md` row uses the test app's page hold).
+  Round 6 (fourth review): the setting send's late reply and a user joining a run's send loop are
+  tested; a replaced run starts no walk after reading the pairing, and a current caller keeps
+  walking afresh past walks of replaced runs; no 426 or conflict is taken from a run replaced while
+  the body was read. **Still open (older than this work):** until the next current check adopts a
+  remint that only a replaced run's walk saw (about one run interval at most), a 401 that carries
+  the reminted `X-Vault-Id` is read as "another Vault answered" (route dropped, no unpair) rather
+  than as a revocation — the same as for any phone that has not yet seen a remint (v0.30.2). The
+  next current check, or the next walk, adopts the remint and then reads a real revocation as one.

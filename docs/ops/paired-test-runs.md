@@ -49,7 +49,15 @@ and install steps see `run.md` / `local_release.md`; for screenshots, `visual-te
   the script in their own terminal. Build in a scratch clone (e.g. `~/tesseract-v031test`), never
   in `~/tesseract`: check out a base commit that exists in WSL, `git apply --binary` a patch made
   on Windows with `git diff --binary <base> HEAD`, then sed the identity: `applicationId`
-  `com.v3sper.tesseract.test` and `app_name` "Tesseract Test". Since v0.32.2 the app has no
+  `com.v3sper.tesseract.test` and `app_name` "Tesseract Test". In the same step, when a check needs
+  `adb shell run-as` (reading or writing the test app's files, e.g. the v0.37.2 page hold in
+  `mobile_test.md`), make the test build debuggable: add `debuggable true` to `buildTypes.release`
+  in the scratch clone's `apps/mobile/android/app/build.gradle` (for example
+  `sed -i '/^        release {/a\            debuggable true' apps/mobile/android/app/build.gradle`,
+  then check the block). **Test app only:** never in the repo's `build.gradle`, never in the real
+  app's build or `release.yml`. A debuggable build runs a little slower (ART compiles it less);
+  `run-as com.v3sper.tesseract.test ls files` confirms it took (it refuses with "package not
+  debuggable" otherwise). Since v0.32.2 the app has no
   `expo-updates`, so there is no OTA flag to turn off; a base older than v0.32.2 still needs
   `expo.modules.updates.ENABLED` set false, or OTA replaces the branch's JS with the production
   bundle. It installs beside the real app. Check the patch applies first with a throwaway index:

@@ -4980,3 +4980,23 @@ launch), with the Tesseract Test phone paired. Plan: `docs/plans/v0.37.2-phone-o
   for it in Insights → Background work, and it is titled straight away.
 - [ ] `scripts/api-smoke.ps1` passes its `PUT /settings/transcription-mode` step against the test
   build (and a manual `{"mode":"both"}` PUT answers `{"mode":"phone",…}`).
+
+**Desktop failure reaches the phone (v0.37.2 addition, device run 2026-12-21 "Server failure").**
+Same test build and Vault copy, the Tesseract Test phone paired in Desktop mode.
+
+- [ ] First launch of a Vault copy that already holds a phone memo whose transcribe job failed
+  for good (e.g. the run's `desktop_pending` fixture, or a wrong-script Hindi memo): the launch
+  retry re-runs an ordinary failure (the phone shows "Waiting…" again until it fails again); a
+  wrong-script one stays failed, and the phone shows "Couldn't transcribe this memo in Hindi."
+  after its next sync.
+- [ ] A fresh Desktop-mode memo the desktop can't transcribe: the phone keeps "Waiting for the
+  desktop to transcribe" through the first two failed attempts and switches to the failure line
+  only after the third (Insights → Background work: failed).
+- [ ] A wrong-script memo: "Transcribe again" on the Memo View; the phone's line goes back to
+  waiting after its next sync, and a successful transcript replaces it on the phone.
+- [ ] An ordinary failure (no "Transcribe again" on the Memo View): Insights → Background work →
+  "Retry failed jobs"; the phone's line goes back to waiting after its next sync.
+- [ ] Trash such a memo, relaunch, restore it: the phone shows its failure line again.
+- [ ] (round 3, Q2 c) Relaunch with a wrong-script memo waiting: Insights → Background work still
+  shows it failed, and the phone's next sync pulls it again (its failure line stays). Relaunch
+  again: no other memo is re-sent (the phone's pull is small).

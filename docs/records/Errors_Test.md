@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-12-20T03:33:59.807Z — 3305/3305 passed, 0 failed
+**Last run:** 2026-12-21T11:12:35.310Z — 3387/3387 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -1309,3 +1309,73 @@ script overwrites — it always reflects the most recent run, pass or fail.
     ```
   - Triage:
 
+## Run 2026-12-20T22:56:46.490Z — 1 failed / 3315 passed (cargo 0/938, bun 0/1139, jest 1/1239)
+
+- [ ] **[v0.37]** `v0_37_2 the wrong-script store v0_37_2 a check counted before the stored state loads is added to it, not written over it` (jest)
+  - Error:
+    ```text
+    Error: expect(received).toEqual(expected) // deep equality
+    Expected: {"converted": 0, "failed": 1, "redecoded": 1}
+    Received: undefined
+        at Object.toEqual (C:\Users\sahni\.t3\worktrees\tesseract\v0.37.2-phone-or-desktop\apps\mobile\src\ai\scriptChecks.test.ts:70:44)
+        at Generator.next (<anonymous>)
+        at asyncGeneratorStep (C:\Users\sahni\.t3\worktrees\tesseract\t3-c5162682-b274d5cdac0cad6e\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:3:17)
+        at asyncGeneratorStep (C:\Users\sahni\.t3\worktrees\tesseract\t3-c5162682-b274d5cdac0cad6e\node_modules\.bun\@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\asyncToGenerator.js:17:9)
+        at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    ```
+  - Triage: the run overlapped a rewrite of `apps/mobile/src/ai/scriptChecks.ts` (its stored shape changed to one outcome per memo after the review of 2026-12-21); the rewritten file and test pass 7/7. Not a defect.
+## Run 2026-12-21T05:35:55.963Z — 3 failed / 3371 passed (cargo 0/950, bun 3/1163, jest 0/1261)
+
+- [x] **[v0.37]** `v0_37 the push sends the mark only after this desktop's /health said it knows it [2.91ms]` (bun)
+  - Error:
+    ```text
+    bun test v1.5.0 (9749a871a)
+    scripts\lib\partial-mark-compat.test.ts:
+    109 |
+    110 |   test("v0_37 the push sends the mark only after this desktop's /health said it knows it", () => {
+    111 |     const client = readFileSync(join(MOBILE, "api", "client.ts"), "utf8").split("\r\n").join("\n");
+    112 |     // v0.37.1 round 10 (review of round 10, finding 1): read from the answer once its route is
+    113 |     // the one in use and nothing newer about it is known (`adoptProbe`).
+    114 |     expect(client.includes("if (a.body) partialMarkKnown = desktopTakesPartialMark(a.body);")).toBe(true);
+                                                                                                         ^
+    error: expect(received).toBe(expected)
+    Expected: true
+    Received: false
+          at <anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\v0.37.2-phone-or-desktop\scripts\lib\partial-mark-compat.test.ts:114:96)
+    ```
+  - Triage: a source-scan test pinned the line `if (a.body) partialMarkKnown = …`, which v0.37.2 round 4 (review round 2) changed on purpose to gate the flag on the run that sent the probe. The scan was updated to the new line, keeping its intent; it passed in the next run (2026-12-21T05:37:46). Round 5 (review round 3) then tied the flag to the installed route (`partialMark`), and the scan follows that too. Fixed, not a defect in the shipped code.
+
+- [x] **[v0.37]** `v0_37_1 a sync run checks the protocol before it pushes anything [0.48ms]` (bun)
+  - Error:
+    ```text
+    scripts\lib\sync-protocol.test.ts:
+    67 |   test('v0_37_1 a sync run checks the protocol before it pushes anything', () => {
+    68 |     const sync = readFileSync(join(mobileSrc, 'api', 'sync.ts'), 'utf8');
+    69 |     const inner = sync.slice(sync.indexOf('async function runSyncInner'));
+    70 |     // Round 12: bound to the run's pairing (`syncCompatibilityNow(run.generation)`).
+    71 |     const check = inner.indexOf('await syncCompatibilityNow(run.generation)');
+    72 |     expect(check).toBeGreaterThan(0);
+                           ^
+    error: expect(received).toBeGreaterThan(expected)
+    Expected: > 0
+    Received: -1
+          at <anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\v0.37.2-phone-or-desktop\scripts\lib\sync-protocol.test.ts:72:19)
+    ```
+  - Triage: a source-scan test pinned `await syncCompatibilityNow(run.generation)`; round 4 added the run's owner on purpose (`syncCompatibilityNow(run.generation, run.owner)`), and `refreshCompat(route)` became `refreshCompat(route, owner)`. The scan was updated to the new calls, keeping its order checks; it passed in the next run (2026-12-21T05:37:46). Fixed, not a defect.
+
+- [x] **[v0.37]** `v0_37_1 only an answer about the route in use, and not older than what is known, moves the gate [0.88ms]` (bun)
+  - Error:
+    ```text
+    122 |     // A route check believes its answer only while that route is still the one in use.
+    123 |     const check = client.slice(client.indexOf('export async function checkCachedRoute'));
+    124 |     // Round 11: and while the pairing that found it is still the stored one.
+    125 |     const guard = 'if (cached !== route || !isCurrentPairing(route.generation)) return;';
+    126 |     expect(check.indexOf(guard)).toBeGreaterThan(-1);
+    127 |     expect(check.indexOf(guard)).toBeLessThan(check.indexOf('adoptProbe(next, probe)'));
+                                           ^
+    error: expect(received).toBeLessThan(expected)
+    Expected: < -1
+    Received: 878
+          at <anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\v0.37.2-phone-or-desktop\scripts\lib\sync-protocol.test.ts:127:34)
+    ```
+  - Triage: the same scan file pinned `adoptProbe(next, probe)`; round 4 passes the run's owner on purpose (`adoptProbe(next, probe, owner)`). The scan was updated, keeping its guard-before-adoption order check; it passed in the next run (2026-12-21T05:37:46). Fixed, not a defect.
