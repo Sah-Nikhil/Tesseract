@@ -6,6 +6,7 @@ import {
   segmentsColumn,
   segmentsToStore,
   transcriptOfSegments,
+  wholeMemoSegment,
 } from './transcript-segments'
 
 describe('v0_31_31 a memo transcript timings on the phone (ADR-0054)', () => {
@@ -76,5 +77,20 @@ describe('v0_31_31 a memo transcript timings on the phone (ADR-0054)', () => {
     const transcript = kept.map((s) => s.text).join('').trim()
     const lines = transcriptLines([transcript], segmentsToStore(kept, 4))
     expect(lines?.map((l) => l.startMs)).toEqual([0, 1840])
+  })
+})
+
+describe('v0_37 an engine without per-line times stores one whole-memo line', () => {
+  test('v0_37 one line from 0 to the audio end, whitespace collapsed', () => {
+    expect(wholeMemoSegment('  Hello there.\n  Second   part. ', 38.4)).toEqual([
+      { startMs: 0, endMs: 38_400, text: 'Hello there. Second part.' },
+    ])
+    expect(transcriptOfSegments(wholeMemoSegment('a b', 2))).toBe('a b')
+  })
+
+  test('v0_37 empty text stores nothing; an unknown length ends at 0', () => {
+    expect(wholeMemoSegment('   ', 10)).toEqual([])
+    expect(segmentsColumn(wholeMemoSegment('', 10))).toBeNull()
+    expect(wholeMemoSegment('x', null)).toEqual([{ startMs: 0, endMs: 0, text: 'x' }])
   })
 })

@@ -17,7 +17,11 @@ import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
-import { useModels, type ModelStatus } from '@/hooks/useModels';
+import { useAiSetup } from '@/hooks/useModels';
+import { artifactRole, PHONE_ARTIFACTS, phoneArtifact } from '@/ai/setup/artifacts';
+import { queueManualDownload } from '@/ai/setup/installer';
+import { artifactLabel } from '@/ai/setup/resolver';
+import { formatBytes } from '@/ai/setup/statusView';
 import { useThemePreference, type ThemePreference } from '@/lib/theme-preference';
 import {
   PENDING_MODE_NOTE,
@@ -25,10 +29,23 @@ import {
   transcriptionModeHint,
 } from '@/lib/transcription-mode';
 import { transcriptionModeStore, useTranscriptionMode } from '@/lib/transcription-mode-store';
-import { pushTranscriptionMode } from '@/api/client';
+import { pushHindiScript, pushPartialAcceptAfter, pushTranscriptionMode } from '@/api/client';
+import { hindiScriptStore, useHindiScript } from '@/lib/hindi-script-store';
+import { partialAcceptStore, usePartialAcceptAfter } from '@/lib/partial-accept-store';
+import {
+  FORGET_SPELLING_ACTION,
+  HINDI_SCRIPT_OPTIONS,
+  hindiScriptHint,
+  LEARNED_SPELLINGS_EMPTY,
+  LEARNED_SPELLINGS_HINT,
+  LEARNED_SPELLINGS_LABEL,
+  PARTIAL_ACCEPT_AFTER_OPTIONS,
+  type PartialAcceptAfter,
+} from '@tesseract/shared';
 import { checkForUpdatesManual } from '@/lib/updates';
 import { getDb } from '@/db';
-import { countPipelineQueue } from '@/db/queries';
+import { countPipelineQueue, forgetSpelling, listLearnedSpellings } from '@/db/queries';
+import { runSync } from '@/api/sync';
 import { TRANSCRIPTION_QUEUE_KEY } from '@/components/stream/TranscriptionQueueDot';
 import { isPipelineServiceAvailable } from '@modules/pipeline-service';
 import {
@@ -39,7 +56,6 @@ import {
 } from '@modules/share-intent';
 import {
   NOTIFICATION_ACCESS_KEY,
-  askForNotificationsIfNeeded,
   notificationAccess,
   openAppNotificationSettings,
   requestNotificationAccess,
@@ -50,11 +66,6 @@ import {
 // developer telemetry that used to sit between the queue and About moved to its own
 // screen behind a Diagnostics row.
 
-/** "574 MB" / "1.8 GB". The Qwen row used to read "1834 MB". */
-function formatBytes(bytes: number): string {
-  if (bytes <= 0) return '0 MB';
-  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
-}
 
 // v0.15.1: desktop parity — Settings.tsx's theme toggle. Wired straight to
 // useThemePreference() — persistence, Appearance.setColorScheme, and OS-follow are
@@ -132,8 +143,7 @@ function TranscribedByRow() {
         onChange={(next) => {
           // Applies on this phone at once, and is kept as pending until the desktop
           // has taken it. The send is attempted now; offline, the next contact does it.
-          transcriptionModeStore.choose(next);
-          void pushTranscriptionMode();
+          void transcriptionModeStore.choose(next).then(pushTranscriptionMode);
         }}
       />
       {pending ? (
@@ -145,100 +155,163 @@ function TranscribedByRow() {
   );
 }
 
-/** What each on-device model is FOR, with the model's own name as the detail. The
- *  rows used to lead with "Whisper (transcription)" and "Qwen3-1.7B (drafting)". */
-const MODEL_NAMES: Record<string, { label: string; model: string }> = {
-  whisperTurbo: { label: 'Transcription', model: 'Whisper' },
-  qwen3: { label: 'Titles & summaries', model: 'Qwen3 1.7B' },
-};
+// v0.37 (ADR-0058, 2026-12-08): when an incomplete transcript (the engine stopped early) is
+// kept as it is if nobody chooses "Transcribe again" or "Keep this text". One Vault-level value,
+// the desktop's, mirrored here like the mode: a change on either side reaches the other.
+function KeepIncompleteRow() {
+  const { value, pending } = usePartialAcceptAfter();
+  return (
+    <GroupRow>
+      <Text variant="body" className="font-medium">Keep incomplete transcripts after</Text>
+      <Text variant="caption" className="mb-2.5 mt-0.5">
+        If nobody transcribes it again or keeps it, it is titled as it is.
+      </Text>
+      <Segmented
+        options={PARTIAL_ACCEPT_AFTER_SHORT_OPTIONS}
+        value={value}
+        onChange={(next) => {
+          void partialAcceptStore.choose(next).then(pushPartialAcceptAfter);
+        }}
+      />
+      {pending ? (
+        <Text variant="caption" className="mt-2.5">
+          {PENDING_MODE_NOTE}
+        </Text>
+      ) : null}
+    </GroupRow>
+  );
+}
 
-// v0.12 D1/D2/§5.1: one download per on-device model, with the Wi-Fi-only-by-default
-// toggle below them. Reached from the Capture Stream's voice-memo bubble ("Tap to set
-// up transcription", D8) or directly.
-//
-// NOTE for v0.23: this row's Delete action is load-bearing beyond tidiness — the
-// planned Qwen3-1.7B → Qwen3-0.6B swap keeps the old descriptor as a removable
-// legacy entry so the 1.8GB can actually be reclaimed. Do not simplify Delete away.
-function ModelRow({
-  status,
-  onInstall,
-  onAbort,
+// v0.37.1 (ADR-0060, 2026-12-10): the script Hindi transcripts are shown in — Latin by default,
+// Devanagari on request. One Vault-level value, the desktop's, mirrored here like the mode. A
+// change rewrites every Hindi memo nobody edited, on this phone at once
+// (`useHindiScriptRederive`) and on the desktop when it hears of it.
+function HindiScriptRow() {
+  const { value, pending } = useHindiScript();
+  return (
+    <GroupRow>
+      <Text variant="body" className="font-medium">Hindi transcripts in</Text>
+      <Text variant="caption" className="mb-2.5 mt-0.5">
+        {hindiScriptHint(value)}
+      </Text>
+      <Segmented
+        options={HINDI_SCRIPT_OPTIONS}
+        value={value}
+        onChange={(next) => {
+          void hindiScriptStore.choose(next).then(pushHindiScript);
+        }}
+      />
+      {pending ? (
+        <Text variant="caption" className="mt-2.5">
+          {PENDING_MODE_NOTE}
+        </Text>
+      ) : null}
+    </GroupRow>
+  );
+}
+
+// v0.37.1 round 6 (ADR-0060, 2026-12-13): the spellings the user said yes to, each deletable.
+// A delete syncs (a tombstone, newest wins per word) and changes no memo already written.
+function LearnedSpellingsRow() {
+  const spellings = useQuery({ queryKey: ['learned-spellings'], queryFn: async () => listLearnedSpellings(await getDb()) });
+  const forget = async (word: string) => {
+    await forgetSpelling(await getDb(), word);
+    void spellings.refetch();
+    void runSync().catch(() => {});
+  };
+  const rows = spellings.data ?? [];
+  return (
+    <GroupRow>
+      <Text variant="body" className="font-medium">{LEARNED_SPELLINGS_LABEL}</Text>
+      <Text variant="caption" className="mb-2.5 mt-0.5">
+        {LEARNED_SPELLINGS_HINT}
+      </Text>
+      {rows.length === 0 ? <Text variant="caption">{LEARNED_SPELLINGS_EMPTY}</Text> : null}
+      {rows.map((s) => (
+        <View key={s.word} className="flex-row items-center justify-between py-1">
+          <Text variant="body" selectable>{`${s.word} → ${s.latin}`}</Text>
+          <Button label={FORGET_SPELLING_ACTION} variant="ghost" size="sm" onPress={() => void forget(s.word)} />
+        </View>
+      ))}
+    </GroupRow>
+  );
+}
+
+/** The five values with labels short enough for one segmented row on a phone. */
+const PARTIAL_ACCEPT_AFTER_SHORT_OPTIONS: { value: PartialAcceptAfter; label: string }[] = PARTIAL_ACCEPT_AFTER_OPTIONS.map(
+  (o) => ({ value: o.value, label: o.value === 'never' ? 'Never' : o.value }),
+);
+
+/**
+ * One-tap AI setup: a model file on this phone, or the title model to download by hand.
+ *
+ * The transcription model is chosen by setup (the row above); these rows only report what is
+ * on disk and let the user reclaim space. The model in use, a model on trial and the fallback
+ * cannot be deleted here (`removeInstalledModel` refuses them), so a queued memo is never
+ * stranded. The title model keeps its manual Download: setup queues it only when a recorded
+ * run shows it fits the phone.
+ */
+function ModelFileRow({
+  id,
+  role,
+  installed,
+  inUse,
+  queued,
+  onDownload,
   onRemove,
 }: {
-  status: ModelStatus;
-  onInstall: (allowCellular?: boolean) => void;
-  onAbort: () => void;
+  id: string;
+  role: 'speech' | 'titles';
+  installed: boolean;
+  inUse: 'active' | 'trial' | 'fallback' | null;
+  queued: boolean;
+  onDownload: () => void;
   onRemove: () => void;
 }) {
-  const names = MODEL_NAMES[status.descriptor.key] ?? { label: status.descriptor.key, model: '' };
   const tokens = useTokens();
-  const detail = [names.model, status.downloaded ? formatBytes(status.sizeBytes) : `~${formatBytes(status.descriptor.approxBytes)}`]
-    .filter(Boolean)
-    .join(' · ');
-
+  const artifact = phoneArtifact(id);
+  const label = role === 'speech' ? 'Transcription' : 'Titles & summaries';
+  const size = artifact ? formatBytes(artifact.bytes) : '';
+  const state =
+    inUse === 'active'
+      ? 'In use'
+      : inUse === 'trial'
+        ? 'Next memo'
+        : inUse === 'fallback'
+          ? 'Fallback'
+          : installed
+            ? role === 'titles'
+              ? 'Installed'
+              : 'Not in use'
+            : queued
+              ? 'Queued'
+              : null;
   return (
     <GroupRow>
       <View className="flex-row items-center gap-3">
         <View className="flex-1">
-          <Text variant="body" className="font-medium">{names.label}</Text>
+          <Text variant="body" className="font-medium">{label}</Text>
           <Text variant="caption" className="mt-0.5">
-            {status.downloaded ? (
-              <Text variant="caption" style={{ color: tokens.success }}>
-                Installed ·{' '}
+            {state ? (
+              <Text variant="caption" style={{ color: inUse ? tokens.success : undefined }}>
+                {state} ·{' '}
               </Text>
             ) : null}
-            {status.downloading ? `Downloading ${Math.round(status.fraction * 100)}% · ${detail}` : detail}
+            {[artifactLabel(id), size].filter(Boolean).join(' · ')}
           </Text>
         </View>
-        {/* One control, on the right, the same place every row on this screen puts
-            its action. Delete is ghost rather than a red pill: two filled red
-            buttons were the loudest thing in Settings, for the least-used action. */}
-        {status.downloaded ? (
+        {installed && !inUse ? (
           <Button
             label="Delete"
             size="sm"
             variant="ghost"
             onPress={onRemove}
-            accessibilityLabel={`Delete the ${names.label.toLowerCase()} model`}
+            accessibilityLabel={`Delete the ${artifactLabel(id)} model`}
           />
-        ) : status.downloading ? (
-          <Button label="Stop" size="sm" variant="ghost" onPress={onAbort} />
-        ) : (
-          <Button label="Download" icon="cloud-download-outline" size="sm" onPress={() => onInstall()} />
-        )}
+        ) : !installed && role === 'titles' && !queued ? (
+          <Button label="Download" icon="cloud-download-outline" size="sm" onPress={onDownload} />
+        ) : null}
       </View>
-
-      {/* A real progress bar rather than a percentage buried in a sentence: this
-          is a 500MB-2GB download over a phone connection, and the one question
-          while it runs is whether it is still moving. */}
-      {status.downloading ? (
-        <View className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
-          <View
-            className="h-full rounded-full bg-primary"
-            style={{ width: `${Math.max(2, Math.round(status.fraction * 100))}%` }}
-          />
-        </View>
-      ) : null}
-
-      {status.error ? (
-        <View
-          className="mt-2 rounded-xl p-2.5"
-          style={{ backgroundColor: tokens['danger-subtle'] }}
-        >
-          <Text variant="caption" style={{ color: tokens.destructive }}>
-            {status.error}
-          </Text>
-          {!status.downloaded && !status.downloading && status.error.includes('Wi-Fi') ? (
-            <Button
-              label="Download anyway"
-              size="sm"
-              variant="ghost"
-              className="mt-1.5"
-              onPress={() => onInstall(true)}
-            />
-          ) : null}
-        </View>
-      ) : null}
     </GroupRow>
   );
 }
@@ -274,7 +347,28 @@ function LinkRow({
 export default function SettingsScreen() {
   const router = useRouter();
   const tokens = useTokens();
-  const { models, install, abort, remove, wifiOnly, setWifiOnly } = useModels();
+  const setup = useAiSetup();
+  const { wifiOnly, setWifiOnly } = setup;
+  const slots = setup.state.speech;
+  const modelRows = PHONE_ARTIFACTS.flatMap((a) => {
+    const role = artifactRole(a.id);
+    if (!role) return [];
+    const installed = setup.readiness.installed.includes(a.id);
+    const inUse: 'active' | 'trial' | 'fallback' | null =
+      role !== 'speech'
+        ? null
+        : a.id === setup.readiness.speechId
+          ? setup.readiness.speechTrial
+            ? 'trial'
+            : 'active'
+          : a.id === slots.previousId || a.id === slots.activeId
+            ? 'fallback'
+            : null;
+    const queued = setup.state.jobs.some((j) => j.artifactId === a.id);
+    // Speech files appear only when present; the title model always has a row.
+    if (role === 'speech' && !installed) return [];
+    return [{ id: a.id, role, installed, inUse, queued }];
+  });
 
   return (
     <View className="flex-1 bg-background">
@@ -296,20 +390,24 @@ export default function SettingsScreen() {
 
           <Group label="Voice memo models" className="mb-5">
             <TranscribedByRow />
-            {models.map((status) => (
-              <ModelRow
-                key={status.descriptor.key}
-                status={status}
-                onInstall={(allowCellular) => {
-                  // v0.30.3: downloading Whisper is setting up the one thing that posts
-                  // the queue's notification, so it is one of the two moments to ask.
-                  if (status.descriptor.key === 'whisperTurbo') {
-                    void askForNotificationsIfNeeded().catch(() => undefined);
-                  }
-                  void install(status.descriptor.key as 'whisperTurbo' | 'qwen3', allowCellular);
-                }}
-                onAbort={() => abort(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
-                onRemove={() => remove(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
+            {/* v0.37: when an incomplete transcript is kept as it is (Vault-level). */}
+            <KeepIncompleteRow />
+            {/* v0.37.1: the script Hindi transcripts are shown in (Vault-level). */}
+            <HindiScriptRow />
+            {/* v0.37.1 round 6: the spellings learned from corrections, deletable. */}
+            <LearnedSpellingsRow />
+            {/* One-tap AI setup: the slider, the device check and the install queue. */}
+            <LinkRow
+              label="Offline transcription"
+              value={setup.status.headline.length > 28 ? undefined : setup.status.headline}
+              onPress={() => router.push('/ai-setup')}
+            />
+            {modelRows.map((row) => (
+              <ModelFileRow
+                key={row.id}
+                {...row}
+                onDownload={() => queueManualDownload(row.id)}
+                onRemove={() => void setup.remove(row.id)}
               />
             ))}
 
@@ -459,6 +557,9 @@ function AboutSection() {
           screen: a developer readout (tokens per second, load vs compute) that
           nobody configuring the app needs to scroll past. */}
       <LinkRow label="Diagnostics" onPress={() => router.push('/diagnostics')} />
+      {/* v0.37: licences, credits and citations of the downloadable models and shipped word lists
+          (MODEL_NOTICES); "Licences" since v0.37.1, as most entries are not models. */}
+      <LinkRow label="Licences" onPress={() => router.push('/model-notices')} />
     </Group>
   );
 }

@@ -20,6 +20,11 @@ type ManifestService = NonNullable<AndroidConfig.Manifest.ManifestApplication['s
 
 const SERVICE_NAME = 'expo.modules.pipelineservice.PipelineForegroundService';
 
+// v0.37 (ADR-0058, 2026-12-12; fix round 1): the swipe watch for a recording in progress.
+// A plain started service (no foreground type): its only job is `onTaskRemoved`, which
+// Android calls only while `stopWithTask` is false.
+const WATCH_SERVICE_NAME = 'expo.modules.pipelineservice.RecorderTaskWatchService';
+
 // Required from API 34 for a `dataSync` foreground service. FOREGROUND_SERVICE,
 // WAKE_LOCK and POST_NOTIFICATIONS are already declared by other libraries in this
 // app, so this is the only one that has to be added.
@@ -34,6 +39,17 @@ export const withPipelineService: ConfigPlugin = (config) =>
 
     // Idempotent: prebuild can run repeatedly, and a duplicated `<service>` with
     // differing attributes is a manifest-merger failure rather than a warning.
+    if (!application.service.some((s) => s.$['android:name'] === WATCH_SERVICE_NAME)) {
+      application.service.push({
+        $: {
+          'android:name': WATCH_SERVICE_NAME,
+          'android:enabled': 'true',
+          'android:exported': 'false',
+          'android:stopWithTask': 'false',
+        },
+      } as unknown as ManifestService);
+    }
+
     const existing = application.service.find(
       (s) => s.$['android:name'] === SERVICE_NAME,
     );

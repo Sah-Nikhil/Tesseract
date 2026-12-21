@@ -16,9 +16,11 @@ export interface ThirdPartyLicences {
  * `crate`: a Rust crate compiled into the desktop. `c`: C source a crate bundles and
  * compiles in (libopus inside `opusic-sys`), listed on its own so its notice is findable.
  * `npm`: a JavaScript package in the desktop's production bundle. `font`: a font file the
- * bundle carries (Geist, and Excalidraw's Assistant), under its own licence.
+ * bundle carries (Geist, and Excalidraw's Assistant), under its own licence. `data` (v0.37.1
+ * round 5): a word list compiled in (the Hindi romanizer's English words: CMU Pronouncing
+ * Dictionary, SCOWL).
  */
-export type LicenceKind = 'crate' | 'c' | 'npm' | 'font';
+export type LicenceKind = 'crate' | 'c' | 'npm' | 'font' | 'data';
 
 export interface LicenceComponent {
   kind: LicenceKind;

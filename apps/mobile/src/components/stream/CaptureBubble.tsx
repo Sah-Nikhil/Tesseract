@@ -1,25 +1,30 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { type ObjectType, type TesseractObject } from '@tesseract/shared';
+import { partialAcceptHint, type ObjectType, type TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable, useCSSVariable } from '@/tw';
 import { AudioPlayer } from '@/components/ui/audio-player';
 import { flattenTiptap } from '@/db/flatten';
-import { useModels } from '@/hooks/useModels';
+import { useModelReadiness } from '@/hooks/useModels';
+import { coverageIncludes, uncoveredMemoReason } from '@/ai/setup/memoCoverage';
 import { missingModelLabel, needsWhisper, parseStage, stageLabel } from '@/ai/pipelineStage';
 import {
   draftSupersededByDesktop,
+  isIncompleteTranscriptMark,
+  isWrongScriptMark,
   memoBubbleView,
   WAITING_FOR_DESKTOP_LABEL,
   type MemoStatus,
 } from '@/lib/memo-bubble';
 import { cn } from '@/lib/cn';
 import { TYPE_META } from '@/lib/object-display';
+import { usePartialAcceptAfter } from '@/lib/partial-accept-store';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
 import { Attachment } from '@/components/ui/attachment';
 import { Bubble, BubbleContent, BubbleGroup } from '@/components/ui/bubble';
 import { useIconMuted } from '@/components/ui/primitives';
 import { Text as UIText } from '@/components/ui/text';
+import { hitSlopFor } from '@/components/ui/pressable-surface';
 
 /** TesseractObject plus the mobile-local bolt-ons `listCaptureStream` selects:
  * v0.12's pipeline state and the two sync-stage flags (queries.ts). */
@@ -34,6 +39,8 @@ export type StreamObject = TesseractObject & {
   attachmentPending: boolean;
   /** v0.30.6: the Vault's tag names, as last pulled (`SYNCED_TAG_NAMES_COL`). */
   syncedTags: string[];
+  /** v0.37 (ADR-0060): the memo's capture languages (`speech_languages`; NULL reads as English). */
+  speechLanguages: string[];
 };
 
 function bubbleText(object: TesseractObject): string {
@@ -63,6 +70,40 @@ function TypeLabel({ type }: { type: ObjectType }) {
   );
 }
 
+/**
+ * v0.37 (ADR-0058, 2026-12-08): an Incomplete memo's two actions — the user's decision. The
+ * reason (what stopped the run, or a re-run's own error) on top; "Transcribe again" runs the
+ * ordinary retry on the kept WAV; "Keep this text" clears the mark, so the desktop titles it.
+ * The hint says when the Vault keeps it automatically (the desktop runs that clock). Each
+ * action is its own target (48 dp), not the whole line.
+ */
+function IncompleteActions({
+  error,
+  hint,
+  onRetry,
+  onKeep,
+}: {
+  error: string | null;
+  hint: string | null;
+  onRetry: () => void;
+  onKeep: () => void;
+}) {
+  return (
+    <View className="mt-1">
+      <Text className="text-muted-foreground text-xs">{error ?? 'The transcription stopped early.'}</Text>
+      <View className="flex-row gap-4 mt-1">
+        <Pressable onPress={onRetry} hitSlop={hitSlopFor(20)} accessibilityRole="button" accessibilityLabel="Transcribe again">
+          <Text className="text-accent-text text-xs">Transcribe again</Text>
+        </Pressable>
+        <Pressable onPress={onKeep} hitSlop={hitSlopFor(20)} accessibilityRole="button" accessibilityLabel="Keep this text">
+          <Text className="text-accent-text text-xs">Keep this text</Text>
+        </Pressable>
+      </View>
+      {hint ? <Text className="text-muted-foreground text-xs mt-0.5">{hint}</Text> : null}
+    </View>
+  );
+}
+
 /** The one line under a memo saying what this phone still owes it. A failure and a
  *  missing model are tappable — the line, not the whole bubble, so a tap on the player
  *  or the transcript never retries anything by accident. */
@@ -77,6 +118,18 @@ function MemoStatusLine({
   onRetry: () => void;
   onSetup: () => void;
 }) {
+  // v0.37.1: the transcript stayed in a script none of the memo's languages use, so nothing was
+  // kept. Not a red failure: what happened in plain words, and the retry the user can choose.
+  if (status.kind === 'wrongScript') {
+    return (
+      <View className="mt-1">
+        <Text className="text-muted-foreground text-xs">{error ?? 'Couldn\'t transcribe this memo.'}</Text>
+        <Pressable onPress={onRetry} hitSlop={hitSlopFor(20)} accessibilityRole="button" accessibilityLabel="Transcribe again" className="mt-1">
+          <Text className="text-accent-text text-xs">Transcribe again</Text>
+        </Pressable>
+      </View>
+    );
+  }
   if (status.kind === 'failed') {
     return (
       <Pressable onPress={onRetry} hitSlop={8} accessibilityRole="button" accessibilityLabel="Retry" className="mt-1">
@@ -99,7 +152,9 @@ function MemoStatusLine({
         accessibilityLabel={needsWhisper(status.step) ? 'Set up transcription' : 'Download the drafting model'}
         className="mt-1"
       >
-        <Text className="text-muted-foreground text-xs">{missingModelLabel(status.step)}</Text>
+        <Text className="text-muted-foreground text-xs">
+          {status.reason ? `${status.reason} Tap to open AI setup.` : missingModelLabel(status.step)}
+        </Text>
       </Pressable>
     );
   }
@@ -124,15 +179,25 @@ function VoiceMemoBubble({
   object,
   audioUri,
   onRetryPipeline,
+  onKeepTranscript,
 }: {
   object: StreamObject;
   audioUri: string | null;
   onRetryPipeline?: (id: string) => void;
+  onKeepTranscript?: (id: string) => void;
 }) {
   const router = useRouter();
-  const { models } = useModels();
-  const whisperReady = models.find((m) => m.descriptor.key === 'whisperTurbo')?.downloaded ?? false;
-  const qwenReady = models.find((m) => m.descriptor.key === 'qwen3')?.downloaded ?? false;
+  // v0.37: the Vault's "keep incomplete transcripts after", for the Incomplete hint.
+  const { value: acceptAfter } = usePartialAcceptAfter();
+  // One-tap AI setup: the same resolver the queue loads from, so the bubble never offers setup
+  // for a model the queue would use, nor claims one the queue cannot find.
+  const readiness = useModelReadiness();
+  // v0.37: ready only when a model the queue could use covers this memo's capture languages,
+  // the same rule the queue applies (`memoCoverage.ts`).
+  const whisperReady = coverageIncludes(readiness.speechCoverage, object.speechLanguages);
+  const speechWaitReason =
+    !whisperReady && readiness.speechId !== null ? uncoveredMemoReason(object.speechLanguages) : null;
+  const qwenReady = readiness.titles;
 
   const transcript = object.content ? flattenTiptap(object.content) : '';
   const view = memoBubbleView({
@@ -144,6 +209,8 @@ function VoiceMemoBubble({
     draftTags: object.draftTags,
     syncedTags: object.syncedTags,
     transcriptBy: object.transcriptBy ?? null,
+    speechWaitReason,
+    pipelineError: object.pipelineError,
   });
 
   return (
@@ -166,6 +233,17 @@ function VoiceMemoBubble({
           accessibilityLabel="Draft transcript. The desktop will replace it."
         >
           Draft
+        </UIText>
+      )}
+      {/* v0.37: a Phone-mode transcript the engine cut short is saved with this mark (the
+          status line under it offers a re-run), never shown as if it were complete. */}
+      {view.incompleteTranscript && (
+        <UIText
+          variant="overline"
+          className="text-accent-text mt-1.5"
+          accessibilityLabel="Incomplete transcript. The transcription stopped early."
+        >
+          Incomplete
         </UIText>
       )}
       {/* v0.31.11 (ADR-0050): a memo captured in `desktop` mode says who it is waiting
@@ -200,12 +278,19 @@ function VoiceMemoBubble({
           ))}
         </View>
       )}
-      {view.status && (
+      {view.incompleteActions ? (
+        <IncompleteActions
+          error={object.pipelineError}
+          hint={partialAcceptHint(acceptAfter)}
+          onRetry={() => onRetryPipeline?.(object.id)}
+          onKeep={() => onKeepTranscript?.(object.id)}
+        />
+      ) : view.status && (
         <MemoStatusLine
           status={view.status}
           error={object.pipelineError}
           onRetry={() => onRetryPipeline?.(object.id)}
-          onSetup={() => router.push('/settings')}
+          onSetup={() => router.push('/ai-setup')}
         />
       )}
     </BubbleContent>
@@ -219,6 +304,7 @@ function CaptureBody({
   attachmentUri,
   syncState,
   onRetryPipeline,
+  onKeepTranscript,
 }: {
   object: StreamObject;
   // v0.16.1: was `imageUri` — the same lazily-downloaded primary-attachment path
@@ -226,6 +312,7 @@ function CaptureBody({
   attachmentUri: string | null;
   syncState: SyncState;
   onRetryPipeline?: (id: string) => void;
+  onKeepTranscript?: (id: string) => void;
 }) {
   const router = useRouter();
   switch (object.type) {
@@ -243,7 +330,14 @@ function CaptureBody({
         />
       );
     case 'voice_memo':
-      return <VoiceMemoBubble object={object} audioUri={attachmentUri} onRetryPipeline={onRetryPipeline} />;
+      return (
+        <VoiceMemoBubble
+          object={object}
+          audioUri={attachmentUri}
+          onRetryPipeline={onRetryPipeline}
+          onKeepTranscript={onKeepTranscript}
+        />
+      );
     case 'note':
       return (
         <BubbleContent>
@@ -335,18 +429,23 @@ export function CaptureBubble({
   object,
   attachmentUri,
   onRetryPipeline,
+  onKeepTranscript,
 }: {
   object: StreamObject;
   attachmentUri: string | null;
   onRetryPipeline?: (id: string) => void;
+  onKeepTranscript?: (id: string) => void;
 }) {
   const syncState = deriveSyncState(object.needsPush, object.attachmentPending);
   // v0.30.6: a failed drafting step the desktop has since titled is not a failure any
   // more, so it must not paint the bubble red (`lib/memo-bubble.ts`).
+  // v0.37: nor does a saved-but-incomplete transcript (it has its own mark and line).
   const failed =
     object.pendingPipeline !== null &&
     parseStage(object.pendingPipeline).failed &&
-    !draftSupersededByDesktop(object.pendingPipeline, object.aiEnrichedBy);
+    !draftSupersededByDesktop(object.pendingPipeline, object.aiEnrichedBy) &&
+    !isIncompleteTranscriptMark(object.pendingPipeline, object.pipelineError) &&
+    !isWrongScriptMark(object.pendingPipeline, object.pipelineError);
   // The capture and its AI reply are consecutive turns about one Object — the
   // natural BubbleGroup in this domain (the group owns the inter-item margin).
   return (
@@ -359,6 +458,7 @@ export function CaptureBubble({
             attachmentUri={attachmentUri}
             syncState={syncState}
             onRetryPipeline={onRetryPipeline}
+            onKeepTranscript={onKeepTranscript}
           />
           {object.primaryCollectionId && !object.aiTitle ? (
             <UIText variant="caption" className="mt-1 self-end">

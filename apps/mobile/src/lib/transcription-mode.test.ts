@@ -6,6 +6,8 @@ import {
   chooseMode,
   createTranscriptionModeStore,
   desktopKeptItsTranscript,
+  desktopTakesPartialMark,
+  pushedTranscriptVersion,
   pushedTranscriptSegments,
   INITIAL_MODE_STATE,
   parseStoredModeState,
@@ -17,6 +19,7 @@ import {
   shouldDiscardWav,
   TRANSCRIPTION_MODE_OPTIONS,
   transcriptByAfterPhone,
+  keepsWavForRerun,
   transcriptionModeHint,
   type ModeState,
   type ModeStorage,
@@ -173,6 +176,15 @@ describe('v0_31_11 what a mode makes the phone do at capture', () => {
     expect(transcriptByAfterPhone('both', FULL_WINDOW)).toBeNull();
   });
 
+  test('v0_37 a transcript the engine cut short: a draft in Both mode, saved with a mark and its WAV in Phone mode', () => {
+    expect(transcriptByAfterPhone('both', FULL_WINDOW, { incomplete: true })).toBe('mobile_draft');
+    expect(keepsWavForRerun('both', true)).toBe(false);
+    // Phone mode: nothing replaces it, so the pipeline keeps the WAV and marks it instead.
+    expect(keepsWavForRerun('phone', true)).toBe(true);
+    expect(keepsWavForRerun('phone', false)).toBe(false);
+    expect(keepsWavForRerun('desktop', true)).toBe(false);
+  });
+
   test('v0_31_11 phone: the same pipeline, and its transcript is final even on a short window', () => {
     // v0.31.20: identical but for the mode written on the memo, which is the whole point —
     // it is what the transcribe step reads instead of the setting.
@@ -257,7 +269,8 @@ describe('v0_31_11 the push', () => {
     // The desktop stored what was sent, sent nothing back, or nothing was marked.
     expect(desktopKeptItsTranscript('desktop_pending', 'desktop_pending')).toBe(false);
     expect(desktopKeptItsTranscript('mobile_draft', undefined)).toBe(false);
-    expect(desktopKeptItsTranscript(undefined, 'desktop')).toBe(false);
+    // v0.37 (review N1): an unmarked push answered with the desktop's own transcript takes it.
+    expect(desktopKeptItsTranscript(undefined, 'desktop')).toBe(true);
   });
 
   test('v0_31_31 a user transcript the desktop kept is taken even after an unmarked push', () => {
@@ -494,4 +507,71 @@ describe('v0_31_11 the mode store', () => {
     expect(pushedTranscriptSegments('voice_memo', [])).toEqual({});
     expect(pushedTranscriptSegments('note', segs)).toEqual({});
   });
+});
+
+describe('v0_37 the Incomplete mark reaches the desktop', () => {
+  test('v0_37 a memo marked mobile_partial pushes it; a final transcript still pushes none', () => {
+    expect(pushedTranscriptBy('voice_memo', 'mobile_partial', true)).toEqual({ transcriptBy: 'mobile_partial' });
+    expect(pushedTranscriptBy('voice_memo', null, true)).toEqual({});
+    expect(pushedTranscriptBy('note', 'mobile_partial', true)).toEqual({});
+  });
+
+  // Review of 2026-12-09, S4: a desktop older than the mark stores COALESCE(pushed, stored) and
+  // could never clear it, so the mark goes only to a desktop whose /health serves the setting
+  // that clears it.
+  test('v0_37 the mark goes only to a desktop that knows it; an older one gets plain final text', () => {
+    expect(pushedTranscriptBy('voice_memo', 'mobile_partial', false)).toEqual({});
+    expect(pushedTranscriptBy('voice_memo', 'mobile_partial')).toEqual({});
+    // Every other mark is unaffected by the desktop's age.
+    expect(pushedTranscriptBy('voice_memo', 'mobile_draft', false)).toEqual({ transcriptBy: 'mobile_draft' });
+    expect(pushedTranscriptBy('voice_memo', 'user', false)).toEqual({ transcriptBy: 'user' });
+    expect(pushedTranscriptBy('voice_memo', 'desktop_pending', false)).toEqual({ transcriptBy: 'desktop_pending' });
+  });
+
+  test('v0_37 a desktop knows the mark when its /health serves partialAcceptAfter', () => {
+    expect(desktopTakesPartialMark({ partialAcceptAfter: '24h' })).toBe(true);
+    expect(desktopTakesPartialMark({ partialAcceptAfter: 'never' })).toBe(true);
+    expect(desktopTakesPartialMark({})).toBe(false); // an older desktop
+    expect(desktopTakesPartialMark(null)).toBe(false); // a body that did not parse
+    expect(desktopTakesPartialMark({ partialAcceptAfter: 3 })).toBe(false);
+  });
+});
+
+describe('v0_37 the desktop transcribed again while a re-run waited to push (review N1)', () => {
+  test('v0_37 an unmarked push answered with a desktop transcript takes the desktop row', () => {
+    expect(desktopKeptItsTranscript(undefined, 'desktop')).toBe(true);
+    expect(desktopKeptItsTranscript(null, 'desktop')).toBe(true);
+    // A stored final or Incomplete row is not the desktop's own text.
+    expect(desktopKeptItsTranscript(undefined, null)).toBe(false);
+    expect(desktopKeptItsTranscript(undefined, 'mobile_partial')).toBe(false);
+  });
+});
+
+describe('v0_37 the version of the words travels with a user transcript (review N-a)', () => {
+  test('v0_37 a user transcript sends the version of its words; nothing else does', () => {
+    expect(pushedTranscriptVersion('voice_memo', 'user', 2000)).toEqual({ transcriptVersion: 2000 });
+    expect(pushedTranscriptVersion('voice_memo', 'user', null)).toEqual({});
+    expect(pushedTranscriptVersion('voice_memo', 'user', 0)).toEqual({});
+    expect(pushedTranscriptVersion('voice_memo', null, 2000)).toEqual({});
+    expect(pushedTranscriptVersion('voice_memo', 'mobile_partial', 2000)).toEqual({});
+    expect(pushedTranscriptVersion('note', 'user', 2000)).toEqual({});
+  });
+
+  test('v0_37 a user push answered with other user words is taken; the same words are not', () => {
+    expect(desktopKeptItsTranscript('user', 'user', '{older}', '{newer}')).toBe(true);
+    expect(desktopKeptItsTranscript('user', 'user', '{same}', '{same}')).toBe(false);
+    expect(desktopKeptItsTranscript('user', 'user')).toBe(false);
+  });
+});
+
+test('storage read failure is retried on the next ready call', async () => {
+  let reads = 0;
+  const store = createTranscriptionModeStore({
+    read: () => ++reads === 1 ? Promise.reject(new Error('temporary')) : Promise.resolve(JSON.stringify({ mode: 'desktop', pending: true, changedAt: 100 })),
+    write: () => Promise.resolve(),
+  });
+  await store.ready();
+  await store.ready();
+  expect(reads).toBe(2);
+  expect(store.get()).toMatchObject({ mode: 'desktop', pending: true });
 });

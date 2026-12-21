@@ -23,6 +23,7 @@ import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { editorCss } from '@/lib/editor-css';
 import { editorTheme } from '@/lib/editor-theme';
+import { getCredentialGeneration } from '@/lib/pairing-store';
 import {
   absoluteTime,
   historyFailureCopy,
@@ -60,13 +61,17 @@ export default function NoteVersionScreen() {
   const router = useRouter();
   const tokens = useTokens();
 
-  // Never throws (`fetchNoteVersion`); `data` is the outcome.
+  // Restore uses the pairing that supplied the version on this screen.
   const query = useQuery({
     queryKey: ['noteVersion', id, versionId],
-    queryFn: () => fetchNoteVersion(id, versionId),
+    queryFn: async () => {
+      const generation = getCredentialGeneration();
+      const outcome = await fetchNoteVersion(id, versionId, generation);
+      return { generation, outcome };
+    },
     retry: false,
   });
-  const state = historyScreenState(query.data);
+  const state = historyScreenState(query.data?.outcome);
   const version = state.kind === 'ready' ? state.value : null;
   const body = version ? versionBody(version) : null;
 
@@ -118,7 +123,7 @@ export default function NoteVersionScreen() {
             <Text variant="caption" className="flex-1">
               Earlier version, read-only.
             </Text>
-            <RestoreVersionControl noteId={id} versionId={versionId} />
+            {query.data && <RestoreVersionControl noteId={id} versionId={versionId} generation={query.data.generation} />}
           </View>
           {body?.kind === 'rich' ? (
             <>

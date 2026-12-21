@@ -2,6 +2,8 @@
 // split out of the components (moldParse.ts pattern) so jest can cover it
 // without touching op-sqlite.
 
+import { isSyncPausedStatus } from '@tesseract/shared';
+
 /**
  * pending   — object row not yet on the desktop (`objects.needs_push=1`)
  * uploading — row pushed, attachment binary still queued (`attachments.needs_push=1`)
@@ -26,10 +28,14 @@ export interface SyncStatusLineInput {
  * an error only annotates (the count already says something is stuck). */
 export function formatSyncStatusLine({ pendingCount, lastSyncAt, lastSyncStatus, now }: SyncStatusLineInput): string {
   const failed = lastSyncStatus !== null && lastSyncStatus !== 'ok';
+  // v0.37.1 round 10 (ADR-0059): the phone and desktop speak different sync protocols.
+  const paused = isSyncPausedStatus(lastSyncStatus);
   if (pendingCount > 0) {
     const base = `${pendingCount} pending`;
+    if (paused) return `${base} — update needed, tap for details`;
     return failed ? `${base} — sync failed, tap for details` : base;
   }
+  if (paused) return 'Sync paused — update needed, tap for details';
   if (lastSyncAt === null) return 'Not synced yet';
   if (failed) return 'Sync failed — tap for details';
   return `Synced · ${formatAgo(lastSyncAt, now ?? Date.now())}`;
@@ -44,7 +50,7 @@ export function formatSyncStatusLine({ pendingCount, lastSyncAt, lastSyncStatus,
  * sync is failing is one problem, not two. `pending` on its own is the benign case:
  * the last run succeeded and these were captured since, so they go on the next tick.
  */
-export type SyncHealth = 'syncing' | 'failed' | 'pending' | 'ok' | 'never';
+export type SyncHealth = 'syncing' | 'failed' | 'paused' | 'pending' | 'ok' | 'never';
 
 export interface SyncHealthInput {
   syncing: boolean;
@@ -60,6 +66,9 @@ export function deriveSyncHealth({
   lastSyncStatus,
 }: SyncHealthInput): SyncHealth {
   if (syncing) return 'syncing';
+  // v0.37.1 round 10 (ADR-0059): paused until one device is updated. Not a failure: nothing
+  // went wrong, and nothing waiting here is lost.
+  if (isSyncPausedStatus(lastSyncStatus)) return 'paused';
   if (lastSyncStatus !== null && lastSyncStatus !== 'ok') return 'failed';
   if (lastSyncAt === null) return 'never';
   if (pendingCount > 0) return 'pending';
@@ -73,6 +82,8 @@ export function syncHealthLabel(health: SyncHealth): string {
       return 'Syncing…';
     case 'failed':
       return 'Sync failed';
+    case 'paused':
+      return 'Update needed';
     case 'pending':
       return 'Waiting to sync';
     case 'ok':

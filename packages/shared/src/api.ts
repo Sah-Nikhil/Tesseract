@@ -2,7 +2,7 @@
 // Tailscale-or-LAN (ADR-0009); mirrors `apps/desktop/src-tauri/src/server/handlers.rs`
 // 1:1. See IMPLEMENTATION_PLAN.md §"Sync API contract" for the endpoint list and D7/D8's
 // pull-cursor / LWW semantics.
-import type { TesseractObject, TranscriptionMode, TranscriptSegment } from './schema';
+import type { TesseractObject, TranscriptionMode, TranscriptOriginal, TranscriptSegment } from './schema';
 
 // Every route requires `Authorization: Bearer <token>` (D1/D2) — `/health` included.
 export const AUTH_HEADER = 'Authorization';
@@ -67,11 +67,39 @@ export type IncomingObject = Pick<
   // `desktop` mode and did not transcribe. Guarded on the desktop like a draft.
   // v0.31.31: also 'user', for a transcript the user edited on the phone. It replaces a
   // 'desktop' one, and a stored 'user' one under last-write-wins.
-  transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'user' | null;
+  transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'user' | 'mobile_partial' | null;
   // v0.31.31 (ADR-0054): the transcript's Whisper segments, sent with the transcript they
   // belong to (the phone's own, or the desktop's it pulled). Omitted keeps what the desktop
   // has; a 'user' push clears them on the desktop whatever this says.
   transcriptSegments?: TranscriptSegment[] | null;
+  // v0.37 (ADR-0060): the languages the user had chosen when this voice memo was captured,
+  // as language codes (`SPEECH_LANGUAGES`). Fixed at capture and sent only on a voice memo
+  // that has them. The desktop decodes the memo in them (one language forced, several →
+  // 'auto'); omitted (an older phone, or a memo from before the column) means English. The
+  // desktop COALESCEs, so omitting it never clears a stored value.
+  speechLanguages?: string[];
+  // v0.37 (review of 2026-12-09, N-a): when the words of a 'user' transcript were last edited
+  // (epoch ms: this phone's edit, or the desktop's version it pulled). Sent only with
+  // transcriptBy 'user'. The desktop keeps its own later edit of the words against a push
+  // whose version is not newer, even when the push wins last-write-wins for a rename or a
+  // pin. Omitted (an older phone) keeps the old whole-row rule; an older desktop ignores it.
+  transcriptVersion?: number;
+  // v0.37.1 (ADR-0060, 2026-12-10): the recognizer's own text and lines, sent with a voice
+  // memo whose transcript held Devanagari. The desktop stores it wherever it stores the pushed
+  // transcript and shows the memo in its own copy of the Hindi script setting. Omitted (an
+  // English memo, an older phone) never clears it there (round 8): only another original
+  // replaces it.
+  transcriptOriginal?: TranscriptOriginal | null;
+  // v0.37.1 round 8: the stored original no longer matches the words (a peer that knows nothing of
+  // originals, or of this memo's, sent other words). The original is kept, never deleted, but
+  // nothing is derived from it: the memo shows its words as they came. Sent and served as `true`
+  // with a `null` original; absent = false. A later explicit original clears it.
+  transcriptOriginalStale?: boolean;
+  // v0.37.1 round 4: the user's kept edit and the memo's view, on every voice memo push. A
+  // string edit is stored; null/absent keep the stored edit on the same words. The view follows
+  // the row's last-write-wins.
+  transcriptUserEdit?: string | null;
+  transcriptView?: 'original' | null;
   // v0.35 round 13: sent only for a markdown row, such as a phone copy kept as a note of
   // its own (`apps/mobile/src/lib/phone-copy-rescue.ts`). The desktop reads it only when the
   // push creates the row (absent ⇒ 'tiptap'); its upsert never changes a stored format.
@@ -124,6 +152,10 @@ export interface HealthResponse {
   ok: boolean;
   vaultId: string;
   version: string;
+  /** v0.37.1 round 10 (ADR-0059): the sync protocol the desktop speaks (`SYNC_PROTOCOL`). A phone
+   *  syncs only when it equals its own; absent (every desktop before it) pauses sync and asks for
+   *  the desktop to be updated. `version` is the release number, for display only. */
+  syncProtocol?: number;
   serverTime: number;
   pendingJobs: number;
   // v0.25 (ADR-0037/ADR-0032): is the desktop still listening on the cleartext
@@ -146,6 +178,31 @@ export interface HealthResponse {
    *  phone compares it with the time of its own pending change and the newer one wins.
    *  Absent from a desktop older than v0.31.22, which reads as 0. */
   transcriptionModeChangedAt?: number;
+  /** v0.37 (ADR-0058, 2026-12-08): when an incomplete transcript is kept as it is
+   *  (`PartialAcceptAfter`), and when that was chosen. Absent from older desktops. */
+  partialAcceptAfter?: string;
+  partialAcceptAfterChangedAt?: number;
+  /** v0.37.1 (ADR-0060, 2026-12-10): the script a Hindi transcript is shown in
+   *  (`HindiScript`), and when that was chosen. Absent from older desktops. */
+  hindiScript?: string;
+  hindiScriptChangedAt?: number;
+}
+
+// --- GET / PUT /romanize-overrides (v0.37.1 round 3, ADR-0060 2026-12-12) ---
+
+/** One personal romanization: a normalised Devanagari word, the user's Latin spelling, and when
+ *  it was learned (epoch ms; per word the newer wins). */
+export interface RomanizeOverride {
+  word: string;
+  latin: string;
+  updatedAt: number;
+  /** v0.37.1 round 6: the spelling was deleted (a tombstone; newest wins per word like a
+   *  spelling). Absent means false (an older peer). */
+  deleted?: boolean;
+}
+
+export interface RomanizeOverridesBody {
+  overrides: RomanizeOverride[];
 }
 
 // --- PUT /settings/transcription-mode (v0.31.11, ADR-0050) ---
@@ -259,6 +316,11 @@ export interface AddTagRequest {
 //   PUT  /attachments/:id?objectId=        <- binary body       -> Attachment
 //   POST /sync/run                         -> SyncSummary (see apps/desktop's lib/api.ts)
 //   GET  /health                           -> HealthResponse
+//
+// v0.37.1 round 10 (ADR-0059): every request carries `x-tesseract-sync-protocol`. A phone on
+// another protocol than the desktop's gets 426 `SyncProtocolRefusal` from every route but
+// GET /health, POST /devices/me/sync-report, GET /devices/me/commands and DELETE /devices/me
+// (`./sync-protocol.ts`). Authentication still comes first: a bad token is 401 whatever it claims.
 //   GET  /search?q=&limit=                 -> RemoteSearchResponse { ids, mode }      (v0.25)
 //                                             403 while the cleartext LAN fallback is on (D6)
 //   GET  /tags                             -> Tag[]                          (v0.11)

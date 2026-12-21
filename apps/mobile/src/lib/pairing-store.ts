@@ -1,7 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 
-// Relative, not `@/lib/...`: jest resolves no path aliases, and `pairing-store.test.ts`
-// reaches this file.
+import { checkpointPairing, commitVaultIdChange, commitVaultPairing, getPairingReceipt, pairingWasCommitted } from '../db/vault-switch';
 import { parseStoredPairing, type StoredPairing } from './pairing-payload';
 import {
   INITIAL_PAIRING_SNAPSHOT,
@@ -9,6 +8,8 @@ import {
   type PairingSnapshot,
   type UnpairReason,
 } from './pairing-route';
+import { uuidv7 } from './uuid';
+import type { VaultPairingChoiceSnapshot } from '../db/vaultSwitchSql';
 
 // v0.21 (ADR-0032) — what the phone keeps after a successful pair.
 //
@@ -51,6 +52,36 @@ export function getPairingRevision(): number {
   return revision;
 }
 
+/**
+ * v0.37.1 round 11 (review of round 10, finding 2): which pairing a request belongs to. Unlike
+ * `revision`, it moves only when the credential changes or the same Vault's ID is re-minted.
+ * A newer LAN address or desktop name keeps the same generation.
+ * The API client binds a found route, the probe's side effects and every settings send to the
+ * value it started under, so nothing from a previous pairing reaches the new one.
+ */
+let credentialGeneration = 0;
+/** The token last read or written here; `undefined` until the first read. */
+let knownToken: string | null | undefined;
+/** Saves and clears so far, so a read that overlapped one is not taken as news. */
+let credentialWrites = 0;
+/** A staged pairing suspends every credential until its Vault transaction settles. */
+let vaultTransitions = 0;
+let pairingChangedWhileSuspended = false;
+
+function noteCredential(token: string | null): void {
+  if (knownToken !== undefined && knownToken !== token) credentialGeneration += 1;
+  knownToken = token;
+}
+
+/** Synchronous; changes when this phone's pairing credential changes. */
+export function getCredentialGeneration(): number {
+  return credentialGeneration;
+}
+
+export function isCredentialCurrent(generation: number): boolean {
+  return vaultTransitions === 0 && credentialGeneration === generation;
+}
+
 /** v0.30.2: what is known right now, with no await. Stable identity between changes. */
 export function getPairingSnapshot(): PairingSnapshot {
   return snapshot;
@@ -65,14 +96,40 @@ function publish(paired: boolean, reason?: UnpairReason): void {
   for (const l of listeners) l();
 }
 
+async function readStoredPairing(replacing = false): Promise<PairingInfo | null> {
+  const raw = await SecureStore.getItemAsync(KEY);
+  if (!raw) return null;
+  let transition: { previous?: unknown; next?: unknown; receipt?: unknown; previousReceipt?: unknown } | undefined;
+  try {
+    transition = JSON.parse(raw)?.vaultTransition;
+  } catch {
+    return null;
+  }
+  if (!transition) return parseStoredPairing(raw);
+  const next = parseStoredPairing(JSON.stringify(transition.next ?? null));
+  if (!next) return null;
+  const receipt = typeof transition.receipt === 'string' ? transition.receipt : next.deviceId;
+  const committed = await getPairingReceipt();
+  if (committed === receipt) {
+    if (replacing) await checkpointPairing();
+    return next;
+  }
+  if (transition.previousReceipt !== committed) return null;
+  return parseStoredPairing(JSON.stringify(transition.previous ?? null));
+}
+
 export async function loadPairing(): Promise<PairingInfo | null> {
   // The `deviceId` guard inside `parseStoredPairing` is the v0.21 upgrade path: a
   // blob written before this release holds a token the desktop deleted, so it is
   // treated as absent rather than as a pairing that 401s on contact.
-  const info = parseStoredPairing(await SecureStore.getItemAsync(KEY));
-  // Only the first read of the session is news; after that every change arrives
-  // through `savePairing`/`clearPairing`, which publish themselves.
-  if (snapshot.paired === null) publish(info !== null);
+  while (vaultTransitions > 0) await credentialQueue;
+  const writesBefore = credentialWrites;
+  const info = await readStoredPairing();
+  // A save or clear while this read was out already noted the newer credential.
+  if (credentialWrites !== writesBefore) return loadPairing();
+  noteCredential(info?.token ?? null);
+  // A read can also resolve a staged commit whose outcome was temporarily unreadable.
+  if (snapshot.paired !== (info !== null)) publish(info !== null);
   return info;
 }
 
@@ -85,26 +142,142 @@ export function markPairingUnreadable(): void {
   if (snapshot.paired === null) publish(false);
 }
 
-export async function savePairing(info: PairingInfo): Promise<void> {
+/**
+ * v0.37.1 round 12 (review of round 11, finding 2): one change to the stored pairing at a time.
+ * The metadata updates below read the pairing, then write it back with one field changed; a save
+ * of a new pairing that landed between their read and their write was overwritten with the
+ * previous pairing's token. Saves, clears and those read-modify-writes now take turns.
+ */
+let credentialQueue: Promise<unknown> = Promise.resolve();
+
+function inTurn<T>(change: () => Promise<T>): Promise<T> {
+  const run = credentialQueue.then(change, change);
+  credentialQueue = run.catch(() => {});
+  return run;
+}
+
+async function savePairingNow(info: PairingInfo): Promise<void> {
   await SecureStore.setItemAsync(KEY, JSON.stringify(info));
+  credentialWrites += 1;
+  noteCredential(info.token);
   publish(true);
+}
+
+// Only failures known to precede the SQLite commit may revoke the new desktop registration.
+const uncommittedPairingFailures = new WeakSet<object>();
+class PairingCommitUncertainError extends Error {
+  constructor(cause: unknown) {
+    super('Could not determine whether pairing committed', { cause });
+  }
+}
+export function pairingSaveDefinitelyUncommitted(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && uncommittedPairingFailures.has(error);
+}
+
+async function commitStagedPairing(
+  previous: PairingInfo | null,
+  next: PairingInfo,
+  receipt: string,
+  commit: () => Promise<void>,
+): Promise<void> {
+  const previousReceipt = await getPairingReceipt();
+  await SecureStore.setItemAsync(KEY, JSON.stringify({ vaultTransition: { previous, next, receipt, previousReceipt } }));
+  try {
+    await commit();
+  } catch (e) {
+    // If SQLite committed but could not checkpoint, keep the recovery envelope on disk.
+    let committed: boolean;
+    try {
+      committed = await pairingWasCommitted(receipt);
+    } catch {
+      throw new PairingCommitUncertainError(e);
+    }
+    if (!committed) throw e;
+    noteCredential(next.token);
+    return;
+  }
+  // The receipt already makes the new pairing durable. Compacting the record is optional.
+  await SecureStore.setItemAsync(KEY, JSON.stringify(next)).catch(() => {});
+  noteCredential(next.token);
+}
+
+function finishVaultTransition(): void {
+  vaultTransitions -= 1;
+  credentialGeneration += 1;
+  credentialWrites += 1;
+  if (vaultTransitions !== 0 || !pairingChangedWhileSuspended) return;
+  pairingChangedWhileSuspended = false;
+  publish(true);
+}
+
+/**
+ * Stage the approved credential alongside the old one before changing SQLite. The Vault and
+ * receipt commit together, so an interrupted transition can recover the credential that matches
+ * the surviving database. Until the commit settles, old requests cannot send or apply replies.
+ */
+export function savePairing(
+  info: PairingInfo,
+  keepUnsent: boolean | null = null,
+  confirmed?: VaultPairingChoiceSnapshot,
+): Promise<void> {
+  vaultTransitions += 1;
+  credentialGeneration += 1;
+  credentialWrites += 1;
+  return inTurn(async () => {
+    try {
+      const previous = await readStoredPairing(true);
+      await commitStagedPairing(previous, info, info.deviceId, () =>
+        commitVaultPairing(info.vaultId, keepUnsent, info.deviceId, confirmed),
+      );
+      pairingChangedWhileSuspended = true;
+    } catch (error) {
+      if (!(error instanceof PairingCommitUncertainError) && typeof error === 'object' && error !== null) {
+        uncommittedPairingFailures.add(error);
+      }
+      throw error;
+    } finally {
+      finishVaultTransition();
+    }
+  });
 }
 
 /**
  * Forget this phone's credential. `reason` is what the pairing screen tells the user:
  * `revoked` (the default) for everything the phone did not choose, `disconnected` for
- * its own Disconnect (v0.30.3).
+ * its own Disconnect (v0.30.3). A bound clear still has to match when its turn comes.
  */
-export async function clearPairing(reason: UnpairReason = 'revoked'): Promise<void> {
-  await SecureStore.deleteItemAsync(KEY);
-  publish(false, reason);
+export function clearPairing(reason: UnpairReason = 'revoked', generation?: number): Promise<void> {
+  return inTurn(async () => {
+    if (generation !== undefined && !isCredentialCurrent(generation)) return;
+    await SecureStore.deleteItemAsync(KEY);
+    credentialWrites += 1;
+    noteCredential(null);
+    publish(false, reason);
+  });
+}
+
+/** Change one field of the stored pairing, in turn with every save and clear, and only while the
+ *  stored pairing is `forToken`'s (when given). Returns whether it wrote. */
+function updateStored(
+  forToken: string | undefined,
+  change: (current: PairingInfo) => PairingInfo | null,
+): Promise<boolean> {
+  return inTurn(async () => {
+    const current = await readStoredPairing(true);
+    if (!current) return false;
+    // v0.37.1 round 11: an answer to a previous pairing's token says nothing about this one.
+    if (forToken !== undefined && current.token !== forToken) return false;
+    const next = change(current);
+    if (!next) return false;
+    await savePairingNow(next);
+    return true;
+  });
 }
 
 /** D5: update just the LAN address after a successful mDNS rediscovery. */
-export async function updateLanAddr(lanAddr: string): Promise<void> {
-  const current = await loadPairing();
-  if (!current) return;
-  await savePairing({ ...current, lanAddr });
+export async function updateLanAddr(lanAddr: string, forToken?: string): Promise<void> {
+  // v0.37.1 round 11: only into the pairing the walk that found the address belongs to.
+  await updateStored(forToken, (current) => ({ ...current, lanAddr }));
 }
 
 /**
@@ -114,18 +287,27 @@ export async function updateLanAddr(lanAddr: string): Promise<void> {
  * Adopting the new id keeps `refusedByAnotherVault` meaningful: a later genuine
  * revocation must not be mistaken for "another Vault answered".
  */
-export async function updateVaultId(vaultId: string): Promise<void> {
-  const current = await loadPairing();
-  if (!current || current.vaultId === vaultId) return;
-  await savePairing({ ...current, vaultId });
+export function updateVaultId(oldId: string, newId: string, forToken: string): Promise<void> {
+  return inTurn(async () => {
+    const current = await readStoredPairing(true);
+    if (current?.token !== forToken || current.vaultId !== oldId || oldId === newId) return;
+    const receipt = uuidv7();
+    vaultTransitions += 1;
+    credentialGeneration += 1;
+    credentialWrites += 1;
+    try {
+      await commitStagedPairing(current, { ...current, vaultId: newId }, receipt, () => commitVaultIdChange(oldId, newId, receipt));
+      pairingChangedWhileSuspended = true;
+    } finally {
+      finishVaultTransition();
+    }
+  });
 }
 
 /**
  * v0.30.3: remember what the desktop calls itself, from an authenticated `/health`.
  * Only a real change is written, so a probe per resolve costs no SecureStore write.
  */
-export async function updateDesktopName(desktopName: string): Promise<void> {
-  const current = await loadPairing();
-  if (!current || current.desktopName === desktopName) return;
-  await savePairing({ ...current, desktopName });
+export async function updateDesktopName(desktopName: string, forToken?: string): Promise<void> {
+  await updateStored(forToken, (current) => (current.desktopName === desktopName ? null : { ...current, desktopName }));
 }

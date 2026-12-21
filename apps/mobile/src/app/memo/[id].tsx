@@ -7,6 +7,18 @@ import {
   canSaveTranscript,
   editedParagraphs,
   formatDuration,
+  BACK_TO_EDIT_ACTION,
+  FROZEN_SCRIPT_NOTE,
+  OFFER_ORIGINAL_ACTION,
+  OFFER_ORIGINAL_NOTE,
+  SHOWING_ORIGINAL_NOTE,
+  STALE_ORIGINAL_NOTE,
+  answerSpellingAsk,
+  SPELLING_KEPT,
+  SPELLING_NO,
+  SPELLING_YES,
+  spellingQuestion,
+  transcriptViewOffer,
   transcriptDraft,
   transcriptLines,
 } from '@tesseract/shared';
@@ -22,13 +34,14 @@ import { Surface } from '@/components/ui/surface';
 import { shortDate } from '@/components/ui/object-row';
 import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
-import { getObject, setMemoTranscript } from '@/db/queries';
+import { getObject, learnSpelling, memoSpellingSuggestions, setMemoTranscript, setTranscriptView } from '@/db/queries';
 import { useTokens } from '@/hooks/use-tokens';
 import { isDraftTranscript, missingTranscriptLabel } from '@/lib/memo-bubble';
 import { TYPE_META } from '@/lib/object-display';
 import { textSelectionColors } from '@/lib/text-selection';
 import { showToast } from '@/lib/toast';
 import { contentParagraphs } from '@/lib/transcript-segments';
+import { useHindiScript } from '@/lib/hindi-script-store';
 import { ScrollView, TextInput, View } from '@/tw';
 
 /** Every list that shows a memo's transcript or its AI title (as `rename-title-dialog`'s
@@ -58,6 +71,10 @@ export default function MemoViewScreen() {
   const tokens = useTokens();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // v0.37.1 round 6: corrections of the last save that look like spelling fixes, to ask about.
+  const [asks, setAsks] = useState<{ word: string; latin: string }[]>([]);
+  const [answering, setAnswering] = useState<string | null>(null);
+  const { value: hindiScript } = useHindiScript();
   const [thisYear] = useState(() => new Date().getFullYear());
   const playback = useMemoPlayback(id);
 
@@ -100,12 +117,17 @@ export default function MemoViewScreen() {
     setSaving(true);
     try {
       const db = await getDb();
-      const written = await setMemoTranscript(db, id, editedParagraphs(draft));
+      // v0.37.1 round 6 (B-1): what looks like a spelling fix is asked about after the save;
+      // computed first, while the memo still shows its derived Latin.
+      const edited = editedParagraphs(draft);
+      const suggestions = await memoSpellingSuggestions(db, id, edited.join(' '));
+      const written = await setMemoTranscript(db, id, edited);
       if (!written) {
         showToast('This memo has no transcript to edit any more.');
         return;
       }
       setDraft(null);
+      setAsks(suggestions);
       void qc.invalidateQueries({ queryKey: ['note', id] });
       TRANSCRIPT_QUERY_KEYS.forEach((key) => void qc.invalidateQueries({ queryKey: key }));
       showToast('Transcript saved');
@@ -115,6 +137,53 @@ export default function MemoViewScreen() {
     } catch (e) {
       // The edit stays in the box, so nothing typed is lost to a failed save.
       showToast(`Couldn't save the transcript: ${String(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // v0.37.1 round 6 (the user's decision of 2026-12-13): "Always write <word> as '<spelling>'?"
+  // — nothing is learned without a yes, and a kept spelling applies to new memos only.
+  // Round 7 (review S6): the question stays until the spelling is stored or the answer is No;
+  // while a Yes is being stored, its buttons wait.
+  const answer = async (word: string, latin: string, keep: boolean) => {
+    if (answering !== null) return;
+    setAnswering(word);
+    const db = await getDb();
+    const r = await answerSpellingAsk(asks, { word, latin }, keep, (a) => learnSpelling(db, a.word, a.latin));
+    setAsks(r.asks);
+    setAnswering(null);
+    if (r.error) showToast(`Couldn't keep the spelling: ${r.error}`);
+    if (r.kept) {
+      void qc.invalidateQueries({ queryKey: ['learned-spellings'] });
+      showToast(SPELLING_KEPT);
+      void runSync().catch(() => {});
+    }
+  };
+
+  // v0.37.1 round 4 (the user's decision of 2026-12-12): with Devanagari chosen, an edited Hindi
+  // memo shows its kept edit or its original, by its synced view. Nothing is replaced, so nothing
+  // to confirm.
+  const offer = editing
+    ? null
+    : transcriptViewOffer(
+        hindiScript,
+        memo?.transcriptOriginal,
+        memo?.transcriptBy,
+        memo?.transcriptView,
+        transcript,
+        memo?.transcriptOriginalStale,
+      );
+  const chooseView = async (view: 'edit' | 'original') => {
+    setSaving(true);
+    try {
+      const db = await getDb();
+      await setTranscriptView(db, id, view, hindiScript);
+      void qc.invalidateQueries({ queryKey: ['note', id] });
+      TRANSCRIPT_QUERY_KEYS.forEach((key) => void qc.invalidateQueries({ queryKey: key }));
+      void runSync().catch(() => {});
+    } catch (e) {
+      showToast(`Couldn't switch the transcript: ${String(e)}`);
     } finally {
       setSaving(false);
     }
@@ -227,6 +296,41 @@ export default function MemoViewScreen() {
               )}
           </Text>
         )}
+        {/* v0.37.1 (ADR-0060, 2026-12-10): an edited Hindi transcript no longer follows the
+            Hindi script setting; say so where the user would look for the change. */}
+        {offer === 'show-original' || offer === 'back-to-edit' ? (
+          <View className="mt-3 gap-2">
+            <Text variant="caption" className="text-muted-foreground">
+              {offer === 'show-original' ? OFFER_ORIGINAL_NOTE : SHOWING_ORIGINAL_NOTE}
+            </Text>
+            <View className="flex-row">
+              <Button
+                label={offer === 'show-original' ? OFFER_ORIGINAL_ACTION : BACK_TO_EDIT_ACTION}
+                variant="primary"
+                size="sm"
+                onPress={() => void chooseView(offer === 'show-original' ? 'original' : 'edit')}
+                disabled={saving}
+              />
+            </View>
+          </View>
+        ) : offer === 'frozen' ? (
+          <Text variant="caption" className="mt-3 text-muted-foreground">
+            {FROZEN_SCRIPT_NOTE}
+          </Text>
+        ) : offer === 'stale' ? (
+          <Text variant="caption" className="mt-3 text-muted-foreground">
+            {STALE_ORIGINAL_NOTE}
+          </Text>
+        ) : null}
+        {asks.map((a) => (
+          <View key={a.word} className="mt-3 gap-2">
+            <Text variant="body">{spellingQuestion(a.word, a.latin)}</Text>
+            <View className="flex-row gap-2">
+              <Button label={SPELLING_YES} variant="primary" size="sm" disabled={answering !== null} onPress={() => void answer(a.word, a.latin, true)} />
+              <Button label={SPELLING_NO} variant="ghost" size="sm" disabled={answering !== null} onPress={() => void answer(a.word, a.latin, false)} />
+            </View>
+          </View>
+        ))}
       </ScrollView>
     </KeyboardAvoidingView>
   );

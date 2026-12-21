@@ -18,7 +18,7 @@
 
 // Relative, not `@/`: jest resolves this file too, and every other tested module
 // here imports its siblings relatively.
-import type { TranscriptBy } from '@tesseract/shared';
+import { isWrongScriptMessage, type TranscriptBy } from '@tesseract/shared';
 
 import { needsWhisper, parseStage, type PipelineStep } from '../ai/pipelineStage';
 
@@ -37,12 +37,23 @@ export interface MemoBubbleInput {
   syncedTags: string[];
   /** v0.31.10: who wrote the transcript (`transcript_by`). */
   transcriptBy: TranscriptBy | null;
+  /** v0.37: why no installed speech model may transcribe this memo (its capture languages are
+   *  not covered), or null. Shown on the waiting line, which still opens AI setup. */
+  speechWaitReason?: string | null;
+  /** v0.37: the stored `pipeline_error`, so a saved-but-incomplete transcript
+   *  (`INCOMPLETE_TRANSCRIPT_REASON`) can be told from a failure. */
+  pipelineError?: string | null;
 }
 
 export type MemoStatus =
   | { kind: 'working'; step: PipelineStep }
   | { kind: 'failed'; step: PipelineStep }
-  | { kind: 'needsModel'; step: PipelineStep };
+  /** v0.37: the transcript is saved but the engine stopped early; a tap transcribes again. */
+  | { kind: 'incomplete'; step: PipelineStep }
+  /** v0.37.1: the transcript stayed in a script none of the memo's languages use, so nothing was
+   *  stored. A plain line ("Couldn't transcribe this memo in Hindi.") and "Transcribe again". */
+  | { kind: 'wrongScript'; step: PipelineStep }
+  | { kind: 'needsModel'; step: PipelineStep; reason?: string };
 
 export interface MemoBubbleView {
   /** The one line under the memo saying what the phone is still doing, or null. */
@@ -56,6 +67,42 @@ export interface MemoBubbleView {
   draftTags: boolean;
   /** v0.31.10: whether the shown transcript is the phone's draft ("Draft" label). */
   draftTranscript: boolean;
+  /** v0.37: whether the shown transcript is marked incomplete ("Incomplete" label). */
+  incompleteTranscript: boolean;
+  /** v0.37 (ADR-0058, 2026-12-08): whether to offer "Transcribe again" / "Keep this text":
+   *  the text is Incomplete and the step is not running (first stop or a failed re-run). */
+  incompleteActions: boolean;
+}
+
+/**
+ * v0.37 (plan step 4, the user's decision of 2026-12-08): the reason a Phone-mode memo's
+ * cut-short transcript is saved with (`APPLY_INCOMPLETE_TRANSCRIPT_SQL`). It says what stopped
+ * the run; the mark itself is `transcript_by = 'mobile_partial'`, which a later failed re-run
+ * leaves in place while it replaces this reason with its own (review finding 3).
+ */
+export const INCOMPLETE_TRANSCRIPT_REASON =
+  'The transcription stopped early, so the saved text may be incomplete. The recording is kept.';
+
+/** Whether the saved transcript is marked incomplete (`'mobile_partial'`), whatever the step's
+ *  latest error says. */
+export function isIncompleteTranscript(transcriptBy: TranscriptBy | null | undefined, hasTranscript: boolean): boolean {
+  return hasTranscript && transcriptBy === 'mobile_partial';
+}
+
+/** Whether the step's failure is only the first stop that saved the incomplete text (not a red
+ *  failure): a failed transcribe step whose reason is still `INCOMPLETE_TRANSCRIPT_REASON`. */
+export function isIncompleteTranscriptMark(stage: string | null, pipelineError: string | null | undefined): boolean {
+  if (stage === null || pipelineError !== INCOMPLETE_TRANSCRIPT_REASON) return false;
+  const { step, failed } = parseStage(stage);
+  return failed && step === 'transcribe';
+}
+
+/** v0.37.1: whether the step failed because the transcript stayed in the wrong script
+ *  (`WrongScriptError`): a plain line, not a red failure. */
+export function isWrongScriptMark(stage: string | null, pipelineError: string | null | undefined): boolean {
+  if (stage === null || !isWrongScriptMessage(pipelineError)) return false;
+  const { step, failed } = parseStage(stage);
+  return failed && step === 'transcribe';
 }
 
 /**
@@ -100,9 +147,16 @@ export function memoBubbleView(input: MemoBubbleInput): MemoBubbleView {
     const { step, failed } = parseStage(stage);
     const modelReady = needsWhisper(step) ? input.whisperReady : input.qwenReady;
     status = failed
-      ? { kind: 'failed', step }
+      ? isIncompleteTranscript(input.transcriptBy, input.hasTranscript) &&
+        isIncompleteTranscriptMark(stage, input.pipelineError)
+        ? { kind: 'incomplete', step }
+        : isWrongScriptMark(stage, input.pipelineError)
+          ? { kind: 'wrongScript', step }
+          : { kind: 'failed', step }
       : !modelReady
-        ? { kind: 'needsModel', step }
+        ? needsWhisper(step) && input.speechWaitReason
+          ? { kind: 'needsModel', step, reason: input.speechWaitReason }
+          : { kind: 'needsModel', step }
         : { kind: 'working', step };
   }
 
@@ -130,5 +184,12 @@ export function memoBubbleView(input: MemoBubbleInput): MemoBubbleView {
     tags,
     draftTags: aiEnrichedBy === 'mobile_draft',
     draftTranscript: body === 'transcript' && isDraftTranscript(input.transcriptBy, input.hasTranscript),
+    // The label follows the saved text, not the step: a re-run that failed for another reason
+    // shows its failure line under the still-incomplete text.
+    incompleteTranscript: body === 'transcript' && isIncompleteTranscript(input.transcriptBy, input.hasTranscript),
+    incompleteActions:
+      body === 'transcript' &&
+      isIncompleteTranscript(input.transcriptBy, input.hasTranscript) &&
+      (status?.kind === 'incomplete' || status?.kind === 'failed' || status?.kind === 'wrongScript'),
   };
 }

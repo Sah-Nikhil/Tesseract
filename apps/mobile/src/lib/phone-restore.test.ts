@@ -552,7 +552,8 @@ describe('v0_35 round 7: the module maps stay small (N5)', () => {
       ...restoreDeps(createNoteDrafts(), []),
       restore: () => Promise.resolve({ kind: 'failed', reason: 'offline' }),
     });
-    expect(gate.size()).toBe(1);
+    // An interrupted request may have changed the desktop, so its snapshot fence stays.
+    expect(gate.size()).toBe(2);
   });
 
   it('the draft store forgets a note once it is closed with nothing unsaved', async () => {

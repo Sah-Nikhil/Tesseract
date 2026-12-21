@@ -78,9 +78,11 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **The phone's notes know their Vault** (v0.31.15, ADR-0051): `sync_meta`
   `tesseract.dataVaultId`, in the database because the pairing is forgotten on Disconnect.
   A code for another Vault, with notes on the phone, is asked about on the pairing screen
-  *before* `POST /pair`; the phone is emptied only *after* the desktop approved and *before*
-  `savePairing` (which starts a sync). The statements are `db/vaultSwitchSql.ts`, run against
-  the real schema in `scripts/lib/vault-switch-sql.test.ts`; change them there first.
+  *before* `POST /pair`. After approval, `savePairing` suspends the old credential and stages the
+  new one in SecureStore. `db/vaultSwitchSql.ts` commits the Vault change and the pairing receipt
+  together before `savePairing` publishes the new pairing and starts sync. Recovery picks the
+  credential that matches the committed Vault. The SQL tests use the real schema in
+  `scripts/lib/vault-switch-sql.test.ts`.
 - **Disconnect warns while the phone works** (v0.31.15): the sheet reads `isSyncing`,
   `isPipelineRunning` and `downloadsInFlight` when it opens (`lib/disconnect-guard.ts`). A new
   kind of background work that Disconnect would cut off belongs in that list.
@@ -174,8 +176,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `status()` while it already says "recording". A rebuilt Stream over a live recording
   left the mic idle and every tap failing with `ALREADY_RECORDING`. `useMemoRecorder`
   reads `AudioStudioModule.status()` once on mount and before each start, and on an
-  orphan (or that error code) stops it and keeps its audio as a memo through
-  `saveToMemos`. The rules are the pure `lib/recorder-recovery.ts`. Never poll `status()`.
+  orphan (or that error code) stops it and keeps its audio as a memo through the finishing
+  record (`startFinishStopped`, v0.37). The rules are the pure `lib/recorder-recovery.ts`. Never
+  poll `status()`.
 - **Asking for a permission is separate from declaring it.** `POST_NOTIFICATIONS` must be
   requested at run time on Android 13+. `lib/notifications.ts` asks on each mic press while
   it's denied, and on the Whisper download. audio-studio's `showNotification` is set only when
@@ -219,7 +222,8 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   v0.31.1). A native model promise can fail to settle (whisper.rn drops one silently in its
   shutdown paths), and without a deadline that parked the drain with the service up for
   80+ min. A timed-out step ends the drain rather than moving on, so two models are never
-  loaded at once. Keep every deadline under the wake lock's 2 hours.
+  loaded at once; the drain then restarts itself after the memo's retry wait, at least 30 s
+  (`resumeAfterTimeoutMs`, v0.37), unless the user pressed Stop. Keep every deadline under the wake lock's 2 hours.
 - **The queue logs to logcat** (v0.31.29): `pipeline:` lines next to `sync:` ones, for every
   drain, pass, wait and step. A new decision in the loop gets a `trace` line.
 - **The service is declared twice** — in the committed `android/` manifest and in
@@ -236,6 +240,15 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `patches/whisper.rn@0.7.4.patch`, registered in the **root** `package.json`; upgrading
   whisper.rn means re-making that patch for the new version, or the option is silently ignored.
   Measurements: `docs/research/voice-transcription/WHISPER_WINDOW_RESEARCH.md`.
+- **whisper.rn's segment text is repaired before it reaches JS** (one-tap AI setup lab, 2026-12-05):
+  whisper.cpp returns raw token bytes, a segment can start or end mid-character (Devanagari is
+  3 bytes), and Hermes' `createFromUtf8` silently stops at the first ill-formed byte, so one stray
+  byte blanked a transcript or cut it short. The same patch (`readSegments` in
+  `RNWhisperJSI.cpp`) moves a split character into the later segment and drops any byte still
+  ill-formed; well-formed text passes byte for byte. It also adds a lab-only `noTimestamps`
+  option (`runWhisper(…, { noTimestamps })`); shipping calls never set it. Evidence and native tests (local scratch,
+  not committed): `tmp/whisperrn-utf8/`; KNOWN_ISSUES.md § "whisper.rn dropped text after a
+  stray byte".
 - **A short-window transcript is a draft** (v0.31.10, ADR-0049): the transcribe step writes
   `transcript_by = 'mobile_draft'` when `isDraftWindow(audioCtx)`, else NULL; the push sends
   only that value; the desktop's `'desktop'` transcript replaces it on the pull, and
@@ -273,6 +286,341 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **A transcript the user edited is theirs** (v0.31.31, ADR-0049/0054): `EDIT_TRANSCRIPT_SQL`
   (never the title, `'user'`, timings cleared) is the only writer, and `APPLY_TRANSCRIPT_SQL`
   never writes over it. Segments are pushed only when there are some, never `null`.
+- **Nor does the phone's step replace the desktop's** (v0.37, `TRANSCRIPT_KEPT` =
+  `'user'` or `'desktop'`): a late Both-mode draft or partial keeps the desktop's text, lines,
+  version and push flag; a speech step on a desktop-transcribed memo is ended each pass
+  (`SUPERSEDE_DESKTOP_TRANSCRIBED_SQL`, its WAV deleted) and skipped by the queue reads.
+- **A transcript write is a new version** (v0.37): both transcript applies and "Keep this
+  text" set `modified_at = modified_at + 1` (`NEXT_PHONE_VERSION`, never the wall clock) with
+  `needs_push`, so a stale push ack (`CLEAR_OBJECT_PUSH_SQL`) cannot clear newer words
+  (`scripts/lib/speech-transcript-versions.test.ts`), and the phone's push never becomes the
+  newest write on the desktop (where it would take back a title the user typed there; the
+  desktop orders the phone's transcript fields by `phone_transcript_at` instead).
+- **An incomplete transcript is flagged, synced and resolved** (v0.37, ADR-0058 2026-12-08):
+  `'mobile_partial'` is pushed (`pushedTranscriptBy`); the desktop shows it and makes no title
+  from it. The bubble offers "Transcribe again" (`retryPipelineStage` on the kept WAV) and "Keep
+  this text" (`KEEP_PARTIAL_TRANSCRIPT_SQL`, then the WAV is deleted and the title drafted). The
+  pull clears the mark when the desktop serves none (`PULL_TRANSCRIPT_BY_SQL`: auto-accept or a
+  desktop transcript), and `SUPERSEDE_ACCEPTED_ELSEWHERE_SQL` then ends the kept step. The
+  threshold (`partialAcceptAfter`) is the desktop's Vault-level setting, cached and written back
+  by `lib/partial-accept-store.ts` (the generic `lib/synced-setting.ts`, the mode's rules) on
+  every `/health` probe; the desktop runs the clock.
+- **A recording cut off by the app's end waits on the Stream; in doubt, keep the audio**
+  (v0.37, ADR-0058 2026-12-12 + fix round 1; replaces the 2026-12-08 auto-rescue, which looked
+  for `recording_<ms>_<uuid>.wav` and never found anything: audio-studio names each file
+  `<filename>.wav` / `.m4a` in the files dir, a fresh UUID per file when no `filename` is
+  given). Every start passes `filename: partStem(…)` and `beginRecording` writes
+  `recorder-state.json` (pid, token = stem, `lastPart`) **before** the native start, then sets
+  the token as the process-state summary and starts `RecorderTaskWatchService` (pipeline-service,
+  never transcribe-cpp: its sources are a build hash). **A failed state write throws and nothing
+  starts.** Discard happens only on unambiguous evidence for that part (`killVerdict`): its own
+  process's exit record (pid + main process + `summary === token` + after its start) with
+  `REASON_USER_REQUESTED` and a "remove task" / "from pid N" description, or the swipe marker
+  (`files/recorder-task-removed`: token, pid, near the WAV's last write). Everything else keeps
+  it: package/component/user changes, `USER_STOPPED`, unknown wording, no record, API < 30, and
+  any file without a pid/token (earlier builds, a lost state file). Nothing is settled while
+  `AudioStudioModule.status()` is unreadable (`nativeKnownClosed`: unknown = open). Finish is a
+  `FinishingPlan` with the memo's object/attachment ids written before any move:
+  `placeFinishing` (moves / joins through a temp file checked for its exact length, repairs a
+  single part's header first) → `onMemo` writes only missing rows (`captureRowsExist`) →
+  `ackFinishing` deletes the sources and forgets the record; the next launch replays a record
+  left behind. A stop with no result is kept (`parkActive`), never deleted by its persisted
+  name; a part is dropped only when its own header says < 1 s. Failed deletes go to
+  `pendingDeletes` and are retried, never re-adopted; a part number is never reused. A manifest
+  entry naming any file outside its session's grammar is quarantined. An earlier build's AAC
+  is never paired with a WAV by name. Rules: the pure `lib/recording-interrupt.ts`; the file work
+  `lib/recorder-session.ts`, run for real against an in-memory files dir with fault injection in
+  `scripts/lib/recorder-session-faults.test.ts`; header and join on the real fixture in
+  `scripts/lib/crashed-recording.test.ts`. Every decision logs `recorder:` lines
+  (`adb logcat -s TesseractShare`). On a phone: `adb shell am force-stop` should log a
+  "from pid" description (discarded); see `mobile_test.md` § v0.37.
+- **A step deletes a WAV only through `releaseWav`** (v0.37 fix round 4, `db/wavRelease.ts`):
+  never one that is also the memo's attachment (an interrupted recording, an orphan with no AAC) —
+  that file is the recording. `scripts/lib/wav-release.test.ts` runs every path and scans for
+  any other delete. Such audio is uploaded as `audio/wav` (`audioMimeForPath`).
+- **The Incomplete mark is pushed only to a desktop that knows it** (`desktopTakesPartialMark`:
+  `/health` serves `partialAcceptAfter`), and the pull never adopts it onto a memo not marked
+  here, and clears it on a NULL only from such a desktop (`pullTranscriptBySql(desktopKnowsMark)`,
+  every `upsertFromServer` call passes `partialMarkKnownNow()`). A hand edit
+  (`EDIT_TRANSCRIPT_SQL`) ends any held transcribe step, and a step's failure is written only over
+  the stage it started from (`RECORD_PIPELINE_FAILURE_SQL`).
+- **A Hindi transcript is stored twice** (v0.37.1, ADR-0060 amended 2026-12-10):
+  `transcript_original` (the engine's Devanagari, JSON text + lines) and the shown words in
+  `content` / `content_text` / `transcript_segments`, in the synced `hindiScript`
+  (`lib/hindi-script-store.ts`). The transcribe step goes through `recognizerTranscript`;
+  `rederiveTranscripts` rewrites the shown copy after each pull and on a setting change, with no
+  `modified_at` and no `needs_push` (the desktop re-derives its own). Never write a memo's
+  `content` from a recognizer without its original, and never over a `'user'` transcript.
+  `scripts/lib/hindi-transcript-sync.test.ts` runs the real statements.
+- **The words carry their own version** (v0.37 fix round 6, review N-a): `transcript_edited_at`
+  (`MIGRATION_17`, which backfills `modified_at` for pushed `'user'` rows) is set by `EDIT_TRANSCRIPT_SQL` and by the pull (`PULL_TRANSCRIPT_EDITED_AT_SQL`)
+  and pushed as `transcriptVersion` with a `'user'` transcript (`pushedTranscriptVersion`). A rename
+  moves only `modified_at`, so the desktop keeps its newer edit of the words. A `'user'` push
+  answered with other `'user'` words is adopted at once (`desktopKeptItsTranscript` with contents).
+  `scripts/lib/transcript-version.test.ts` runs the scenario on the real schema.
+
+## One-tap AI setup (ADR-0058, `docs/plans/one-tap-ai-setup.md`)
+
+- **One resolver decides which model file loads** (`ai/setup/resolver.ts`): the queue's
+  readiness check, the transcribe and title steps, the Stream bubble and Settings all ask it.
+  Never build a model path anywhere else. Only *verified* files count: exact size plus a SHA-256
+  record matching size and mtime. A pre-setup download is hashed once at launch
+  (`verifyInstalledFiles`) before anything loads it.
+- **Speech has three slots** (`ai/setup/setupState.ts`): active, candidate (on trial), previous.
+  A verified replacement is a trial; only a successful load at an ordinary job makes it active,
+  and a failed trial load falls back to the active model *in the same job*. A failed load of the
+  active model changes nothing (the queue's normal retries apply). A trial marker
+  (`trialSession`) is flushed to storage before the trial load; one left by an earlier process
+  (the load killed the app) counts as a failed load, so a crashing model is never retried.
+- **Promotion is one native `rename(2)`** (`renameFileAtomic`, `DeviceProbe.kt`). Never
+  `File.move(…, { overwrite: true })` over a model: it deletes the destination first.
+- **The install queue is app-lifetime and persisted** (`ai/setup/installer.ts`, AsyncStorage
+  `tesseract-ai-setup`): staged files in `models/.staging/<id>.part` resume by byte offset; it
+  waits (never fails) for Wi-Fi when Wi-Fi-only is on, a connection, and memory pressure —
+  never for the desktop: the queue is built for the stored mode, and a later Desktop answer
+  drops the job (`followMode`). A job dropped by a mode change or a new setup stops its
+  transfer and keeps its partial (`transferAfterChange`); only the user's Cancel deletes it,
+  and the Cancel is kept in `optOut` until setup is applied again. Desktop mode queues nothing
+  new but keeps models older queued memos need. A deferred hash of a pre-setup file (low
+  memory, a hash error) re-arms itself (`verifyRecheckDelayMs`), job or no job.
+- **Writers wait for the real read of the setup record** (`setupStore.hydrated()`); only
+  capture-path readers use `ready()`'s timeout. A change made before the read lands is
+  replayed over the stored record, never written over it.
+- **The ranker and catalog are shared** (`packages/shared/src/speech-setup.ts`); the baseline
+  Whisper is read from `packages/shared/ai-setup/whisper-turbo.json`, never restated.
+  `SPEECH_MEASUREMENTS` holds recorded lab runs only (since v0.37 the December 2026 lab rows on
+  the Nothing Phone (3a) Pro, each naming its run files in `source`); a phone with no applicable
+  row keeps the conservative rules. The title model is queued only with a recorded fit
+  (`TITLE_MEASUREMENTS`), else it stays a manual download.
+- **A speech candidate is a (runtime, model) pair** (v0.37, ADR-0058's 2026-12-07 amendment):
+  `SpeechCandidate.runtime` (`'whisper.rn' | 'transcribe.cpp'`) and `kind` (`whisper`,
+  `parakeet-tdt`, `nemotron-asr`); the same model on two runtimes is two ids. A measurement
+  counts only on its exact native build (`WHISPER_RN_BUILD`: version + patch hash;
+  `TRANSCRIBE_CPP_LAB_BUILD`: commit + CPU flags; production transcribe.cpp:
+  `transcribeCppProductionBuild(variant)`, pin + abort-hook revision + `TRANSCRIBE_CPP_WRAPPER_HASH`
+  (the module's own C++/JNI/Kotlin/CMake, `scripts/lib/transcribe-cpp-wrapper-hash.ts`) + the
+  loaded variant's `-march`), and only when the phone declares that build:
+  `phoneSpeechRuntimes(variant)` (`ai/setup/artifacts.ts`), which the device check fills from
+  `transcribeCpp.info()` via `declaredTranscribeCppVariant` (the loaded variant, else none after a
+  `loadError`, else auto; never `version()`: it loads a library and fixes the variant) into
+  `profile.runtimes`. Editing anything under `modules/transcribe-cpp/android/src/main/` or its
+  CMake changes the build: `speech-runtime-build.test.ts` fails until the hash is updated, and
+  rows on the old string stop counting (the 2026-12-08 WAV-reader fix moved it to
+  `0d8fbe94c46c`: lab-8/lab-9 rows no longer count; lab-10 rows for the armv8 and dotprod variants are loaded since 2026-12-09, so Nemotron is installable; the i8mm rows were dropped with that build on 2026-12-10). SraVaani 1.0 (`tc-sravaani-1.0-q8_0`: kind `parakeet-tdt` on transcribe.cpp, hosted at `V3SPER/sravaani-1.0-gguf`, public since 2026-12-09; the release preflight's `downloads:check` fails on any pinned model URL that does not answer anonymously, as a private repo's 401 would) has lab-10 rows for both variants too and is the Hindi-only pick; its MIT text, credit and citation are `MODEL_NOTICES` (`packages/shared/src/model-notices.ts`, Settings → About → Model notices). The toolchain (module `build.gradle` + the NDK version
+  from React Native's version catalog) is `TRANSCRIBE_CPP_TOOLCHAIN_HASH`; while it equals
+  `TRANSCRIBE_CPP_TOOLCHAIN_BASELINE` (the lab-8/9 toolchain) the string has no toolchain part,
+  otherwise `+tc.<hash>`. Rows in the extract are keyed by (candidate, `runtimeBuild`), so a lab
+  row and per-variant production rows coexist; stopped-early clips never count toward speed. A candidate
+  measured only on another build of its runtime is filtered with "… has not been measured on this
+  build of transcribe.cpp yet." and the language note "Hindi needs transcribe.cpp, whose build in
+  this app has not been measured yet."; a transcribe.cpp candidate is installable only once a row
+  on a production build exists (`phoneSpeechCandidatesFor`). `scripts/lib/speech-runtime-build.test.ts` fails when the patch or the
+  pinned version changes: re-measure, then update the build string. Other runtimes' candidates
+  are filtered with a stated reason, plus "Hindi needs the transcribe.cpp runtime, not in this
+  build." (`speechLanguageGapNotes`, also shown under the language picker). Only
+  `PHONE_SPEECH_CANDIDATES` are installable, resolvable or listed in Settings. Never wire the lab's
+  `TranscribeLab` into production (the lab itself no longer calls it).
+- **Wait is ranked on the cohort self-tuning measures**: lab speech clips of 15 s or more
+  (`computeRtfFull`), per language where measured (`computeRtfFullByLanguage`; a language set is
+  the mean of its languages), so the memo correction compares like with like. Every row is
+  recomputed from `docs/research/voice-transcription/phone-lab-2026-12-rows.json` by
+  `scripts/lib/speech-measurements-extract.test.ts`.
+- **A memo only goes to a model covering its capture languages** (v0.37). The resolver narrows
+  every slot, trial fallback included, to `speechIdsCovering(installed, memo languages)`; the
+  queue's readiness, the transcribe step and the Stream bubble (`readiness.speechCoverage`) all
+  ask with the memo's `speech_languages`. Uncovered (`memoCoverage.ts`): Phone mode waits with
+  the reason on the bubble; a covering download or no model at all waits; Both mode is handed to
+  the desktop (`HAND_TO_DESKTOP_SQL`, `desktop_pending`, as if captured in Desktop mode).
+  Parakeet never writes a Hindi memo.
+- **A choice no model fits is said and kept** (`setupState.speechUnavailable`, set by
+  `commitApply`, refreshed at launch for an existing setup by `availabilityAfterCheck`, shown
+  only while it matches the stored languages and slider): Continue toasts it
+  (`unavailableToast`), Settings' headline reads "No model for your languages".
+- **The transcribe step routes through the engine registry** (`speechEngine.ts`, keyed
+  `<runtime>/<kind>`; `PRODUCTION_SPEECH_ENGINES` in `ai/transcription.ts`): Whisper →
+  `runWhisper`, Parakeet TDT → `runParakeet` (whisper.rn's `initParakeet`, the lab's settings:
+  CPU, `audioCtx: 0`, default threads, no language), Nemotron and SraVaani → `runTranscribeCpp`
+  (`ai/transcribeCppSpeech.ts`, pure, jest-tested; production module, auto variant, whisper.rn's
+  default threads, the memo's decode language only in the candidate's `'native'` hint mode and in
+  the GGUF's own `general.languages` spelling — Nemotron is `'none'` and sends no language, by
+  the 2026-12-10 phone A/B; SraVaani `'native'` —, word-grouped lines, `audioCtx: 0`; failures by
+  `transcribeCppFailureKind`; threads are the lab's `whisperRnDefaultThreads`; a load result with
+  an unknown `libraryVariant` is `ERR_TRANSCRIBE_CPP_RESULT`). A `partial` decode returns
+  `incomplete`: in Both mode a draft (`transcriptByAfterPhone(…, { incomplete })`); in Phone mode
+  (`keepsWavForRerun`) the text is saved with a mark and the WAV kept
+  (`APPLY_INCOMPLETE_TRANSCRIPT_SQL`: `transcript_by = 'mobile_partial'` — the mark, pushed so
+  the desktop shows it, cleared by a pull that serves none — plus a terminal `transcribe:failed` with
+  `INCOMPLETE_TRANSCRIPT_REASON`); the bubble labels the text "Incomplete" whatever the step's
+  latest error, and it offers "Transcribe again" / "Keep this text" (the user's decision of
+  2026-12-08; see the Background transcription bullets). The timing record
+  carries `partial` (skipped by the speed learning), `languageIgnored`, and after an engine bug
+  `fellBackFrom` / `engineError`. transcribe.cpp `AUDIO` / `TOO_LONG` become `UnusableAudioError`
+  (the step fails at once, `stageAfterFailure`, reason on the bubble); `ARGS` becomes
+  `EngineCallError` (same-job fallback to a covering model on another runtime,
+  `resolveSpeechOnOtherRuntime`, no slot change). A run's build is `transcribeCppRunBuild`: the
+  production string only when the loaded library's `version()` names the pinned commit and the
+  abort hook, else `+override`. The error classes live in the pure
+  `ai/speechErrors.ts`. parakeet.cpp stamps its one segment t0 = 0,
+  t1 = encoder frames, so a Parakeet memo stores one whole-memo line (`wholeMemoSegment`) and its
+  candidate has `perLineTimings: false`; it reports `audioCtx: 0`. A candidate with no engine
+  throws `ModelLoadError`, so a trial of it falls back like a bad file.
+- **A step deadline stops the model and blocks late writes** (v0.37, `ai/stepAbort.ts`):
+  `withDeadline(…, onTimeout)` aborts the step's `StepAbort`; `runEngineCall` calls the native
+  job's `stop`, discards a result that still arrives and releases the context once the job
+  settles; `transcribeAudio` skips trial promotion/verdicts and the timing log after it; the
+  pipeline checks `abort.throwIfAborted()` before every apply and the WAV delete. Speech and
+  title calls queue behind one `modelGate`, so the next model never loads beside a context that
+  has not been released (a call that never settles keeps the gate; later steps time out instead).
+- **Setup asks which languages the user speaks** (ADR-0060, `setupState.languages`, English
+  preselected; an old record reads as `['en']`). The ranker keeps only models covering every
+  chosen language, scores them on the geometric mean of their word error, and drops any above
+  `maxLanguageErrorPct` in one of them (so an `.en` file is out once Hindi is chosen).
+  `transcribeAudio` decodes in `speechDecodeLanguage(languages)`: one language forced, several
+  `'auto'`. A language change is applied like a slider change. Mixed Hindi-English is not
+  offered: `mixedHiEnWerPct` is a measurement slot only, and the picker says so.
+- **A memo's languages are fixed at capture and pushed** (v0.37, ADR-0060). `createCapture`
+  writes `objects.speech_languages` (`MIGRATION_16`, JSON codes, `db/speechLanguages.ts`) for a
+  voice memo; the queue read hands it to `transcribeAudio(wav, { languages })` — never
+  `setupStore.get().languages`, for the mode-at-capture reason. Unlike that column it **is** in
+  the push (`pushedSpeechLanguages`), so the desktop finalises in the same languages. NULL reads
+  as `['en']`. `scripts/lib/speech-languages-at-capture.test.ts` scans the wiring.
+- **Roles follow T3 Code with phone budgets** (`assignRoles`, `SPEECH_POLICY`): wait is seconds
+  per audio minute (cold load + compute). Balanced = lowest cost within 60 s/min, Fast = most
+  accurate quicker than Balanced within 20, Accurate = most accurate better than Balanced
+  within 180; one role per model; an empty role uses Balanced's model and says why. A model
+  without per-line timings costs `noTimingsPenaltyPct` and setup warns tap-to-play won't work.
+- **The phone's memos can suggest another model, never switch to it** (plan step 6,
+  `ai/setup/speedTuning.ts`, pure; `speedOffer.ts` binds it). Three or more full-window memos of
+  15 s or more (no trial, no thermal throttling; `TranscribeDetail.trial` / `thermalStatus`)
+  give a measured wait; the shared `correctForObservedSpeed` scales every candidate by measured
+  ÷ estimated and re-ranks. The card appears in AI setup when the model changes and the speed
+  is more than 25% off this class's own lab figure (exceptions in the plan). A decline is kept in
+  `speedOfferDeclined` (setup record, still version 1: a bump would make an older build drop the
+  record). Worked out when a screen using `useAiSetup` opens, never at launch. The card's
+  buttons take the offer *their render* drew (`status.offer.offer`), never the store's slot.
+  Apply's decision is the pure `ai/setup/applyPlan.ts`: an acceptance writes nothing up front
+  and is re-checked at the commit (`commitApply`), and selection, queue and `speedCalibration`
+  change in one `setupStore.update`, after every await and on one synchronous mode snapshot
+  (`runApply` / `runFollowMode`: queue counts first, then `modeNow()`). A transcribe timing
+  records the memo's capture `languages` (`TranscribeDetail.languages`; absent = `['en']`), and
+  speeds are learned only from memos of the chosen language set. The log's read merges early
+  records (`ai/timingStore.ts`) instead of racing them.
+- **An existing setup changes only while no memo is transcribing** (v0.37, ADR-0058
+  2026-12-10, `ai/setup/changeGate.ts`): slider, languages, Apply and Switch are disabled with
+  the live count (`useSpeechChangeGate`) and `runApply` returns `queue-busy`. What counts is
+  `countsTowardSpeechQueue` (speech step, retries included, runnable now; never `…:failed`,
+  `mold`, desktop-transcribed or uncovered memos, which could hold the gate for ever). The model
+  is resolved inside `modelGate.run`, so a swap waits for the memo in progress; keep it there.
+- **The previous model's file goes once the new one has proven itself** (v0.37, ADR-0058
+  2026-12-10): `speech.activeProven` is set by the first *complete* transcript the active model
+  saves — `applyTranscript` must report `applied` (its `RETURNING`): a user's or desktop's
+  transcript kept by the write proves nothing — (`reportSpeechTranscribed`) and cleared by every
+  promotion. The order and checks are the pure `ai/setup/retireRunner.ts` (jest drives every
+  failure window); `installer.settlePreviousSpeechModel(modelGate)` binds it, called at drain
+  start, after such a step and at drain end. The intent (`speech.retiring`) must be acknowledged
+  by storage (`setupStore.commit()` / `durable()`; `flush()` swallows failures and is not
+  enough) before any delete, outside the model gate; a failed or stalled write puts the model
+  back as the fallback (`retireAborted`). Only the final step runs in `modelGate` *and* the
+  speech-queue lock (`db/speechQueueLock.ts`, which `retryPipelineStage` and
+  `retryAllStuckPipeline` take too): the queue is read again, and a memo that would run needing a
+  language only the old model covers (`memosNeedingRetiring`) calls the delete off; then file and
+  staged partial go, and the intent and hash record only once both are gone. Rules: the pure
+  `previousRetireDecision` / `retireAction` (`setupState.ts`); never a file the active,
+  candidate, selection, a queued job or the title model names (by file name). The resolver
+  ignores a `retiring` model, but setup's ranking and Apply count its verified file
+  (`setupInstalledSpeechIds`), and choosing it again clears the intent in the same update
+  (`applySelection`). Any new way to put a memo back in the speech queue takes
+  `speechQueueLock`. Delete a model file nowhere else but here and Settings'
+  `removeInstalledModel`.
+- **A model becoming usable bumps `modelsGeneration()`** (`ai/setup/readiness.ts`): a running
+  drain re-tries rows it skipped, and a trigger arriving while a drain ends is re-run
+  (`rerunRequested`). Ownership is untouched: `transcriptByAfterPhone(modeAtCapture, audioCtx)`.
+- **Lab benchmark** (`ai/setup/labBenchmark.ts`, Diagnostics): only in a bundle built with
+  `EXPO_PUBLIC_TESSERACT_LAB=1` *and* installed as a `.test` app id. It runs every `labCatalog.ts`
+  model found in `files/lab/` on three engines (Whisper through `runWhisper`, the shipping path;
+  whisper.rn's Parakeet; transcribe.cpp through `runTranscribeCpp` on the production module, with
+  `variant=` forcing its CPU build and each row naming `runtimeBuild` / `libraryVariant`; a clip
+  is aborted at `labTranscribeCppClipLimitMs`, and its row lands only once native code freed the
+  model) over the English and Hindi clips in
+  `fixtures.json`, each decoded in its clip's language; a model lacking the language skips the
+  clip (`skipped: 'language'`). It writes `results-<startedAt>.json` + `meta-<startedAt>.json`
+  (never overwritten) for `tmp/ai-setup-benchmark/score.py`, which scores WER/CER per language and
+  the ranker's geomean; it holds the pipeline while it runs. `tesseract://diagnostics?run=1`
+  starts a run (`&only=<lab id>`, `&variant=armv8|dotprod`; any other `variant` is refused on screen and nothing starts); `tmp/ai-setup-benchmark/run-lab.ps1`
+  (`-Only`, `-Variant`) pushes one model at a time and drives it.
+  A fourth engine, `whisper.rn/whisper-vadchunk` (entries with `vadChunk`), cuts each clip at
+  pauses with Silero VAD (`vadChunkPlan.ts`, a port of the PC reference `vad_lines.py`, pinned by
+  jest) and decodes each piece without timestamps, one line per piece; it needs `LAB_VAD_MODEL`
+  pushed into `files/lab/` by hand (it is not a catalog entry, so `run-lab.ps1` never deletes it).
+
+## transcribe.cpp module (v0.37, ADR-0058's 2026-12-07 amendment)
+
+- **`modules/transcribe-cpp/` is the production transcribe.cpp runtime** (Android arm64 only).
+  Call it only through `ai/transcribeCpp.ts` (`load` / `transcribe` / `release`,
+  `transcribeOnce`, `engineCall` for `runEngineCall`); the logic and its jest tests are
+  `ai/transcribeCppCore.ts`. It loads with `requireOptionalNativeModule`, so a build without
+  it rejects with `ERR_TRANSCRIBE_CPP_UNAVAILABLE`, never crashes. It is not the lab's
+  `TranscribeLab`, which stays lab-only.
+- **The source is fetched, never committed.** `android/cmake/TranscribeCppSource.cmake` holds
+  the pin (version, commit, SHA-256 of GitHub's archive of that commit), downloads it at CMake
+  configure, refuses a mismatch and keeps the verified archive in the gitignored
+  `android/.transcribe-cpp/`. A pin bump changes all three values together and re-runs the
+  host check (`host/`). Offline, put the verified archive in `android/.transcribe-cpp/` (or
+  `TRANSCRIBE_CPP_DOWNLOAD_DIR`) beforehand: that keeps the hash check and the hook.
+  `TRANSCRIBE_CPP_SOURCE_DIR` builds from a local checkout, unverified and without the abort
+  hook: never ship that. `scripts/lib/transcribe-cpp-module.test.ts`
+  checks the pin, that no source is committed, and the Kotlin/CMake/JNI name pairs.
+- **One .so per CPU variant** (`libtranscribecpp` armv8-a, `_v82_dotprod`; `-march` reaches
+  only ggml-cpu). `TranscribeCppNative.kt` picks from `/proc/cpuinfo` (a feature counts only if
+  every core lists it), so a phone without dotprod never runs it. Auto = dotprod (it also
+  enables tinyBLAS for Q8_0). **No i8mm build** (removed 2026-12-10, ADR-0058): it compiles
+  tinyBLAS out and was 12–21 % slower on the phone with the same transcripts;
+  `scripts/lib/transcribe-cpp-module.test.ts` fails if CMake or the Kotlin loader names it
+  again. The variant is fixed per process: asking for another rejects with
+  `ERR_TRANSCRIBE_CPP_VARIANT`.
+- **A wrapper edit that leaves every shipped library byte-identical can keep the build string**
+  (`TRANSCRIBE_CPP_WRAPPER_CARRY_OVER`: build hash, new source hash, each variant's `.so`
+  SHA-256). Used once, for the i8mm removal; prove it by rebuilding and hashing the APK's libraries,
+  never by reasoning. Any other edit bumps `TRANSCRIBE_CPP_WRAPPER_HASH` and needs new rows.
+- **A step deadline really stops it.** `transcribe(…, { signal })`: the abort reaches native at
+  once (sync `abort(token)`), transcribe.cpp's `poll_abort` stops between chunks/decode steps,
+  and a hook the CMake adds to the vendored ggml (a default abort callback on every CPU
+  backend) stops inside one encoder pass — without it Nemotron/SraVaani ran a short memo as
+  one uninterruptible pass. The call rejects with `TranscribeCppAbortError` (name
+  `'AbortError'`, `partialTranscript`); if native code has not returned within
+  `abortGraceMs` (3 s) it rejects anyway with `nativeStillRunning: true`, `release()`
+  resolves `false` (freed when the run returns) and a new `load` gets
+  `ERR_TRANSCRIBE_CPP_BUSY`, so two models are never resident. A second call while one runs
+  is refused (`BUSY`), not queued. `engineCall`'s and `transcribeOnce`'s release is
+  `releaseUntilIdle()`: it resolves only once native reports the model freed, so `ModelGate`
+  stays shut while a stuck run still holds memory.
+- **Who frees the model is `ModelLifecycle.kt`** (pure Kotlin; JUnit `ModelLifecycleTest`, run
+  `./gradlew :transcribe-cpp:testReleaseUnitTest` from `apps/mobile/android`; not in
+  `bun run test` or CI). Every load/run holds its lock for the whole native call and only the
+  lock holder frees; a load stores its handle inside the same non-cancellable unit as the
+  native call (a JS reload mid-load leaked the model before); a release that cannot get the
+  lock leaves a record the holder honours on its way out, scoped by operation sequence so a
+  load asked for after the release is never freed by it. The Expo module must go through it
+  (`scripts/lib/transcribe-cpp-module.test.ts` checks).
+- **The engine seam maps failures by `transcribeCppFailureKind(e)`**, never "any load
+  rejection = `ModelLoadError`": only `'model'` (`LOAD`, `UNAVAILABLE`) may become
+  `ModelLoadError` (that fails a trial and falls back in the same job). `BUSY` arrives as
+  `TranscribeCppBusyError` (`retryable: true`) and, like `VARIANT`/`RUN`/`RESULT`/`NOT_LOADED`,
+  is `'retry'`: a stuck previous run must never mark a good model failed. `'permanent'`
+  (`AUDIO`, `TOO_LONG`, `ARGS`) must not be retried forever, and a result with `partial` set
+  must not be stored as a complete transcript without a mark.
+- **Text is repaired natively** (`tcpp_utf8.h`, the whisper.rn patch's rule): a character split
+  across segments moves into the later one, ill-formed bytes are dropped. Results come back
+  as UTF-8 bytes, never `NewStringUTF`.
+- **Lines:** `segments` is `[{ text, t0Ms, t1Ms }]`. The Parakeet family (Nemotron, SraVaani,
+  Parakeet) returns one segment per utterance below its long-form threshold (a 41 s clip was
+  one line), so the module asks for word times and groups them natively (`tcpp_lines.h`: a
+  700 ms pause, a sentence end once the line is 1.5 s, or 12 s max; `lineSource: 'words'`).
+  Whisper keeps its own segments (`'segments'`). canary, moonshine, sensevoice, qwen3_asr,
+  granite 5 CTC and Fun-ASR give `[]` with `timestampKind: 'none'`.
+- Build: autolinked from `./modules` like the others; CMake 3.22.1, NDK from
+  `rootProject.ext.ndkVersion`; CI's `android-apk` action needs nothing extra (network at
+  configure). It adds the archive download (~48 MB) and two ggml-cpu builds to a clean build.
 
 ## Small rules from the 2026-09-29 phone run (v0.31.1)
 

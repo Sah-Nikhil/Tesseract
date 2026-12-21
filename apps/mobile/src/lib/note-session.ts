@@ -261,5 +261,17 @@ export async function storePulledRow(
   return { repull: r.applied ? r.value : true };
 }
 
+/** Send a pending snapshot only while no restore has superseded it. */
+export async function sendPendingSnapshot<T>(
+  gate: NoteWriteGate,
+  stamp: number,
+  noteId: string,
+  send: () => Promise<T>,
+): Promise<T> {
+  const result = await gate.pulledWrite(noteId, stamp, send);
+  if (!result.applied) throw new Error('note changed during restore; retry sync');
+  return result.value;
+}
+
 /** The app's one gate. Tests make their own with `createNoteWriteGate`. */
 export const noteWriteGate = createNoteWriteGate();

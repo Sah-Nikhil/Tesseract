@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useSyncExternalStore } from 'react';
 import type { TranscriptionMode } from '@tesseract/shared';
 
-import { createTranscriptionModeStore, type ModeState } from './transcription-mode';
+import { createTranscriptionModeStore, type ModeState, type TranscriptionModeStore } from './transcription-mode';
 
 // v0.31.11 (ADR-0050): the phone's copy of the transcription mode, kept in AsyncStorage
 // like the theme preference. The rules are `transcription-mode.ts` (pure, tested); this
@@ -12,12 +12,17 @@ import { createTranscriptionModeStore, type ModeState } from './transcription-mo
 // the pipeline, the share drain (which can run with no component mounted) and
 // `api/client.ts` all read it, and none of them is inside a provider.
 
+import { createVaultSettingStore } from './vault-setting';
+import { vaultSettingContext } from './vault-setting-context';
+
 const STORAGE_KEY = 'transcription-mode';
 
-export const transcriptionModeStore = createTranscriptionModeStore({
-  read: () => AsyncStorage.getItem(STORAGE_KEY),
-  write: (value) => AsyncStorage.setItem(STORAGE_KEY, value),
-});
+export const transcriptionModeStore = createVaultSettingStore<TranscriptionMode, ModeState, TranscriptionModeStore>(
+  (storage) => createTranscriptionModeStore(storage),
+  { read: AsyncStorage.getItem, write: AsyncStorage.setItem },
+  STORAGE_KEY,
+  vaultSettingContext,
+);
 
 /**
  * The mode to apply to a memo right now. Waits for the stored value first (at most a

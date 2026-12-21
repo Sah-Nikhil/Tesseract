@@ -478,6 +478,7 @@ describe('v0_35 History sends the phone\'s changes first (ADR-0055 amendment 3)'
     const log: string[] = [];
     const states = [...(over.states ?? [{ needsPush: false }])];
     const d: HistoryAfterPushDeps<unknown[]> = {
+      isCurrent: () => true,
       flush: () => {
         log.push('flush');
         return Promise.resolve(true);
@@ -582,6 +583,7 @@ describe('v0_35 round 10: History saves the open note first and pushes only it',
   function deps10(over: Partial<HistoryAfterPushDeps<unknown[]>> = {}) {
     const log: string[] = [];
     const d: HistoryAfterPushDeps<unknown[]> = {
+      isCurrent: () => true,
       flush: () => {
         log.push('flush');
         return Promise.resolve(true);
@@ -625,6 +627,46 @@ describe('v0_35 round 10: History saves the open note first and pushes only it',
     expect(await loadHistoryAfterPush(d)).toEqual({ ok: false, reason: 'flush-failed' });
     expect(log).toEqual([]);
     expect(historyFailureCopy('flush-failed').retry).toBe(true);
+  });
+
+  it('does not push when the pairing changes during the local state read', async () => {
+    const reading = deferred<void>();
+    const state = deferred<{ needsPush: boolean }>();
+    let current = true;
+    const { d, log } = deps10({
+      isCurrent: () => current,
+      localState: () => {
+        reading.resolve();
+        return state.promise;
+      },
+    });
+    const loading = loadHistoryAfterPush(d);
+    await reading.promise;
+    current = false;
+    state.resolve({ needsPush: true });
+
+    await expect(loading).resolves.toEqual({ ok: false, reason: 'offline' });
+    expect(log).toEqual(['flush']);
+  });
+
+  it('does not fetch History when a pending push completes after re-pairing', async () => {
+    const sending = deferred<void>();
+    const result = deferred<{ kind: 'pushed' }>();
+    let current = true;
+    const { d, log } = deps10({
+      isCurrent: () => current,
+      push: () => {
+        sending.resolve();
+        return result.promise;
+      },
+    });
+    const loading = loadHistoryAfterPush(d);
+    await sending.promise;
+    current = false;
+    result.resolve({ kind: 'pushed' });
+
+    await expect(loading).resolves.toEqual({ ok: false, reason: 'offline' });
+    expect(log).not.toContain('fetch');
   });
 
   it('a 409 keeps the phone edit and comes back as a conflict with the desktop row (P1)', async () => {

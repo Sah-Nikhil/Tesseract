@@ -1,5 +1,8 @@
 import {
+  INCOMPLETE_TRANSCRIPT_REASON,
   isDraftTranscript,
+  isIncompleteTranscriptMark,
+  isWrongScriptMark,
   isWaitingForDesktop,
   memoBubbleView,
   missingTranscriptLabel,
@@ -185,5 +188,97 @@ describe('v0_31_11 a memo left for the desktop', () => {
     const v = memoBubbleView({ ...waiting, stage: 'decode' });
     expect(v.status).toEqual({ kind: 'working', step: 'decode' });
     expect(v.body).toBe('hidden');
+  });
+});
+
+describe('v0_37 a Phone-mode transcript the engine cut short', () => {
+  const incomplete = {
+    ...base,
+    stage: 'transcribe:failed',
+    hasTranscript: true,
+    transcriptBy: 'mobile_partial' as const,
+    pipelineError: INCOMPLETE_TRANSCRIPT_REASON,
+  };
+
+  test('v0_37 shows the text with an "Incomplete" mark and a re-run line, not a failure', () => {
+    const v = memoBubbleView(incomplete);
+    expect(v.body).toBe('transcript');
+    expect(v.incompleteTranscript).toBe(true);
+    expect(v.status).toEqual({ kind: 'incomplete', step: 'transcribe' });
+    expect(isIncompleteTranscriptMark('transcribe:failed', INCOMPLETE_TRANSCRIPT_REASON)).toBe(true);
+  });
+
+  test('v0_37 a re-run that failed for another reason shows its failure under the still-Incomplete text', () => {
+    const v = memoBubbleView({ ...incomplete, pipelineError: 'timed out' });
+    expect(v.status).toEqual({ kind: 'failed', step: 'transcribe' });
+    expect(v.incompleteTranscript).toBe(true);
+    expect(v.body).toBe('transcript');
+  });
+
+  test('v0_37 any other failure, or the same reason on another step, stays a failure', () => {
+    expect(memoBubbleView({ ...incomplete, transcriptBy: null, pipelineError: 'model crashed' }).status).toEqual({ kind: 'failed', step: 'transcribe' });
+    expect(memoBubbleView({ ...incomplete, transcriptBy: null }).incompleteTranscript).toBe(false);
+    expect(memoBubbleView({ ...incomplete, hasTranscript: false }).status).toEqual({ kind: 'failed', step: 'transcribe' });
+    expect(isIncompleteTranscriptMark('mold:failed', INCOMPLETE_TRANSCRIPT_REASON)).toBe(false);
+    expect(isIncompleteTranscriptMark('transcribe', INCOMPLETE_TRANSCRIPT_REASON)).toBe(false);
+  });
+
+  test('v0_37 while the re-run is queued the text keeps its mark and the step reads as working', () => {
+    const v = memoBubbleView({ ...incomplete, stage: 'transcribe' });
+    expect(v.incompleteTranscript).toBe(true);
+    expect(v.status).toEqual({ kind: 'working', step: 'transcribe' });
+    // A complete run writes a final transcript: no mark.
+    expect(memoBubbleView({ ...incomplete, stage: 'mold', transcriptBy: null }).incompleteTranscript).toBe(false);
+  });
+});
+
+describe('v0_37 an Incomplete memo offers Transcribe again and Keep this text', () => {
+  const partial = {
+    ...base,
+    stage: 'transcribe:failed',
+    hasTranscript: true,
+    transcriptBy: 'mobile_partial' as const,
+    pipelineError: INCOMPLETE_TRANSCRIPT_REASON,
+  };
+  test('v0_37 on the first stop and after a failed re-run, never while a run is going or once it is final', () => {
+    expect(memoBubbleView(partial).incompleteActions).toBe(true);
+    expect(memoBubbleView({ ...partial, pipelineError: 'timed out' }).incompleteActions).toBe(true);
+    expect(memoBubbleView({ ...partial, stage: 'transcribe' }).incompleteActions).toBe(false);
+    expect(memoBubbleView({ ...partial, stage: 'mold', transcriptBy: null }).incompleteActions).toBe(false);
+    expect(memoBubbleView({ ...partial, transcriptBy: null, pipelineError: 'boom' }).incompleteActions).toBe(false);
+  });
+});
+
+// v0.37.1 (the user's decision of 2026-12-16): a memo whose transcript stayed in a script none of
+// its languages use keeps no text and shows a plain line with "Transcribe again", not a red failure.
+describe('v0_37_1 a memo that could not be transcribed in its language', () => {
+  const reason = "Couldn't transcribe this memo in Hindi.";
+
+  test('v0_37_1 shows the plain line, not a failure, and hides the empty transcript', () => {
+    const v = memoBubbleView({ ...base, stage: 'transcribe:failed', pipelineError: reason });
+    expect(v.status).toEqual({ kind: 'wrongScript', step: 'transcribe' });
+    expect(v.body).toBe('hidden');
+    expect(isWrongScriptMark('transcribe:failed', reason)).toBe(true);
+  });
+
+  test('v0_37_1 any other failure stays a failure', () => {
+    expect(memoBubbleView({ ...base, stage: 'transcribe:failed', pipelineError: 'model crashed' }).status).toEqual({
+      kind: 'failed',
+      step: 'transcribe',
+    });
+    expect(isWrongScriptMark('transcribe:1', reason)).toBe(false);
+    expect(isWrongScriptMark('mold:failed', reason)).toBe(false);
+    expect(isWrongScriptMark(null, reason)).toBe(false);
+  });
+
+  test('v0_37_1 an incomplete transcript re-run that hit it keeps its two actions', () => {
+    const v = memoBubbleView({
+      ...base,
+      stage: 'transcribe:failed',
+      pipelineError: reason,
+      hasTranscript: true,
+      transcriptBy: 'mobile_partial',
+    });
+    expect(v.incompleteActions).toBe(true);
   });
 });

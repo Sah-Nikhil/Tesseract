@@ -222,6 +222,7 @@ describe('v0_35 round 12: a background sync never clears a refused note push', (
 
     // Opening History pushes this note alone and finds the conflict.
     const outcome = await loadHistoryAfterPush({
+      isCurrent: () => true,
       flush: () => Promise.resolve(true),
       gate: () => Promise.resolve(null),
       localState: () => Promise.resolve({ needsPush: phone.row('n1').needsPush }),
