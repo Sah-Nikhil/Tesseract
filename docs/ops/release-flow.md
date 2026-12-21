@@ -31,7 +31,8 @@ each step in an order that cannot race:
    `origin/main`; uncommitted changes outside the version files; the tag already
    exists locally or on the remote. Nothing has been written at this point.
 2. **Bumps** — `bun run bump <version>`, see below.
-3. **Preflight** — `typecheck`, `lint`, `tokens:check`, `brand:check`, `test`.
+3. **Preflight** — `typecheck`, `lint`, `tokens:check`, `brand:check`, `downloads:check` (v0.37: every
+   pinned model and runtime URL answers an anonymous `HEAD`; needs the network, local only), `test`.
    All five, after the bump, because they read the new version. A failure stops
    here, with nothing committed and nothing pushed.
 4. **Commits and pushes** `Release v0.9.6` to `main` — only the version files.

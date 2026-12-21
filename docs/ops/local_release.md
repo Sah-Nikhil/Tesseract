@@ -112,7 +112,9 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<password>"
 bun run release:desktop
 ```
 
-Runs preflight (typecheck, lint, `tokens:check`, `brand:check`, the full test suite), then
+Runs preflight (typecheck, lint, `tokens:check`, `brand:check`, `downloads:check` — every pinned
+model and runtime URL must answer an anonymous request, so a private repo's 401 cannot ship —
+the full test suite), then
 the Tauri NSIS build, then copies the installer to
 `releases/v0.4.0/Tesseract_0.4.0_x64-setup.exe` and writes its SHA-256 into
 `releases/v0.4.0/SHA256SUMS.txt` — the same file a CI release publishes, verifiable with
@@ -266,8 +268,14 @@ gh release create v0.4.0 `
   releases\v0.4.0\Tesseract_0.4.0_x64-setup.exe `
   releases\v0.4.0\Tesseract_0.4.0_android.apk `
   releases\v0.4.0\latest.json `
+  --notes-file releases\v0.4.0\release-notes.md `
   --generate-notes
 ```
+
+`release-notes.md` is written by `local-release.ps1` from `scripts/release-sync-notice.md`, the
+paired-update notice the CI release page carries too (ADR-0059: a release that changes the sync
+protocol must tell the user to update the desktop and every paired phone together). With
+`--generate-notes`, gh puts it above the generated notes. It is not an asset.
 
 Upload the `.exe` under exactly the filename referenced in `latest.json` — a mismatch
 breaks auto-update with no visible error. The `.sig` itself doesn't need uploading (its

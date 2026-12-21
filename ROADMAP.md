@@ -6651,6 +6651,27 @@ ADR-0056.
 Suite: 638 cargo, 420 bun, 584 jest; all passing. Typecheck and lint pass (the 13 existing
 mobile lint warnings). Nothing was run on the test desktop or a phone.
 
+## v0.37.1 — Hindi transcripts in Latin letters, Devanagari on request (2026-12-10, desktop and mobile)
+
+**Built on branch `v0.37.1-hindi-latin-script` (from `cda24595`); not merged; test desktop and
+phone checks pending.** The user's decision of 2026-12-10 (ADR-0060 amended): a Hindi transcript
+is shown in the app's script, Latin for now (natural Hinglish), with a synced switch to
+Devanagari; the recognizer's text is kept and the shown transcript derived from it. Plan:
+`docs/plans/v0.37.1-hindi-latin-script.md` (its § Build report has the romanizer comparison,
+scores and the decisions made while building).
+
+- [x] **A rule-based romanizer shared by both apps**: one table
+      (`packages/shared/romanize/hi-latin.json`), a TypeScript copy (`hindi-script.ts`) and a
+      Rust copy (`ai::romanize`), pinned equal by `romanize-parity.json`. 95.0 % word accuracy
+      on 110 held-out gold sentences (FLEURS 88.5 %; letter by letter 53.7 %). IndicXlit was
+      considered and not taken (a fairseq runtime neither app has; not run on this set).
+- [x] **The recognizer's text is kept** (`objects.transcript_original`, desktop 0028, phone 18)
+      and the shown transcript derived from it on both devices; a toggle re-derives each
+      device's own copy without moving any clock; a hand edit freezes the memo.
+- [x] **One synced setting** (`hindiScript`, `/health`, `PUT /settings/hindi-script`), on the
+      desktop's Settings → AI models → Voice memos and the phone's Settings.
+- [ ] **Work `user_test.md` / `mobile_test.md` § v0.37.1** on the test desktop and phone.
+
 ## v0.39 — Drawings are read from their picture, not from their coordinates (2026-12-07, desktop)
 
 **Being built on branch `t3/embedding-input-exceeds-batch-size`; not merged; test desktop checks

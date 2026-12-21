@@ -93,6 +93,13 @@ CREATE TABLE objects (
   synced_at             INTEGER NOT NULL DEFAULT 0, -- v0.20.2 (migration 0012, ADR-0028): the SECOND clock. "Mobile-visible state changed here, without the content changing" — set only by the four writers of `primary_collection_id` (`assign_to_collection_core`, Sync's apply loop, `merge_collections_core`, `delete_collection_core`). `modified_at` stays the CONTENT clock, and the desktop's four `modified_at DESC` surfaces (Timeline, Notes, Recent, Search) are why: bumping it on a filing would let one Sync run reshuffle and re-date all of them. The mobile pull watermark is `MAX(modified_at, synced_at)` — never either column alone. 0 on every pre-existing row and deliberately never backfilled, because `MAX(modified_at, 0)` is exactly `modified_at`, so no phone re-downloads the Vault on upgrade. Written via `next_watermark` (`max(now_ms(), current_max + 1)`), so it is STRICTLY INCREASING and can lead wall clock during a filing burst — it is a cursor, not a timestamp, and must never be rendered. **v0.31.30 (migration 0022, ADR-0053):** also set by every writer of `object_tags` for the Objects whose links changed (`commands::objects::touch_tag_links` / `touch_tag_members`), and, once, by migration 0022 on every live Object with a tag or an opt-out (one value each, above every watermark and at or above now), so paired phones re-pull those Objects' links; the only backfill this column has had
   transcript_by         TEXT,               -- v0.31.10 (migration 0020, ADR-0049): who made a Voice Memo's transcript. NULL = final (from before v0.31.10, the phone's full Whisper window, or no transcript); 'mobile_draft' = the phone's short-window draft, which the desktop re-transcribes on the full window once the memo's audio has arrived (`jobs::queue_desktop_transcript`); 'desktop' = the desktop's transcript, written whether or not the words changed (changed ⇒ `modified_at`, same ⇒ `synced_at` via `next_watermark`); 'user' = reserved for an edited transcript, which nothing automatic may overwrite. No CHECK, no backfill. On a conflict the upsert keeps a stored 'desktop'/'user' transcript (`content` and this column) against a draft or a push without the field, whatever `modified_at` says. A draft memo's title, summary and embedding wait for its `transcribe` job to end (success or failure). On both apps (mobile migration 12). **v0.31.11 (ADR-0050) adds a value, no migration:** 'desktop_pending' = the phone captured the memo in `desktop` mode and did not transcribe it; the desktop treats it like a draft (one `transcribe` job once the audio has arrived, held enrichment, and a 'desktop_pending' push never replaces a stored 'desktop'/'user' transcript), `write_desktop_transcript` makes it 'desktop', and a failed job leaves it 'desktop_pending' with the reason on the job
   transcript_segments   TEXT,               -- v0.31.31 (migration 0023, ADR-0054): a Voice Memo's Whisper segments as JSON `[{"startMs","endMs","text"}]` (ms from the recording's start). NULL = none (never `[]`): an edited transcript, a memo transcribed before v0.31.31 that the timing run hasn't reached, any other type. INVARIANT: the texts joined by spaces are the transcript's words (whitespace aside); screens draw tappable lines only when that holds (`transcriptLines`). Written with the transcript by the phone (`APPLY_TRANSCRIPT_SQL`); since v0.31.33 the desktop writes its transcript with NULL here (`write_desktop_transcript`, timestamps off; same words keep theirs) and its timings come from the `segment_memo` job queued after it (ADR-0054 amended 2026-10-12), cleared by a user edit on either app and by a `'user'` push, filled for older memos by a `segment_memo` job (`memo_timings::apply`, only over the content the job read, on `synced_at`). In `COLS`, the pull and the push. On both apps (mobile `MIGRATION_15`)
+  speech_languages      TEXT,               -- v0.37 (migration 0034, ADR-0060): a phone Voice Memo's speech languages as a JSON array of codes (`["en"]`, `["en","hi"]`), fixed on the phone at capture and pushed as `IncomingObject.speechLanguages`. Stored by the upsert with COALESCE (an omitted field never clears it); kept in a safe shape (`ai::transcribe::speech_languages_column`: 2–3 lowercase letters, no repeats, at most 16). Read only by the transcribe job and the timing pass (`jobs::memo_decode_language` → `ai::transcribe::decode_language`): one known code is forced, several are `auto`, NULL / nothing known is `en` — every desktop recording, every memo from an older phone and every row from before 0034. Not in `COLS` and not in the pull. On both apps (mobile `MIGRATION_16`)
+  transcript_flagged_at INTEGER,            -- v0.37 (migration 0027, ADR-0058 2026-12-08): when this desktop first saw a Voice Memo's Incomplete mark (`transcript_by = 'mobile_partial'`), on the desktop's clock. The auto-accept clock (`jobs::accept_stale_partials`, `partialAcceptAfter`); stamped by the upsert on first sight and by the 20 s loop for a mark with none, cleared with the mark (any owner change, a hand edit, the desktop's own transcript, auto-accept). Never on the wire
+  phone_transcript_at   INTEGER,            -- v0.37 (migration 0027; fix rounds 4 and 6): the version of a Voice Memo's transcript words. Stamped by the first push (its `modifiedAt`), by a phone transcript push the upsert applies (a `'user'` push's `transcriptVersion`, else its `modifiedAt`) and by the desktop's own hand edit (`set_memo_transcript_core`). A refused push's transcript fields are applied only if newer; a `'user'` push whose version is not newer keeps stored `'user'` words even when it wins last-write-wins. v0.37.1 round 11 (ADR-0059 Amendment 1): a push whose transcript the upsert keeps over stored `'user'` words, or an unversioned edit it refuses, never moves it. Served as `TesseractObject.transcriptVersion` for a `'user'` memo. NULL on rows from before 0027
+  transcript_original   TEXT,               -- v0.37.1 (migration 0028, ADR-0060): what the speech model wrote for a Voice Memo, in its own script, as JSON `{"text": "...", "segments": [{startMs, endMs, text}] | null, "spellings"?: {"<word>": "<latin>"}}` — set only when that text holds Devanagari (NULL for English, which shows as it is). `content` and `transcript_segments` hold the transcript AS SHOWN, in config.json's `hindiScript` (Latin by default, `ai::romanize`), derived from this. `spellings` (round 7): the learned spellings that applied to its words when it was transcribed; every derivation of the memo uses them, never the current table, so learning or deleting a spelling changes no existing memo (absent = none). Written with the transcript by `write_desktop_transcript` (with its spellings), by the push upsert (wherever it stores the pushed transcript; `KEEP_TRANSCRIPT` keeps the stored one), by the timing pass (the original's lines) and by the backfill (round 3: a memo with Devanagari content, no original and not `'user'` gets its content as its original — at every script apply / Vault open and, round 6, as a push arrives; the phone in every re-derive pass). Round 8: **a peer never deletes it.** Only an original a push explicitly carries replaces it (one carried without `spellings` whose text equals the stored one keeps the stored spellings: a round-6 peer drops them; round 11: one carried without `segments` whose text equals the stored one keeps the stored lines, which the other device may have timed since). Round 11: its lines are shown with any boundary inside a phrase spelled as one joined (`join_split_phrases` / `joinSplitPhrases`), and the timing pass stores them joined. A push with `null` or no `transcriptOriginal` keeps the stored one: current when its words are words this device already has (the stored transcript or kept edit, round 7) or one of the original's shown forms (Devanagari; Latin with its own spellings, the current ones, none, or before round 5's loanwords) with the same timings when timings are pushed, otherwise marked stale (`transcript_original_stale`). History: rounds 1–7 dropped it for new words. A hand edit (`transcript_by = 'user'`) keeps it and freezes `content`. Re-derived in place (`rederive_one`/`rederive_all`: content, segments, `content_text` via `enqueue_embed` when already indexed) on a script change, at Vault open and after each push — never moving `modified_at` or `synced_at`. Served as `TesseractObject.transcriptOriginal` by `fetch_one` and the pull. On both apps (mobile `MIGRATION_18`)
+  transcript_original_stale INTEGER NOT NULL DEFAULT 0, -- v0.37.1 round 8 (migration 0032, ADR-0060 2026-12-13 amendment): 1 = the stored `transcript_original` no longer matches the memo's words — a peer sent other words (or the same words with other timings) and no original, or sent its own stale mark. The original, its lines and its spellings are kept; nothing derives from it while marked: the script setting, a new revision, "Show the original", the spelling questions and the timing pass leave the memo's words as they came, and the memo says why ("These words came from an earlier version of this memo…"). Cleared only by an original a peer explicitly carries or by this device's own new transcript (`write_desktop_transcript`; the phone's `APPLY_TRANSCRIPT_ORIGINAL_SQL`). Served and pushed as `transcriptOriginalStale: true` with `transcriptOriginal: null` (round 9: the phone keeps a served mark even with no original of its own, and pushes it). Round 9: every peer write of a memo's words follows one rule (`original_for_words`: the push upsert, the transcript-only fallback, a peer `PATCH`); lines added to words that had none (a timing pass) keep it current and an untimed original takes them (`time_original_by_lines` / `timeOriginalByLines`), while other times on lines already there mark it stale; a row arriving as another type leaves every transcript column as it is. On both apps (mobile `MIGRATION_22`)
+  transcript_user_edit  TEXT,               -- v0.37.1 round 4 (migration 0030, ADR-0060 2026-12-12): the user's hand edit of a Voice Memo's transcript, kept (paragraphs joined by "\n"); set by every hand edit on either device, and copied from the shown words the first time the original is shown on a memo edited before round 4. Synced (`transcriptUserEdit`: a string is stored; null/absent keep the stored edit while the incoming words are that edit or the original, clear it for new words). On both apps (mobile `MIGRATION_20`)
+  transcript_view       TEXT,               -- v0.37.1 round 4: NULL (the edit) or 'original' — which of the kept edit and the original an edited memo shows while the Hindi script is Devanagari (Latin always shows the edit). A user choice ("Show the original Devanagari" / "Back to my edit", Tauri `set_transcript_view`, the phone's `setTranscriptView`): moves `modified_at`, synced under last-write-wins (`transcriptView`; absent from an older peer keeps it on the same words). `content` is re-derived from (original, edit, view, script) with no clock moved
   ai_tags_seen_hash     TEXT                -- v0.31.26 (migration 0021, ADR-0052): the `embedded_hash` the tag pass last asked the model about. Written by `sync::apply_tag_picks` whenever the model answered for the Object (any picks, none included; the hash the candidate query read), never on a model error. Sync's tag pass takes an Object only while this is NULL or differs from `embedded_hash` (`TAG_SKIP_SEEN`; a phone draft always qualifies), so an Object is asked once per version of its text and again after an edit re-embeds it; re-tag jobs ignore it and write it. Nullable, no backfill: after the upgrade every sparse Object is asked once more. Desktop-only: not in `commands::objects::COLS`, the HTTP API or the phone's schema
 );
 
@@ -424,6 +431,46 @@ CREATE TABLE pending_link_reconciles (
   object_id TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
   queued_at INTEGER NOT NULL   -- Unix ms, the latest body change that queued it
 );
+-- v0.37.1 (migration 0028, ADR-0060 2026-12-10): small facts about the Vault that the
+-- database's own writers need. Desktop-only. Key `hindi_script`: a mirror of config.json's
+-- `hindiScript` ("latin" | "devanagari"), written at Vault open and on every change
+-- (`ai::romanize::apply_script`), read by the transcript writers that hold only a connection
+-- (`write_desktop_transcript`, the push upsert, the timing pass). config.json stays the source;
+-- a missing row reads as Latin.
+CREATE TABLE vault_meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+-- v0.37.1 (migrations 0029 and 0031, ADR-0060): learned spellings — a normalised Devanagari word
+-- and the Latin spelling the user said yes to ("Always write <word> as '<spelling>'?", asked after a
+-- hand edit only for corrections that look like spelling fixes, `classifyCorrection`). A memo
+-- transcribed afterwards pins the ones that apply to its words in its original (`spellings`) and is
+-- always spelled with those; learning or deleting a spelling changes no existing memo. `deleted = 1`
+-- is a tombstone (Settings → Delete) that syncs and wins newest-first per word like a spelling;
+-- only `deleted = 0` rows are used. Synced: `GET` / `PUT /romanize-overrides`. The phone keeps
+-- its own copy plus `needs_push` (mobile MIGRATION_19, MIGRATION_21). History: round 3 learned
+-- silently and re-derived every memo; round 6 asked first and stopped the re-derive; round 7 pinned.
+CREATE TABLE romanize_overrides (
+  word       TEXT PRIMARY KEY,
+  latin      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,  -- epoch ms
+  deleted    INTEGER NOT NULL DEFAULT 0   -- round 6: 1 = deleted (a tombstone)
+);
+
+-- v0.37.1 round 11 (migration 0033, ADR-0059 Amendment 1): one row per Note the desktop made to
+-- keep a phone's refused hand edit (an unversioned `'user'` push meeting other stored `'user'`
+-- words: `legacy_edit_conflict`, `preserve_unapplied_phone_edit`). Written in the same savepoint
+-- as the Note. A retried push of the same memo and words finds it and adds nothing, even after
+-- the user renamed, edited or deleted the Note; two memos with the same title and words each keep
+-- their own Note. `edit_words`: the refused words, whitespace collapsed. No foreign keys: the
+-- receipt outlives the Note and the memo. Desktop-only: never synced, served or pushed.
+CREATE TABLE unapplied_edit_receipts (
+  memo_id    TEXT NOT NULL,
+  edit_words TEXT NOT NULL,
+  note_id    TEXT NOT NULL,     -- the Note made (may since be deleted)
+  created_at INTEGER NOT NULL,  -- epoch ms
+  PRIMARY KEY (memo_id, edit_words)
+);
 -- Startup repair (v0.35/v0.36 review P1): 0025 is unreleased and grew after its first version, so
 -- a Vault that already ran an earlier copy (user_version 25: the test desktop, dev Vaults) never
 -- runs it again. `db::open` brings it up to date on every open, idempotently and never fatally:
@@ -477,7 +524,12 @@ export interface TesseractObject {
   aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
   contentFormat: ContentFormat;   // v0.13, ADR-0016: how `content` is encoded — 'tiptap' JSON or raw markdown
   durationMs: number | null;      // v0.16.1: Voice Memo recorded length; also on IncomingObject (the phone is its only writer — the upsert COALESCEs, so an omitted value never clears it)
-  transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'desktop' | 'user' | null;  // v0.31.10 (ADR-0049): who made a Voice Memo's transcript (`objects.transcript_by`). Sent by the desktop on every read path (null when unset); optional so a row from an older desktop parses. The phone shows "Draft" while it is 'mobile_draft'. v0.31.11 (ADR-0050): 'desktop_pending' = not transcribed by the phone, waiting for the desktop. v0.31.31: 'user' is written by an edit on either app
+  transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'desktop' | 'user' | 'mobile_partial' | null;  // v0.31.10 (ADR-0049): who made a Voice Memo's transcript (`objects.transcript_by`). Sent by the desktop on every read path (null when unset); optional so a row from an older desktop parses. The phone shows "Draft" while it is 'mobile_draft'. v0.31.11 (ADR-0050): 'desktop_pending' = not transcribed by the phone, waiting for the desktop. v0.31.31: 'user' is written by an edit on either app
+  transcriptUserEdit?: string | null;      // v0.37.1 round 4 (ADR-0060 2026-12-12): `objects.transcript_user_edit`, the user's kept hand edit (paragraphs joined by "\n"); every voice memo, null included, from a v0.37.1 desktop
+  transcriptView?: 'original' | null;      // v0.37.1 round 4: `objects.transcript_view` — which of edit and original the memo shows while Devanagari is chosen (null = the edit)
+  transcriptOriginal?: { text: string; segments: TranscriptSegment[] | null } | null; // v0.37.1 (ADR-0060 amendment 2026-12-10): `objects.transcript_original` — the recognizer's own text and lines for a Voice Memo whose transcript held Devanagari; `content` / `transcriptSegments` show it in the Vault's `hindiScript`. Served by the pull and `get_object` for every voice memo — the original, or an explicit `null` for none (fix round 1, B1); absent from other types and from older desktops. The phone reads `null` and absent alike (fix round 2, NEW-1) and never deletes its own original for them (round 8): it stays current while the served words are words the phone has or one of its shown forms (with the same timings), and is marked stale otherwise. A served original replaces the phone's (keeping the phone's `spellings` when it has none and the same text)
+  transcriptOriginalStale?: boolean;  // v0.37.1 round 8 (ADR-0060 amendment 2026-12-13): `objects.transcript_original_stale` — `true` (with `transcriptOriginal: null`) when the desktop's original no longer matches the memo's words; absent otherwise and from older desktops. The phone then keeps its own original, marked stale. Also on IncomingObject (the phone's stale original is pushed the same way)
+  transcriptVersion?: number;  // v0.37 (review N-a, fix round 6): `objects.phone_transcript_at`, the version of a 'user' transcript's words; served on the pull and the push answer only for a voice memo whose transcript is 'user' (absent otherwise and from older desktops). The phone stores it in `transcript_edited_at` and sends it back as `IncomingObject.transcriptVersion`. 'mobile_partial' in `transcriptBy` (v0.37, ADR-0058 2026-12-08) is a Phone-mode transcript the engine cut short, flagged Incomplete
   transcriptSegments?: TranscriptSegment[] | null;  // v0.31.31 (ADR-0054): `objects.transcript_segments` parsed (`{ startMs, endMs, text }`); null when none; optional so an older desktop's row parses. Also on IncomingObject (below)
   // v0.15 Part A2: present only on the `GET /objects` sync-pull payload (absent —
   // not just `undefined`, the key itself is omitted — on every other response:
@@ -679,6 +731,47 @@ POST /objects                          <- IncomingObject (id/type/title/content/
                                             hold one). The desktop always accepted it: it is read only when the
                                             push creates the row (absent ⇒ 'tiptap'); the upsert never changes a
                                             stored `content_format`.
+                                            v0.37 amendment (ADR-0060): optional `speechLanguages: string[]` on a
+                                            Voice Memo push — the language codes the user had chosen when the memo
+                                            was captured (fixed at capture, `objects.speech_languages` on the
+                                            phone). Stored in `objects.speech_languages` with COALESCE, so absent
+                                            (an older phone, a memo from before mobile MIGRATION_16, any other
+                                            type) never clears a stored value; a memo that never had any decodes
+                                            in English, today's behaviour. The desktop's `transcribe` and
+                                            `segment_memo` jobs send whisper-server `language` per request: one
+                                            code → it, several → `auto`, none → `en`. Not echoed by the pull.
+                                            v0.37 amendment (review N-a, 2026-12-09): optional
+                                            `transcriptVersion: number` with `transcriptBy: 'user'` — when the
+                                            words were last edited (phone `transcript_edited_at`, mobile
+                                            MIGRATION_17). A `'user'` push whose version is not newer than the
+                                            stored `'user'` words' (`objects.phone_transcript_at`) keeps them,
+                                            even when the push wins last-write-wins. The pull and the push answer
+                                            carry `transcriptVersion` for a `'user'` memo.
+                                            v0.37.1 amendment (ADR-0060, 2026-12-10): optional
+                                            `transcriptOriginal: { text, segments }` on a Voice Memo push whose
+                                            recognizer text held Devanagari (phone `objects.transcript_original`).
+                                            Stored with the pushed transcript (KEEP_TRANSCRIPT keeps the stored
+                                            one); then the memo is re-derived in this desktop's `hindiScript`.
+                                            Fix round 1 (B1): a v0.37.1 phone sends it on EVERY voice memo push,
+                                            the original or `null`. Fix round 2 (NEW-1): `null` and ABSENT (an
+                                            older phone) are read alike, because `null` also means "I never got
+                                            it" (a peer that upgraded after the memo was made): the stored
+                                            original is kept while the pushed words are one of its shown forms
+                                            (either script: a rename, a pin, an echo). Round 8: never cleared —
+                                            other words (or the same words with other `transcriptSegments` times)
+                                            keep it marked stale (`incoming_original`). Optional
+                                            `transcriptOriginalStale: true` with a `null` original: the phone's
+                                            own copy is stale; the stored original is kept, marked stale. Only an
+                                            original replaces an original (and clears the mark) — round 9: also
+                                            under `KEEP_TRANSCRIPT`, when it comes with the very kept edit the
+                                            desktop has. A push of another type leaves the transcript columns as
+                                            they are. The Incomplete mark's "already accepted" test compares only
+                                            an original the push itself carried, never a retained one. The pull
+                                            serves it the same way (object or explicit null on every voice memo),
+                                            and the phone applies the same rule to an older desktop's silence
+                                            (`pulledOriginal`). The Incomplete mark's "already accepted"
+                                            test compares the originals' text when both sides have one, the
+                                            displayed content only otherwise (fix round 1, B3).
 PATCH /objects/:id                     <- PatchRequest { title?, content?, listPinned?, pinned?, deleted?,
                                             modifiedAt } -> TesseractObject | 409 { error } with the current row
                                             Only these five fields are phone-writable this phase (not
@@ -687,6 +780,9 @@ PATCH /objects/:id                     <- PatchRequest { title?, content?, listP
                                             timestamp: the server always stamps its own clock on delete/restore.
                                             `modifiedAt` is the row version the client last saw — stale (server
                                             row now newer) gets a 409 + the current row instead of applying (LWW).
+                                            v0.37.1 round 9: `content` written into a Voice Memo with an
+                                            original follows the push's rule (`original_for_words`): the original
+                                            is kept, current only for words it already shows, stale otherwise.
 GET  /collections                      -> Collection[]
 GET  /insights?status=pending          -> Insight[]
 POST /insights/:id/approve             <- ApproveInsightOptions (JSON body required, `{}` if no options apply)
@@ -714,7 +810,15 @@ PUT  /attachments/:id?objectId={id}    <- raw bytes, Content-Type = mime -> Atta
                                             before a byte is read. The revisit this replaces was flagged in v0.10
                                             and came due with v0.31.13's Attach button.
 POST /sync/run                         -> SyncSummary               (triggers a Sync pass on the desktop, v0.4+; mobile calling this is optional)
-GET  /health                           -> { ok, vaultId, version, serverTime, pendingJobs, lanFallbackEnabled, desktopName?, transcriptionMode, transcriptionModeChangedAt }
+GET  /health                           -> { ok, vaultId, version, syncProtocol, serverTime, pendingJobs, lanFallbackEnabled, desktopName?, transcriptionMode, transcriptionModeChangedAt, partialAcceptAfter, partialAcceptAfterChangedAt, hindiScript, hindiScriptChangedAt }
+                                            v0.37.1 round 10 (ADR-0059): `syncProtocol` is the sync protocol the
+                                            desktop speaks (`SYNC_PROTOCOL`, 1). The phone syncs only when it equals
+                                            its own; absent (every earlier desktop) pauses sync. `version` is the
+                                            release number, for display only.
+                                            v0.37.1 (ADR-0060 amendment 2026-12-10): `hindiScript` ("latin" |
+                                            "devanagari") and when it was chosen; the phone adopts it like the mode.
+                                            v0.37 (ADR-0058 amendment 2026-12-08): `partialAcceptAfter` ("1h" | "6h" |
+                                            "24h" | "3d" | "never") and when it was chosen; the phone adopts it like the mode.
                                             (`desktopName` added v0.30.3 — see that amendment below)
                                             v0.31.22 (ADR-0050 amendment): `transcriptionModeChangedAt` is epoch ms,
                                             when that mode was chosen by whichever side chose it. The phone orders
@@ -867,7 +971,67 @@ PUT  /settings/transcription-mode      <- { mode: "both" | "phone" | "desktop", 
                                             phone's old behaviour.
                                             400 for any other body (not JSON, no `mode`, a non-string, an
                                             unknown value); nothing is written. Its own 4KB body limit.
+PUT  /settings/partial-accept-after    <- { value: "1h" | "6h" | "24h" | "3d" | "never", changedAt?: ms }
+                                       -> { value, changedAt }
+                                            v0.37 (ADR-0058 amendment 2026-12-08). The phone changing when an
+                                            incomplete transcript (`transcript_by = 'mobile_partial'`) is kept as it
+                                            is. Same rules as `PUT /settings/transcription-mode`: `mutate_config`,
+                                            the newer change wins (a tie goes to the phone), the answer is the value
+                                            that won, `settings-changed` when it wrote, 400 for any other body
+                                            (`vault::partial_accept_after_from_body`), 4KB body limit.
+GET  /romanize-overrides               -> { overrides: [{ word, latin, updatedAt, deleted }] }
+PUT  /romanize-overrides               <- { overrides: [{ word, latin, updatedAt, deleted? }] } -> { overrides: [...] }
+                                            v0.37.1 (ADR-0060). The learned spellings and their deletes: the phone
+                                            reads them every sync and sends the ones it made; per word the newer
+                                            `updatedAt` wins (a tie to the incoming one); `deleted: true` is a
+                                            delete (a tombstone; absent = false, an older phone); a word must be one
+                                            Devanagari word and the spelling one Latin word, else ignored. The
+                                            answer carries every spelling and tombstone; the phone then stops
+                                            sending exactly the versions it sent (a choice made meanwhile stays
+                                            pending) and takes served rows that are newer, or as new and not
+                                            pending there. A change re-derives nothing (spellings apply only to
+                                            memos transcribed afterwards) and emits `settings-changed`; a replay
+                                            emits nothing. 256 KB body limit. Desktop UI: Tauri
+                                            `memo_spelling_suggestions(id, text)` (before a memo edit is saved),
+                                            `learn_spelling(word, latin)` (a local choice's time is past the
+                                            stored row's), `forget_spelling(word)`, `list_learned_spellings()`.
+                                            History: round 3 re-derived every memo on a change; round 6 stopped
+                                            that; round 7 made acknowledgements exact.
+PUT  /settings/hindi-script            <- { value: "latin" | "devanagari", changedAt?: ms }
+                                       -> { value, changedAt }
+                                            v0.37.1 (ADR-0060 amendment 2026-12-10). The phone changing the script
+                                            Hindi transcripts are shown in. Same rules as the mode's route; a change
+                                            that wins mirrors into `vault_meta` and re-derives this desktop's memos
+                                            (no clock moves), then emits `settings-changed`. 400 for any other body
+                                            (`vault::hindi_script_from_body`), 4KB body limit.
 ```
+
+**Sync protocol (v0.37.1 round 10, ADR-0059).** Every phone request also carries
+`x-tesseract-sync-protocol: <SYNC_PROTOCOL>` (`packages/shared/src/sync-protocol.ts`,
+`server/compat.rs`). After authentication, the desktop answers `426` with
+`{ error: "sync-protocol-mismatch", update: "phone" | "desktop", desktopProtocol, phoneProtocol, message }`
+to a missing, lower, unparseable or higher protocol on every route except `GET /health`,
+`POST /devices/me/sync-report`, `GET /devices/me/commands` and `DELETE /devices/me`, and writes the
+device-to-update sentence to `devices.last_sync_status` (`pairing::record_incompatible_peer`, only when
+it changes; a report from such a phone stores that sentence too). A bad token is still `401`; `POST
+/pair` is not gated. The phone gates itself the same way before sending (`lib/sync-compat.ts`): on a
+desktop with another or no protocol it pushes, pulls and sends settings nothing, keeps every
+`needs_push` and its cursor, and its sync status names the device to update. The compatibility it
+gates on is bound to the route it was learned on (address and token) and to when that answer was
+sent, so a late `/health` answer from a replaced route, or one sent before a later 426, never
+reopens the gate; with no answer for the route in use it stays paused. The desktop shows a phone
+whose stored status starts `Sync paused:` as paused (amber), with the whole sentence, not as
+failed. No schema change.
+
+**Unversioned competing hand edit (v0.37.1 round 10, ADR-0059 decision 8).** `POST /objects` and
+the transcript-only fallback: a `voice_memo` push with `transcriptBy: "user"` and no
+`transcriptVersion`, against a stored `'user'` memo whose words differ (whitespace ignored), keeps
+the stored words (`legacy_edit_conflict`; the other pushed fields still follow last-write-wins) and
+inserts a `note` titled `Phone edit not applied: <memo title>` (default `Voice memo`), content
+`tiptap`, source `capture_stream`: an explanatory first paragraph, then the phone's words, one
+paragraph per non-empty line (`preserve_unapplied_phone_edit`). Inserted once per title and
+content, so a retried push adds nothing, even after the Note is deleted. The Note reaches the
+phone through the ordinary pull. No schema change.
 
 Auth: every request carries a bearer token (`Authorization: Bearer <token>`). `/health` included — no authenticated route is exempt, since an open health probe would leak Vault existence. Tailscale encrypts/gates its transport, but the LAN fallback is reachable by anything on the home WiFi, so the API itself must authenticate.
 
@@ -922,6 +1086,10 @@ interface VaultConfig {
   canvasReadableZoom: number;   // v0.30.7: the readable floor as a zoom factor. Default 0.75; clamped to 0.2–1 on write (a fit never zooms in past 1:1)
   retagSecondsPerObject: number | null; // v0.31.23: seconds per Object the last re-tag run took, for the estimate Rebuild AI tags shows before it starts. Written by the drain (`jobs::drain_retags`) from 5+ Objects in one drain, never by Settings; null until then, when `RETAG_SECONDS_PER_OBJECT` (3.6, measured 2026-10-03) is used. Not a setting
   transcriptionModeChangedAt: number;              // v0.31.22 (ADR-0050 amendment): epoch ms, when `transcriptionMode` was last chosen, by whichever side chose it. Stamped by the desktop's clock for a Settings change and by the phone's for a phone change, and the newer of the two wins a conflict — the phone can hold a change made while the desktop was unreachable, and before this it won even when the desktop had been changed more recently. 0 on a config written before v0.31.22, so the first stamped change wins. Two clocks are compared, knowingly; see the ADR's amendment
+  partialAcceptAfter: "1h" | "6h" | "24h" | "3d" | "never"; // v0.37 (ADR-0058 amendment 2026-12-08): how long an incomplete phone transcript waits for "Transcribe again" / "Keep this text" before the desktop keeps it as it is (`jobs::accept_stale_partials`, run in the 20 s loop, counted from `objects.transcript_flagged_at`). Default "24h"; unknown values read as the default, writes of unknown values are refused. Served on /health; changed by update_settings or PUT /settings/partial-accept-after
+  partialAcceptAfterChangedAt: number;             // v0.37: epoch ms, when `partialAcceptAfter` was last chosen (the mode's conflict rule). 0 = never
+  hindiScript: "latin" | "devanagari";             // v0.37.1 (ADR-0060 amendment 2026-12-10): the script a Hindi transcript is shown in. Default "latin" ("kya kar rahe ho", natural Hinglish); unknown values read as "latin", writes of unknown values are refused. Served on /health; changed by update_settings or PUT /settings/hindi-script; a change mirrors into `vault_meta` and re-derives every Voice Memo that has a `transcript_original` and is not the user's (no clock moves), then emits settings-changed
+  hindiScriptChangedAt: number;                    // v0.37.1: epoch ms, when `hindiScript` was last chosen (the mode's conflict rule). 0 = never
   transcriptionMode: "both" | "phone" | "desktop"; // v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Default "both" (ADR-0049: the phone drafts, the desktop finalises). A missing or unknown value READS as "both" (a strict read would fail the whole file and open FirstRun); a WRITE of an unknown value is refused, by update_settings and by PUT /settings/transcription-mode alike. Served on /health. It decides what the phone writes at capture; the desktop acts on each memo's `transcript_by`, never on this field, so a change applies to memos captured from then on
   versionHistoryDays: 7 | 30 | 90 | 365 | null; // v0.35 (ADR-0055): days of Note version history kept; null = forever. Default 30 — a MISSING field reads as 30, not forever, and any other unreadable value reads as 30 too (a strict read would fail the whole file). update_settings refuses any number but the four. The prune (startup, then daily) drops versions older than this, then thins what is left: all from the last 24 h, one per clock hour for 7 days, one per UTC day before that; never a Note's newest. A plain number so a plan gate can cap it later
 }
@@ -1045,6 +1213,61 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - OCR: `Windows.Media.Ocr` via `windows-rs` first; if confidence is low or the image is flagged as likely handwritten, re-run through the captioning VLM with an OCR-style prompt.
 - Settings screen, model management section: one download button per model slot (embedding/generative/captioning/transcription), not automatic — these are multi-GB files (ADR-0008's swappable-slot design applies here directly: swapping a fallback model in later is the same download-button flow, not a code change). Mirror this screen in the mobile app (v0.11) with a Wi-Fi-only-by-default toggle, since mobile data is more often metered.
 
+#### One-tap AI setup
+
+- Windows first run and Settings use `ai_setup_status`, `start_ai_setup`, and `stop_ai_setup`.
+  The Tauri commands return `AiSetupStatus`, which includes the phase, per-item progress,
+  and remaining download and staging bytes. The `ai-setup-status` event carries the same
+  payload while the app installs. Partial files let a later run resume, and installed files
+  are reused. The text and image encoders keep their existing vector spaces.
+- Android saves its profile, queued artifacts, verified files, and active and candidate model
+  IDs in the device-local `tesseract-ai-setup` AsyncStorage record. It learns the desktop's
+  transcription mode through the existing `/health` response. The Vault schema and HTTP
+  API stay the same. [ADR-0058](docs/adr/0058-the-phone-selects-its-transcription-model.md)
+- The same record holds `languages`, the Whisper codes the user speaks (ADR-0060), in the
+  catalog's display order and never empty. A record without the field reads as `['en']`, so
+  older installs decode exactly as before. One language is passed to whisper.rn as `language`;
+  several mean `'auto'`. Since v0.37 each voice memo also records the languages in force when it
+  was captured (`objects.speech_languages`, mobile `MIGRATION_16`); the transcribe step decodes
+  from that, never from the live record, and the push sends it so the desktop finalises in the
+  same languages (see the `POST /objects` v0.37 amendment and the v0.37 phase note).
+  [ADR-0060](docs/adr/0060-the-user-chooses-the-phones-speech-languages.md)
+- The same record holds `speedOfferDeclined` (v0.37, plan step 6): the model, speed factor,
+  newest counted memo and `selection.appliedAt` of a speed suggestion the user turned down, or
+  null; and `speedCalibration`, the memo-measured speeds (median load and compute per model)
+  setup's last Apply saw (scoped to that selection's `speechId`, `appliedAt` and languages,
+  rewritten by every Apply in the same update as the selection), kept because the timing log is
+  a 60-record ring. A
+  record without either reads as null; the record stays version 1. Transcribe timings in the
+  device-local `tesseract-pipeline-timings` log gain optional `trial`, `thermalStatus` and
+  `languages` (the memo's capture languages; absent reads as `['en']`). The
+  Vault schema and HTTP API stay the same.
+- Since v0.37 the record's speech ids (`selection.speechId`, the active, candidate and previous
+  slots, queued jobs) may name any speech candidate on a runtime the build ships, including
+  `wrn-parakeet-tdt-0.6b-v3-q8_0` (Parakeet TDT on whisper.rn). Candidate ids are unique per
+  (runtime, model); a transcribe.cpp id never enters the record while no build ships that
+  runtime. The record's shape, version and the HTTP API are unchanged.
+- The same record holds `speechUnavailable` (v0.37): `{ reasons, languages, preference,
+  checkedAt }` when the last ranking (an Apply, or the launch check of an existing setup) found
+  no speech model for the stored languages and slider, else null; shown only while it matches
+  them. A record without it reads as null; the record stays version 1.
+- The record's speech slots gain `activeProven` and `retiring` (v0.37, the user's decision of
+  2026-12-10). `activeProven` is true once the active model has transcribed a memo whose
+  transcript was saved since its promotion; a promotion clears it. `retiring` is the id of a
+  former model whose file is being deleted, written before the delete — the delete runs only
+  once storage acknowledged that write or the intent was read back from disk — and cleared after
+  both the file and its staged partial are gone, so a restart finishes or drops the deletion; the
+  resolver ignores that model while it is set (setup's ranking and Apply still count its verified
+  file, and choosing it again clears `retiring`). A record without either reads as `false` /
+  `null`; the record stays version 1. The mobile transcript write (`APPLY_TRANSCRIPT_SQL`) returns
+  `applied` (1 when the phone's words were written, 0 when a user's or desktop's transcript was
+  kept, no row for a missing memo); only `applied = 1` proves a model. No schema change.
+- A Both-mode voice memo whose capture languages no model on the phone transcribes is handed to
+  the desktop (v0.37, mobile `HAND_TO_DESKTOP_SQL`): `transcript_by = 'desktop_pending'`, its
+  speech stage dropped, pushed again with a new `modified_at`, exactly as a memo captured in
+  Desktop mode. No schema or HTTP API change: the desktop already transcribes a re-pushed
+  `desktop_pending` memo (`queue_desktop_transcript`).
+
 ### v0.6 — Relationships
 - Wikilink parsing: a Tiptap extension (or a regex pass on save) detecting `[[Object Title]]` and resolving to an `object_id`, writing a `relationships` row with `origin = 'manual_wikilink'`.
 - Canvas connector arrows: Excalidraw's native arrow elements already support binding to two elements — on binding, if both ends have `customData.objectId`, write a `relationships` row with `origin = 'manual_canvas_arrow'`.
@@ -1099,11 +1322,14 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - Recording via `@siteed/audio-studio` (already proven in Diktafone).
 - On stop, run `whisper.rn` transcription locally, create an `objects` row (`type = 'voice_memo'`, `source = 'capture_stream'`, `content = transcript`).
 - Immediately run a local `llama.rn` (Qwen3-1.7B) pass for a draft title/summary/tags so the Capture Stream bubble shows *something* right away; mark it for re-processing by the bigger desktop Qwen3 on next sync (overwrite draft fields if the desktop pass produces a better result — desktop pass wins on conflict, since it runs a larger model).
-- Mobile-local schema (`apps/mobile/src/db/migrations.ts`'s `MIGRATION_3`, TS statement arrays per v0.11 D3's convention — not a `.sql` file): `objects.pending_pipeline` (the transcribe→mold stage machine, `src/ai/pipelineStage.ts`), `objects.wav_path` (transient transcription input, cleared post-transcribe), `objects.draft_tags` (JSON array, denormalized rather than local `object_tags` rows — see docs/records/KNOWN_ISSUES.md §v0.12 for why: mobile's local `tags`/`object_tags` are wholesale-replaced every sync, v0.11 D11, which would cascade-delete any locally-inserted draft tag). All three are local-only, never in the `POST /objects` push payload's allowlist literal (`api/sync.ts`). **v0.31.20 (ADR-0050) adds a fourth, `objects.transcription_mode_at_capture`** (`MIGRATION_14`, nullable TEXT, no backfill): the transcription mode in force when a voice memo was captured, so the transcribe step decides its `transcript_by` from the memo rather than from the setting as it stands when the queue reaches it. NULL reads as `both` (`parseTranscriptionMode`), the safe direction — an unnecessary desktop re-transcribe costs the laptop work, where reading it as `phone` would permanently accept degraded text. The desktop has no twin and needs none: it acts on `transcript_by`. **v0.16.1's `objects.duration_ms` (`MIGRATION_6`) is the opposite case and worth the contrast:** it lives beside them in the same table but IS in the allowlist, because it's a real cross-platform field the desktop renders — a column being mobile-authored doesn't make it mobile-local.
+- Mobile-local schema (`apps/mobile/src/db/migrations.ts`'s `MIGRATION_3`, TS statement arrays per v0.11 D3's convention — not a `.sql` file): `objects.pending_pipeline` (the transcribe→mold stage machine, `src/ai/pipelineStage.ts`), `objects.wav_path` (transient transcription input, cleared post-transcribe), `objects.draft_tags` (JSON array, denormalized rather than local `object_tags` rows — see docs/records/KNOWN_ISSUES.md §v0.12 for why: mobile's local `tags`/`object_tags` are wholesale-replaced every sync, v0.11 D11, which would cascade-delete any locally-inserted draft tag). All three are local-only, never in the `POST /objects` push payload's allowlist literal (`api/sync.ts`). **v0.31.20 (ADR-0050) adds a fourth, `objects.transcription_mode_at_capture`** (`MIGRATION_14`, nullable TEXT, no backfill): the transcription mode in force when a voice memo was captured, so the transcribe step decides its `transcript_by` from the memo rather than from the setting as it stands when the queue reaches it. NULL reads as `both` (`parseTranscriptionMode`), the safe direction — an unnecessary desktop re-transcribe costs the laptop work, where reading it as `phone` would permanently accept degraded text. The desktop has no twin and needs none: it acts on `transcript_by`. **v0.37 adds `objects.transcript_edited_at`** (`MIGRATION_17`, nullable INTEGER; review N-a, fix round 6): the version of a `'user'` transcript's words, set by `EDIT_TRANSCRIPT_SQL` and by the pull to the served `transcriptVersion`, and pushed as `IncomingObject.transcriptVersion` with a `'user'` transcript. Its desktop twin is `objects.phone_transcript_at`. The migration backfills `modified_at` for `'user'` rows with nothing left to push (fix round 7, review N1); every other row stays NULL and sends no version. **v0.16.1's `objects.duration_ms` (`MIGRATION_6`) is the opposite case and worth the contrast:** it lives beside them in the same table but IS in the allowlist, because it's a real cross-platform field the desktop renders — a column being mobile-authored doesn't make it mobile-local.
 - **v0.26 (ADR-0041) adds four more local-only columns to the same table, in `MIGRATION_10`:** `objects.pipeline_error` (TEXT — why the last attempt failed, ADR-0030's rule applied to the phone; cleared by success and only by success), `objects.pipeline_next_at` (the backoff window `listPendingPipeline` skips a row inside), `objects.pipeline_started_at` (stamped at the top of a stage, cleared when it ends) and `objects.pipeline_priority` (a pinned position in the worked order). All nullable, no backfill, no index. **They join the three above outside the allowlist and there is no desktop twin** — they describe the phone's own CPU, not the Object, so under ADR-0028's test they move neither clock. The queue's ordering expression is `ORDER BY COALESCE(pipeline_priority, created_at) ASC, created_at ASC`, which is byte-for-byte the old `created_at ASC` until something is dragged; `apps/mobile/src/lib/queue-reorder.ts`'s `sortQueue` is the JS half of that same rule and the two must stay equal.
+- **v0.37 fix round 2: no new column either.** `transcript_by` gains the phone-local value `'mobile_partial'` (the saved text is incomplete; `packages/shared/src/schema.ts` `TranscriptBy`): written by `APPLY_INCOMPLETE_TRANSCRIPT_SQL`, never pushed (`pushedTranscriptBy` sends only `mobile_draft` / `desktop_pending` / `user`), kept by a pull's `COALESCE`, replaced by a complete run or a desktop transcript. It is the mark; `pipeline_error` only says what the latest attempt hit. Both transcript applies now set `modified_at = MAX(now, modified_at + 1)` together with `needs_push` (so a stale push ack keyed on the old version cannot clear the new words) and keep a `'user'` or `'desktop'` transcript (`TRANSCRIPT_KEPT`); `SUPERSEDE_DESKTOP_TRANSCRIBED_SQL` ends speech steps on desktop-transcribed memos.
+- **v0.37 (plan step 4): no new column for a cut-short transcript.** A Phone-mode transcript the transcribe.cpp engine stopped early (`partial`) is written with `APPLY_INCOMPLETE_TRANSCRIPT_SQL`: the text and segments as usual (pushed, never over a `'user'` edit), `wav_path` kept, `pending_pipeline = 'transcribe:failed'` and `pipeline_error` = `INCOMPLETE_TRANSCRIPT_REASON` (`apps/mobile/src/lib/memo-bubble.ts`). That reason on a failed transcribe step with a transcript is the "Incomplete" mark; the ordinary retry re-runs it and a complete run's `APPLY_TRANSCRIPT_SQL` clears it.
 - **v0.31.1: the pull re-sends what it stored without a link.** A pulled row whose Collection or tag the phone doesn't have yet is still stored without that link (the foreign key would abort the sync), but `upsertFromServer` now reports it, and the pull saves the start of that page in `sync_meta` under `tesseract.repullFrom`; the next run's object pull starts at `min(cursor, repullFrom)` (`apps/mobile/src/lib/pull-cursor.ts`). The cursor itself still advances every run, and tombstones still read from it. `MIGRATION_11` deletes `tesseract.syncCursor` once, so a phone that lost links before this re-pulls the Vault one time. No schema change and no API change.
 - **v0.35 (ADR-0055 amendment 2): the pull's skip rules and repair point.** A pulled row is also skipped (not written) when its note is held by a phone restore, or when its page was requested before a restore changed that note (each page carries the time it was requested; no edit clocks are compared, ADR-0028). A skipped row sets `tesseract.repullFrom` like a missing link. When the page began inside a tie at watermark W (it was fetched with `sinceId`), the repair point is **W − 1**, so the next run's exclusive `since` fetches every row at W again; before this, a skipped tied row (missing link or restore) was never fetched again. A tombstone for a note under restore is skipped and that run keeps its previous cursor, so the next run sees the tombstone again (one extra re-pull of that run's rows). The page loop lives in `apps/mobile/src/lib/pull-loop.ts`. No schema change and no API change.
 - **v0.31.15 (ADR-0051): the phone records which Vault its notes belong to.** `sync_meta` key `tesseract.dataVaultId`, kept across a Disconnect or a revoke (the pairing lives in SecureStore and is forgotten; this does not). Written at every pairing; adopted from the current pairing on the next sync when absent; follows a re-minted Vault id (v0.30.2). Pairing with another Vault, with notes on the phone, asks first and then runs `vaultSwitchStatements` (`apps/mobile/src/db/vaultSwitchSql.ts`) in one transaction: keep the unsent Objects (`needs_push = 1` or a file waiting) stripped of Collection, Canvas place, pins and tags and marked to push again with their on-phone files, or keep nothing; delete the rest, every tag, Collection, relationship and Deletion Marker, and the sync keys (`tesseract.syncCursor`, `tesseract.repullFrom`, `tesseract.lastSyncAt`, `tesseract.lastSyncStatus`). No new column and no API change: the QR already carries `vaultId`.
+- **v0.37.1: the phone commits the pairing receipt with the Vault.** `sync_meta` key `tesseract.committedPairing` records the new device ID in the same transaction as the Vault change. The phone stages both credentials in SecureStore and suspends requests before opening the transaction. After an interruption, the receipt identifies whether to use the staged credential or the previous one. A switch from an empty phone also resets the previous Vault's cursor, vocabulary and learned spellings.
 - **v0.35 rounds 11–13: the phone's own text kept in `sync_meta`.** A phone copy (`tesseract.phoneCopy.<noteId>.<15-digit ms>`, JSON title/body, `apps/mobile/src/db/phoneCopySql.ts`) holds the phone's title and body set aside by "Take the desktop's version"; a refusal record (`tesseract.pushRefused.<noteId>`, `pushRefusalSql.ts`) marks a pending push the desktop refused. Round 13: a copy whose note leaves the phone (a tombstone's hard delete, or a Vault switch that keeps the unsent and drops its already-synced note) first becomes a new phone note (`type 'note'`, `source 'note_editor'`, new UUIDv7, `needs_push = 1`, the copy's parts plus the note's own for a part the copy left out) in the same transaction, with a marker `tesseract.phoneCopyRescued.<newId>` = `{ fromNoteId, reason: 'deleted' | 'vault-switch', at }` (`apps/mobile/src/lib/phone-copy-rescue.ts`). The pairing question counts each copy as an item and as unsent; "Start fresh" deletes every copy, refusal record and marker; both choices delete refusal records and markers whose note is gone. No new column.
 - Desktop side (`apps/desktop/src-tauri`): `IncomingObject` gained `ai_title`/`ai_summary`/`ai_enriched_by`/`draft_tags` (see the `POST /objects` amendment above); `jobs::enqueue_enrichment` re-enqueues `title_summary` for a still-`mobile_draft` object even though it already has an `ai_title`; `sync::suggest_tags_pass` treats `ai_enriched_by='mobile_draft'` as always a tagging candidate (bypassing the sparse-tag-count gate), replaces (not merges) its tags, then flips it to `'desktop'`.
 
@@ -1348,6 +1574,227 @@ pull's rows carry `transcriptSegments`. No new route.
     editor's own parser (`wikilinkTargets(markdownToDoc(…))` → `reconcile_wikilinks`), the same
     best-effort path as every autosave, because a Rust scanner disagreed with that grammar (code
     spans, fences, malformed labels). `versions::wikilink_targets` returns `None` for markdown.
+
+### v0.37 — A memo's speech languages reach the desktop (both apps, ADR-0060)
+
+- **Phone schema:** `MIGRATION_16` adds `objects.speech_languages TEXT` (JSON array of codes,
+  nullable, no backfill). `createCapture` writes it for a voice memo from the setup record's
+  `languages` (`await setupStore.ready()`, so the share drain reads the stored choice);
+  `listPendingPipeline` returns it as `speechLanguages` (`memoSpeechLanguages`: NULL or junk →
+  `['en']`), the pipeline passes it to `transcribeAudio`, which decodes in
+  `speechDecodeLanguage(opts.languages)`. Pure helpers: `apps/mobile/src/db/speechLanguages.ts`.
+- **Push:** `api/sync.ts` sends `speechLanguages` on a voice memo whose column is set
+  (`pushedSpeechLanguages`); memos from before the column send nothing.
+- **Desktop schema.** Migration `0034_speech_languages.sql` adds `objects.speech_languages`.
+  Main used version 26 for drawings. Speech test builds used 26 for speech languages.
+  Both paths apply migrations 27 through 33 in order. At 34, a Vault that already has
+  `speech_languages` gets the drawing schema and the one-time drawing pass instead.
+  SQLite commits the schema, the pass and the version together.
+- **Desktop decode:** `whisper-server` keeps its spawn default `-l en`; every `/inference`
+  request now ends with a `language` field (`inference_fields(timed, language)`), which b5130
+  applies to that request alone (`examples/server/server.cpp` 558–561, copied from the spawn
+  defaults per request at 841–842). Only codes in `SPEECH_LANGUAGE_CODES` are ever sent (the
+  server checks `-l` at start, not a request's field); a scan test keeps that list equal to
+  `SPEECH_LANGUAGES`.
+- **Not built (then):** ADR-0060's Latin-script rule for mixed Hindi-English. There is no conversion
+  step on either device; such a memo decodes as its languages say. **Built in v0.37.1** (below).
+
+### v0.37 — Incomplete phone transcripts and the crash-recording rescue (ADR-0058, 2026-12-08)
+
+- **`transcript_by = 'mobile_partial'`** (both apps; shared `TranscriptBy`): a Phone-mode
+  transcript the engine stopped early. The phone writes it (`APPLY_INCOMPLETE_TRANSCRIPT_SQL`) and
+  now **pushes** it (`pushedTranscriptBy`; `IncomingObject.transcriptBy` gains the value). Desktop
+  upsert: `KEEP_TRANSCRIPT` keeps a `'desktop'` transcript against it; a later push with no
+  `transcriptBy` (complete re-run, or "Keep this text") clears it; `enqueue_enrichment` and the
+  title drain make no `title_summary` while it stands; clearing it (any way) queues one outright,
+  and so does a phone push that changes the words of a memo the desktop already titled.
+- **Desktop schema:** `0027_partial_transcripts.sql` (`user_version` → 27) adds
+  `objects.transcript_flagged_at INTEGER` (when the desktop first saw the mark; the auto-accept
+  clock) and `objects.phone_transcript_at INTEGER` (the phone `modifiedAt` of the last phone
+  transcript applied). When the upsert's last-write-wins refuses a voice memo push, its
+  transcript fields alone (content, owner, segments) are applied if it is newer than
+  `phone_transcript_at` — so a desktop rename made after the capture neither swallows the phone's
+  complete re-run nor gets taken back by the phone's title. Plain ADD COLUMNs, no backfill.
+- **Phone versions:** both transcript writes and Keep set `modified_at = modified_at + 1`
+  (`NEXT_PHONE_VERSION`), never the wall clock: enough for a stale push ack to miss the newer
+  words, without making the phone's push the newest write on the desktop.
+- **Phone pull:** `transcript_by` keeps the local value when the desktop sends none, except the
+  Incomplete mark, which a NULL clears (`PULL_TRANSCRIPT_BY_SQL`). A memo whose mark the desktop
+  cleared ends its kept step and releases its WAV (`SUPERSEDE_ACCEPTED_ELSEWHERE_SQL`). No phone
+  migration.
+- **Config / API:** `partialAcceptAfter` + `partialAcceptAfterChangedAt` in `config.json`, on
+  `/health`, `PUT /settings/partial-accept-after` (above); the phone caches it
+  (`lib/partial-accept-store.ts`, AsyncStorage `partial-accept-after`, the generic
+  `lib/synced-setting.ts`). Tauri command `transcribe_memo_again(id)` queues the desktop's own
+  `transcribe` job on the uploaded recording (`jobs::queue_retranscribe`).
+- **Crash rescue:** at Stream mount with no native recording open, audio-studio's leftover
+  `recording_<ms>_<uuid>.wav` files have their RIFF / data sizes rewritten from the file length
+  (`lib/wav-repair.ts`) and are kept as memos through the orphan path. The transcribe.cpp module
+  reads a WAV whose `data` size is 0 / 0xFFFFFFFF / past the end to the end of the file
+  (`tcpp_wav.h`). No schema change.
+- **Fix round 4 (review of 2026-12-09), no schema or route change; semantics only:**
+  - `phone_transcript_at` is the **transcript version**, not only the phone's: the upsert's
+    INSERT stamps it with the first push's `modifiedAt` (voice memos), and the desktop's own
+    transcript edit (`set_memo_transcript_core`) stamps it with the edit's new `modified_at`. A
+    phone transcript push older than a desktop hand edit (an offline phone edit, a late re-run)
+    is then refused by the transcript-only update too; a phone hand edit made after it lands.
+    The same edit clears `transcript_flagged_at`.
+  - The push sends `transcriptBy: 'mobile_partial'` only to a desktop whose `/health` serves
+    `partialAcceptAfter` (`desktopTakesPartialMark`); an older desktop gets the text as a plain
+    final transcript. The pull never adopts `'mobile_partial'` onto a memo that is not marked
+    locally (`PULL_TRANSCRIPT_BY_SQL`).
+  - `accept_stale_partials` first stamps `transcript_flagged_at = now` on any marked row that
+    has none (left by a desktop older than 0027), also under Never.
+  - A `'mobile_partial'` push whose content equals the stored content of an unmarked row (a
+    phone that has not pulled the auto-accept yet) does not mark it again.
+  - The phone's hand edit (`EDIT_TRANSCRIPT_SQL`) ends any held transcribe step (stage, reason,
+    WAV); a memo no longer `'mobile_partial'` with a `transcribe:failed` step and a transcript
+    ends that step (`SUPERSEDE_ACCEPTED_ELSEWHERE_SQL`), whoever cleared the mark.
+  - A WAV that is also the memo's attachment (`local_path`/`file_path`, a rescued recording or
+    an orphan with no AAC) is never deleted after a step (`releaseWav` →
+    `db/wavRelease.ts`). Such an attachment is uploaded as `audio/wav`, stored as
+    `attachments/<id>.wav`, and decoded by the desktop (symphonia `wav` + `pcm`).
+- **Fix round 5 (review of 2026-12-09, round 4's review), no schema or route change:**
+  - The pull clears the Incomplete mark on a NULL `transcriptBy` only from a desktop that knows
+    the mark (`pullTranscriptBySql(desktopKnowsMark)`, the same `/health` flag the push uses,
+    `partialMarkKnownNow()`). An older desktop's NULL is a plain final transcript; the mark, the
+    kept step and its WAV stay until the user chooses.
+  - A failed step's write (`RECORD_PIPELINE_FAILURE_SQL`) applies only while the row is still at
+    the stage the step started from, so a hand edit made during a run is not given a retry.
+- **Fix round 6 (the user's decision on review N-a, 2026-12-09): the newest edit of the words
+  wins, whichever device made it.** A rename or pin pushed after an offline phone edit no longer
+  carries the older words over a newer desktop edit.
+  - **Phone schema:** `MIGRATION_17` adds `objects.transcript_edited_at INTEGER` (nullable; fix
+    round 7 backfills `modified_at` for `'user'` rows with nothing left to push): the version of a `'user'` transcript's words, set by `EDIT_TRANSCRIPT_SQL` (the
+    same value as the edit's new `modified_at`) and by the pull to the served
+    `transcriptVersion` (`PULL_TRANSCRIPT_EDITED_AT_SQL`, COALESCE: an older desktop serves none).
+    A rename or pin moves only `modified_at`.
+  - **API:** `IncomingObject.transcriptVersion?: number`, sent only with `transcriptBy: 'user'`
+    (`pushedTranscriptVersion`). `TesseractObject.transcriptVersion?: number`, served on the
+    pull and the push answer for a voice memo whose transcript is `'user'`
+    (`transcript_versions_for_objects` = `objects.phone_transcript_at`), absent otherwise.
+  - **Desktop rule:** in the upsert's LWW branch, `KEEP_TRANSCRIPT` also keeps a stored `'user'`
+    transcript against a `'user'` push whose `transcriptVersion <= phone_transcript_at`; title,
+    pin and the rest of the row still follow last-write-wins. `phone_transcript_at` moves to the
+    push's `transcriptVersion` (not its `modifiedAt`) for a `'user'` push, and the
+    transcript-only update orders a `'user'` push by it too.
+  - **Phone answer:** a `'user'` push answered with other `'user'` words is adopted at once
+    (`desktopKeptItsTranscript(sent, stored, sentContent, storedContent)`), with the desktop's
+    version, so the next push carries it.
+  - **Compatibility:** an older phone sends no version and keeps the whole-row rule on a new
+    desktop; an older desktop ignores the field and serves none, and the phone keeps its local
+    version. No backfill on either side.
+
+### v0.37.1 — Hindi transcripts shown in Latin letters (ADR-0060, amended 2026-12-10)
+
+Plan: `docs/plans/v0.37.1-hindi-latin-script.md`.
+
+- **Rule:** a Voice Memo whose speech-model text holds Devanagari keeps that text and its lines
+  (`objects.transcript_original`, JSON `{text, segments}`) and shows them in the Vault's
+  `hindiScript`: Latin ("kya kar rahe ho", the default) or Devanagari. `content`,
+  `content_text` and `transcript_segments` hold the shown transcript, so search, titles, tags and
+  embeddings read the shown script. English words, Latin text, digits and punctuation pass through.
+  A hand edit (`'user'`) freezes the shown words and keeps the original.
+- **Romanizer:** one rule table, `packages/shared/romanize/hi-latin.json`, read by
+  `packages/shared/src/hindi-script.ts` (both apps' TypeScript) and
+  `apps/desktop/src-tauri/src/ai/romanize.rs` (`include_str!`). `romanize-parity.json`
+  (`bun run romanize:parity`) pins the output both must write; the TS test keeps it fresh and the
+  Rust test reproduces it. Gold set `romanize/gold.json`, scored by `bun run romanize:eval`.
+- **Desktop schema:** `0028_transcript_original.sql` (`user_version` → 28) adds
+  `objects.transcript_original TEXT` and the table `vault_meta(key, value)` (above). No backfill:
+  memos transcribed before stay as they are.
+- **Phone schema:** `MIGRATION_18` adds `objects.transcript_original TEXT`. Written with the
+  transcribe step's words (`APPLY_TRANSCRIPT_ORIGINAL_SQL`, never over a kept transcript), by the
+  pull (`pulledOriginal`: what the desktop served; round 8: never deleted, kept stale for other words), kept by a hand edit.
+  `rederiveTranscripts` (`db/hindiScriptSql.ts`, `lib/hindi-transcript.ts`) rewrites content,
+  `content_text` and segments of every memo with an original that is not `'user'`, after each pull
+  and when the setting changes (`hooks/use-hindi-script-rederive.ts`) — no `modified_at`, no
+  `needs_push`.
+- **Config / API:** `hindiScript` + `hindiScriptChangedAt` in `config.json`, on `/health`,
+  `PUT /settings/hindi-script`; `IncomingObject.transcriptOriginal`,
+  `TesseractObject.transcriptOriginal` (above). The phone caches the setting
+  (`lib/hindi-script-store.ts`, AsyncStorage `hindi-script`, the generic `lib/synced-setting.ts`).
+- **Search:** finds the shown script only (plan D4). The full-text indexes are unchanged.
+- **Fix round 1 (2026-12-11, Astra review):** phone `MIGRATION_18` runs through a runner that
+  writes `user_version` inside the migration's transaction and skips an `ADD COLUMN` whose
+  column already exists (`db/migrationRunner.ts`: recovery for phones left at 17 with the
+  column); `sync_meta` key `tesseract.hindiScriptDerived` records the script of the phone's last
+  full re-derive (fix round 2: with the romanizer's revision, `latin@1`, `ROMANIZER_REVISION`),
+  so an ordinary sync re-derives only the memos it pulled or took from a push answer; `PUT
+  /settings/hindi-script` with the stored value and a newer `changedAt` now stores the newer
+  time (no re-derive); the desktop mirror applies `config.json`'s committed script under the
+  database lock; restoring from the Trash refreshes a Hindi memo's search text; the timing pass
+  checks the original it read, not the displayed content.
+- **Compatibility** (current, round 8): an older phone sends no original. The desktop keeps the
+  original it has (a peer never deletes one): current while the pushed words are words it already
+  has or one of the original's shown forms, with the same timings; marked stale otherwise, the
+  memo then showing the phone's words as they came. A memo the desktop never had an original for
+  stores none. An older desktop ignores the field and serves none; the phone applies the same rule
+  to its own original. A round-6 peer that serves an original without `spellings` keeps the
+  stored spellings when the text is the same. A round-7 test build still drops its own copy on
+  other words (its code); a round-8 device never does. History: until round 7 the phone dropped
+  its original whenever an older desktop's words weren't one of its shown forms.
+- **Round 3 (2026-12-12, the user's decisions):** desktop migration 0029 and phone `MIGRATION_19`
+  add `romanize_overrides` (above; the phone's has `needs_push`), with `GET`/`PUT
+  /romanize-overrides`. A hand edit of a memo still showing its derived Latin learns its
+  one-for-one spelling fixes on the device that made it (`learn_from_edit` /
+  `learnFromEdit`). A memo's Latin text starts with a capital (`shownTranscript`; the line that
+  holds that letter too). Memos from before v0.37.1 with Devanagari content, no original and
+  not `'user'` get their content (and matching lines) as their original, once
+  (`backfill_originals` at every apply / Vault open; the phone's full pass), with no clock
+  moved. `ROMANIZER_REVISION` is 2; the phone's full-pass marker is
+  `<script>@<revision>#<spellings fingerprint>`. "Show original" over a Latin hand edit is an
+  ordinary transcript edit (`set_memo_transcript` / `setMemoTranscript`) with the original's
+  text: no new route.
+- **Round 4 (2026-12-12, the user's decision):** desktop migration 0030 and phone
+  `MIGRATION_20` add `objects.transcript_user_edit` and `objects.transcript_view` (above). A hand
+  edit keeps its words there and resets the view; "Show the original Devanagari" / "Back to my
+  edit" (Tauri command `set_transcript_view(id, view)`, the phone's `setTranscriptView`) set the
+  view, copying an older edit's shown words first, and move `modified_at`; re-derivation then
+  shows the original (view 'original', Devanagari chosen) or the edit — never losing either.
+  Push and pull carry `transcriptUserEdit` and `transcriptView` for every voice memo; older
+  peers ignore them, and their silence keeps both on the same words. Round 3's "can't be brought
+  back" confirmation is gone.
+- **Round 6 (2026-12-13, the user's decision on review B-1):** a hand edit learns nothing by
+  itself. Corrections that look like spelling fixes (`spellingSuggestions`: not short, not a
+  different Hindi ending, not another common word's spelling, same sound skeleton) are asked
+  about once on the device that made the edit; a yes stores the spelling for new memos only (no
+  memo is rewritten, and the phone's full-pass marker is back to `<script>@<revision>`, so a
+  spelling is no reason for a pass). Settings lists the spellings with Delete on both apps;
+  desktop migration 0031 / phone `MIGRATION_21` add the tombstone flag. A Vault switch on the
+  phone clears the spellings (review S-1). `represents` compares word by word, accepting each
+  word's Devanagari, its spelling with or without the current learned spellings, or before
+  round 5's loanwords (S-2). A pushed (desktop) or pulled (phone) Devanagari memo with no
+  original gets one at once, not at the next Vault open or full pass (N-7). While an edited
+  memo shows its original, its lines are the original's (N-4).
+- **Round 8 (2026-12-13, the user's principle after the round-7 review):** a stored original,
+  its lines and its spellings are never deleted because of what a peer sent or didn't send; only
+  an original the peer explicitly carries replaces it. Words that don't match it (or the same
+  words with new timings) keep it marked stale: desktop migration 0032 / phone `MIGRATION_22`
+  add `objects.transcript_original_stale`, on the wire as `transcriptOriginalStale` (above). A
+  stale memo shows its words as they came and offers no script view, "Show the original" or
+  spelling question; it says why instead (`STALE_ORIGINAL_NOTE`, both apps). Marked-vowel
+  loanwords whose sound-alike was wrong (कॉलर collar, हॉस्टल hostel, स्क्रॉल scroll, …) are in the
+  curated table.
+
+- **Round 9 (2026-12-13, the round-8 review):** no path deletes an original, its lines or its
+  pins except an explicit replacement or a user action. A row arriving as another type (both
+  apps) leaves the transcript columns as they are; a peer `PATCH` of a memo's words marks its
+  original stale like a push; lines added to unchanged words keep the original current and time
+  an untimed one; an explicit original clears the mark on an equal-version kept edit; the
+  Incomplete mark compares only an original the push carried; a first sync keeps the desktop's
+  stale mark on the phone. No schema change.
+
+- **Round 10 (2026-12-14, the round-9 review):** phone and desktop sync only on the same sync
+  protocol (ADR-0059, the section above the auth notes). The kept-edit recovery that replaces a
+  stale original now needs the push's `transcriptVersion`, at least the stored
+  `phone_transcript_at` (an obsolete push no longer replaces the saved original, its lines or
+  pins); the Incomplete check compares a stored original only while it is current. A row that is
+  not a voice memo contributes no words to the echo check, so a memo returning from a note marks
+  its kept original stale. A timing fill aligns each line to the original words it shows and is
+  kept only when its lines join to the memo's words. The phone writes a hand edit's words, version
+  and kept edit in one statement. An unversioned hand edit that competes with a stored one keeps
+  the stored words and becomes a Note (the section above the auth notes). No schema change.
 
 ### v0.39 — Drawings are read from their picture, not from their coordinates (desktop, ADR-0057)
 
