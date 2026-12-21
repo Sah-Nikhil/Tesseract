@@ -32,4 +32,20 @@ describe('v0_31_2 whisper.rn patch', () => {
     expect(patch).toContain('+  audioCtx?: number')
     expect(patch).not.toContain('\r')
   })
+
+  // Lab only (one-tap AI setup): fine-tunes trained with <|notimestamps|> (IndicWhisper,
+  // Zindagi) decode garbage in timestamp mode, and whisper.rn 0.7.4 never sets
+  // `no_timestamps` itself (whisper.cpp's default is false). Without this hunk the lab's
+  // `noTimestamps` rows and the `whisper.rn/whisper-vadchunk` engine would silently measure
+  // timestamp decoding.
+  test('v0_37 the patch makes Whisper read noTimestamps into params.no_timestamps', () => {
+    const version: string = mobilePkg.dependencies['whisper.rn']
+    const patch = readFileSync(join(ROOT, rootPkg.patchedDependencies[`whisper.rn@${version}`]), 'utf8')
+    expect(patch).toContain('+    config.params.no_timestamps =')
+    expect(patch).toContain(
+      '+        getBoolProperty(runtime, options, "noTimestamps", config.params.no_timestamps);',
+    )
+    expect(patch).toContain('+  noTimestamps?: boolean')
+    expect(patch).toContain('+    noTimestamps?: boolean;')
+  })
 })

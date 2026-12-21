@@ -20,7 +20,7 @@ function freshDb(): Database {
     content_text TEXT, content_format TEXT DEFAULT 'tiptap', transcript_by TEXT,
     transcript_segments TEXT, wav_path TEXT, pending_pipeline TEXT,
     needs_push INTEGER NOT NULL DEFAULT 0, pipeline_error TEXT, pipeline_next_at INTEGER,
-    pipeline_started_at INTEGER, modified_at INTEGER NOT NULL DEFAULT 100, deleted_at INTEGER)`);
+    pipeline_started_at INTEGER, modified_at INTEGER NOT NULL DEFAULT 100, deleted_at INTEGER, transcript_edited_at INTEGER)`);
   return db;
 }
 
@@ -70,8 +70,8 @@ describe("v0_31_31 the phone's transcript never replaces the user's", () => {
     const db = freshDb();
     insert(db, "fresh", null, null);
     insert(db, "waiting", null, "desktop_pending");
-    insert(db, "desktop", "Desktop words.", "desktop", '[{"startMs":0,"endMs":1,"text":"Desktop words."}]');
-    for (const id of ["fresh", "waiting", "desktop"]) {
+    // v0.37: a desktop-owned transcript is kept too (`speech-transcript-versions.test.ts`).
+    for (const id of ["fresh", "waiting"]) {
       db.run(APPLY_TRANSCRIPT_SQL, ["Phone words.", "Phone words.", "mobile_draft", SEGS, id]);
       const r = row(db, id);
       expect(r.content).toBe("Phone words.");
@@ -89,7 +89,7 @@ describe("v0_31_31 an edit made on the phone", () => {
   test("v0_31_31 writes the words, never the title, marks them the user's and clears the timings", () => {
     const db = freshDb();
     insert(db, "m", "I'm going to go.", "mobile_draft", SEGS);
-    db.run(EDIT_TRANSCRIPT_SQL, ['{"type":"doc"}', "Water the fern.", 50, "m"]);
+    db.run(EDIT_TRANSCRIPT_SQL, ['{"type":"doc"}', "Water the fern.", 50, 50, "m"]);
     const r = row(db, "m");
     expect(r.content).toBe('{"type":"doc"}');
     expect(r.content_text).toBe("Water the fern.");
@@ -108,7 +108,7 @@ describe("v0_31_31 an edit made on the phone", () => {
     insert(db, "note", "words", null);
     db.run("UPDATE objects SET type = 'note' WHERE id = 'note'");
     for (const id of ["empty", "trashed", "note"]) {
-      const res = db.run(EDIT_TRANSCRIPT_SQL, ["{}", "x", 50, id]);
+      const res = db.run(EDIT_TRANSCRIPT_SQL, ["{}", "x", 50, 50, id]);
       expect(res.changes).toBe(0);
       expect(row(db, id).transcript_by).toBeNull();
     }

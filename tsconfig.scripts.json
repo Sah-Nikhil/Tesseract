@@ -29,7 +29,18 @@
     // extensionless relative path.
     "module": "Preserve",
     "moduleResolution": "Bundler",
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    // The sync and recorder tests import the phone's `db/queries.ts`, which reaches
+    // mobile modules written with the app's `@/` alias and a `.tsx` type import
+    // (`lib/object-display.ts` → `components/ui/primitives.tsx`). `@/` here is the
+    // mobile app's; a script that reaches a desktop `@/` import would need its own
+    // mapping. `paths` replaces the base config's, so `@tesseract/shared` is repeated.
+    "jsx": "react-jsx",
+    "baseUrl": ".",
+    "paths": {
+      "@tesseract/shared": ["packages/shared/src/index.ts"],
+      "@/*": ["apps/mobile/src/*"]
+    }
   },
   "include": ["scripts"]
 }

@@ -35,10 +35,12 @@ import { join } from "node:path";
 import {
   BUMP_COMMIT_FILES,
   ROOT,
+  localPublishCommand,
   parseReleaseArgs,
   preflight,
   runInherit,
   writeChecksum,
+  writeReleaseNotes,
   type ReleaseArgs,
 } from "./lib/release-utils";
 
@@ -133,6 +135,10 @@ function local(args: Extract<ReleaseArgs, { mode: "local" }>) {
     }
   }
 
+  // v0.37.1 round 12 (ADR-0059; review of round 11, finding 8): the paired-update notice, as on a
+  // CI release and from local-release.ps1, for the publish command printed below.
+  writeReleaseNotes(join(ROOT, "releases", `v${version}`));
+
   const androidLines = args.android
     ? `  Tesseract_${version}_android.apk    +  SHA256SUMS-android.txt`
     : `  (no APK — Android was skipped. On Windows 'bun run release --local --android'
@@ -146,8 +152,13 @@ function local(args: Extract<ReleaseArgs, { mode: "local" }>) {
 ${androidLines}
 
 Nothing was pushed and no tag was written, so release.yml never runs. Publish by
-hand with 'gh release create' when you are ready, or cut a CI release instead with
-'bun run release --git ${version}'.
+hand when you are ready, or cut a CI release instead with
+'bun run release --git ${version}':
+
+  ${localPublishCommand(version, { android: args.android, unsigned: args.unsigned })}
+
+release-notes.md is the paired-update notice (ADR-0059: update the desktop and every
+paired phone together); --notes-file puts it above the generated notes. Not an asset.
 
 ${args.unsigned
     ? `No latest.json: --unsigned writes no .sig, and the updater manifest is built from

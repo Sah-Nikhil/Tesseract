@@ -3,7 +3,7 @@
 // for the one-time secrets setup.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -202,6 +202,35 @@ export function writeChecksum(artefactPath: string, sumsPath: string, artefactNa
 }
 
 /**
+ * v0.37.1 round 12 (ADR-0059; review of round 11, finding 8): the paired-update notice a release
+ * published by hand carries, written to `releases/v{version}/release-notes.md` from
+ * `scripts/release-sync-notice.md` — the words release.yml's `body` carries on a CI release and
+ * `local-release.ps1` writes too. UTF-8 with no byte-order mark. Returns the file's path.
+ */
+export function writeReleaseNotes(releaseDir: string, root: string = ROOT): string {
+  const notes = readFileSync(join(root, "scripts", "release-sync-notice.md"), "utf-8");
+  mkdirSync(releaseDir, { recursive: true });
+  const path = join(releaseDir, "release-notes.md");
+  writeFileSync(path, notes, { encoding: "utf-8" });
+  return path;
+}
+
+/**
+ * The `gh release create` a local build prints for publishing it by hand: its assets (never the
+ * notes file) and `--notes-file` with the paired-update notice above the generated notes. The
+ * same command `local-release.ps1` prints and `docs/ops/releases-master.md` mode A lists.
+ */
+export function localPublishCommand(version: string, opts: { android: boolean; unsigned: boolean }): string {
+  const dir = `releases\\v${version}`;
+  const assets = [
+    `${dir}\\Tesseract_${version}_x64-setup.exe`,
+    ...(opts.android ? [`${dir}\\Tesseract_${version}_android.apk`] : []),
+    ...(opts.unsigned ? [] : [`${dir}\\latest.json`]),
+  ];
+  return [`gh release create v${version}`, ...assets, `--notes-file ${dir}\\release-notes.md`, "--generate-notes"].join(" `\n  ");
+}
+
+/**
  * v0.30.12: where `tauri build` leaves the NSIS installer and its `.sig`. Cargo builds
  * into `CARGO_TARGET_DIR` when it is set, and a relative one counts from `src-tauri`,
  * where Tauri runs Cargo. This machine sets it for the user (`D:\cargo-target`), so
@@ -215,6 +244,13 @@ export function nsisBundleDir(env: Record<string, string | undefined> = process.
 }
 
 /**
+ * v0.37 (review of 2026-12-09, S1): the gate's steps, in order. `downloads:check` asks every
+ * model and runtime URL the apps download for an anonymous answer
+ * (`scripts/check-download-urls.ts`), so a pin in a private repo (401) cannot ship.
+ */
+export const PREFLIGHT_STEPS = ["typecheck", "lint", "tokens:check", "brand:check", "downloads:check", "test"] as const;
+
+/**
  * The full pre-release gate, in the order that fails cheapest first.
  *
  * All five, matching CLAUDE.md's definition of done plus the two generated-output
@@ -224,7 +260,9 @@ export function nsisBundleDir(env: Record<string, string | undefined> = process.
  * it is installed somewhere.
  *
  * The same five run in CI (ci.yml), so `--git` failing here is a preview of
- * release.yml refusing the tag, several hours earlier.
+ * release.yml refusing the tag, several hours earlier. The sixth, `downloads:check` (v0.37), needs
+ * the network and runs only here: it is the release's own question ("can a phone download every
+ * file we pin?"), not a property of the tree.
  */
 export function preflight(skip: boolean) {
   if (skip) {
@@ -232,7 +270,7 @@ export function preflight(skip: boolean) {
     return;
   }
 
-  for (const step of ["typecheck", "lint", "tokens:check", "brand:check", "test"]) {
+  for (const step of PREFLIGHT_STEPS) {
     console.log(`\nPreflight: bun run ${step} ...\n`);
     const code = runInherit(["bun", "run", step], ROOT);
     if (code !== 0) {

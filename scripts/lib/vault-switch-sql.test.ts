@@ -11,7 +11,7 @@ import { describe, expect, test } from "bun:test";
 import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import { PUT_PHONE_COPY_SQL, phoneCopyKey, phoneCopyRescueKey } from "../../apps/mobile/src/db/phoneCopySql";
 import { pushRefusalKey } from "../../apps/mobile/src/db/pushRefusalSql";
-import { applyVaultSwitch, DATA_VAULT_KEY } from "../../apps/mobile/src/db/vaultSwitchSql";
+import { applyVaultIdChange, applyVaultPairing, COMMITTED_PAIRING_KEY, DATA_VAULT_KEY, readLocalVaultIdentity, unsentVaultSnapshot, VaultContentsChangedError, type VaultPairingChoiceSnapshot } from "../../apps/mobile/src/db/vaultSwitchSql";
 import { encodePhoneCopy, type PhoneCopy } from "../../apps/mobile/src/lib/phone-copy";
 import { encodePhoneCopyRescue, parsePhoneCopyRescue, type SqlExec } from "../../apps/mobile/src/lib/phone-copy-rescue";
 
@@ -59,12 +59,16 @@ function execOf(db: Database): SqlExec {
   return async (sql, params = []) => ({ rows: db.query(sql).all(...(params as never[])) as Record<string, unknown>[] });
 }
 
-/** `switchVault`'s transaction, through the same `applyVaultSwitch` the phone runs
- *  (v0.35 round 13: before, the test replayed the statements itself). */
-async function apply(db: Database, keepUnsent: boolean, vault = "v2", newId: () => string = () => "new-note"): Promise<string[]> {
+/** Run the same pairing statements as the phone, within one SQLite transaction. */
+async function apply(
+  db: Database, keepUnsent: boolean | null, vault = "v2", newId: () => string = () => "new-note",
+  confirmedChoice?: VaultPairingChoiceSnapshot,
+): Promise<string[]> {
+  const exec = execOf(db);
+  const confirmed = confirmedChoice ?? { ...(await readLocalVaultIdentity(exec)), unsent: await unsentVaultSnapshot(exec) };
   db.run("BEGIN");
   try {
-    const files = await applyVaultSwitch(execOf(db), vault, keepUnsent, { now: 8_000, newId });
+    const files = await applyVaultPairing(exec, vault, keepUnsent, { deviceId: "next-device", now: 8_000, newId, confirmed });
     db.run("COMMIT");
     return files.sort();
   } catch (e) {
@@ -122,8 +126,114 @@ describe("v0_31_15 pairing with another Vault", () => {
       const meta = db.query("SELECT key, value FROM sync_meta ORDER BY key").all();
       expect(meta).toEqual([
         { key: "keep.me", value: "x" },
+        { key: COMMITTED_PAIRING_KEY, value: "next-device" },
         { key: DATA_VAULT_KEY, value: "v2" },
       ]);
+    }
+  });
+});
+
+describe("v0_37_1 the credential receipt and Vault switch commit together", () => {
+  test("v0_37_1 a receipt failure rolls back the Vault ID, object remaps, and dropped attachments", async () => {
+    const db = oldVault();
+    db.run("INSERT INTO sync_meta (key, value) VALUES (?, ?), (?, ?)", [
+      DATA_VAULT_KEY, "v1", COMMITTED_PAIRING_KEY, "old-device",
+    ]);
+    db.run(`CREATE TRIGGER fail_receipt BEFORE UPDATE ON sync_meta WHEN NEW.key = '${COMMITTED_PAIRING_KEY}'
+      BEGIN SELECT RAISE(ABORT, 'receipt write failed'); END`);
+
+    await expect(apply(db, true)).rejects.toThrow("receipt write failed");
+    expect(db.query("SELECT value FROM sync_meta WHERE key = ?").get(COMMITTED_PAIRING_KEY)).toEqual({ value: "old-device" });
+    expect(db.query("SELECT value FROM sync_meta WHERE key = ?").get(DATA_VAULT_KEY)).toEqual({ value: "v1" });
+    expect(db.query("SELECT primary_collection_id, pinned FROM objects WHERE id = 'unsent-note'").get()).toEqual({
+      primary_collection_id: "c1", pinned: 1,
+    });
+    expect(ids(db, "attachments")).toEqual(["a-photo", "a-remote", "a-synced"]);
+  });
+
+  test("v0_37_1 an empty phone clears the old Vault's cursor and overrides without a choice", async () => {
+    const db = oldVault();
+    db.run("DELETE FROM objects");
+    db.run("INSERT INTO romanize_overrides (word, latin, updated_at, needs_push) VALUES ('पूजा', 'Pooja', 6, 1)");
+
+    await apply(db, null);
+    expect(db.query("SELECT COUNT(*) AS n FROM romanize_overrides").get()).toEqual({ n: 0 });
+    expect(db.query("SELECT value FROM sync_meta WHERE key = 'tesseract.syncCursor'").get()).toBeNull();
+    expect(db.query("SELECT value FROM sync_meta WHERE key = ?").get(DATA_VAULT_KEY)).toEqual({ value: "v2" });
+  });
+
+  test("v0_37_1 a capture added while the phone awaited approval needs a choice before a Vault switch", async () => {
+    const db = phoneDb();
+    object(db, "new-note", { needsPush: 1 });
+
+    await expect(apply(db, null)).rejects.toBeInstanceOf(VaultContentsChangedError);
+    expect(ids(db, "objects")).toEqual(["new-note"]);
+    expect(db.query("SELECT value FROM sync_meta WHERE key = ?").get(COMMITTED_PAIRING_KEY)).toBeNull();
+  });
+
+  test("v0_37_1 Continue cannot discard a capture added after the user saw zero unsent items", async () => {
+    const db = phoneDb();
+    object(db, "synced");
+    const confirmed = { ...(await readLocalVaultIdentity(execOf(db))), unsent: await unsentVaultSnapshot(execOf(db)) };
+    object(db, "arrived-during-approval", { needsPush: 1 });
+
+    await expect(apply(db, false, "v2", undefined, confirmed)).rejects.toBeInstanceOf(VaultContentsChangedError);
+    expect(ids(db, "objects")).toEqual(["arrived-during-approval", "synced"]);
+  });
+
+  test("v0_37_1 Start fresh cannot discard a newer edit of an item the user agreed to discard", async () => {
+    const db = oldVault();
+    const confirmed = { ...(await readLocalVaultIdentity(execOf(db))), unsent: await unsentVaultSnapshot(execOf(db)) };
+    db.run("UPDATE objects SET title = 'new edit', modified_at = 10 WHERE id = 'unsent-note'");
+
+    await expect(apply(db, false, "v2", undefined, confirmed)).rejects.toBeInstanceOf(VaultContentsChangedError);
+    expect(db.query("SELECT title FROM objects WHERE id = 'unsent-note'").get()).toEqual({ title: "new edit" });
+  });
+
+  test("v0_37_1 Bring the unsent cannot move a capture added after the choice", async () => {
+    const db = oldVault();
+    const exec = execOf(db);
+    const confirmed = { ...(await readLocalVaultIdentity(exec)), unsent: await unsentVaultSnapshot(exec) };
+    object(db, "captured-during-approval", { needsPush: 1 });
+
+    await expect(apply(db, true, "v2", undefined, confirmed)).rejects.toBeInstanceOf(VaultContentsChangedError);
+    expect(db.query("SELECT needs_push FROM objects WHERE id = 'captured-during-approval'").get()).toEqual({ needs_push: 1 });
+  });
+
+  test("v0_37_1 a second Vault switch cannot reuse a choice made before an intervening pairing", async () => {
+    const db = oldVault();
+    const exec = execOf(db);
+    const confirmed = { ...(await readLocalVaultIdentity(exec)), unsent: await unsentVaultSnapshot(exec) };
+    await apply(db, true, "v2");
+
+    await expect(apply(db, false, "v3", undefined, confirmed)).rejects.toBeInstanceOf(VaultContentsChangedError);
+    expect(db.query("SELECT value FROM sync_meta WHERE key = ?").get(DATA_VAULT_KEY)).toEqual({ value: "v2" });
+  });
+
+  test("v0_37_1 re-minting moves the marker and pairing receipt without touching notes or sync state", async () => {
+    const db = oldVault();
+    db.run("INSERT INTO sync_meta (key, value) VALUES (?, ?), (?, ?)", [
+      DATA_VAULT_KEY, "v1", COMMITTED_PAIRING_KEY, "old-receipt",
+    ]);
+    const exec = execOf(db);
+    await applyVaultIdChange(exec, "v1", "v2", "new-receipt");
+
+    expect(db.query("SELECT value FROM sync_meta WHERE key = ?").get(COMMITTED_PAIRING_KEY)).toEqual({ value: "new-receipt" });
+    expect(db.query("SELECT value FROM sync_meta WHERE key = ?").get(DATA_VAULT_KEY)).toEqual({ value: "v2" });
+    expect(db.query("SELECT value FROM sync_meta WHERE key = 'tesseract.syncCursor'").get()).toEqual({ value: "999" });
+    expect(ids(db, "attachments")).toEqual(["a-photo", "a-remote", "a-synced"]);
+    await expect(applyVaultIdChange(exec, "v1", "v3", "stale")).rejects.toThrow("different Vault");
+  });
+});
+
+// v0.37.1 round 6 (review S-1): learned spellings belong to a Vault.
+describe("v0_37_1 learned spellings and a Vault switch", () => {
+  test("v0_37_1 the old Vault's learned spellings go either way, sent or not, so none is pushed into the new Vault", async () => {
+    for (const keep of [true, false]) {
+      const db = oldVault();
+      db.run("INSERT INTO romanize_overrides (word, latin, updated_at, needs_push) VALUES ('कूपन', 'coupon', 5, 0), ('पूजा', 'Pooja', 6, 1)");
+      await apply(db, keep);
+      expect(db.query("SELECT COUNT(*) AS n FROM romanize_overrides").get()).toEqual({ n: 0 });
     }
   });
 });
@@ -157,7 +267,7 @@ function oldVaultWithCopies(): Database {
 }
 
 const metaKeys = (db: Database) =>
-  (db.query("SELECT key FROM sync_meta WHERE key NOT IN ('keep.me', ?) ORDER BY key").all(DATA_VAULT_KEY) as { key: string }[]).map(
+  (db.query("SELECT key FROM sync_meta WHERE key NOT IN ('keep.me', ?, ?) ORDER BY key").all(DATA_VAULT_KEY, COMMITTED_PAIRING_KEY) as { key: string }[]).map(
     (r) => r.key,
   );
 

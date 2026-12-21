@@ -33,6 +33,7 @@ export const LICENCE_NAMES: Record<string, string> = {
   "BSL-1.0": "Boost Software License 1.0",
   "CC0-1.0": "Creative Commons Zero v1.0 Universal",
   "CC-BY-4.0": "Creative Commons Attribution 4.0 International",
+  "CC-BY-SA-4.0": "Creative Commons Attribution Share Alike 4.0 International",
   "CDLA-Permissive-2.0": "Community Data License Agreement Permissive 2.0",
   ISC: "ISC License",
   MIT: "MIT License",
@@ -40,6 +41,8 @@ export const LICENCE_NAMES: Record<string, string> = {
   "MPL-2.0": "Mozilla Public License 2.0",
   "OFL-1.1": "SIL Open Font License 1.1",
   "Unicode-3.0": "Unicode License v3",
+  // v0.37.1 round 5: SCOWL's own permissive licence has no SPDX id.
+  "LicenseRef-SCOWL": "SCOWL licence (Kevin Atkinson, permissive)",
   Unlicense: "The Unlicense",
   Zlib: "zlib License",
 };
@@ -60,9 +63,12 @@ export const UPSTREAM_LICENCES: Record<string, string[]> = {
   "sqlite-vec@0.1.9": ["sqlite-vec-0.1.9-LICENSE-APACHE.txt", "sqlite-vec-0.1.9-LICENSE-MIT.txt"],
   "symphonia@0.5.5": ["symphonia-0.5.5-LICENSE.txt"],
   "symphonia-codec-aac@0.5.5": ["symphonia-0.5.5-LICENSE.txt"],
+  // v0.37: the WAV decoder (`wav` + `pcm` features), same repository and commit.
+  "symphonia-codec-pcm@0.5.5": ["symphonia-0.5.5-LICENSE.txt"],
   "symphonia-core@0.5.5": ["symphonia-0.5.5-LICENSE.txt"],
   "symphonia-format-isomp4@0.5.5": ["symphonia-0.5.5-LICENSE.txt"],
   "symphonia-format-ogg@0.5.5": ["symphonia-0.5.5-LICENSE.txt"],
+  "symphonia-format-riff@0.5.5": ["symphonia-0.5.5-LICENSE.txt"],
   "symphonia-metadata@0.5.5": ["symphonia-0.5.5-LICENSE.txt"],
   "symphonia-utils-xiph@0.5.5": ["symphonia-0.5.5-LICENSE.txt"],
   "unic-char-property@0.9.0": ["unic-0.9.0-LICENSE-APACHE.txt", "unic-0.9.0-LICENSE-MIT.txt"],
@@ -211,6 +217,60 @@ export const BUNDLED_FONTS: BundledFont[] = [
     pinned: ["assistant-OFL.txt"],
   },
 ];
+
+/**
+ * v0.37.1 round 5: word lists compiled into the desktop (and the phone's bundle) as data. The
+ * Hindi romanizer's `packages/shared/romanize/en-words.json` is derived from both
+ * (`scripts/romanize-words.ts`); their licences want the notice with every copy.
+ */
+export interface BundledData {
+  name: string;
+  version: string;
+  licence: string;
+  repository: string;
+  /** Pinned licence files in `scripts/licences/upstream/`. */
+  pinned: string[];
+}
+
+export const BUNDLED_DATA: BundledData[] = [
+  {
+    name: "CMU Pronouncing Dictionary",
+    version: "cmusphinx/cmudict master, 2026-12-12",
+    licence: "BSD-2-Clause",
+    repository: "https://github.com/cmusphinx/cmudict",
+    pinned: ["cmudict-LICENSE.txt"],
+  },
+  {
+    name: "SCOWL",
+    version: "2020.12.07",
+    licence: "LicenseRef-SCOWL",
+    repository: "http://wordlist.aspell.net",
+    pinned: ["scowl-2020.12.07-Copyright.txt"],
+  },
+  {
+    // v0.37.1 round 7: common Hindi words (`packages/shared/romanize/hi-frequent.json`).
+    name: "FrequencyWords (Hindi)",
+    version: "content/2018/hi, OpenSubtitles 2018",
+    licence: "CC-BY-SA-4.0",
+    repository: "https://github.com/hermitdave/FrequencyWords",
+    pinned: ["frequencywords-hi-CC-BY-SA-4.0.txt"],
+  },
+];
+
+/** The word lists as components, with their pinned licence texts. */
+export function bundledData(specs: BundledData[], upstreamDir: string): Component[] {
+  return specs.map((d) => ({
+    kind: "data",
+    name: d.name,
+    version: d.version,
+    licence: d.licence,
+    repository: d.repository,
+    files: d.pinned.map((file) => ({
+      name: `${file.replace(/\.txt$/, "")} (upstream source)`,
+      text: normalise(readFileSync(join(upstreamDir, file), "utf8")),
+    })),
+  }));
+}
 
 const FONT_FILE = /\.(?:woff2?|ttf|otf)$/i;
 
@@ -493,7 +553,7 @@ export function licenceNames(expression: string): string {
 }
 
 /** Crates, then bundled C, then npm; each by name, then version. */
-const KIND_ORDER: Record<LicenceKind, number> = { crate: 0, c: 1, npm: 2, font: 3 };
+const KIND_ORDER: Record<LicenceKind, number> = { crate: 0, c: 1, npm: 2, font: 3, data: 4 };
 
 function sortComponents(components: Component[]): Component[] {
   return [...components].sort(

@@ -96,6 +96,15 @@ $manifest = @{
 } | ConvertTo-Json -Depth 5
 Set-Content (Join-Path $releaseDir "latest.json") $manifest -Encoding utf8
 
+# --- 3b. Release notes (v0.37.1 round 11, ADR-0059) ----------------------------
+# The paired-update notice the CI release page carries (release.yml's `body`), from the same
+# file, so a release published by hand says it too. `--notes-file` puts it above the generated
+# notes. Not an asset: the `gh release create` below never lists it.
+Step "Writing release-notes.md"
+$notes = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "release-sync-notice.md"), [Text.Encoding]::UTF8)
+# UTF-8 without a byte-order mark, in Windows PowerShell 5.1 too (its Set-Content adds one).
+[IO.File]::WriteAllText((Join-Path $releaseDir "release-notes.md"), $notes, (New-Object Text.UTF8Encoding $false))
+
 # --- 4. Summary -----------------------------------------------------------------
 Step "Done — artifacts in releases\v$Version"
 Get-ChildItem $releaseDir | Format-Table Name, Length
@@ -108,6 +117,7 @@ Write-Host @"
     releases\v$Version\Tesseract_${Version}_x64-setup.exe ``
     releases\v$Version\Tesseract_${Version}_android.apk ``
     releases\v$Version\latest.json ``
+    --notes-file releases\v$Version\release-notes.md ``
     --generate-notes
 
 Run the docs/ops/local_release.md §6 verification checklist before announcing.

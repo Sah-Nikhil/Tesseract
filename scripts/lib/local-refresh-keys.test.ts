@@ -37,3 +37,14 @@ describe("v0_31_17 the tab screens' lists refresh", () => {
     expect(layout).toMatch(/screenListeners=\{\{\s*focus:\s*\(\)\s*=>\s*refreshLocalLists\(qc\)/);
   });
 });
+
+// v0.37.1 round 7 (review S5): Settings lists the learned spellings, which a sync can change (a
+// spelling or a delete made on the desktop); the list must be read again after a run.
+describe("v0_37_1 the learned spellings list refreshes after a sync", () => {
+  test("v0_37_1 Settings' learned-spellings query is one the sync refreshes", () => {
+    const settings = readFileSync(join(import.meta.dir, "../../apps/mobile/src/app/settings.tsx"), "utf8");
+    expect(settings).toContain("queryKey: ['learned-spellings']");
+    expect(LOCAL_LIST_QUERY_KEYS.map((k) => k.join('/'))).toContain("learned-spellings");
+  });
+});
+
