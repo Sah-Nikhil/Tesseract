@@ -23,7 +23,9 @@ export type ContentFormat = 'tiptap' | 'markdown';
 /** v0.31.10 (ADR-0049): the `transcript_by` values. v0.31.11 (ADR-0050) adds
  *  `'desktop_pending'`: a memo the phone captured in `desktop` mode and did not
  *  transcribe; the desktop transcribes it once its audio arrives. */
-export type TranscriptBy = 'mobile_draft' | 'desktop' | 'user' | 'desktop_pending';
+/** v0.37 adds `'mobile_partial'` (phone-local, never pushed): a Phone-mode transcript the engine
+ *  stopped early, saved with an "Incomplete" mark until a complete run replaces it. */
+export type TranscriptBy = 'mobile_draft' | 'desktop' | 'user' | 'desktop_pending' | 'mobile_partial';
 
 /** v0.31.31 (ADR-0054): one Whisper segment of a voice memo's transcript — about a
  *  sentence, with where it starts and ends in the recording. Stored as JSON in
@@ -33,6 +35,17 @@ export interface TranscriptSegment {
   startMs: number;
   endMs: number;
   text: string;
+}
+
+/** v0.37.1 (ADR-0060, 2026-12-10): a memo's transcript as the recognizer wrote it
+ *  (`objects.transcript_original`), kept when it holds Devanagari (`hindi-script.ts`). */
+export interface TranscriptOriginal {
+  text: string;
+  segments: TranscriptSegment[] | null;
+  /** v0.37.1 round 7 (review B2): the learned spellings that applied to this memo's words when it
+   *  was transcribed (normalised Devanagari word → spelling), so a spelling learned or deleted
+   *  later never changes it. Absent or null: none. */
+  spellings?: Record<string, string> | null;
 }
 
 /** v0.31.31: a word the keyword half of a search matched. `prefix` is the FTS5 prefix
@@ -97,6 +110,27 @@ export interface TesseractObject {
   // none: an edited transcript, a memo from before v0.31.31, any other Object Type.
   // Optional so a row from an older desktop still parses.
   transcriptSegments?: TranscriptSegment[] | null;
+  // v0.37 (review of 2026-12-09, N-a): the version of a 'user' transcript's words (when they
+  // were last edited, on either device), served on the pull and the push answer for a voice
+  // memo whose transcript is the user's. The phone stores it and sends it back with its
+  // pushes, so a later unrelated push cannot carry older words over a newer edit. Absent from
+  // an older desktop and on every other row.
+  transcriptVersion?: number;
+  // v0.37.1 (ADR-0060, 2026-12-10): what the recognizer wrote, in its own script, for a voice
+  // memo whose transcript held Devanagari (`objects.transcript_original`). `content` and
+  // `transcriptSegments` show it in the Vault's Hindi script; each device re-derives them from
+  // this. Absent (or null) means none: an English memo, an older desktop, any other type.
+  transcriptOriginal?: TranscriptOriginal | null;
+  // v0.37.1 round 8: the stored original no longer matches the words (a peer that knows nothing of
+  // originals, or of this memo's, sent other words). The original is kept, never deleted, but
+  // nothing is derived from it: the memo shows its words as they came. Sent and served as `true`
+  // with a `null` original; absent = false. A later explicit original clears it.
+  transcriptOriginalStale?: boolean;
+  // v0.37.1 round 4 (ADR-0060, 2026-12-12): the user's kept edit of the transcript and which of
+  // edit and original the memo shows (null = the edit, 'original'). Served for every voice memo
+  // (null included) by a v0.37.1 desktop; absent from older ones.
+  transcriptUserEdit?: string | null;
+  transcriptView?: 'original' | null;
   // v0.15 Part A2: present only on `GET /objects` sync-pull payloads
   // (`list_since_core`'s enriched response) — absent (not present as a key at all,
   // `serde`'s `skip_serializing_if`) on every other TesseractObject-returning

@@ -14,7 +14,7 @@ generator, which pins the same versions.
 | `webview2-com@0.38.2`, `webview2-com-sys@0.38.2` | [MIT](https://github.com/wravery/webview2-rs/blob/b74dc5e2b394044bea5191052868ce7a106c202c/LICENSE) |
 | `webview2-com-macros@0.8.1` | [MIT](https://github.com/wravery/webview2-rs/blob/dffa41a8a46d3f5565eefbff2de57d38d399f158/LICENSE) |
 | `clipboard-win@5.4.1` | [BSL-1.0](https://github.com/DoumanAsh/clipboard-win/blob/3b27cf2bfd1adcfa6e0264eb51c1025ddaf0f342/LICENSE) |
-| Seven `symphonia*` crates at `0.5.5` | [MPL-2.0](https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE) |
+| Nine `symphonia*` crates at `0.5.5` | [MPL-2.0](https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE) |
 | `sqlite-vec@0.1.9` | [Apache](https://github.com/asg017/sqlite-vec/blob/v0.1.9/LICENSE-APACHE), [MIT](https://github.com/asg017/sqlite-vec/blob/v0.1.9/LICENSE-MIT) (tag `v0.1.9`, commit `e9f598abfa0c06b328d8fe5da9c3760cce74be10`; the archive has no `.cargo_vcs_info.json`) |
 
 ## Left on the canonical text
@@ -63,3 +63,15 @@ Listed from `BUNDLED_FONTS`; a font in a built `dist/` that matches no entry fai
 | --- | --- | --- |
 | `geist-OFL.txt` | Geist, Geist Mono (`apps/desktop/src/assets/fonts/`) | [vercel/geist-font `OFL.txt`](https://github.com/vercel/geist-font/blob/bace39d826763ea7b2eb8c0035ee0ed791c865c8/OFL.txt) at `bace39d` (2026-11-04). The fonts were added 2026-07-13; the licence is the same SIL OFL 1.1, the copyright line's year may differ from the copy shipped then. |
 | `assistant-OFL.txt` | Assistant (pulled in by `@excalidraw/excalidraw`'s CSS) | [google/fonts `ofl/assistant/OFL.txt`](https://github.com/google/fonts/blob/89c9db01508963eb8b48a171c8baf2ef750c5bd9/ofl/assistant/OFL.txt) at `89c9db0`. |
+
+## Word lists
+
+v0.37.1 round 5: the Hindi romanizer's English word list (`packages/shared/romanize/en-words.json`,
+written by `scripts/romanize-words.ts`) is derived from two word lists, listed from `BUNDLED_DATA`
+on the desktop and in `WORD_LIST_NOTICES` on the phone (Settings → About → Model notices).
+
+| Files | Word list | Source |
+| --- | --- | --- |
+| `cmudict-LICENSE.txt` | CMU Pronouncing Dictionary (BSD-2-Clause style) | [cmusphinx/cmudict `LICENSE`](https://github.com/cmusphinx/cmudict/blob/master/LICENSE), master as downloaded 2026-12-12 with `cmudict.dict`. |
+| `scowl-2020.12.07-Copyright.txt` | SCOWL 2020.12.07, sizes 10–35 (permissive, Kevin Atkinson) | `Copyright` in `scowl-2020.12.07.tar.gz` from [SourceForge](https://downloads.sourceforge.net/project/wordlist/SCOWL/2020.12.07/scowl-2020.12.07.tar.gz), downloaded 2026-12-12. |
+| `frequencywords-hi-CC-BY-SA-4.0.txt` | FrequencyWords Hindi (`content/2018/hi/hi_full.txt`, OpenSubtitles 2018), the source of `hi-frequent.json` (v0.37.1 round 7); CC BY-SA 4.0 for content | An attribution header (written here) and the [CC BY-SA 4.0 legal code](https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt), downloaded 2026-12-13. The repository's `LICENSE` (MIT) covers its code only; its README gives the content licence. |

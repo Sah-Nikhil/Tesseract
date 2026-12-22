@@ -1,0 +1,1165 @@
+{
+ "about": "v0.37.1 gold set for the Hindi romanizer (packages/shared/src/hindi-script.ts). Each row: the recognizer's Devanagari (or mixed) text and its natural Hinglish romanization, one gold word per word; 'a|b' lists accepted spellings. 'dev' rows were used while writing the rules; 'test' rows are held out. Scoring: scripts/romanize-eval.ts.",
+ "sources": {
+  "hand": "Written for this set (conversational Hindi).",
+  "mixed": "Written for this set (Hindi with English words in Latin, as a Hinglish recognizer writes them).",
+  "fleurs": "google/fleurs hi_in test split, 'transcription' column, revision 70bb2e84b976b7e960aa89f1c648e09c59f894dd (CC BY 4.0, https://huggingface.co/datasets/google/fleurs). The romanizations are ours."
+ },
+ "rows": [
+  {
+   "id": "g001",
+   "split": "dev",
+   "source": "hand",
+   "hi": "तुम क्या कर रहे हो",
+   "latin": "tum kya kar rahe ho"
+  },
+  {
+   "id": "g002",
+   "split": "test",
+   "source": "hand",
+   "hi": "मैं घर जा रहा हूँ",
+   "latin": "main|mai ghar ja raha hoon|hun|hu"
+  },
+  {
+   "id": "g003",
+   "split": "test",
+   "source": "hand",
+   "hi": "आज बहुत काम है",
+   "latin": "aaj bahut|bohot kaam hai"
+  },
+  {
+   "id": "g004",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मुझे नहीं पता",
+   "latin": "mujhe nahi|nahin pata"
+  },
+  {
+   "id": "g005",
+   "split": "test",
+   "source": "hand",
+   "hi": "कल मीटिंग कितने बजे है",
+   "latin": "kal meeting kitne baje hai"
+  },
+  {
+   "id": "g006",
+   "split": "test",
+   "source": "hand",
+   "hi": "अच्छा ठीक है मैं देख लूँगा",
+   "latin": "accha|achha theek|thik hai main|mai dekh lunga|loonga"
+  },
+  {
+   "id": "g007",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मतलब तुम आ रहे हो या नहीं",
+   "latin": "matlab tum aa rahe ho ya nahi|nahin"
+  },
+  {
+   "id": "g008",
+   "split": "test",
+   "source": "hand",
+   "hi": "यार मुझे थोड़ा टाइम चाहिए",
+   "latin": "yaar mujhe thoda time chahiye"
+  },
+  {
+   "id": "g009",
+   "split": "test",
+   "source": "hand",
+   "hi": "ये बात सही नहीं है",
+   "latin": "ye|yeh baat sahi nahi|nahin hai"
+  },
+  {
+   "id": "g010",
+   "split": "dev",
+   "source": "hand",
+   "hi": "उसने फोन नहीं उठाया",
+   "latin": "usne phone nahi|nahin uthaya"
+  },
+  {
+   "id": "g011",
+   "split": "test",
+   "source": "hand",
+   "hi": "हम लोग शाम को मिलेंगे",
+   "latin": "hum log shaam|sham ko milenge"
+  },
+  {
+   "id": "g012",
+   "split": "test",
+   "source": "hand",
+   "hi": "मम्मी ने खाना बना दिया है",
+   "latin": "mummy|mammi ne khana bana diya hai"
+  },
+  {
+   "id": "g013",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मुझे दूध और ब्रेड लेना है",
+   "latin": "mujhe doodh|dudh aur bread lena hai"
+  },
+  {
+   "id": "g014",
+   "split": "test",
+   "source": "hand",
+   "hi": "क्या तुमने मेरा मैसेज देखा",
+   "latin": "kya tumne mera message dekha"
+  },
+  {
+   "id": "g015",
+   "split": "test",
+   "source": "hand",
+   "hi": "वो अभी ऑफिस में है",
+   "latin": "wo|vo|woh abhi office mein|me hai"
+  },
+  {
+   "id": "g016",
+   "split": "dev",
+   "source": "hand",
+   "hi": "चलो कल बात करते हैं",
+   "latin": "chalo kal baat karte hain|hai"
+  },
+  {
+   "id": "g017",
+   "split": "test",
+   "source": "hand",
+   "hi": "मुझे लगता है ये प्रोजेक्ट लेट हो जाएगा",
+   "latin": "mujhe lagta hai ye|yeh project late ho jayega|jaega"
+  },
+  {
+   "id": "g018",
+   "split": "test",
+   "source": "hand",
+   "hi": "आपका नाम क्या है",
+   "latin": "aapka naam kya hai"
+  },
+  {
+   "id": "g019",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मेरा नाम राहुल है",
+   "latin": "mera naam rahul hai"
+  },
+  {
+   "id": "g020",
+   "split": "test",
+   "source": "hand",
+   "hi": "पानी की बोतल कहाँ रखी है",
+   "latin": "paani|pani ki botal|bottle kahan|kahaan rakhi hai"
+  },
+  {
+   "id": "g021",
+   "split": "test",
+   "source": "hand",
+   "hi": "बाहर बहुत गर्मी है",
+   "latin": "bahar|baahar bahut|bohot garmi hai"
+  },
+  {
+   "id": "g022",
+   "split": "dev",
+   "source": "hand",
+   "hi": "उसको बोलो जल्दी आए",
+   "latin": "usko bolo jaldi aaye|aae"
+  },
+  {
+   "id": "g023",
+   "split": "test",
+   "source": "hand",
+   "hi": "मैंने कहा था ना",
+   "latin": "maine kaha tha na"
+  },
+  {
+   "id": "g024",
+   "split": "test",
+   "source": "hand",
+   "hi": "अरे भाई सुनो तो",
+   "latin": "arey|are bhai suno to|toh"
+  },
+  {
+   "id": "g025",
+   "split": "dev",
+   "source": "hand",
+   "hi": "ये वाला ज़्यादा अच्छा है",
+   "latin": "ye|yeh wala|vala zyada|jyada accha|achha hai"
+  },
+  {
+   "id": "g026",
+   "split": "test",
+   "source": "hand",
+   "hi": "रिपोर्ट शुक्रवार तक भेजनी है",
+   "latin": "report shukravar|shukrawar tak bhejni hai"
+  },
+  {
+   "id": "g027",
+   "split": "test",
+   "source": "hand",
+   "hi": "कुछ भी हो सकता है",
+   "latin": "kuch|kuchh bhi ho sakta hai"
+  },
+  {
+   "id": "g028",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मुझे समझ नहीं आया",
+   "latin": "mujhe samajh|samaj nahi|nahin aaya|aya"
+  },
+  {
+   "id": "g029",
+   "split": "test",
+   "source": "hand",
+   "hi": "तुम्हें कब तक चाहिए",
+   "latin": "tumhe|tumhen kab tak chahiye"
+  },
+  {
+   "id": "g030",
+   "split": "test",
+   "source": "hand",
+   "hi": "बस पाँच मिनट में पहुँच रहा हूँ",
+   "latin": "bas paanch|panch minute|minat mein|me pahunch|pohoch raha hoon|hun|hu"
+  },
+  {
+   "id": "g031",
+   "split": "dev",
+   "source": "hand",
+   "hi": "किराने की लिस्ट बना लो",
+   "latin": "kirane|kiraane ki list bana lo"
+  },
+  {
+   "id": "g032",
+   "split": "test",
+   "source": "hand",
+   "hi": "दवाई लेना मत भूलना",
+   "latin": "dawai|davai|dawaai lena mat bhoolna|bhulna"
+  },
+  {
+   "id": "g033",
+   "split": "test",
+   "source": "hand",
+   "hi": "ये गाना मुझे बहुत पसंद है",
+   "latin": "ye|yeh gaana|gana mujhe bahut|bohot pasand hai"
+  },
+  {
+   "id": "g034",
+   "split": "dev",
+   "source": "hand",
+   "hi": "कल सुबह जल्दी उठना है",
+   "latin": "kal subah jaldi uthna hai"
+  },
+  {
+   "id": "g035",
+   "split": "test",
+   "source": "hand",
+   "hi": "उसकी तबीयत ठीक नहीं है",
+   "latin": "uski tabiyat|tabiyet|tabeeyat theek|thik nahi|nahin hai"
+  },
+  {
+   "id": "g036",
+   "split": "test",
+   "source": "hand",
+   "hi": "हमें नया लैपटॉप लेना चाहिए",
+   "latin": "hume|hamen|humein|hamein naya laptop lena chahiye"
+  },
+  {
+   "id": "g037",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मैं सोच रहा था कि हम बाहर चलें",
+   "latin": "main|mai soch raha tha ki hum bahar|baahar chalen|chale"
+  },
+  {
+   "id": "g038",
+   "split": "test",
+   "source": "hand",
+   "hi": "पैसे वापस कर देना",
+   "latin": "paise wapas|vapas kar dena"
+  },
+  {
+   "id": "g039",
+   "split": "test",
+   "source": "hand",
+   "hi": "क्यों नहीं आए तुम",
+   "latin": "kyun|kyon nahi|nahin aaye|aae tum"
+  },
+  {
+   "id": "g040",
+   "split": "dev",
+   "source": "hand",
+   "hi": "सब ठीक हो जाएगा चिंता मत करो",
+   "latin": "sab theek|thik ho jayega|jaega chinta mat karo"
+  },
+  {
+   "id": "g041",
+   "split": "test",
+   "source": "hand",
+   "hi": "मुझे अभी बहुत नींद आ रही है",
+   "latin": "mujhe abhi bahut|bohot neend|nind aa rahi hai"
+  },
+  {
+   "id": "g042",
+   "split": "test",
+   "source": "hand",
+   "hi": "ये किताब किसकी है",
+   "latin": "ye|yeh kitab|kitaab kiski hai"
+  },
+  {
+   "id": "g043",
+   "split": "dev",
+   "source": "hand",
+   "hi": "दरवाज़ा बंद कर दो",
+   "latin": "darwaza|darvaza|darwaaza band kar do"
+  },
+  {
+   "id": "g044",
+   "split": "test",
+   "source": "hand",
+   "hi": "हम परसों दिल्ली जा रहे हैं",
+   "latin": "hum parson|parso dilli|delhi ja rahe hain|hai"
+  },
+  {
+   "id": "g045",
+   "split": "test",
+   "source": "hand",
+   "hi": "उसने बताया कि ट्रेन लेट है",
+   "latin": "usne bataya ki train late hai"
+  },
+  {
+   "id": "g046",
+   "split": "dev",
+   "source": "hand",
+   "hi": "बच्चों को स्कूल से लाना है",
+   "latin": "bacchon|bachchon|bachon ko school se lana|laana hai"
+  },
+  {
+   "id": "g047",
+   "split": "test",
+   "source": "hand",
+   "hi": "मेरा फोन चार्ज नहीं हो रहा",
+   "latin": "mera phone charge nahi|nahin ho raha"
+  },
+  {
+   "id": "g048",
+   "split": "test",
+   "source": "hand",
+   "hi": "एक कप चाय मिलेगी",
+   "latin": "ek cup chai|chay milegi"
+  },
+  {
+   "id": "g049",
+   "split": "dev",
+   "source": "hand",
+   "hi": "सच में ऐसा हुआ था",
+   "latin": "sach mein|me aisa hua tha"
+  },
+  {
+   "id": "g050",
+   "split": "test",
+   "source": "hand",
+   "hi": "मुझे उससे बात करनी है",
+   "latin": "mujhe usse|ussey baat karni hai"
+  },
+  {
+   "id": "g051",
+   "split": "test",
+   "source": "hand",
+   "hi": "ये सवाल बहुत मुश्किल है",
+   "latin": "ye|yeh sawal|savaal|sawaal|saval bahut|bohot mushkil hai"
+  },
+  {
+   "id": "g052",
+   "split": "dev",
+   "source": "hand",
+   "hi": "अगले हफ्ते छुट्टी है",
+   "latin": "agle hafte chhutti|chutti hai"
+  },
+  {
+   "id": "g053",
+   "split": "test",
+   "source": "hand",
+   "hi": "तुम्हारी आवाज़ नहीं आ रही",
+   "latin": "tumhari|tumhaari awaaz|aawaz|aavaaz|awaz|aawaaz nahi|nahin aa rahi"
+  },
+  {
+   "id": "g054",
+   "split": "test",
+   "source": "hand",
+   "hi": "मैं थोड़ी देर में कॉल करता हूँ",
+   "latin": "main|mai thodi der mein|me call karta hoon|hun|hu"
+  },
+  {
+   "id": "g055",
+   "split": "dev",
+   "source": "hand",
+   "hi": "सारा सामान पैक हो गया",
+   "latin": "saara|sara saamaan|saman|samaan|saamaan pack ho gaya"
+  },
+  {
+   "id": "g056",
+   "split": "test",
+   "source": "hand",
+   "hi": "उन्होंने मना कर दिया",
+   "latin": "unhone|unhonne mana kar diya"
+  },
+  {
+   "id": "g057",
+   "split": "test",
+   "source": "hand",
+   "hi": "ये रास्ता सही है क्या",
+   "latin": "ye|yeh raasta|rasta sahi hai kya"
+  },
+  {
+   "id": "g058",
+   "split": "dev",
+   "source": "hand",
+   "hi": "हमें आज रात तक खत्म करना है",
+   "latin": "hume|hamen|humein|hamein aaj raat tak khatam|khatm karna hai"
+  },
+  {
+   "id": "g059",
+   "split": "test",
+   "source": "hand",
+   "hi": "उसका जन्मदिन अगले महीने है",
+   "latin": "uska janmdin|janamdin agle mahine|maheene hai"
+  },
+  {
+   "id": "g060",
+   "split": "test",
+   "source": "hand",
+   "hi": "मैं तुम्हें बाद में बताऊँगा",
+   "latin": "main|mai tumhe|tumhen baad mein|me bataunga|bataoonga"
+  },
+  {
+   "id": "g061",
+   "split": "dev",
+   "source": "hand",
+   "hi": "बारिश हो रही है छाता ले लो",
+   "latin": "baarish|barish ho rahi hai chhata|chata|chhaata le lo"
+  },
+  {
+   "id": "g062",
+   "split": "test",
+   "source": "hand",
+   "hi": "मेरा सिर दर्द कर रहा है",
+   "latin": "mera sir dard kar raha hai"
+  },
+  {
+   "id": "g063",
+   "split": "test",
+   "source": "hand",
+   "hi": "ये बहुत महंगा है थोड़ा कम करो",
+   "latin": "ye|yeh bahut|bohot mehenga|mahanga|mehnga|mehanga hai thoda kam karo"
+  },
+  {
+   "id": "g064",
+   "split": "dev",
+   "source": "hand",
+   "hi": "कोई बात नहीं",
+   "latin": "koi baat nahi|nahin"
+  },
+  {
+   "id": "g065",
+   "split": "test",
+   "source": "hand",
+   "hi": "ध्यान से गाड़ी चलाना",
+   "latin": "dhyan|dhyaan se gaadi|gadi chalana"
+  },
+  {
+   "id": "g066",
+   "split": "test",
+   "source": "hand",
+   "hi": "मुझे भूख लगी है",
+   "latin": "mujhe bhookh|bhukh lagi hai"
+  },
+  {
+   "id": "g067",
+   "split": "dev",
+   "source": "hand",
+   "hi": "क्या हम कल मिल सकते हैं",
+   "latin": "kya hum kal mil sakte hain|hai"
+  },
+  {
+   "id": "g068",
+   "split": "test",
+   "source": "hand",
+   "hi": "मैंने खाना खा लिया",
+   "latin": "maine khana kha liya"
+  },
+  {
+   "id": "g069",
+   "split": "test",
+   "source": "hand",
+   "hi": "वो लड़की मेरी बहन है",
+   "latin": "wo|vo|woh ladki meri behen|bahan hai"
+  },
+  {
+   "id": "g070",
+   "split": "dev",
+   "source": "hand",
+   "hi": "उसका घर बहुत दूर है",
+   "latin": "uska ghar bahut|bohot door|dur hai"
+  },
+  {
+   "id": "g071",
+   "split": "test",
+   "source": "hand",
+   "hi": "पहले ये काम ख़त्म करो",
+   "latin": "pehle|pahle ye|yeh kaam khatam|khatm karo"
+  },
+  {
+   "id": "g072",
+   "split": "test",
+   "source": "hand",
+   "hi": "तुम्हें कैसा लगा",
+   "latin": "tumhe|tumhen kaisa laga"
+  },
+  {
+   "id": "g073",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मुझे ऐसा नहीं लगता",
+   "latin": "mujhe aisa nahi|nahin lagta"
+  },
+  {
+   "id": "g074",
+   "split": "test",
+   "source": "hand",
+   "hi": "उसने मुझे ईमेल भेजा था",
+   "latin": "usne mujhe email bheja tha"
+  },
+  {
+   "id": "g075",
+   "split": "test",
+   "source": "hand",
+   "hi": "हमारी फ्लाइट सुबह छह बजे है",
+   "latin": "hamari|humari flight subah chhah|chhe|chah|che baje hai"
+  },
+  {
+   "id": "g076",
+   "split": "dev",
+   "source": "hand",
+   "hi": "ये कितने का है",
+   "latin": "ye|yeh kitne ka hai"
+  },
+  {
+   "id": "g077",
+   "split": "test",
+   "source": "hand",
+   "hi": "मैं अभी रास्ते में हूँ",
+   "latin": "main|mai abhi raaste|raste mein|me hoon|hun|hu"
+  },
+  {
+   "id": "g078",
+   "split": "test",
+   "source": "hand",
+   "hi": "सोमवार को डॉक्टर के पास जाना है",
+   "latin": "somvar|somwar|somvaar|somwaar ko doctor ke paas|pas jana|jaana hai"
+  },
+  {
+   "id": "g079",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मेरे पास पैसे नहीं हैं",
+   "latin": "mere paas|pas paise nahi|nahin hain|hai"
+  },
+  {
+   "id": "g080",
+   "split": "test",
+   "source": "hand",
+   "hi": "उसने बहुत अच्छा काम किया",
+   "latin": "usne bahut|bohot accha|achha kaam kiya"
+  },
+  {
+   "id": "g081",
+   "split": "test",
+   "source": "hand",
+   "hi": "आप बैठिए मैं पानी लाता हूँ",
+   "latin": "aap baithiye|baithie main|mai paani|pani lata|laata hoon|hun|hu"
+  },
+  {
+   "id": "g082",
+   "split": "dev",
+   "source": "hand",
+   "hi": "चलो जल्दी करो देर हो रही है",
+   "latin": "chalo jaldi karo der ho rahi hai"
+  },
+  {
+   "id": "g083",
+   "split": "test",
+   "source": "hand",
+   "hi": "मुझे ये बिल्कुल पसंद नहीं",
+   "latin": "mujhe ye|yeh bilkul pasand nahi|nahin"
+  },
+  {
+   "id": "g084",
+   "split": "test",
+   "source": "hand",
+   "hi": "शायद वो भूल गया",
+   "latin": "shayad wo|vo|woh bhool|bhul gaya"
+  },
+  {
+   "id": "g085",
+   "split": "dev",
+   "source": "hand",
+   "hi": "हम सब तुम्हारा इंतज़ार कर रहे हैं",
+   "latin": "hum sab tumhara|tumhaara intezaar|intzaar|intazar|intezar|intazaar kar rahe hain|hai"
+  },
+  {
+   "id": "g086",
+   "split": "test",
+   "source": "hand",
+   "hi": "खिड़की खोल दो बहुत गर्मी है",
+   "latin": "khidki|khirki khol do bahut|bohot garmi hai"
+  },
+  {
+   "id": "g087",
+   "split": "test",
+   "source": "hand",
+   "hi": "उसको पता है क्या करना है",
+   "latin": "usko pata hai kya karna hai"
+  },
+  {
+   "id": "g088",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मुझे नौकरी मिल गई",
+   "latin": "mujhe naukri|naukari mil gayi|gai"
+  },
+  {
+   "id": "g089",
+   "split": "test",
+   "source": "hand",
+   "hi": "बधाई हो",
+   "latin": "badhai|badhaai ho"
+  },
+  {
+   "id": "g090",
+   "split": "test",
+   "source": "hand",
+   "hi": "ये सब किसने किया",
+   "latin": "ye|yeh sab kisne kiya"
+  },
+  {
+   "id": "g091",
+   "split": "dev",
+   "source": "hand",
+   "hi": "धन्यवाद आपने मदद की",
+   "latin": "dhanyavaad|dhanyawad|dhanyavad|dhanyawaad aapne madad ki"
+  },
+  {
+   "id": "g092",
+   "split": "test",
+   "source": "hand",
+   "hi": "तुम कहाँ हो अभी",
+   "latin": "tum kahan|kahaan ho abhi"
+  },
+  {
+   "id": "g093",
+   "split": "test",
+   "source": "hand",
+   "hi": "मैं वहीं आ रहा हूँ",
+   "latin": "main|mai wahin|vahin|wahi aa raha hoon|hun|hu"
+  },
+  {
+   "id": "g094",
+   "split": "dev",
+   "source": "hand",
+   "hi": "कल रात मैंने एक फिल्म देखी",
+   "latin": "kal raat maine ek film dekhi"
+  },
+  {
+   "id": "g095",
+   "split": "test",
+   "source": "hand",
+   "hi": "उसकी शादी दिसंबर में है",
+   "latin": "uski shaadi|shadi december mein|me hai"
+  },
+  {
+   "id": "g096",
+   "split": "test",
+   "source": "hand",
+   "hi": "घर की चाबी कहाँ है",
+   "latin": "ghar ki chaabi|chabi kahan|kahaan hai"
+  },
+  {
+   "id": "g097",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मुझे हिंदी में बात करना अच्छा लगता है",
+   "latin": "mujhe hindi mein|me baat karna accha|achha lagta hai"
+  },
+  {
+   "id": "g098",
+   "split": "test",
+   "source": "hand",
+   "hi": "ये ऐप बहुत स्लो चल रहा है",
+   "latin": "ye|yeh app bahut|bohot slow chal raha hai"
+  },
+  {
+   "id": "g099",
+   "split": "test",
+   "source": "hand",
+   "hi": "उसने कहा वो कल आएगा",
+   "latin": "usne kaha wo|vo|woh kal aayega|aaega|ayega"
+  },
+  {
+   "id": "g100",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मेरा मूड ठीक नहीं है आज",
+   "latin": "mera mood theek|thik nahi|nahin hai aaj"
+  },
+  {
+   "id": "g101",
+   "split": "test",
+   "source": "hand",
+   "hi": "इसको जल्दी से ठीक करो",
+   "latin": "isko jaldi se theek|thik karo"
+  },
+  {
+   "id": "g102",
+   "split": "test",
+   "source": "hand",
+   "hi": "हमने पूरा प्लान बदल दिया",
+   "latin": "humne|hamne poora|pura plan badal diya"
+  },
+  {
+   "id": "g103",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मैं वादा करता हूँ",
+   "latin": "main|mai vaada|wada|waada|vada karta hoon|hun|hu"
+  },
+  {
+   "id": "g104",
+   "split": "test",
+   "source": "hand",
+   "hi": "आपको क्या लगता है",
+   "latin": "aapko kya lagta hai"
+  },
+  {
+   "id": "g105",
+   "split": "test",
+   "source": "hand",
+   "hi": "मुझे कुछ समझ में नहीं आ रहा",
+   "latin": "mujhe kuch|kuchh samajh|samaj mein|me nahi|nahin aa raha"
+  },
+  {
+   "id": "g106",
+   "split": "dev",
+   "source": "hand",
+   "hi": "चाय ठंडी हो गई",
+   "latin": "chai|chay thandi ho gayi|gai"
+  },
+  {
+   "id": "g107",
+   "split": "test",
+   "source": "hand",
+   "hi": "उसके साथ बहुत बुरा हुआ",
+   "latin": "uske saath|sath bahut|bohot bura hua"
+  },
+  {
+   "id": "g108",
+   "split": "test",
+   "source": "hand",
+   "hi": "मैंने उसे समझाने की कोशिश की",
+   "latin": "maine use|usey samjhane|samjhaane ki koshish ki"
+  },
+  {
+   "id": "g109",
+   "split": "dev",
+   "source": "hand",
+   "hi": "ये ख़बर सच है",
+   "latin": "ye|yeh khabar sach hai"
+  },
+  {
+   "id": "g110",
+   "split": "test",
+   "source": "hand",
+   "hi": "हम लोग बहुत खुश हैं",
+   "latin": "hum log bahut|bohot khush hain|hai"
+  },
+  {
+   "id": "g111",
+   "split": "test",
+   "source": "hand",
+   "hi": "लाइट चली गई है",
+   "latin": "light chali gayi|gai hai"
+  },
+  {
+   "id": "g112",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मैं नहा के आता हूँ",
+   "latin": "main|mai naha ke aata|ata hoon|hun|hu"
+  },
+  {
+   "id": "g113",
+   "split": "test",
+   "source": "hand",
+   "hi": "क्या बकवास है यार",
+   "latin": "kya bakwas|bakwaas|bakvas hai yaar|yar"
+  },
+  {
+   "id": "g114",
+   "split": "test",
+   "source": "hand",
+   "hi": "उसको बोलना ज़रूरी है",
+   "latin": "usko bolna zaroori|zaruri|jaruri hai"
+  },
+  {
+   "id": "g115",
+   "split": "dev",
+   "source": "hand",
+   "hi": "अगर समय मिला तो ज़रूर आऊँगा",
+   "latin": "agar samay|samai mila to|toh zaroor|zarur aaunga|aaoonga"
+  },
+  {
+   "id": "g116",
+   "split": "test",
+   "source": "hand",
+   "hi": "उनका बेटा इंजीनियर है",
+   "latin": "unka beta engineer hai"
+  },
+  {
+   "id": "g117",
+   "split": "test",
+   "source": "hand",
+   "hi": "सुबह से सिर्फ़ चाय पी है",
+   "latin": "subah se sirf chai|chay pi|pee hai"
+  },
+  {
+   "id": "g118",
+   "split": "dev",
+   "source": "hand",
+   "hi": "मुझे डर लग रहा है",
+   "latin": "mujhe dar|darr lag raha hai"
+  },
+  {
+   "id": "g119",
+   "split": "test",
+   "source": "hand",
+   "hi": "ठीक है फिर मिलते हैं",
+   "latin": "theek|thik hai phir|fir milte hain|hai"
+  },
+  {
+   "id": "g120",
+   "split": "test",
+   "source": "hand",
+   "hi": "ये लो तुम्हारा सामान",
+   "latin": "ye|yeh lo tumhara|tumhaara saamaan|saman|samaan"
+  },
+  {
+   "id": "g121",
+   "split": "dev",
+   "source": "mixed",
+   "hi": "कल की meeting cancel हो गई है",
+   "latin": "kal ki meeting cancel ho gayi|gai hai"
+  },
+  {
+   "id": "g122",
+   "split": "test",
+   "source": "mixed",
+   "hi": "मैंने report submit कर दी",
+   "latin": "maine report submit kar di|dee"
+  },
+  {
+   "id": "g123",
+   "split": "test",
+   "source": "mixed",
+   "hi": "तुम deadline से पहले भेज देना",
+   "latin": "tum deadline se pehle|pahle bhej dena"
+  },
+  {
+   "id": "g124",
+   "split": "dev",
+   "source": "mixed",
+   "hi": "ये feature next week तक ready होगा",
+   "latin": "ye|yeh feature next week tak ready hoga"
+  },
+  {
+   "id": "g125",
+   "split": "test",
+   "source": "mixed",
+   "hi": "मुझे laptop का charger चाहिए",
+   "latin": "mujhe laptop ka charger chahiye"
+  },
+  {
+   "id": "g126",
+   "split": "test",
+   "source": "mixed",
+   "hi": "client ने call पे बोला कि budget कम है",
+   "latin": "client ne call pe|pay bola ki budget kam hai"
+  },
+  {
+   "id": "g127",
+   "split": "dev",
+   "source": "mixed",
+   "hi": "उसका email address क्या है",
+   "latin": "uska email address kya hai"
+  },
+  {
+   "id": "g128",
+   "split": "test",
+   "source": "mixed",
+   "hi": "हम weekend पर Goa जा रहे हैं",
+   "latin": "hum weekend par Goa ja rahe hain|hai"
+  },
+  {
+   "id": "g129",
+   "split": "test",
+   "source": "mixed",
+   "hi": "ये code काम नहीं कर रहा",
+   "latin": "ye|yeh code kaam nahi|nahin kar raha"
+  },
+  {
+   "id": "g130",
+   "split": "dev",
+   "source": "mixed",
+   "hi": "मेरी train का PNR status check करो",
+   "latin": "meri train ka PNR status check karo"
+  },
+  {
+   "id": "g131",
+   "split": "test",
+   "source": "fleurs:1839",
+   "hi": "स्कीइंग मार्ग को एक हाईकिंग लंबी पैदल यात्रा मार्ग जैसा ही सोचें",
+   "latin": "skiing marg|maarg ko ek hiking lambi paidal yatra|yaatra marg|maarg jaisa hi sochen|soche"
+  },
+  {
+   "id": "g132",
+   "split": "test",
+   "source": "fleurs:1747",
+   "hi": "लूना को साथी पहलवानों ने भी श्रद्धांजलि दी",
+   "latin": "luna ko saathi|sathi pahalwanon|pehalwanon|pahalvanon|pehelwanon|pahlwanon ne bhi shraddhanjali|shradhanjali di"
+  },
+  {
+   "id": "g133",
+   "split": "dev",
+   "source": "fleurs:1860",
+   "hi": "राज्यपाल के कार्यालय ने बताया कि घायलों में से उन्नीस पुलिस अधिकारी थे",
+   "latin": "rajyapal|rajyapaal ke karyalay|karyalaya|kaaryalay ne bataya ki ghayalon|ghaylon mein|me se unnis|unnees police adhikari|adhikaari the"
+  },
+  {
+   "id": "g134",
+   "split": "test",
+   "source": "fleurs:1830",
+   "hi": "सत्ताधारी दल साउथ वेस्ट अफ्रीका पीपल आर्गेनाइजेशन स्वापो ने संसदीय चुनाव में बहुमत पाया",
+   "latin": "sattadhari|sattadhaari dal south west africa people organisation|organization swapo ne sansadiya|sansadeey chunav|chunaav mein|me bahumat paya|paaya"
+  },
+  {
+   "id": "g135",
+   "split": "test",
+   "source": "fleurs:1802",
+   "hi": "इंटरनेट लोगों और अंतर-परस्पर संचार दोनों के तत्वों को मिलाता है",
+   "latin": "internet logon|logo aur antar paraspar sanchar|sanchaar donon|dono ke tatvon|tatwon ko milata|milaata hai"
+  },
+  {
+   "id": "g136",
+   "split": "dev",
+   "source": "fleurs:1737",
+   "hi": "शेर प्राइड नामक बड़े समूहों में रहने वाली सबसे बड़ी सामाजिक बिल्लियां हैं",
+   "latin": "sher pride naamak|namak bade samoohon|samuhon mein|me rehne|rahne wali|vaali|waali|vali sabse badi samajik|saamajik billiyan|billiyaan hain|hai"
+  },
+  {
+   "id": "g137",
+   "split": "test",
+   "source": "fleurs:1736",
+   "hi": "रोलैंडो मेंडोज़ा ने अपनी m16 राइफल से पर्यटकों के ऊपर फायर किया",
+   "latin": "rolando mendoza ne apni m16 rifle se paryatakon|paryatkon ke upar|oopar fire kiya"
+  },
+  {
+   "id": "g138",
+   "split": "test",
+   "source": "fleurs:1978",
+   "hi": "स्प्रिंगबोक्स के लिए इसने पांच-मैचों की हार का सिलसिला समाप्त कर दिया",
+   "latin": "springboks ke liye isne paanch|panch matchon ki haar|har ka silsila samapt|samaapt kar diya"
+  },
+  {
+   "id": "g139",
+   "split": "dev",
+   "source": "fleurs:1746",
+   "hi": "पौधे फ़ोटोसिंथेसिस द्वारा सूर्य से अपना भोजन बनाते हैं वह छाया भी देते हैं",
+   "latin": "paudhe photosynthesis dwara|dvara|dwaara surya|soorya se apna bhojan banate|banaate hain|hai wah|woh|vah|wo chhaya|chaya bhi dete hain|hai"
+  },
+  {
+   "id": "g140",
+   "split": "test",
+   "source": "fleurs:1748",
+   "hi": "11:35 बजे अग्नि बचाव दल ने अंततः आग बुझा दी थी",
+   "latin": "11:35 baje agni bachav|bachaav dal ne antatah aag bujha di thi"
+  },
+  {
+   "id": "g141",
+   "split": "test",
+   "source": "fleurs:1755",
+   "hi": "एक बम गवर्नर जनरल के कार्यालय के बाहर फटा था",
+   "latin": "ek bomb|bam governor general ke karyalay|karyalaya|kaaryalay ke bahar|baahar phata|fata tha"
+  },
+  {
+   "id": "g142",
+   "split": "dev",
+   "source": "fleurs:1750",
+   "hi": "यह खोज पक्षियों में पंखों के विकास की पूरी जानकारी भी प्रदान करती है",
+   "latin": "yah|yeh khoj pakshiyon mein|me pankhon ke vikas|vikaas ki poori|puri jankari|jaankari|jaankaari bhi pradan|pradaan karti hai"
+  },
+  {
+   "id": "g143",
+   "split": "test",
+   "source": "fleurs:1791",
+   "hi": "चीज़ों पर कुछ बनाकर या खरोंच कर इस जगह को नुक़सान न पहुंचाएं",
+   "latin": "cheezon|chizon par kuch|kuchh banakar|banaakar ya kharonch kar is jagah ko nuksan|nuksaan|nuqsan na pahunchayen|pahunchaen|pohnchayen"
+  },
+  {
+   "id": "g144",
+   "split": "test",
+   "source": "fleurs:1910",
+   "hi": "ऐसा माना जाता है कि पेरिस के निवासी अहंकारी असभ्य और अभिमानी होते हैं",
+   "latin": "aisa mana|maana jata|jaata hai ki paris ke niwasi|nivasi|niwaasi ahankari|ahankaari asabhya aur abhimani|abhimaani hote hain|hai"
+  },
+  {
+   "id": "g145",
+   "split": "dev",
+   "source": "fleurs:1728",
+   "hi": "गोभी का जूस अम्लीय या आधारभूत क्षारीय रसायन के आधार पर रंग बदलता है",
+   "latin": "gobhi ka juice|joos amliya|amliy|amleey ya aadharbhut|adharbhoot|aadharbhoot|adharbhut kshariya|ksharia|kshariy rasayan|rasaayan ke aadhar|adhar|aadhaar par rang badalta hai"
+  },
+  {
+   "id": "g146",
+   "split": "test",
+   "source": "fleurs:1974",
+   "hi": "इसी तरह पुरुषों के लिए घुटनों को ढंकने वाले ट्राउज़र पहनना ज़रूरी है",
+   "latin": "isi tarah purushon ke liye ghutnon ko dhankne|dhakne wale|vaale|waale|vale trousers|trouser pehenna|pahanna|pehnna|pahnna zaroori|zaruri hai"
+  },
+  {
+   "id": "g147",
+   "split": "test",
+   "source": "fleurs:1972",
+   "hi": "उनके पंख और उड़ने की वजह से कई लोग उनको डायनासोर नहीं मानते",
+   "latin": "unke pankh aur udne|urne ki wajah|vajah se kai log unko dinosaur nahi|nahin maante|mante"
+  },
+  {
+   "id": "g148",
+   "split": "dev",
+   "source": "fleurs:1953",
+   "hi": "बाद में उन्हें कैम्ब्रिज में एडेनब्रुक के अस्पताल में स्थानांतरित कर दिया गया",
+   "latin": "baad mein|me unhe|unhen cambridge mein|me addenbrooke|addenbrookes ke aspatal|aspataal mein|me sthanantarit|sthaanantarit kar diya gaya"
+  },
+  {
+   "id": "g149",
+   "split": "test",
+   "source": "fleurs:1778",
+   "hi": "टेलीविजन रिपोर्टों में प्लांट से निकलने वाला सफेद धुआं दिखाया गया है",
+   "latin": "television reporton|reports mein|me plant se nikalne wala|vaala|waala|vala safed dhuan|dhuaan dikhaya gaya hai"
+  },
+  {
+   "id": "g150",
+   "split": "test",
+   "source": "fleurs:1870",
+   "hi": "पिरामिडों पर दृश्य प्रदर्शित किए जाते हैं और विभिन्न पिरामिड दिखाए जाते हैं",
+   "latin": "pyramidon|pyramids par drishya|drishy pradarshit kiye jate|jaate hain|hai aur vibhinn|vibhin pyramid dikhaye|dikhaaye jate|jaate hain|hai"
+  },
+  {
+   "id": "g151",
+   "split": "dev",
+   "source": "fleurs:1871",
+   "hi": "मध्यपूर्व की गर्म जलवायु में घर उतना ज़रूरी नहीं था",
+   "latin": "madhyapurv|madhyapoorv|madhyapurva ki garm|garam jalvayu|jalwayu mein|me ghar utna zaroori|zaruri nahi|nahin tha"
+  },
+  {
+   "id": "g152",
+   "split": "test",
+   "source": "fleurs:1987",
+   "hi": "पहाड़ी इलाकों में ज़्यादा दुर्घटना हुई इसकी वजह आपसी दुश्मनी को माना जाता है",
+   "latin": "pahadi|pahaadi ilakon|ilaakon mein|me zyada|jyada durghatna hui iski wajah|vajah aapsi|apsi dushmani ko mana|maana jata|jaata hai"
+  },
+  {
+   "id": "g153",
+   "split": "test",
+   "source": "fleurs:1679",
+   "hi": "एरोस्मिथ ने अपने दौरे के अपने शेष संगीत कार्यक्रमों को रद्द कर दिया है",
+   "latin": "aerosmith ne apne daure ke apne shesh sangeet|sangit karyakramon|kaaryakramon ko radd|rad kar diya hai"
+  },
+  {
+   "id": "g154",
+   "split": "dev",
+   "source": "fleurs:1957",
+   "hi": "उन्होंने अफवाहों को राजनीतिक बकवास और मूर्खतापूर्ण कहा",
+   "latin": "unhone|unhonne afwahon|afvahon|afwaahon ko rajnitik|raajneetik|rajneetik|rajnaitik bakwas|bakwaas aur moorkhtapoorn|murkhtapurn|moorkhatapoorn|murkhatapurn kaha"
+  },
+  {
+   "id": "g155",
+   "split": "test",
+   "source": "fleurs:1700",
+   "hi": "यह समुद्र के नीचे पतला और ऊंचे क्षेत्रों के नीचे मोटा होता है",
+   "latin": "yah|yeh samudra|samudr ke neeche|niche patla aur oonche|unche kshetron ke neeche|niche mota hota hai"
+  },
+  {
+   "id": "g156",
+   "split": "test",
+   "source": "fleurs:1821",
+   "hi": "मस्तिष्क विकृति और व्यवहार के बीच संबंध अनुसंधान में वैज्ञानिकों का समर्थन करते हैं",
+   "latin": "mastishk vikriti aur vyavhar|vyavahar|vyavhaar|vyavahaar ke beech|bich sambandh anusandhan|anusandhaan mein|me vaigyanikon|vaigyaanikon ka samarthan karte hain|hai"
+  },
+  {
+   "id": "g157",
+   "split": "dev",
+   "source": "fleurs:1926",
+   "hi": "मनोविज्ञान सहित विज्ञान के सभी मामलों पर अरस्तू के विचारों को स्वीकार किया जाता है",
+   "latin": "manovigyan|manovigyaan sahit vigyan|vigyaan ke sabhi mamlon|maamlon par arastu|arastoo ke vicharon|vichaaron ko sweekar|svikar|swikar|sweekaar|svikaar kiya jata|jaata hai"
+  },
+  {
+   "id": "g158",
+   "split": "test",
+   "source": "fleurs:1917",
+   "hi": "रोम में अलग-अलग जगहों पर कई बड़े टेलीविज़न स्क्रीन लगाए गए ताकि लोग समारोह देख सकें",
+   "latin": "rome|rom mein|me alag alag jagahon|jagahon par kai bade television screen|screens lagaye|lagaaye gaye taki|taaki log samaroh|samaaroh dekh saken|sake"
+  },
+  {
+   "id": "g159",
+   "split": "test",
+   "source": "fleurs:1826",
+   "hi": "दुर्घटना के बाद गिब्सन को अस्पताल पहुंचाया गया लेकिन कुछ ही समय बाद उनकी मृत्यु हो गई",
+   "latin": "durghatna ke baad gibson ko aspatal|aspataal pahunchaya|pahunchaaya gaya lekin kuch|kuchh hi samay|samai baad unki mrityu ho gayi|gai"
+  },
+  {
+   "id": "g160",
+   "split": "dev",
+   "source": "fleurs:1889",
+   "hi": "इसने हमें ट्रेन कार और इसी प्रकार के कई अन्य परिवहन के साधन दिए हैंं",
+   "latin": "isne hume|hamen|humein|hamein train car aur isi prakar|prakaar ke kai anya parivahan|parivhan ke sadhan|saadhan diye hain|hai"
+  },
+  {
+   "id": "g161",
+   "split": "test",
+   "source": "fleurs:1720",
+   "hi": "हॉट चॉकलेट बेल्जियम के मानकों पर बनी है फलों का जूस महंगा है लेकिन बहुत अच्छा है",
+   "latin": "hot chocolate belgium ke maankon|mankon|manakon par bani hai phalon|falon ka juice mehenga|mahanga|mehnga|mehanga hai lekin bahut|bohot accha|achha hai"
+  },
+  {
+   "id": "g162",
+   "split": "test",
+   "source": "fleurs:1976",
+   "hi": "मध्य क्रम के बल्लेबाज सचिन तेंदुलकर और राहुल द्रविड़ ने अच्छा प्रदर्शन किया और शतकीय साझेदारी बनाई",
+   "latin": "madhya|madhy kram ke ballebaz|ballebaaz sachin tendulkar aur rahul dravid ne accha|achha pradarshan kiya aur shatakiya|shatkiya|shatkeey sajhedari|saajhedaari|saajhedari|sajhedaari banayi|banai"
+  },
+  {
+   "id": "g163",
+   "split": "dev",
+   "source": "fleurs:1760",
+   "hi": "मोसासौरस अपने समय का सबसे बड़ा शिकारी था इसलिए उसे अन्य मोसासौरस के अलावा किसी का भय नहीं था",
+   "latin": "mosasaurus apne samay|samai ka sabse bada shikari|shikaari tha isliye use|usey anya mosasaurus ke alawa|alava kisi ka bhay nahi|nahin tha"
+  },
+  {
+   "id": "g164",
+   "split": "test",
+   "source": "fleurs:1897",
+   "hi": "उत्तर में यह क्षेत्र साहेल और दक्षिण और पश्चिम में अटलांटिक महासागर से घिरा है",
+   "latin": "uttar mein|me yah|yeh kshetra|kshetr sahel aur dakshin aur pashchim mein|me atlantic mahasagar|mahaasaagar|mahasaagar se ghira hai"
+  },
+  {
+   "id": "g165",
+   "split": "test",
+   "source": "fleurs:1799",
+   "hi": "बुधवार के आयोजन के बाद कारपानेडो ने चैंपियनशिप में दो इंडिविज़ुअल रेस में हिस्सा लिया",
+   "latin": "budhvar|budhwar|budhvaar|budhwaar ke aayojan|ayojan ke baad carpanedo ne championship mein|me do individual race|races mein|me hissa liya"
+  }
+ ]
+}

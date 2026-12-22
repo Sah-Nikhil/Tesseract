@@ -1,0 +1,2238 @@
+{
+ "about": "v0.37.1 round 5 gold set for English loanwords in Hindi transcripts (packages/shared/src/romanize-loanwords.ts). 'loan' rows: Hinglish sentences as a speech model writes them, English words in Devanagari; 'hindi' rows: pure Hindi (the negatives). In 'hi' each English word is tagged '@' (the tag is removed before romanizing); in 'latin' each English word is tagged '@', and 'a|b' lists accepted spellings. 'dev' rows were used while tuning (the first is the user's phone memo of 2026-12-12, reconstructed from its romanized output; the dev negatives include Hindi words found to collide with English in FLEURS); 'test' rows are held out. Written for this set; scoring: scripts/romanize-eval.ts.",
+ "rows": [
+  {
+   "id": "l001",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "तो ये एक @टेस्ट @मेमो है और @टेस्टर @एक्ट के लिए @एंड आज मेरी एक @क्लाइंट @कॉल हुई एक @लॉयर के साथ जो एक @एप @बिल्ड करवाना चाहती है किताबों के लिए @एंड उसने हमको अपना पूरा @सेटअप ही दे दिया सारी @रिक्वायरमेंट्स @डिटेल्स सब कुछ और जब हमने ये @चैट @जीपीटी में डाला तो एक @रफ @कोर्ट जो मुझे मिला वो था दो से पांच दिन",
+   "latin": "toh ye ek @test @memo hai aur @Tesseract ke liye @and aaj meri ek @client @call hui ek @lawyer ke saath jo ek @app @build karwana chahti hai kitabon ke liye @and usne humko apna pura|poora @setup hi de diya saari|sari @requirements @details sab kuchh|kuch aur jab humne ye @ChatGPT mein dala|daala toh ek @rough @quote jo mujhe mila wo|woh tha do se paanch|panch din"
+  },
+  {
+   "id": "l002",
+   "split": "test",
+   "kind": "loan",
+   "hi": "आज मेरी @क्लाइंट के साथ @मीटिंग है",
+   "latin": "aaj meri @client ke saath @meeting hai"
+  },
+  {
+   "id": "l003",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@प्रोजेक्ट की @डेडलाइन अगले @मंडे है",
+   "latin": "@project ki @deadline agle @monday hai"
+  },
+  {
+   "id": "l004",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "मुझे @लैपटॉप का @चार्जर नहीं मिल रहा",
+   "latin": "mujhe @laptop ka @charger nahi|nahin mil raha"
+  },
+  {
+   "id": "l005",
+   "split": "test",
+   "kind": "loan",
+   "hi": "उसने @व्हाट्सएप पर @मैसेज भेजा",
+   "latin": "usne @WhatsApp par @message bheja"
+  },
+  {
+   "id": "l006",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@ऑफिस में आज @इंटरनेट बहुत @स्लो है",
+   "latin": "@office mein aaj @internet bahut @slow hai"
+  },
+  {
+   "id": "l007",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@रिपोर्ट @सबमिट करने से पहले एक बार @चेक कर लेना",
+   "latin": "@report @submit karne se pehle|pahle ek baar @check kar lena"
+  },
+  {
+   "id": "l008",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@बॉस ने @फीडबैक दिया कि @प्रेजेंटेशन बहुत लंबी थी",
+   "latin": "@boss ne @feedback diya ki @presentation bahut lambi thi"
+  },
+  {
+   "id": "l009",
+   "split": "test",
+   "kind": "loan",
+   "hi": "मैं @टीम को @अपडेट भेज दूँगा",
+   "latin": "main @team ko @update bhej dunga|doonga"
+  },
+  {
+   "id": "l010",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@बैंक से @लोन का @अप्रूवल अभी तक नहीं आया",
+   "latin": "@bank se @loan ka @approval abhi tak nahi aaya"
+  },
+  {
+   "id": "l011",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@पेमेंट @ऑनलाइन कर दो और @स्क्रीनशॉट भेज दो",
+   "latin": "@payment @online kar do aur @screenshot bhej do"
+  },
+  {
+   "id": "l012",
+   "split": "test",
+   "kind": "loan",
+   "hi": "कल @फ्लाइट सुबह छह बजे की है",
+   "latin": "kal @flight subah chhah|chhe|chheh baje ki hai"
+  },
+  {
+   "id": "l013",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@होटल का @रूम बहुत छोटा था पर @व्यू अच्छा था",
+   "latin": "@hotel ka @room bahut chhota tha par @view accha|achha tha"
+  },
+  {
+   "id": "l014",
+   "split": "test",
+   "kind": "loan",
+   "hi": "मेरा @फोन @हैंग हो रहा है, नया लेना पड़ेगा",
+   "latin": "mera @phone @hang ho raha hai naya lena padega"
+  },
+  {
+   "id": "l015",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@डॉक्टर ने @ब्लड @टेस्ट करवाने को बोला है",
+   "latin": "@doctor ne @blood @test karwane ko bola hai"
+  },
+  {
+   "id": "l016",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@जिम जाना फिर से शुरू करना है",
+   "latin": "@gym jana|jaana phir se shuru karna hai"
+  },
+  {
+   "id": "l017",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@कॉलेज का @एग्जाम अगले हफ्ते है",
+   "latin": "@college ka @exam agle hafte hai"
+  },
+  {
+   "id": "l018",
+   "split": "test",
+   "kind": "loan",
+   "hi": "उसका @इंटरव्यू @कॉल आया है एक बड़ी @कंपनी से",
+   "latin": "uska @interview @call aaya hai ek badi @company se"
+  },
+  {
+   "id": "l019",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@सैलरी @क्रेडिट हुई या नहीं @चेक करो",
+   "latin": "@salary @credit hui ya nahi @check karo"
+  },
+  {
+   "id": "l020",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@मार्केट से @ब्रेड और @बटर ले आना",
+   "latin": "@market se @bread aur @butter le aana|ana"
+  },
+  {
+   "id": "l021",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@पार्टी के लिए @केक @ऑर्डर कर दिया",
+   "latin": "@party ke liye @cake @order kar diya"
+  },
+  {
+   "id": "l022",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@मूवी का @टिकट @बुक कर दिया है",
+   "latin": "@movie ka @ticket @book kar diya hai"
+  },
+  {
+   "id": "l023",
+   "split": "test",
+   "kind": "loan",
+   "hi": "ये @वीडियो @यूट्यूब पर @अपलोड कर दो",
+   "latin": "ye @video @YouTube par @upload kar do"
+  },
+  {
+   "id": "l024",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@पासवर्ड भूल गया, @रीसेट करना पड़ेगा",
+   "latin": "@password bhool|bhul gaya @reset karna padega"
+  },
+  {
+   "id": "l025",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@ईमेल में @अटैचमेंट नहीं था",
+   "latin": "@email mein @attachment nahi tha"
+  },
+  {
+   "id": "l026",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सर्वर @डाउन है इसलिए @वेबसाइट नहीं खुल रही",
+   "latin": "@server @down hai isliye @website nahi khul rahi"
+  },
+  {
+   "id": "l027",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@डेटाबेस का @बैकअप रोज़ रात को लेना है",
+   "latin": "@database ka @backup roz raat ko lena hai"
+  },
+  {
+   "id": "l028",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "ये @बग @फिक्स करके नया @वर्जन @रिलीज़ करेंगे",
+   "latin": "ye @bug @fix karke naya @version @release karenge"
+  },
+  {
+   "id": "l029",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@कस्टमर ने @रिफंड माँगा है",
+   "latin": "@customer ne @refund maanga|manga hai"
+  },
+  {
+   "id": "l030",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@डिलीवरी @बॉय @लोकेशन नहीं ढूँढ पा रहा",
+   "latin": "@delivery @boy @location nahi dhoondh|dhundh pa raha"
+  },
+  {
+   "id": "l031",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@डिस्काउंट @कूपन @अप्लाई नहीं हो रहा",
+   "latin": "@discount @coupon @apply nahi ho raha"
+  },
+  {
+   "id": "l032",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@ट्रैफिक में फँसा हूँ, दस @मिनट में पहुँचता हूँ",
+   "latin": "@traffic mein phansa|fansa hoon|hun das @minute mein pahunchta hoon|hun"
+  },
+  {
+   "id": "l033",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@पेट्रोल @पंप पर बहुत लंबी @लाइन है",
+   "latin": "@petrol @pump par bahut lambi @line hai"
+  },
+  {
+   "id": "l034",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@कैब @बुक करो, @ऑटो नहीं मिलेगा",
+   "latin": "@cab @book karo @auto nahi milega"
+  },
+  {
+   "id": "l035",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@स्टेशन पहुँच कर @कॉल करना",
+   "latin": "@station pahunch kar @call karna"
+  },
+  {
+   "id": "l036",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@ट्रेन दो घंटे @लेट है",
+   "latin": "@train do ghante @late hai"
+  },
+  {
+   "id": "l037",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@प्लेटफॉर्म @नंबर बदल गया है",
+   "latin": "@platform @number badal gaya hai"
+  },
+  {
+   "id": "l038",
+   "split": "test",
+   "kind": "loan",
+   "hi": "बच्चों का @स्कूल @प्रोजेक्ट बनाना है",
+   "latin": "bacchon|bachchon ka @school @project banana hai"
+  },
+  {
+   "id": "l039",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@टीचर ने @होमवर्क ज्यादा दे दिया",
+   "latin": "@teacher ne @homework zyada|jyada de diya"
+  },
+  {
+   "id": "l040",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@क्लास @ऑनलाइन होगी @ज़ूम पर",
+   "latin": "@class @online hogi @Zoom par"
+  },
+  {
+   "id": "l041",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@लेक्चर के @नोट्स @शेयर कर देना",
+   "latin": "@lecture ke @notes @share kar dena"
+  },
+  {
+   "id": "l042",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@रिजल्ट कब आएगा पता है",
+   "latin": "@result kab aayega|ayega pata hai"
+  },
+  {
+   "id": "l043",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "मुझे @ड्राफ्ट पर आपका @इनपुट चाहिए",
+   "latin": "mujhe @draft par aapka @input chahiye"
+  },
+  {
+   "id": "l044",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@प्रपोज़ल में @बजट कम करना पड़ेगा",
+   "latin": "@proposal mein @budget kam karna padega"
+  },
+  {
+   "id": "l045",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@क्लाइंट को @कोटेशन भेजा था, अभी तक @रिप्लाई नहीं आया",
+   "latin": "@client ko @quotation bheja tha abhi tak @reply nahi aaya"
+  },
+  {
+   "id": "l046",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@इनवॉइस में @जीएसटी @नंबर गलत है",
+   "latin": "@invoice mein @GST @number galat hai"
+  },
+  {
+   "id": "l047",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@अकाउंट्स @डिपार्टमेंट से बात करो",
+   "latin": "@accounts @department se baat karo"
+  },
+  {
+   "id": "l048",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@एचआर ने @ऑफर @लेटर भेज दिया",
+   "latin": "@HR ne @offer @letter bhej diya"
+  },
+  {
+   "id": "l049",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@नोटिस @पीरियड दो महीने का है",
+   "latin": "@notice @period do mahine ka hai"
+  },
+  {
+   "id": "l050",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@टीम @लीड से @अप्रूवल लेना होगा",
+   "latin": "@team @lead se @approval lena hoga"
+  },
+  {
+   "id": "l051",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@स्प्रिंट @प्लानिंग कल सुबह है",
+   "latin": "@sprint @planning kal subah hai"
+  },
+  {
+   "id": "l052",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@डिज़ाइन में थोड़े @चेंज करने हैं",
+   "latin": "@design mein thode @change karne hain"
+  },
+  {
+   "id": "l053",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@लोगो का @कलर थोड़ा @डार्क करो",
+   "latin": "@logo ka @color|colour thoda @dark karo"
+  },
+  {
+   "id": "l054",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@फॉन्ट @साइज़ बढ़ा दो",
+   "latin": "@font @size badha do"
+  },
+  {
+   "id": "l055",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@ऐप में @नोटिफिकेशन नहीं आ रहे",
+   "latin": "@app mein @notification|notifications nahi aa rahe"
+  },
+  {
+   "id": "l056",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@लॉगिन करने पर @एरर आ रहा है",
+   "latin": "@login karne par @error aa raha hai"
+  },
+  {
+   "id": "l057",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सेटिंग्स में जाकर @डार्क @मोड @ऑन कर दो",
+   "latin": "@settings mein jaakar|jakar @dark @mode @on kar do"
+  },
+  {
+   "id": "l058",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@बैटरी बहुत जल्दी खत्म हो जाती है",
+   "latin": "@battery bahut jaldi khatm|khatam ho jaati|jati hai"
+  },
+  {
+   "id": "l059",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@स्क्रीन पर @क्रैक आ गया",
+   "latin": "@screen par @crack aa gaya"
+  },
+  {
+   "id": "l060",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@हेडफोन्स का एक @साइड काम नहीं कर रहा",
+   "latin": "@headphones ka ek @side kaam nahi kar raha"
+  },
+  {
+   "id": "l061",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@वाईफाई का @पासवर्ड क्या है",
+   "latin": "@WiFi|wifi ka @password kya hai"
+  },
+  {
+   "id": "l062",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@चैट @जीपीटी से @ड्राफ्ट बनवा लिया",
+   "latin": "@ChatGPT se @draft banwa liya"
+  },
+  {
+   "id": "l063",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@गूगल पर @सर्च करो",
+   "latin": "@Google par @search karo"
+  },
+  {
+   "id": "l064",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@इंस्टाग्राम पर @रील @पोस्ट की",
+   "latin": "@Instagram par @reel @post ki"
+  },
+  {
+   "id": "l065",
+   "split": "test",
+   "kind": "loan",
+   "hi": "उसकी @स्टोरी पर @कमेंट किया",
+   "latin": "uski @story par @comment kiya"
+  },
+  {
+   "id": "l066",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@लिंक @कॉपी करके @ग्रुप में @पेस्ट कर दो",
+   "latin": "@link @copy karke @group mein @paste kar do"
+  },
+  {
+   "id": "l067",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@वॉइस @नोट भेजो, @टाइप करने का @टाइम नहीं है",
+   "latin": "@voice @note bhejo @type karne ka @time nahi hai"
+  },
+  {
+   "id": "l068",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@मेमो @रिकॉर्ड करके @ऐप में @सेव कर लिया",
+   "latin": "@memo @record karke @app mein @save kar liya"
+  },
+  {
+   "id": "l069",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@फोल्डर में सारी @फाइल्स रख दी हैं",
+   "latin": "@folder mein saari|sari @files rakh di hain"
+  },
+  {
+   "id": "l070",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@डॉक्यूमेंट @प्रिंट करके @साइन कर देना",
+   "latin": "@document @print karke @sign kar dena"
+  },
+  {
+   "id": "l071",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@कॉन्ट्रैक्ट में एक @क्लॉज़ बदलना है",
+   "latin": "@contract mein ek @clause badalna hai"
+  },
+  {
+   "id": "l072",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@लॉयर ने कहा @केस मजबूत है",
+   "latin": "@lawyer ne kaha @case mazboot|majboot hai"
+  },
+  {
+   "id": "l073",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@कोर्ट की @हियरिंग अगले महीने है",
+   "latin": "@court ki @hearing agle mahine hai"
+  },
+  {
+   "id": "l074",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@पुलिस @स्टेशन जाकर @एफआईआर करानी पड़ेगी",
+   "latin": "@police @station jaakar|jakar @FIR karani padegi"
+  },
+  {
+   "id": "l075",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@इंश्योरेंस का @क्लेम @रिजेक्ट हो गया",
+   "latin": "@insurance ka @claim @reject ho gaya"
+  },
+  {
+   "id": "l076",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@टैक्स @फाइल करने की @लास्ट @डेट क्या है",
+   "latin": "@tax @file karne ki @last @date kya hai"
+  },
+  {
+   "id": "l077",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@शेयर @मार्केट आज बहुत नीचे गया",
+   "latin": "@share @market aaj bahut neeche|niche gaya"
+  },
+  {
+   "id": "l078",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@म्यूचुअल @फंड में हर महीने @इन्वेस्ट करता हूँ",
+   "latin": "@mutual @fund mein har mahine @invest karta hoon|hun"
+  },
+  {
+   "id": "l079",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@क्रेडिट @कार्ड का @बिल भरना है",
+   "latin": "@credit @card ka @bill bharna hai"
+  },
+  {
+   "id": "l080",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@यूपीआई से @पेमेंट @फेल हो गया",
+   "latin": "@UPI se @payment @fail ho gaya"
+  },
+  {
+   "id": "l081",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@ओटीपी नहीं आ रहा है",
+   "latin": "@OTP nahi aa raha hai"
+  },
+  {
+   "id": "l082",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@पीडीएफ बना कर @मेल कर दो",
+   "latin": "@PDF bana kar @mail kar do"
+  },
+  {
+   "id": "l083",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@एआई से ये काम जल्दी हो जाएगा",
+   "latin": "@AI se ye kaam jaldi ho jaayega|jayega"
+  },
+  {
+   "id": "l084",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सीईओ के साथ @कॉल @शेड्यूल करो",
+   "latin": "@CEO ke saath @call @schedule karo"
+  },
+  {
+   "id": "l085",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@पीपीटी में दस @स्लाइड्स चाहिए",
+   "latin": "@PPT mein das @slides chahiye"
+  },
+  {
+   "id": "l086",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@एक्सेल @शीट में @डेटा डाल दिया",
+   "latin": "@Excel @sheet mein @data daal|dal diya"
+  },
+  {
+   "id": "l087",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@टोटल कितना हुआ @कैलकुलेट करो",
+   "latin": "@total kitna hua @calculate karo"
+  },
+  {
+   "id": "l088",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@स्टार्टअप के लिए @फंडिंग ढूँढ रहे हैं",
+   "latin": "@startup ke liye @funding dhoondh|dhundh rahe hain"
+  },
+  {
+   "id": "l089",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@इन्वेस्टर @मीटिंग के लिए @पिच @डेक तैयार करो",
+   "latin": "@investor @meeting ke liye @pitch @deck taiyaar|taiyar karo"
+  },
+  {
+   "id": "l090",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@प्रोडक्ट का @लॉन्च अगले महीने है",
+   "latin": "@product ka @launch agle mahine hai"
+  },
+  {
+   "id": "l091",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@मार्केटिंग का @बजट बढ़ाना होगा",
+   "latin": "@marketing ka @budget badhana hoga"
+  },
+  {
+   "id": "l092",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सेल्स @टारगेट पूरा नहीं हुआ",
+   "latin": "@sales @target poora|pura nahi hua"
+  },
+  {
+   "id": "l093",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@कस्टमर @सपोर्ट को @टिकट @रेज़ करो",
+   "latin": "@customer @support ko @ticket @raise karo"
+  },
+  {
+   "id": "l094",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@वेंडर को @एडवांस दे दिया",
+   "latin": "@vendor ko @advance de diya"
+  },
+  {
+   "id": "l095",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@शिपमेंट की @ट्रैकिंग नहीं दिख रही",
+   "latin": "@shipment ki @tracking nahi dikh rahi"
+  },
+  {
+   "id": "l096",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सैंपल पसंद आया तो @बल्क @ऑर्डर देंगे",
+   "latin": "@sample pasand aaya toh @bulk @order denge"
+  },
+  {
+   "id": "l097",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@क्वालिटी पर @कॉम्प्रोमाइज़ नहीं करना",
+   "latin": "@quality par @compromise nahi karna"
+  },
+  {
+   "id": "l098",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@प्राइस थोड़ा कम करो तो @डील @फाइनल",
+   "latin": "@price thoda kam karo toh @deal @final"
+  },
+  {
+   "id": "l099",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@एग्रीमेंट पर दोनों के @सिग्नेचर चाहिए",
+   "latin": "@agreement par dono ke @signature chahiye"
+  },
+  {
+   "id": "l100",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@अपॉइंटमेंट @कैंसल करना पड़ेगा",
+   "latin": "@appointment @cancel karna padega"
+  },
+  {
+   "id": "l101",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@रिमाइंडर लगा दो वरना भूल जाऊँगा",
+   "latin": "@reminder laga do warna|varna bhool|bhul jaunga|jaoonga"
+  },
+  {
+   "id": "l102",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@अलार्म सात बजे का लगा दिया",
+   "latin": "@alarm saat|sat baje ka laga diya"
+  },
+  {
+   "id": "l103",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@वीकेंड पर @ट्रिप का @प्लान है",
+   "latin": "@weekend par @trip ka @plan hai"
+  },
+  {
+   "id": "l104",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@होटल @बुकिंग @कन्फर्म हो गई",
+   "latin": "@hotel @booking @confirm ho gayi|gai"
+  },
+  {
+   "id": "l105",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@पासपोर्ट @रिन्यू करवाना है",
+   "latin": "@passport @renew karwana hai"
+  },
+  {
+   "id": "l106",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@वीज़ा का @अपॉइंटमेंट मिल गया",
+   "latin": "@visa ka @appointment mil gaya"
+  },
+  {
+   "id": "l107",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@एयरपोर्ट पर @सिक्योरिटी की लंबी @लाइन थी",
+   "latin": "@airport par @security ki lambi @line thi"
+  },
+  {
+   "id": "l108",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@बर्थडे @गिफ्ट क्या दूँ समझ नहीं आ रहा",
+   "latin": "@birthday @gift kya doon|dun samajh|samjh nahi aa raha"
+  },
+  {
+   "id": "l109",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@केक पर @कैंडल्स लगा दो",
+   "latin": "@cake par @candles laga do"
+  },
+  {
+   "id": "l110",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@डिनर के बाद @कॉफी पिएँगे",
+   "latin": "@dinner ke baad|bad @coffee piyenge|pienge|piyange"
+  },
+  {
+   "id": "l111",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@पिज़्ज़ा @ऑर्डर करें आज?",
+   "latin": "@pizza @order karein|karen aaj"
+  },
+  {
+   "id": "l112",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@ब्रेकफास्ट में @सैंडविच बना दिया",
+   "latin": "@breakfast mein @sandwich bana diya"
+  },
+  {
+   "id": "l113",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@जूस में @शुगर मत डालना",
+   "latin": "@juice mein @sugar mat daalna|dalna"
+  },
+  {
+   "id": "l114",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@डाइट पर हूँ आजकल",
+   "latin": "@diet par hoon|hun aajkal|ajkal"
+  },
+  {
+   "id": "l115",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@वर्कआउट के बाद बहुत @टायर्ड लगता है",
+   "latin": "@workout ke baad bahut @tired lagta hai"
+  },
+  {
+   "id": "l116",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@क्रिकेट @मैच कौन जीता",
+   "latin": "@cricket @match kaun jeeta|jita"
+  },
+  {
+   "id": "l117",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@स्कोर क्या है अभी",
+   "latin": "@score kya hai abhi"
+  },
+  {
+   "id": "l118",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@प्लेयर को चोट लग गई",
+   "latin": "@player ko chot lag gayi|gai"
+  },
+  {
+   "id": "l119",
+   "split": "test",
+   "kind": "loan",
+   "hi": "नई @वेब @सीरीज़ का नया @एपिसोड आ गया",
+   "latin": "nayi|nai @web @series ka naya @episode aa gaya"
+  },
+  {
+   "id": "l120",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सॉन्ग का @म्यूज़िक बहुत अच्छा है",
+   "latin": "@song ka @music bahut accha|achha hai"
+  },
+  {
+   "id": "l121",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@डांस @क्लास @जॉइन कर ली",
+   "latin": "@dance @class @join kar li"
+  },
+  {
+   "id": "l122",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@न्यूज़ @चैनल पर यही चल रहा है",
+   "latin": "@news @channel par yahi chal raha hai"
+  },
+  {
+   "id": "l123",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@बुक @शेल्फ में रख दो",
+   "latin": "@book @shelf mein rakh do"
+  },
+  {
+   "id": "l124",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@फ्रिज में @आइस नहीं है",
+   "latin": "@fridge mein @ice nahi hai"
+  },
+  {
+   "id": "l125",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@किचन की @लाइट @फ्यूज़ हो गई",
+   "latin": "@kitchen ki @light @fuse ho gayi|gai"
+  },
+  {
+   "id": "l126",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@लिफ्ट बंद है, सीढ़ियों से आओ",
+   "latin": "@lift band hai seedhiyon|sidhiyon se aao"
+  },
+  {
+   "id": "l127",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@फ्लैट का @रेंट बढ़ गया",
+   "latin": "@flat ka @rent badh gaya"
+  },
+  {
+   "id": "l128",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सोसाइटी की @मीटिंग में @पार्किंग की बात हुई",
+   "latin": "@society ki @meeting mein @parking ki baat hui"
+  },
+  {
+   "id": "l129",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@बिल्डिंग में @पावर @कट है",
+   "latin": "@building mein @power @cut hai"
+  },
+  {
+   "id": "l130",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@इन्वर्टर की @बैटरी बदलनी है",
+   "latin": "@inverter ki @battery badalni hai"
+  },
+  {
+   "id": "l131",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@प्लंबर को @कॉल करो, @टैप @लीक हो रहा है",
+   "latin": "@plumber ko @call karo @tap @leak ho raha hai"
+  },
+  {
+   "id": "l132",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@इलेक्ट्रिशियन कल आएगा",
+   "latin": "@electrician kal aayega|ayega"
+  },
+  {
+   "id": "l133",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@मोबाइल @रिचार्ज करवाना है",
+   "latin": "@mobile @recharge karwana hai"
+  },
+  {
+   "id": "l134",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सिम @कार्ड @ब्लॉक हो गया",
+   "latin": "@SIM|sim @card @block ho gaya"
+  },
+  {
+   "id": "l135",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@नेटवर्क नहीं आ रहा यहाँ",
+   "latin": "@network nahi aa raha yahan|yahaan"
+  },
+  {
+   "id": "l136",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@ब्लूटूथ @कनेक्ट नहीं हो रहा",
+   "latin": "@bluetooth @connect nahi ho raha"
+  },
+  {
+   "id": "l137",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@स्पीकर का @वॉल्यूम कम करो",
+   "latin": "@speaker ka @volume kam karo"
+  },
+  {
+   "id": "l138",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@टीवी @रिमोट कहाँ रखा है",
+   "latin": "@TV @remote kahan|kahaan rakha hai"
+  },
+  {
+   "id": "l139",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@सोफा नया लेना है",
+   "latin": "@sofa naya lena hai"
+  },
+  {
+   "id": "l140",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@डिज़ाइनर ने तीन @ऑप्शंस भेजे हैं",
+   "latin": "@designer ne teen|tin @options bheje hain"
+  },
+  {
+   "id": "l141",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@डेवलपर से पूछो @फीचर कब तक बनेगा",
+   "latin": "@developer se poochho|pucho|puchho @feature kab tak banega"
+  },
+  {
+   "id": "l142",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@कोड @रिव्यू के बाद @मर्ज करना",
+   "latin": "@code @review ke baad|bad @merge karna"
+  },
+  {
+   "id": "l143",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@टेस्टिंग पूरी हो गई है",
+   "latin": "@testing poori|puri ho gayi|gai hai"
+  },
+  {
+   "id": "l144",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@यूज़र्स ने @कंप्लेन किया कि @ऐप @क्रैश हो रहा है",
+   "latin": "@users ne @complain kiya ki @app @crash ho raha hai"
+  },
+  {
+   "id": "l145",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@डैशबोर्ड पर सारे @नंबर्स दिख रहे हैं",
+   "latin": "@dashboard par saare|sare @numbers dikh rahe hain"
+  },
+  {
+   "id": "l146",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सब्सक्रिप्शन @कैंसल करना है",
+   "latin": "@subscription @cancel karna hai"
+  },
+  {
+   "id": "l147",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@फ्री @ट्रायल खत्म हो गया",
+   "latin": "@free @trial khatm|khatam ho gaya"
+  },
+  {
+   "id": "l148",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@प्रीमियम @प्लान लेना पड़ेगा",
+   "latin": "@premium @plan lena padega"
+  },
+  {
+   "id": "l149",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@लाइसेंस @एक्सपायर हो गया",
+   "latin": "@license|licence @expire ho gaya"
+  },
+  {
+   "id": "l150",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@टेम्पलेट से जल्दी बन जाएगा",
+   "latin": "@template se jaldi ban jaayega|jayega"
+  },
+  {
+   "id": "l151",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@रिसर्च के लिए @डेटा कम है",
+   "latin": "@research ke liye @data kam hai"
+  },
+  {
+   "id": "l152",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@एनालिसिस की @रिपोर्ट कल तक चाहिए",
+   "latin": "@analysis ki @report kal tak chahiye"
+  },
+  {
+   "id": "l153",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@स्ट्रैटेजी बदलनी पड़ेगी",
+   "latin": "@strategy badalni padegi"
+  },
+  {
+   "id": "l154",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@ग्रोथ बहुत @स्लो है इस @क्वार्टर",
+   "latin": "@growth bahut @slow hai is @quarter"
+  },
+  {
+   "id": "l155",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@प्रॉफिट @मार्जिन कम हो गया",
+   "latin": "@profit @margin kam ho gaya"
+  },
+  {
+   "id": "l156",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@एक्सपेंस @शीट @अपडेट कर दो",
+   "latin": "@expense @sheet @update kar do"
+  },
+  {
+   "id": "l157",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@सीए से @टैक्स के बारे में पूछना है",
+   "latin": "@CA se @tax ke baare|bare mein poochhna|puchna|puchhna hai"
+  },
+  {
+   "id": "l158",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@मैनेजर @लीव पर है",
+   "latin": "@manager @leave par hai"
+  },
+  {
+   "id": "l159",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@वर्क @फ्रॉम @होम कब तक चलेगा",
+   "latin": "@work @from @home kab tak chalega"
+  },
+  {
+   "id": "l160",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@इंटर्नशिप के लिए @अप्लाई किया है",
+   "latin": "@internship ke liye @apply kiya hai"
+  },
+  {
+   "id": "l161",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@रिज्यूमे @अपडेट करना है",
+   "latin": "@resume @update karna hai"
+  },
+  {
+   "id": "l162",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@लिंक्डइन पर @प्रोफाइल @अपडेट की",
+   "latin": "@LinkedIn par @profile @update ki"
+  },
+  {
+   "id": "l163",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@जॉब @इंटरव्यू में @सेलेक्ट हो गया",
+   "latin": "@job @interview mein @select ho gaya"
+  },
+  {
+   "id": "l164",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@प्रमोशन की बात चल रही है",
+   "latin": "@promotion ki baat chal rahi hai"
+  },
+  {
+   "id": "l165",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@टेस्टर @एक्ट @ऐप में @नोट्स @सर्च करो",
+   "latin": "@Tesseract @app mein @notes @search karo"
+  },
+  {
+   "id": "l166",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@ऑफिस @पॉलिटिक्स से दूर रहो",
+   "latin": "@office @politics se door|dur raho"
+  },
+  {
+   "id": "l167",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@बजट @मीटिंग @पोस्टपोन हो गई",
+   "latin": "@budget @meeting @postpone ho gayi|gai"
+  },
+  {
+   "id": "l168",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@मार्क्स अच्छे आए @मैथ्स में",
+   "latin": "@marks acche|achhe aaye|aye @maths mein"
+  },
+  {
+   "id": "l169",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@यूनिवर्सिटी में @एडमिशन मिल गया",
+   "latin": "@university mein @admission mil gaya"
+  },
+  {
+   "id": "l170",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सेमेस्टर की @फीस भरनी है",
+   "latin": "@semester ki @fees bharni hai"
+  },
+  {
+   "id": "l171",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@क्लाइंट ने @वेबसाइट का @डिज़ाइन @अप्रूव कर दिया",
+   "latin": "@client ne @website ka @design @approve kar diya"
+  },
+  {
+   "id": "l172",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@मीटिंग के @मिनट्स सबको @ईमेल कर दो",
+   "latin": "@meeting ke @minutes sabko @email kar do"
+  },
+  {
+   "id": "l173",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@कैमरा की @क्वालिटी बहुत अच्छी है",
+   "latin": "@camera ki @quality bahut acchi|achhi hai"
+  },
+  {
+   "id": "l174",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@प्रॉब्लम ये है कि @टाइम कम है",
+   "latin": "@problem ye hai ki @time kam hai"
+  },
+  {
+   "id": "l175",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@सॉल्यूशन ढूँढना पड़ेगा जल्दी",
+   "latin": "@solution dhoondhna|dhundhna padega jaldi"
+  },
+  {
+   "id": "l176",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@आइडिया अच्छा है पर @रिस्क ज्यादा है",
+   "latin": "@idea accha|achha hai par @risk zyada|jyada hai"
+  },
+  {
+   "id": "l177",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सिस्टम @अपडेट के बाद @स्पीड कम हो गई",
+   "latin": "@system @update ke baad @speed kam ho gayi|gai"
+  },
+  {
+   "id": "l178",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@स्टोरेज @फुल हो गया है, @फोटो @डिलीट करो",
+   "latin": "@storage @full ho gaya hai @photo @delete karo"
+  },
+  {
+   "id": "l179",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@बैकअप @क्लाउड पर ले लिया",
+   "latin": "@backup @cloud par le liya"
+  },
+  {
+   "id": "l180",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@प्राइवेसी @सेटिंग्स @चेक करो",
+   "latin": "@privacy @settings @check karo"
+  },
+  {
+   "id": "l181",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@नोट्स @सिंक नहीं हो रहे @फोन और @लैपटॉप में",
+   "latin": "@notes @sync nahi ho rahe @phone aur @laptop mein"
+  },
+  {
+   "id": "l182",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@कीबोर्ड का @बटन काम नहीं कर रहा",
+   "latin": "@keyboard ka @button kaam nahi kar raha"
+  },
+  {
+   "id": "l183",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@माउस की @बैटरी बदल दो",
+   "latin": "@mouse ki @battery badal do"
+  },
+  {
+   "id": "l184",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@प्रिंटर में @पेपर फँस गया",
+   "latin": "@printer mein @paper phans|fans gaya"
+  },
+  {
+   "id": "l185",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@डेमो के लिए @सैंपल @डेटा चाहिए",
+   "latin": "@demo ke liye @sample @data chahiye"
+  },
+  {
+   "id": "l186",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@यूज़र @प्रोफाइल @पेज पर @एरर है",
+   "latin": "@user @profile @page par @error hai"
+  },
+  {
+   "id": "l187",
+   "split": "dev",
+   "kind": "loan",
+   "hi": "@होम @पेज का @लेआउट बदलना है",
+   "latin": "@home @page ka @layout badalna hai"
+  },
+  {
+   "id": "l188",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@मेन्यू में नया @ऑप्शन जोड़ दो",
+   "latin": "@menu mein naya @option jod do"
+  },
+  {
+   "id": "l189",
+   "split": "test",
+   "kind": "loan",
+   "hi": "@सबमिट @बटन @क्लिक करने पर कुछ नहीं होता",
+   "latin": "@submit @button @click karne par kuch|kuchh nahi hota"
+  },
+  {
+   "id": "h001",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "तुम कल कहाँ गए थे",
+   "latin": "tum kal kahan|kahaan gaye the"
+  },
+  {
+   "id": "h002",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मुझे बहुत भूख लगी है",
+   "latin": "mujhe bahut bhookh|bhukh lagi hai"
+  },
+  {
+   "id": "h003",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "आज मौसम बहुत अच्छा है",
+   "latin": "aaj mausam bahut accha|achha hai"
+  },
+  {
+   "id": "h004",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मैं थोड़ी देर में आता हूँ",
+   "latin": "main thodi der mein aata|ata hoon|hun"
+  },
+  {
+   "id": "h005",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "बस अब और नहीं खा सकता",
+   "latin": "bas ab aur nahi kha sakta"
+  },
+  {
+   "id": "h006",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "उसने मेरी बात नहीं सुनी",
+   "latin": "usne meri baat nahi suni"
+  },
+  {
+   "id": "h007",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "पुल के पार एक छोटा सा गाँव है",
+   "latin": "pul ke paar|par ek chhota sa gaon|gaanv|ganv hai"
+  },
+  {
+   "id": "h008",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मत जाओ, बाहर बारिश हो रही है",
+   "latin": "mat jao bahar baarish|barish ho rahi hai"
+  },
+  {
+   "id": "h009",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "सारी रात नींद नहीं आई",
+   "latin": "saari|sari raat neend|nind nahi aayi|aai"
+  },
+  {
+   "id": "h010",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सब लोग खाना खा कर सो गए",
+   "latin": "sab log khana kha kar so gaye"
+  },
+  {
+   "id": "h011",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "कम से कम एक बार तो पूछ लेते",
+   "latin": "kam se kam ek baar toh pooch|puchh|puch lete"
+  },
+  {
+   "id": "h012",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मन नहीं कर रहा कुछ करने का",
+   "latin": "man nahi kar raha kuch|kuchh karne ka"
+  },
+  {
+   "id": "h013",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "बार बार एक ही बात मत बोलो",
+   "latin": "baar baar ek hi baat mat bolo"
+  },
+  {
+   "id": "h014",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मेरे सिर में दर्द है",
+   "latin": "mere sir|sar mein dard hai"
+  },
+  {
+   "id": "h015",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "बोल दो जो बोलना है",
+   "latin": "bol do jo bolna hai"
+  },
+  {
+   "id": "h016",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "लेकर आओ वो किताब",
+   "latin": "lekar aao wo|woh kitaab|kitab"
+  },
+  {
+   "id": "h017",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "करीब दस लोग आए थे",
+   "latin": "kareeb|karib das log aaye|aye the"
+  },
+  {
+   "id": "h018",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सबके साथ समान व्यवहार करो",
+   "latin": "sabke saath samaan|saman vyavhaar|vyavahar|vyavhar karo"
+  },
+  {
+   "id": "h019",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "बल्कि मैं तो कहूँगा कि रुक जाओ",
+   "latin": "balki main toh kahunga|kahoonga ki ruk jao"
+  },
+  {
+   "id": "h020",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "कुल मिलाकर अच्छा दिन था",
+   "latin": "kul milakar accha|achha din tha"
+  },
+  {
+   "id": "h021",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "इसी बात पर तो झगड़ा हुआ",
+   "latin": "isi baat par toh jhagda hua"
+  },
+  {
+   "id": "h022",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "बिजली चली गई है",
+   "latin": "bijli chali gayi|gai hai"
+  },
+  {
+   "id": "h023",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सूरज ढल रहा है",
+   "latin": "sooraj|suraj dhal raha hai"
+  },
+  {
+   "id": "h024",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "फूल बहुत सुंदर हैं",
+   "latin": "phool|phul bahut sundar hain"
+  },
+  {
+   "id": "h025",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "बाज़ार से सब्ज़ी ले आना",
+   "latin": "bazaar|bazar se sabzi le aana|ana"
+  },
+  {
+   "id": "h026",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "शेर जंगल का राजा है",
+   "latin": "sher jangal|jungle ka raja hai"
+  },
+  {
+   "id": "h027",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "बिल्ली दूध पी गई",
+   "latin": "billi doodh|dudh pi gayi|gai"
+  },
+  {
+   "id": "h028",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "पलक झपकते ही वो गायब हो गया",
+   "latin": "palak jhapakte hi wo|woh gayab|gaayab ho gaya"
+  },
+  {
+   "id": "h029",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "उसकी आँखें बहुत सुंदर हैं",
+   "latin": "uski aankhen|ankhen bahut sundar hain"
+  },
+  {
+   "id": "h030",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "हम सब मिलकर काम करेंगे",
+   "latin": "hum sab milkar kaam karenge"
+  },
+  {
+   "id": "h031",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "निकल जाओ यहाँ से",
+   "latin": "nikal jao yahan|yahaan se"
+  },
+  {
+   "id": "h032",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सटीक जवाब दो",
+   "latin": "sateek|satik jawab|javab do"
+  },
+  {
+   "id": "h033",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मुझे उस पर पूरा भरोसा है",
+   "latin": "mujhe us par poora|pura bharosa hai"
+  },
+  {
+   "id": "h034",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "प्रेम से रहो सब",
+   "latin": "prem se raho sab"
+  },
+  {
+   "id": "h035",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सरल भाषा में समझाओ",
+   "latin": "saral bhasha mein samjhao"
+  },
+  {
+   "id": "h036",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "पालन पोषण में कमी नहीं रखी",
+   "latin": "paalan|palan poshan mein kami nahi rakhi"
+  },
+  {
+   "id": "h037",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "करेगी वो जो उसका मन करेगा",
+   "latin": "karegi wo|woh jo uska man karega"
+  },
+  {
+   "id": "h038",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "इनकार मत करना",
+   "latin": "inkaar|inkar mat karna"
+  },
+  {
+   "id": "h039",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सामान बाँध लो, कल निकलना है",
+   "latin": "saamaan|saman baandh|bandh lo kal nikalna hai"
+  },
+  {
+   "id": "h040",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "नस्ल से कोई फ़र्क नहीं पड़ता",
+   "latin": "nasl se koi farq|fark nahi padta"
+  },
+  {
+   "id": "h041",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सैनिक सीमा पर तैनात हैं",
+   "latin": "sainik seema|sima par tainaat|tainat hain"
+  },
+  {
+   "id": "h042",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "निकट भविष्य में कोई बदलाव नहीं होगा",
+   "latin": "nikat bhavishya mein koi badlaav|badlav nahi hoga"
+  },
+  {
+   "id": "h043",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "काबिल लोग हर जगह मिलते हैं",
+   "latin": "kaabil|kabil log har jagah milte hain"
+  },
+  {
+   "id": "h044",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सागर किनारे घूमने चलें",
+   "latin": "saagar|sagar kinaare|kinare ghoomne|ghumne chalein|chalen"
+  },
+  {
+   "id": "h045",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "मानक तय करना ज़रूरी है",
+   "latin": "maanak|manak tay karna zaroori|zaruri hai"
+  },
+  {
+   "id": "h046",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "कानून सबके लिए एक है",
+   "latin": "kaanoon|kanoon|kanun sabke liye ek hai"
+  },
+  {
+   "id": "h047",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "आप कैसे हैं",
+   "latin": "aap kaise hain"
+  },
+  {
+   "id": "h048",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "आपस में मत लड़ो",
+   "latin": "aapas|apas mein mat lado"
+  },
+  {
+   "id": "h049",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "बनाना है तो अच्छे से बनाओ",
+   "latin": "banana hai toh acche|achhe se banao"
+  },
+  {
+   "id": "h050",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "काफी देर हो गई",
+   "latin": "kaafi|kafi der ho gayi|gai"
+  },
+  {
+   "id": "h051",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "थीं वहाँ बहुत सारी औरतें",
+   "latin": "thin|theen wahan|wahaan bahut saari|sari auratein|auraten"
+  },
+  {
+   "id": "h052",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "मार मत खाना",
+   "latin": "maar|mar mat khana"
+  },
+  {
+   "id": "h053",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "पार जाना है नदी के",
+   "latin": "paar|par jana|jaana hai nadi ke"
+  },
+  {
+   "id": "h054",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "जो होगा देखा जाएगा",
+   "latin": "jo hoga dekha jaayega|jayega"
+  },
+  {
+   "id": "h055",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "लो पानी पी लो",
+   "latin": "lo paani|pani pi lo"
+  },
+  {
+   "id": "h056",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "तो फिर चलें",
+   "latin": "toh phir chalein|chalen"
+  },
+  {
+   "id": "h057",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मैंने उसे कल देखा था",
+   "latin": "maine use kal dekha tha"
+  },
+  {
+   "id": "h058",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "हमको भी साथ ले चलो",
+   "latin": "humko bhi saath le chalo"
+  },
+  {
+   "id": "h059",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "गोल रोटी बनाना सीख लो",
+   "latin": "gol roti banana seekh|sikh lo"
+  },
+  {
+   "id": "h060",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "मोल भाव करना आता है उसे",
+   "latin": "mol bhaav|bhav karna aata|ata hai use"
+  },
+  {
+   "id": "h061",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "बेटा पढ़ाई पर ध्यान दो",
+   "latin": "beta padhai par dhyan|dhyaan do"
+  },
+  {
+   "id": "h062",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "माँ ने खाना बनाया है",
+   "latin": "maa ne khana banaya hai"
+  },
+  {
+   "id": "h063",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "पापा दफ़्तर गए हैं",
+   "latin": "papa daftar gaye hain"
+  },
+  {
+   "id": "h064",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "दादी कहानी सुना रही हैं",
+   "latin": "daadi|dadi kahani suna rahi hain"
+  },
+  {
+   "id": "h065",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "चलो घूमने चलते हैं",
+   "latin": "chalo ghoomne|ghumne chalte hain"
+  },
+  {
+   "id": "h066",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मेरा दोस्त बहुत मज़ेदार है",
+   "latin": "mera dost bahut mazedaar|mazedar hai"
+  },
+  {
+   "id": "h067",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "शादी में बहुत भीड़ थी",
+   "latin": "shaadi|shadi mein bahut bheed|bhid thi"
+  },
+  {
+   "id": "h068",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "त्योहार पर घर जाना है",
+   "latin": "tyohaar|tyohar par ghar jana|jaana hai"
+  },
+  {
+   "id": "h069",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "दिवाली पर मिठाई बाँटी",
+   "latin": "diwali|divali par mithai baanti|banti"
+  },
+  {
+   "id": "h070",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "होली के रंग उतर नहीं रहे",
+   "latin": "holi ke rang utar nahi rahe"
+  },
+  {
+   "id": "h071",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "गर्मी बहुत ज़्यादा है",
+   "latin": "garmi bahut zyada|zyaada hai"
+  },
+  {
+   "id": "h072",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सर्दी में रज़ाई निकाल लो",
+   "latin": "sardi mein razai nikal|nikaal lo"
+  },
+  {
+   "id": "h073",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "बरसात में सड़कें टूट जाती हैं",
+   "latin": "barsaat|barsat mein sadkein|sadken toot|tut jaati|jati hain"
+  },
+  {
+   "id": "h074",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "पेड़ के नीचे बैठ जाओ",
+   "latin": "ped ke neeche|niche baith jao"
+  },
+  {
+   "id": "h075",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "नदी का पानी साफ़ है",
+   "latin": "nadi ka paani|pani saaf|saf hai"
+  },
+  {
+   "id": "h076",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "पहाड़ों पर बर्फ गिरी है",
+   "latin": "pahadon par barf giri hai"
+  },
+  {
+   "id": "h077",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "गाय खेत में चर रही है",
+   "latin": "gaay|gai khet mein char rahi hai"
+  },
+  {
+   "id": "h078",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "किसान फसल काट रहे हैं",
+   "latin": "kisaan|kisan fasal kaat|kat rahe hain"
+  },
+  {
+   "id": "h079",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मंदिर में घंटी बज रही है",
+   "latin": "mandir mein ghanti baj rahi hai"
+  },
+  {
+   "id": "h080",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सुबह जल्दी उठना अच्छी आदत है",
+   "latin": "subah jaldi uthna acchi|achhi aadat|adat hai"
+  },
+  {
+   "id": "h081",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "रात को देर तक जागना ठीक नहीं",
+   "latin": "raat ko der tak jaagna|jagna theek|thik nahi"
+  },
+  {
+   "id": "h082",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "कपड़े धोने हैं आज",
+   "latin": "kapde dhone hain aaj"
+  },
+  {
+   "id": "h083",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "बर्तन साफ़ कर दो",
+   "latin": "bartan saaf|saf kar do"
+  },
+  {
+   "id": "h084",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "दरवाज़ा बंद कर दो",
+   "latin": "darwaza|darwaaza band kar do"
+  },
+  {
+   "id": "h085",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "खिड़की से हवा आ रही है",
+   "latin": "khidki se hawa|hava aa rahi hai"
+  },
+  {
+   "id": "h086",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "चाबी कहाँ रख दी",
+   "latin": "chaabi|chabi kahan|kahaan rakh di"
+  },
+  {
+   "id": "h087",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "पैसे उधार चाहिए थोड़े",
+   "latin": "paise udhaar|udhar chahiye thode"
+  },
+  {
+   "id": "h088",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "कितने रुपये हुए",
+   "latin": "kitne rupaye|rupye|rupaiye hue"
+  },
+  {
+   "id": "h089",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "दाम बहुत ज़्यादा है",
+   "latin": "daam|dam bahut zyada|zyaada hai"
+  },
+  {
+   "id": "h090",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "सस्ता वाला दिखाओ",
+   "latin": "sasta wala|waala dikhao"
+  },
+  {
+   "id": "h091",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "तबीयत ठीक नहीं लग रही",
+   "latin": "tabiyat|tabeeyat theek|thik nahi lag rahi"
+  },
+  {
+   "id": "h092",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "दवाई खा ली क्या",
+   "latin": "dawai|davai kha li kya"
+  },
+  {
+   "id": "h093",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "बुखार उतर गया",
+   "latin": "bukhaar|bukhar utar gaya"
+  },
+  {
+   "id": "h094",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "खाँसी बहुत हो रही है",
+   "latin": "khaansi|khansi bahut ho rahi hai"
+  },
+  {
+   "id": "h095",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "आराम करो कुछ दिन",
+   "latin": "aaraam|aram karo kuch|kuchh din"
+  },
+  {
+   "id": "h096",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "डर लग रहा है अकेले",
+   "latin": "dar lag raha hai akele"
+  },
+  {
+   "id": "h097",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "गुस्सा मत करो",
+   "latin": "gussa mat karo"
+  },
+  {
+   "id": "h098",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "खुश रहो हमेशा",
+   "latin": "khush raho hamesha"
+  },
+  {
+   "id": "h099",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "चिंता की कोई बात नहीं",
+   "latin": "chinta ki koi baat nahi"
+  },
+  {
+   "id": "h100",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सपना था शायद",
+   "latin": "sapna tha shayad"
+  },
+  {
+   "id": "h101",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "याद है वो दिन",
+   "latin": "yaad|yad hai wo|woh din"
+  },
+  {
+   "id": "h102",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "भूल जाओ सब",
+   "latin": "bhool|bhul jao sab"
+  },
+  {
+   "id": "h103",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "जल्दी करो वरना देर हो जाएगी",
+   "latin": "jaldi karo warna|varna der ho jaayegi|jayegi"
+  },
+  {
+   "id": "h104",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "धीरे चलो",
+   "latin": "dheere|dhire chalo"
+  },
+  {
+   "id": "h105",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "सामने वाली दुकान से लेना",
+   "latin": "saamne|samne wali|waali dukaan|dukan se lena"
+  },
+  {
+   "id": "h106",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "पीछे मुड़ कर मत देखो",
+   "latin": "peechhe|piche|pichhe mud kar mat dekho"
+  },
+  {
+   "id": "h107",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "ऊपर वाले कमरे में है",
+   "latin": "upar|oopar wale|waale kamre mein hai"
+  },
+  {
+   "id": "h108",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "नीचे आ जाओ खाना लग गया",
+   "latin": "neeche|niche aa jao khana lag gaya"
+  },
+  {
+   "id": "h109",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "लड़की बहुत होशियार है",
+   "latin": "ladki bahut hoshiyaar|hoshiyar hai"
+  },
+  {
+   "id": "h110",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "लड़का खेल रहा है",
+   "latin": "ladka khel raha hai"
+  },
+  {
+   "id": "h111",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "बच्चे सो गए",
+   "latin": "bacche|bachche so gaye"
+  },
+  {
+   "id": "h112",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मेहमान आने वाले हैं",
+   "latin": "mehmaan|mehman aane wale|waale hain"
+  },
+  {
+   "id": "h113",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "रिश्तेदारों से मिलने जाना है",
+   "latin": "rishtedaaron|rishtedaron se milne jana|jaana hai"
+  },
+  {
+   "id": "h114",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "पड़ोसी बहुत अच्छे हैं",
+   "latin": "padosi bahut acche|achhe hain"
+  },
+  {
+   "id": "h115",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "समुद्र बहुत गहरा है",
+   "latin": "samudra|samundar bahut gahra hai"
+  },
+  {
+   "id": "h116",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सम्मान करना सीखो",
+   "latin": "sammaan|samman karna seekho|sikho"
+  },
+  {
+   "id": "h117",
+   "split": "dev",
+   "kind": "hindi",
+   "hi": "सिक्का उछाल कर देखो",
+   "latin": "sikka uchhaal|uchhal kar dekho"
+  },
+  {
+   "id": "h118",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "हल्की सी ठंड है",
+   "latin": "halki si thand hai"
+  },
+  {
+   "id": "h119",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "बेवजह परेशान मत हो",
+   "latin": "bewajah pareshaan|pareshan mat ho"
+  },
+  {
+   "id": "h120",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मेरी बहन पढ़ाई कर रही है",
+   "latin": "meri behen|bahan padhai kar rahi hai"
+  },
+  {
+   "id": "h121",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "अपना ख्याल रखना",
+   "latin": "apna khayal|khyaal|khyal rakhna"
+  },
+  {
+   "id": "h122",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "वो अभी तक घर नहीं पहुँचा",
+   "latin": "wo|woh abhi tak ghar nahi pahuncha"
+  },
+  {
+   "id": "h123",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "तुम्हारी आवाज़ बहुत प्यारी है",
+   "latin": "tumhari|tumhaari awaaz|awaz bahut pyaari|pyari hai"
+  },
+  {
+   "id": "h124",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "हमें कल सुबह जल्दी निकलना होगा",
+   "latin": "hume|hamein kal subah jaldi nikalna hoga"
+  },
+  {
+   "id": "h125",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "उन्होंने बहुत मेहनत की है",
+   "latin": "unhone bahut mehnat ki hai"
+  },
+  {
+   "id": "h126",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "पानी गरम कर दो नहाने के लिए",
+   "latin": "paani|pani garam kar do nahane|nahaane ke liye"
+  },
+  {
+   "id": "h127",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "सब्ज़ी में नमक कम है",
+   "latin": "sabzi mein namak kam hai"
+  },
+  {
+   "id": "h128",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "रोटी और दाल बना दी है",
+   "latin": "roti aur daal|dal bana di hai"
+  },
+  {
+   "id": "h129",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "उसको समझाना बेकार है",
+   "latin": "usko samjhana bekaar|bekar hai"
+  },
+  {
+   "id": "h130",
+   "split": "test",
+   "kind": "hindi",
+   "hi": "मैं तुम्हारा इंतज़ार कर रहा था",
+   "latin": "main tumhara intezaar|intezar|intazar kar raha tha"
+  }
+ ]
+}

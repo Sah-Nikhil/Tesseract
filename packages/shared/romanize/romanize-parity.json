@@ -1,0 +1,2066 @@
+[
+ {
+  "input": "तुम क्या कर रहे हो",
+  "output": "tum kya kar rahe ho"
+ },
+ {
+  "input": "मैं घर जा रहा हूँ",
+  "output": "main ghar ja raha hoon"
+ },
+ {
+  "input": "आज बहुत काम है",
+  "output": "aaj bahut kaam hai"
+ },
+ {
+  "input": "मुझे नहीं पता",
+  "output": "mujhe nahi pata"
+ },
+ {
+  "input": "कल मीटिंग कितने बजे है",
+  "output": "kal meeting kitne baje hai"
+ },
+ {
+  "input": "अच्छा ठीक है मैं देख लूँगा",
+  "output": "accha theek hai main dekh lunga"
+ },
+ {
+  "input": "मतलब तुम आ रहे हो या नहीं",
+  "output": "matlab tum aa rahe ho ya nahi"
+ },
+ {
+  "input": "यार मुझे थोड़ा टाइम चाहिए",
+  "output": "yaar mujhe thoda time chahiye"
+ },
+ {
+  "input": "ये बात सही नहीं है",
+  "output": "ye baat sahi nahi hai"
+ },
+ {
+  "input": "उसने फोन नहीं उठाया",
+  "output": "usne phone nahi uthaya"
+ },
+ {
+  "input": "हम लोग शाम को मिलेंगे",
+  "output": "hum log shaam ko milenge"
+ },
+ {
+  "input": "मम्मी ने खाना बना दिया है",
+  "output": "mummy ne khana bana diya hai"
+ },
+ {
+  "input": "मुझे दूध और ब्रेड लेना है",
+  "output": "mujhe doodh aur bread lena hai"
+ },
+ {
+  "input": "क्या तुमने मेरा मैसेज देखा",
+  "output": "kya tumne mera message dekha"
+ },
+ {
+  "input": "वो अभी ऑफिस में है",
+  "output": "wo abhi office mein hai"
+ },
+ {
+  "input": "चलो कल बात करते हैं",
+  "output": "chalo kal baat karte hain"
+ },
+ {
+  "input": "मुझे लगता है ये प्रोजेक्ट लेट हो जाएगा",
+  "output": "mujhe lagta hai ye project late ho jayega"
+ },
+ {
+  "input": "आपका नाम क्या है",
+  "output": "aapka naam kya hai"
+ },
+ {
+  "input": "मेरा नाम राहुल है",
+  "output": "mera naam rahul hai"
+ },
+ {
+  "input": "पानी की बोतल कहाँ रखी है",
+  "output": "pani ki botal kahan rakhi hai"
+ },
+ {
+  "input": "बाहर बहुत गर्मी है",
+  "output": "bahar bahut garmi hai"
+ },
+ {
+  "input": "उसको बोलो जल्दी आए",
+  "output": "usko bolo jaldi aaye"
+ },
+ {
+  "input": "मैंने कहा था ना",
+  "output": "maine kaha tha na"
+ },
+ {
+  "input": "अरे भाई सुनो तो",
+  "output": "are bhai suno toh"
+ },
+ {
+  "input": "ये वाला ज़्यादा अच्छा है",
+  "output": "ye wala zyada accha hai"
+ },
+ {
+  "input": "रिपोर्ट शुक्रवार तक भेजनी है",
+  "output": "report shukrawar tak bhejni hai"
+ },
+ {
+  "input": "कुछ भी हो सकता है",
+  "output": "kuchh bhi ho sakta hai"
+ },
+ {
+  "input": "मुझे समझ नहीं आया",
+  "output": "mujhe samajh nahi aaya"
+ },
+ {
+  "input": "तुम्हें कब तक चाहिए",
+  "output": "tumhe kab tak chahiye"
+ },
+ {
+  "input": "बस पाँच मिनट में पहुँच रहा हूँ",
+  "output": "bas paanch minute mein pahunch raha hoon"
+ },
+ {
+  "input": "किराने की लिस्ट बना लो",
+  "output": "kirane ki list bana lo"
+ },
+ {
+  "input": "दवाई लेना मत भूलना",
+  "output": "dawai lena mat bhulna"
+ },
+ {
+  "input": "ये गाना मुझे बहुत पसंद है",
+  "output": "ye gana mujhe bahut pasand hai"
+ },
+ {
+  "input": "कल सुबह जल्दी उठना है",
+  "output": "kal subah jaldi uthna hai"
+ },
+ {
+  "input": "उसकी तबीयत ठीक नहीं है",
+  "output": "uski tabiyat theek nahi hai"
+ },
+ {
+  "input": "हमें नया लैपटॉप लेना चाहिए",
+  "output": "hume naya laptop lena chahiye"
+ },
+ {
+  "input": "मैं सोच रहा था कि हम बाहर चलें",
+  "output": "main soch raha tha ki hum bahar chalen"
+ },
+ {
+  "input": "पैसे वापस कर देना",
+  "output": "paise wapas kar dena"
+ },
+ {
+  "input": "क्यों नहीं आए तुम",
+  "output": "kyun nahi aaye tum"
+ },
+ {
+  "input": "सब ठीक हो जाएगा चिंता मत करो",
+  "output": "sab theek ho jayega chinta mat karo"
+ },
+ {
+  "input": "मुझे अभी बहुत नींद आ रही है",
+  "output": "mujhe abhi bahut neend aa rahi hai"
+ },
+ {
+  "input": "ये किताब किसकी है",
+  "output": "ye kitab kiski hai"
+ },
+ {
+  "input": "दरवाज़ा बंद कर दो",
+  "output": "darwaza band kar do"
+ },
+ {
+  "input": "हम परसों दिल्ली जा रहे हैं",
+  "output": "hum parson dilli ja rahe hain"
+ },
+ {
+  "input": "उसने बताया कि ट्रेन लेट है",
+  "output": "usne bataya ki train late hai"
+ },
+ {
+  "input": "बच्चों को स्कूल से लाना है",
+  "output": "bacchon ko school se lana hai"
+ },
+ {
+  "input": "मेरा फोन चार्ज नहीं हो रहा",
+  "output": "mera phone charge nahi ho raha"
+ },
+ {
+  "input": "एक कप चाय मिलेगी",
+  "output": "ek cup chai milegi"
+ },
+ {
+  "input": "सच में ऐसा हुआ था",
+  "output": "sach mein aisa hua tha"
+ },
+ {
+  "input": "मुझे उससे बात करनी है",
+  "output": "mujhe usse baat karni hai"
+ },
+ {
+  "input": "ये सवाल बहुत मुश्किल है",
+  "output": "ye sawal bahut mushkil hai"
+ },
+ {
+  "input": "अगले हफ्ते छुट्टी है",
+  "output": "agle hafte chhutti hai"
+ },
+ {
+  "input": "तुम्हारी आवाज़ नहीं आ रही",
+  "output": "tumhari aawaz nahi aa rahi"
+ },
+ {
+  "input": "मैं थोड़ी देर में कॉल करता हूँ",
+  "output": "main thodi der mein call karta hoon"
+ },
+ {
+  "input": "सारा सामान पैक हो गया",
+  "output": "sara saman pack ho gaya"
+ },
+ {
+  "input": "उन्होंने मना कर दिया",
+  "output": "unhone mana kar diya"
+ },
+ {
+  "input": "ये रास्ता सही है क्या",
+  "output": "ye rasta sahi hai kya"
+ },
+ {
+  "input": "हमें आज रात तक खत्म करना है",
+  "output": "hume aaj raat tak khatm karna hai"
+ },
+ {
+  "input": "उसका जन्मदिन अगले महीने है",
+  "output": "uska janmadin agle mahine hai"
+ },
+ {
+  "input": "मैं तुम्हें बाद में बताऊँगा",
+  "output": "main tumhe baad mein bataunga"
+ },
+ {
+  "input": "बारिश हो रही है छाता ले लो",
+  "output": "barish ho rahi hai chhata le lo"
+ },
+ {
+  "input": "मेरा सिर दर्द कर रहा है",
+  "output": "mera sir dard kar raha hai"
+ },
+ {
+  "input": "ये बहुत महंगा है थोड़ा कम करो",
+  "output": "ye bahut mahanga hai thoda kam karo"
+ },
+ {
+  "input": "कोई बात नहीं",
+  "output": "koi baat nahi"
+ },
+ {
+  "input": "ध्यान से गाड़ी चलाना",
+  "output": "dhyaan se gadi chalana"
+ },
+ {
+  "input": "मुझे भूख लगी है",
+  "output": "mujhe bhookh lagi hai"
+ },
+ {
+  "input": "क्या हम कल मिल सकते हैं",
+  "output": "kya hum kal mil sakte hain"
+ },
+ {
+  "input": "मैंने खाना खा लिया",
+  "output": "maine khana kha liya"
+ },
+ {
+  "input": "वो लड़की मेरी बहन है",
+  "output": "wo ladki meri bahan hai"
+ },
+ {
+  "input": "उसका घर बहुत दूर है",
+  "output": "uska ghar bahut door hai"
+ },
+ {
+  "input": "पहले ये काम ख़त्म करो",
+  "output": "pahle ye kaam khatm karo"
+ },
+ {
+  "input": "तुम्हें कैसा लगा",
+  "output": "tumhe kaisa laga"
+ },
+ {
+  "input": "मुझे ऐसा नहीं लगता",
+  "output": "mujhe aisa nahi lagta"
+ },
+ {
+  "input": "उसने मुझे ईमेल भेजा था",
+  "output": "usne mujhe email bheja tha"
+ },
+ {
+  "input": "हमारी फ्लाइट सुबह छह बजे है",
+  "output": "hamari flight subah chhah baje hai"
+ },
+ {
+  "input": "ये कितने का है",
+  "output": "ye kitne ka hai"
+ },
+ {
+  "input": "मैं अभी रास्ते में हूँ",
+  "output": "main abhi raste mein hoon"
+ },
+ {
+  "input": "सोमवार को डॉक्टर के पास जाना है",
+  "output": "somwar ko doctor ke paas jana hai"
+ },
+ {
+  "input": "मेरे पास पैसे नहीं हैं",
+  "output": "mere paas paise nahi hain"
+ },
+ {
+  "input": "उसने बहुत अच्छा काम किया",
+  "output": "usne bahut accha kaam kiya"
+ },
+ {
+  "input": "आप बैठिए मैं पानी लाता हूँ",
+  "output": "aap baithiye main pani lata hoon"
+ },
+ {
+  "input": "चलो जल्दी करो देर हो रही है",
+  "output": "chalo jaldi karo der ho rahi hai"
+ },
+ {
+  "input": "मुझे ये बिल्कुल पसंद नहीं",
+  "output": "mujhe ye bilkul pasand nahi"
+ },
+ {
+  "input": "शायद वो भूल गया",
+  "output": "shayad wo bhool gaya"
+ },
+ {
+  "input": "हम सब तुम्हारा इंतज़ार कर रहे हैं",
+  "output": "hum sab tumhara intzar kar rahe hain"
+ },
+ {
+  "input": "खिड़की खोल दो बहुत गर्मी है",
+  "output": "khidki khol do bahut garmi hai"
+ },
+ {
+  "input": "उसको पता है क्या करना है",
+  "output": "usko pata hai kya karna hai"
+ },
+ {
+  "input": "मुझे नौकरी मिल गई",
+  "output": "mujhe naukri mil gai"
+ },
+ {
+  "input": "बधाई हो",
+  "output": "badhai ho"
+ },
+ {
+  "input": "ये सब किसने किया",
+  "output": "ye sab kisne kiya"
+ },
+ {
+  "input": "धन्यवाद आपने मदद की",
+  "output": "dhanyawad aapne madad ki"
+ },
+ {
+  "input": "तुम कहाँ हो अभी",
+  "output": "tum kahan ho abhi"
+ },
+ {
+  "input": "मैं वहीं आ रहा हूँ",
+  "output": "main wahin aa raha hoon"
+ },
+ {
+  "input": "कल रात मैंने एक फिल्म देखी",
+  "output": "kal raat maine ek film dekhi"
+ },
+ {
+  "input": "उसकी शादी दिसंबर में है",
+  "output": "uski shadi december mein hai"
+ },
+ {
+  "input": "घर की चाबी कहाँ है",
+  "output": "ghar ki chabi kahan hai"
+ },
+ {
+  "input": "मुझे हिंदी में बात करना अच्छा लगता है",
+  "output": "mujhe hindi mein baat karna accha lagta hai"
+ },
+ {
+  "input": "ये ऐप बहुत स्लो चल रहा है",
+  "output": "ye app bahut slow chal raha hai"
+ },
+ {
+  "input": "उसने कहा वो कल आएगा",
+  "output": "usne kaha wo kal aayega"
+ },
+ {
+  "input": "मेरा मूड ठीक नहीं है आज",
+  "output": "mera mood theek nahi hai aaj"
+ },
+ {
+  "input": "इसको जल्दी से ठीक करो",
+  "output": "isko jaldi se theek karo"
+ },
+ {
+  "input": "हमने पूरा प्लान बदल दिया",
+  "output": "humne pura plan badal diya"
+ },
+ {
+  "input": "मैं वादा करता हूँ",
+  "output": "main wada karta hoon"
+ },
+ {
+  "input": "आपको क्या लगता है",
+  "output": "aapko kya lagta hai"
+ },
+ {
+  "input": "मुझे कुछ समझ में नहीं आ रहा",
+  "output": "mujhe kuchh samajh mein nahi aa raha"
+ },
+ {
+  "input": "चाय ठंडी हो गई",
+  "output": "chai thandi ho gai"
+ },
+ {
+  "input": "उसके साथ बहुत बुरा हुआ",
+  "output": "uske saath bahut bura hua"
+ },
+ {
+  "input": "मैंने उसे समझाने की कोशिश की",
+  "output": "maine use samjhane ki koshish ki"
+ },
+ {
+  "input": "ये ख़बर सच है",
+  "output": "ye khabar sach hai"
+ },
+ {
+  "input": "हम लोग बहुत खुश हैं",
+  "output": "hum log bahut khush hain"
+ },
+ {
+  "input": "लाइट चली गई है",
+  "output": "light chali gai hai"
+ },
+ {
+  "input": "मैं नहा के आता हूँ",
+  "output": "main naha ke aata hoon"
+ },
+ {
+  "input": "क्या बकवास है यार",
+  "output": "kya bakwas hai yaar"
+ },
+ {
+  "input": "उसको बोलना ज़रूरी है",
+  "output": "usko bolna zaruri hai"
+ },
+ {
+  "input": "अगर समय मिला तो ज़रूर आऊँगा",
+  "output": "agar samay mila toh zarur aaunga"
+ },
+ {
+  "input": "उनका बेटा इंजीनियर है",
+  "output": "unka beta engineer hai"
+ },
+ {
+  "input": "सुबह से सिर्फ़ चाय पी है",
+  "output": "subah se sirf chai pi hai"
+ },
+ {
+  "input": "मुझे डर लग रहा है",
+  "output": "mujhe dar lag raha hai"
+ },
+ {
+  "input": "ठीक है फिर मिलते हैं",
+  "output": "theek hai phir milte hain"
+ },
+ {
+  "input": "ये लो तुम्हारा सामान",
+  "output": "ye lo tumhara saman"
+ },
+ {
+  "input": "कल की meeting cancel हो गई है",
+  "output": "kal ki meeting cancel ho gai hai"
+ },
+ {
+  "input": "मैंने report submit कर दी",
+  "output": "maine report submit kar di"
+ },
+ {
+  "input": "तुम deadline से पहले भेज देना",
+  "output": "tum deadline se pahle bhej dena"
+ },
+ {
+  "input": "ये feature next week तक ready होगा",
+  "output": "ye feature next week tak ready hoga"
+ },
+ {
+  "input": "मुझे laptop का charger चाहिए",
+  "output": "mujhe laptop ka charger chahiye"
+ },
+ {
+  "input": "client ने call पे बोला कि budget कम है",
+  "output": "client ne call pe bola ki budget kam hai"
+ },
+ {
+  "input": "उसका email address क्या है",
+  "output": "uska email address kya hai"
+ },
+ {
+  "input": "हम weekend पर Goa जा रहे हैं",
+  "output": "hum weekend par Goa ja rahe hain"
+ },
+ {
+  "input": "ये code काम नहीं कर रहा",
+  "output": "ye code kaam nahi kar raha"
+ },
+ {
+  "input": "मेरी train का PNR status check करो",
+  "output": "meri train ka PNR status check karo"
+ },
+ {
+  "input": "स्कीइंग मार्ग को एक हाईकिंग लंबी पैदल यात्रा मार्ग जैसा ही सोचें",
+  "output": "skiing maarg ko ek haiking lambi paidal yatra maarg jaisa hi sochen"
+ },
+ {
+  "input": "लूना को साथी पहलवानों ने भी श्रद्धांजलि दी",
+  "output": "luna ko sathi pahalwanon ne bhi shraddhanjli di"
+ },
+ {
+  "input": "राज्यपाल के कार्यालय ने बताया कि घायलों में से उन्नीस पुलिस अधिकारी थे",
+  "output": "rajyapal ke karyalay ne bataya ki ghaylon mein se unnis police adhikari the"
+ },
+ {
+  "input": "सत्ताधारी दल साउथ वेस्ट अफ्रीका पीपल आर्गेनाइजेशन स्वापो ने संसदीय चुनाव में बहुमत पाया",
+  "output": "sattadhari dal sauth west afrika people aargenaijeshan swapo ne sansdiya chunav mein bahumat paya"
+ },
+ {
+  "input": "इंटरनेट लोगों और अंतर-परस्पर संचार दोनों के तत्वों को मिलाता है",
+  "output": "internet logon aur antar-paraspar sanchar donon ke tatwon ko milata hai"
+ },
+ {
+  "input": "शेर प्राइड नामक बड़े समूहों में रहने वाली सबसे बड़ी सामाजिक बिल्लियां हैं",
+  "output": "sher pride namak bade samuhon mein rahne wali sabse badi samajik billiyan hain"
+ },
+ {
+  "input": "रोलैंडो मेंडोज़ा ने अपनी m16 राइफल से पर्यटकों के ऊपर फायर किया",
+  "output": "rolaindo mendoza ne apni m16 raiphal se paryatkon ke upar phayar kiya"
+ },
+ {
+  "input": "स्प्रिंगबोक्स के लिए इसने पांच-मैचों की हार का सिलसिला समाप्त कर दिया",
+  "output": "springboks ke liye isne paanch-maichon ki haar ka silsila samapt kar diya"
+ },
+ {
+  "input": "पौधे फ़ोटोसिंथेसिस द्वारा सूर्य से अपना भोजन बनाते हैं वह छाया भी देते हैं",
+  "output": "paudhe photosynthesis dwara surya se apna bhojan banate hain woh chhaya bhi dete hain"
+ },
+ {
+  "input": "11:35 बजे अग्नि बचाव दल ने अंततः आग बुझा दी थी",
+  "output": "11:35 baje agni bachav dal ne anttah aag bujha di thi"
+ },
+ {
+  "input": "एक बम गवर्नर जनरल के कार्यालय के बाहर फटा था",
+  "output": "ek bam governor janral ke karyalay ke bahar phata tha"
+ },
+ {
+  "input": "यह खोज पक्षियों में पंखों के विकास की पूरी जानकारी भी प्रदान करती है",
+  "output": "yeh khoj pakshiyon mein pankhon ke vikas ki puri jankari bhi pradan karti hai"
+ },
+ {
+  "input": "चीज़ों पर कुछ बनाकर या खरोंच कर इस जगह को नुक़सान न पहुंचाएं",
+  "output": "chizon par kuchh banakar ya kharonch kar is jagah ko nuksan na pahunchayen"
+ },
+ {
+  "input": "ऐसा माना जाता है कि पेरिस के निवासी अहंकारी असभ्य और अभिमानी होते हैं",
+  "output": "aisa mana jata hai ki peris ke niwasi ahankari asabhya aur abhimani hote hain"
+ },
+ {
+  "input": "गोभी का जूस अम्लीय या आधारभूत क्षारीय रसायन के आधार पर रंग बदलता है",
+  "output": "gobhi ka juice amliya ya aadharbhut kshariya rasayan ke aadhar par rang badalta hai"
+ },
+ {
+  "input": "इसी तरह पुरुषों के लिए घुटनों को ढंकने वाले ट्राउज़र पहनना ज़रूरी है",
+  "output": "isi tarah purushon ke liye ghutnon ko dhankne wale trouser pahanna zaruri hai"
+ },
+ {
+  "input": "उनके पंख और उड़ने की वजह से कई लोग उनको डायनासोर नहीं मानते",
+  "output": "unke pankh aur udne ki wajah se kai log unko daynasor nahi mante"
+ },
+ {
+  "input": "बाद में उन्हें कैम्ब्रिज में एडेनब्रुक के अस्पताल में स्थानांतरित कर दिया गया",
+  "output": "baad mein unhe kaimbrij mein edenabruk ke aspatal mein sthanantrit kar diya gaya"
+ },
+ {
+  "input": "टेलीविजन रिपोर्टों में प्लांट से निकलने वाला सफेद धुआं दिखाया गया है",
+  "output": "television riporton mein plant se nikalne wala saphed dhuan dikhaya gaya hai"
+ },
+ {
+  "input": "पिरामिडों पर दृश्य प्रदर्शित किए जाते हैं और विभिन्न पिरामिड दिखाए जाते हैं",
+  "output": "piramidon par drishya pradarshit kiye jate hain aur vibhinn pyramid dikhaye jate hain"
+ },
+ {
+  "input": "मध्यपूर्व की गर्म जलवायु में घर उतना ज़रूरी नहीं था",
+  "output": "madhyapurva ki garm jalwayu mein ghar utna zaruri nahi tha"
+ },
+ {
+  "input": "पहाड़ी इलाकों में ज़्यादा दुर्घटना हुई इसकी वजह आपसी दुश्मनी को माना जाता है",
+  "output": "pahadi ilakon mein zyada durghatna hui iski wajah aapsi dushmani ko mana jata hai"
+ },
+ {
+  "input": "एरोस्मिथ ने अपने दौरे के अपने शेष संगीत कार्यक्रमों को रद्द कर दिया है",
+  "output": "erosmith ne apne daure ke apne shesh sangit karyakramon ko radd kar diya hai"
+ },
+ {
+  "input": "उन्होंने अफवाहों को राजनीतिक बकवास और मूर्खतापूर्ण कहा",
+  "output": "unhone afwahon ko rajnitik bakwas aur murkhatapurn kaha"
+ },
+ {
+  "input": "यह समुद्र के नीचे पतला और ऊंचे क्षेत्रों के नीचे मोटा होता है",
+  "output": "yeh samudra ke niche patla aur unche kshetron ke niche mota hota hai"
+ },
+ {
+  "input": "मस्तिष्क विकृति और व्यवहार के बीच संबंध अनुसंधान में वैज्ञानिकों का समर्थन करते हैं",
+  "output": "mastishk vikriti aur vyavhar ke beech sambandh anusandhan mein vaigyanikon ka samarthan karte hain"
+ },
+ {
+  "input": "मनोविज्ञान सहित विज्ञान के सभी मामलों पर अरस्तू के विचारों को स्वीकार किया जाता है",
+  "output": "manovigyan sahit vigyan ke sabhi mamlon par arastu ke vicharon ko swikar kiya jata hai"
+ },
+ {
+  "input": "रोम में अलग-अलग जगहों पर कई बड़े टेलीविज़न स्क्रीन लगाए गए ताकि लोग समारोह देख सकें",
+  "output": "rom mein alag-alag jaghon par kai bade television screen lagaye gaye taki log samaroh dekh saken"
+ },
+ {
+  "input": "दुर्घटना के बाद गिब्सन को अस्पताल पहुंचाया गया लेकिन कुछ ही समय बाद उनकी मृत्यु हो गई",
+  "output": "durghatna ke baad gibsan ko aspatal pahunchaya gaya lekin kuchh hi samay baad unki mrityu ho gai"
+ },
+ {
+  "input": "इसने हमें ट्रेन कार और इसी प्रकार के कई अन्य परिवहन के साधन दिए हैंं",
+  "output": "isne hume train car aur isi prakar ke kai anya parivhan ke sadhan diye hain"
+ },
+ {
+  "input": "हॉट चॉकलेट बेल्जियम के मानकों पर बनी है फलों का जूस महंगा है लेकिन बहुत अच्छा है",
+  "output": "hot chocolate beljiyam ke mankon par bani hai phalon ka juice mahanga hai lekin bahut accha hai"
+ },
+ {
+  "input": "मध्य क्रम के बल्लेबाज सचिन तेंदुलकर और राहुल द्रविड़ ने अच्छा प्रदर्शन किया और शतकीय साझेदारी बनाई",
+  "output": "madhya kram ke ballebaj sachin tendulkar aur rahul dravid ne accha pradarshan kiya aur shatkiya sajhedari banai"
+ },
+ {
+  "input": "मोसासौरस अपने समय का सबसे बड़ा शिकारी था इसलिए उसे अन्य मोसासौरस के अलावा किसी का भय नहीं था",
+  "output": "mosasauras apne samay ka sabse bada shikari tha isliye use anya mosasauras ke alawa kisi ka bhay nahi tha"
+ },
+ {
+  "input": "उत्तर में यह क्षेत्र साहेल और दक्षिण और पश्चिम में अटलांटिक महासागर से घिरा है",
+  "output": "uttar mein yeh kshetra sahel aur dakshin aur pashchim mein atlantik mahasagar se ghira hai"
+ },
+ {
+  "input": "बुधवार के आयोजन के बाद कारपानेडो ने चैंपियनशिप में दो इंडिविज़ुअल रेस में हिस्सा लिया",
+  "output": "budhwar ke aayojan ke baad karpanedo ne championship mein do individual res mein hissa liya"
+ },
+ {
+  "input": "तो ये एक टेस्ट मेमो है और टेस्टर एक्ट के लिए एंड आज मेरी एक क्लाइंट कॉल हुई एक लॉयर के साथ जो एक एप बिल्ड करवाना चाहती है किताबों के लिए एंड उसने हमको अपना पूरा सेटअप ही दे दिया सारी रिक्वायरमेंट्स डिटेल्स सब कुछ और जब हमने ये चैट जीपीटी में डाला तो एक रफ कोर्ट जो मुझे मिला वो था दो से पांच दिन",
+  "output": "toh ye ek test memo hai aur Tesseract ke liye and aaj meri ek client call hui ek lawyer ke saath jo ek app build karwana chahti hai kitabon ke liye and usne humko apna pura setup hi de diya sari requirements details sab kuchh aur jab humne ye ChatGPT mein dala toh ek rough court jo mujhe mila wo tha do se paanch din"
+ },
+ {
+  "input": "आज मेरी क्लाइंट के साथ मीटिंग है",
+  "output": "aaj meri client ke saath meeting hai"
+ },
+ {
+  "input": "प्रोजेक्ट की डेडलाइन अगले मंडे है",
+  "output": "project ki deadline agle monday hai"
+ },
+ {
+  "input": "मुझे लैपटॉप का चार्जर नहीं मिल रहा",
+  "output": "mujhe laptop ka charger nahi mil raha"
+ },
+ {
+  "input": "उसने व्हाट्सएप पर मैसेज भेजा",
+  "output": "usne WhatsApp par message bheja"
+ },
+ {
+  "input": "ऑफिस में आज इंटरनेट बहुत स्लो है",
+  "output": "office mein aaj internet bahut slow hai"
+ },
+ {
+  "input": "रिपोर्ट सबमिट करने से पहले एक बार चेक कर लेना",
+  "output": "report submit karne se pahle ek baar check kar lena"
+ },
+ {
+  "input": "बॉस ने फीडबैक दिया कि प्रेजेंटेशन बहुत लंबी थी",
+  "output": "boss ne feedback diya ki presentation bahut lambi thi"
+ },
+ {
+  "input": "मैं टीम को अपडेट भेज दूँगा",
+  "output": "main team ko update bhej dunga"
+ },
+ {
+  "input": "बैंक से लोन का अप्रूवल अभी तक नहीं आया",
+  "output": "bank se loan ka approval abhi tak nahi aaya"
+ },
+ {
+  "input": "पेमेंट ऑनलाइन कर दो और स्क्रीनशॉट भेज दो",
+  "output": "payment online kar do aur skrinshot bhej do"
+ },
+ {
+  "input": "कल फ्लाइट सुबह छह बजे की है",
+  "output": "kal flight subah chhah baje ki hai"
+ },
+ {
+  "input": "होटल का रूम बहुत छोटा था पर व्यू अच्छा था",
+  "output": "hotel ka room bahut chhota tha par view accha tha"
+ },
+ {
+  "input": "मेरा फोन हैंग हो रहा है, नया लेना पड़ेगा",
+  "output": "mera phone haing ho raha hai, naya lena padega"
+ },
+ {
+  "input": "डॉक्टर ने ब्लड टेस्ट करवाने को बोला है",
+  "output": "doctor ne blood test karwane ko bola hai"
+ },
+ {
+  "input": "जिम जाना फिर से शुरू करना है",
+  "output": "gym jana phir se shuru karna hai"
+ },
+ {
+  "input": "कॉलेज का एग्जाम अगले हफ्ते है",
+  "output": "college ka egjam agle hafte hai"
+ },
+ {
+  "input": "उसका इंटरव्यू कॉल आया है एक बड़ी कंपनी से",
+  "output": "uska interview call aaya hai ek badi company se"
+ },
+ {
+  "input": "सैलरी क्रेडिट हुई या नहीं चेक करो",
+  "output": "salary kredit hui ya nahi check karo"
+ },
+ {
+  "input": "मार्केट से ब्रेड और बटर ले आना",
+  "output": "market se bread aur butter le aana"
+ },
+ {
+  "input": "पार्टी के लिए केक ऑर्डर कर दिया",
+  "output": "party ke liye cake order kar diya"
+ },
+ {
+  "input": "मूवी का टिकट बुक कर दिया है",
+  "output": "movie ka ticket book kar diya hai"
+ },
+ {
+  "input": "ये वीडियो यूट्यूब पर अपलोड कर दो",
+  "output": "ye video YouTube par upload kar do"
+ },
+ {
+  "input": "पासवर्ड भूल गया, रीसेट करना पड़ेगा",
+  "output": "password bhool gaya, riset karna padega"
+ },
+ {
+  "input": "ईमेल में अटैचमेंट नहीं था",
+  "output": "email mein attachment nahi tha"
+ },
+ {
+  "input": "सर्वर डाउन है इसलिए वेबसाइट नहीं खुल रही",
+  "output": "server daun hai isliye website nahi khul rahi"
+ },
+ {
+  "input": "डेटाबेस का बैकअप रोज़ रात को लेना है",
+  "output": "database ka backup roz raat ko lena hai"
+ },
+ {
+  "input": "ये बग फिक्स करके नया वर्जन रिलीज़ करेंगे",
+  "output": "ye bug fix karke naya version riliz karenge"
+ },
+ {
+  "input": "कस्टमर ने रिफंड माँगा है",
+  "output": "customer ne refund manga hai"
+ },
+ {
+  "input": "डिलीवरी बॉय लोकेशन नहीं ढूँढ पा रहा",
+  "output": "delivery boy location nahi dhoondh pa raha"
+ },
+ {
+  "input": "डिस्काउंट कूपन अप्लाई नहीं हो रहा",
+  "output": "discount kupan apply nahi ho raha"
+ },
+ {
+  "input": "ट्रैफिक में फँसा हूँ, दस मिनट में पहुँचता हूँ",
+  "output": "traffic mein phansa hoon, das minute mein pahunchta hoon"
+ },
+ {
+  "input": "पेट्रोल पंप पर बहुत लंबी लाइन है",
+  "output": "petrol pamp par bahut lambi lain hai"
+ },
+ {
+  "input": "कैब बुक करो, ऑटो नहीं मिलेगा",
+  "output": "cab book karo, auto nahi milega"
+ },
+ {
+  "input": "स्टेशन पहुँच कर कॉल करना",
+  "output": "station pahunch kar call karna"
+ },
+ {
+  "input": "ट्रेन दो घंटे लेट है",
+  "output": "train do ghante late hai"
+ },
+ {
+  "input": "प्लेटफॉर्म नंबर बदल गया है",
+  "output": "platform number badal gaya hai"
+ },
+ {
+  "input": "बच्चों का स्कूल प्रोजेक्ट बनाना है",
+  "output": "bacchon ka school project banana hai"
+ },
+ {
+  "input": "टीचर ने होमवर्क ज्यादा दे दिया",
+  "output": "teacher ne homework jyada de diya"
+ },
+ {
+  "input": "क्लास ऑनलाइन होगी ज़ूम पर",
+  "output": "class online hogi Zoom par"
+ },
+ {
+  "input": "लेक्चर के नोट्स शेयर कर देना",
+  "output": "lecture ke notes sheyar kar dena"
+ },
+ {
+  "input": "रिजल्ट कब आएगा पता है",
+  "output": "result kab aayega pata hai"
+ },
+ {
+  "input": "मुझे ड्राफ्ट पर आपका इनपुट चाहिए",
+  "output": "mujhe draft par aapka input chahiye"
+ },
+ {
+  "input": "प्रपोज़ल में बजट कम करना पड़ेगा",
+  "output": "proposal mein budget kam karna padega"
+ },
+ {
+  "input": "क्लाइंट को कोटेशन भेजा था, अभी तक रिप्लाई नहीं आया",
+  "output": "client ko quotation bheja tha, abhi tak reply nahi aaya"
+ },
+ {
+  "input": "इनवॉइस में जीएसटी नंबर गलत है",
+  "output": "invoice mein GST number galat hai"
+ },
+ {
+  "input": "अकाउंट्स डिपार्टमेंट से बात करो",
+  "output": "accounts department se baat karo"
+ },
+ {
+  "input": "एचआर ने ऑफर लेटर भेज दिया",
+  "output": "HR ne offer later bhej diya"
+ },
+ {
+  "input": "नोटिस पीरियड दो महीने का है",
+  "output": "notis period do mahine ka hai"
+ },
+ {
+  "input": "टीम लीड से अप्रूवल लेना होगा",
+  "output": "team leed se approval lena hoga"
+ },
+ {
+  "input": "स्प्रिंट प्लानिंग कल सुबह है",
+  "output": "sprint planning kal subah hai"
+ },
+ {
+  "input": "डिज़ाइन में थोड़े चेंज करने हैं",
+  "output": "design mein thode change karne hain"
+ },
+ {
+  "input": "लोगो का कलर थोड़ा डार्क करो",
+  "output": "logo ka colour thoda dark karo"
+ },
+ {
+  "input": "फॉन्ट साइज़ बढ़ा दो",
+  "output": "font size badha do"
+ },
+ {
+  "input": "ऐप में नोटिफिकेशन नहीं आ रहे",
+  "output": "app mein notification nahi aa rahe"
+ },
+ {
+  "input": "लॉगिन करने पर एरर आ रहा है",
+  "output": "login karne par error aa raha hai"
+ },
+ {
+  "input": "सेटिंग्स में जाकर डार्क मोड ऑन कर दो",
+  "output": "settings mein jakar dark mode on kar do"
+ },
+ {
+  "input": "बैटरी बहुत जल्दी खत्म हो जाती है",
+  "output": "battery bahut jaldi khatm ho jati hai"
+ },
+ {
+  "input": "स्क्रीन पर क्रैक आ गया",
+  "output": "screen par crack aa gaya"
+ },
+ {
+  "input": "हेडफोन्स का एक साइड काम नहीं कर रहा",
+  "output": "headphones ka ek said kaam nahi kar raha"
+ },
+ {
+  "input": "वाईफाई का पासवर्ड क्या है",
+  "output": "WiFi ka password kya hai"
+ },
+ {
+  "input": "चैट जीपीटी से ड्राफ्ट बनवा लिया",
+  "output": "ChatGPT se draft banwa liya"
+ },
+ {
+  "input": "गूगल पर सर्च करो",
+  "output": "Google par search karo"
+ },
+ {
+  "input": "इंस्टाग्राम पर रील पोस्ट की",
+  "output": "Instagram par reel post ki"
+ },
+ {
+  "input": "उसकी स्टोरी पर कमेंट किया",
+  "output": "uski story par comment kiya"
+ },
+ {
+  "input": "लिंक कॉपी करके ग्रुप में पेस्ट कर दो",
+  "output": "link copy karke group mein paste kar do"
+ },
+ {
+  "input": "वॉइस नोट भेजो, टाइप करने का टाइम नहीं है",
+  "output": "voice note bhejo, type karne ka time nahi hai"
+ },
+ {
+  "input": "मेमो रिकॉर्ड करके ऐप में सेव कर लिया",
+  "output": "memo record karke app mein save kar liya"
+ },
+ {
+  "input": "फोल्डर में सारी फाइल्स रख दी हैं",
+  "output": "folder mein sari files rakh di hain"
+ },
+ {
+  "input": "डॉक्यूमेंट प्रिंट करके साइन कर देना",
+  "output": "document print karke sign kar dena"
+ },
+ {
+  "input": "कॉन्ट्रैक्ट में एक क्लॉज़ बदलना है",
+  "output": "contract mein ek clause badalna hai"
+ },
+ {
+  "input": "लॉयर ने कहा केस मजबूत है",
+  "output": "lawyer ne kaha case majbut hai"
+ },
+ {
+  "input": "कोर्ट की हियरिंग अगले महीने है",
+  "output": "court ki hearing agle mahine hai"
+ },
+ {
+  "input": "पुलिस स्टेशन जाकर एफआईआर करानी पड़ेगी",
+  "output": "police station jakar FIR karani padegi"
+ },
+ {
+  "input": "इंश्योरेंस का क्लेम रिजेक्ट हो गया",
+  "output": "inshyorens ka claim reject ho gaya"
+ },
+ {
+  "input": "टैक्स फाइल करने की लास्ट डेट क्या है",
+  "output": "tax file karne ki last date kya hai"
+ },
+ {
+  "input": "शेयर मार्केट आज बहुत नीचे गया",
+  "output": "sheyar market aaj bahut niche gaya"
+ },
+ {
+  "input": "म्यूचुअल फंड में हर महीने इन्वेस्ट करता हूँ",
+  "output": "mutual fund mein har mahine invest karta hoon"
+ },
+ {
+  "input": "क्रेडिट कार्ड का बिल भरना है",
+  "output": "kredit card ka bill bharna hai"
+ },
+ {
+  "input": "यूपीआई से पेमेंट फेल हो गया",
+  "output": "UPI se payment phel ho gaya"
+ },
+ {
+  "input": "ओटीपी नहीं आ रहा है",
+  "output": "OTP nahi aa raha hai"
+ },
+ {
+  "input": "पीडीएफ बना कर मेल कर दो",
+  "output": "PDF bana kar mail kar do"
+ },
+ {
+  "input": "एआई से ये काम जल्दी हो जाएगा",
+  "output": "AI se ye kaam jaldi ho jayega"
+ },
+ {
+  "input": "सीईओ के साथ कॉल शेड्यूल करो",
+  "output": "CEO ke saath call shedyul karo"
+ },
+ {
+  "input": "पीपीटी में दस स्लाइड्स चाहिए",
+  "output": "PPT mein das slides chahiye"
+ },
+ {
+  "input": "एक्सेल शीट में डेटा डाल दिया",
+  "output": "Excel sheet mein data daal diya"
+ },
+ {
+  "input": "टोटल कितना हुआ कैलकुलेट करो",
+  "output": "total kitna hua kailkulet karo"
+ },
+ {
+  "input": "स्टार्टअप के लिए फंडिंग ढूँढ रहे हैं",
+  "output": "startup ke liye funding dhoondh rahe hain"
+ },
+ {
+  "input": "इन्वेस्टर मीटिंग के लिए पिच डेक तैयार करो",
+  "output": "investor meeting ke liye pich dek taiyar karo"
+ },
+ {
+  "input": "प्रोडक्ट का लॉन्च अगले महीने है",
+  "output": "product ka launch agle mahine hai"
+ },
+ {
+  "input": "मार्केटिंग का बजट बढ़ाना होगा",
+  "output": "marketing ka budget badhana hoga"
+ },
+ {
+  "input": "सेल्स टारगेट पूरा नहीं हुआ",
+  "output": "sales target pura nahi hua"
+ },
+ {
+  "input": "कस्टमर सपोर्ट को टिकट रेज़ करो",
+  "output": "customer support ko ticket rez karo"
+ },
+ {
+  "input": "वेंडर को एडवांस दे दिया",
+  "output": "vendor ko advance de diya"
+ },
+ {
+  "input": "शिपमेंट की ट्रैकिंग नहीं दिख रही",
+  "output": "shipment ki tracking nahi dikh rahi"
+ },
+ {
+  "input": "सैंपल पसंद आया तो बल्क ऑर्डर देंगे",
+  "output": "sample pasand aaya toh bulk order denge"
+ },
+ {
+  "input": "क्वालिटी पर कॉम्प्रोमाइज़ नहीं करना",
+  "output": "quality par compromise nahi karna"
+ },
+ {
+  "input": "प्राइस थोड़ा कम करो तो डील फाइनल",
+  "output": "price thoda kam karo toh deel final"
+ },
+ {
+  "input": "एग्रीमेंट पर दोनों के सिग्नेचर चाहिए",
+  "output": "agreement par donon ke signature chahiye"
+ },
+ {
+  "input": "अपॉइंटमेंट कैंसल करना पड़ेगा",
+  "output": "appointment cancel karna padega"
+ },
+ {
+  "input": "रिमाइंडर लगा दो वरना भूल जाऊँगा",
+  "output": "reminder laga do warna bhool jaunga"
+ },
+ {
+  "input": "अलार्म सात बजे का लगा दिया",
+  "output": "alarm saat baje ka laga diya"
+ },
+ {
+  "input": "वीकेंड पर ट्रिप का प्लान है",
+  "output": "weekend par trip ka plan hai"
+ },
+ {
+  "input": "होटल बुकिंग कन्फर्म हो गई",
+  "output": "hotel booking confirm ho gai"
+ },
+ {
+  "input": "पासपोर्ट रिन्यू करवाना है",
+  "output": "passport rinyu karwana hai"
+ },
+ {
+  "input": "वीज़ा का अपॉइंटमेंट मिल गया",
+  "output": "visa ka appointment mil gaya"
+ },
+ {
+  "input": "एयरपोर्ट पर सिक्योरिटी की लंबी लाइन थी",
+  "output": "eyarport par sikyoriti ki lambi lain thi"
+ },
+ {
+  "input": "बर्थडे गिफ्ट क्या दूँ समझ नहीं आ रहा",
+  "output": "barthade gift kya dun samajh nahi aa raha"
+ },
+ {
+  "input": "केक पर कैंडल्स लगा दो",
+  "output": "cake par candles laga do"
+ },
+ {
+  "input": "डिनर के बाद कॉफी पिएँगे",
+  "output": "dinner ke baad coffee piyenge"
+ },
+ {
+  "input": "पिज़्ज़ा ऑर्डर करें आज?",
+  "output": "pizza order karen aaj?"
+ },
+ {
+  "input": "ब्रेकफास्ट में सैंडविच बना दिया",
+  "output": "breakfast mein sandwich bana diya"
+ },
+ {
+  "input": "जूस में शुगर मत डालना",
+  "output": "juice mein sugar mat dalna"
+ },
+ {
+  "input": "डाइट पर हूँ आजकल",
+  "output": "diet par hoon aajkal"
+ },
+ {
+  "input": "वर्कआउट के बाद बहुत टायर्ड लगता है",
+  "output": "workout ke baad bahut tired lagta hai"
+ },
+ {
+  "input": "क्रिकेट मैच कौन जीता",
+  "output": "cricket match kaun jita"
+ },
+ {
+  "input": "स्कोर क्या है अभी",
+  "output": "score kya hai abhi"
+ },
+ {
+  "input": "प्लेयर को चोट लग गई",
+  "output": "player ko chot lag gai"
+ },
+ {
+  "input": "नई वेब सीरीज़ का नया एपिसोड आ गया",
+  "output": "nai web series ka naya episode aa gaya"
+ },
+ {
+  "input": "सॉन्ग का म्यूज़िक बहुत अच्छा है",
+  "output": "song ka music bahut accha hai"
+ },
+ {
+  "input": "डांस क्लास जॉइन कर ली",
+  "output": "dance class join kar li"
+ },
+ {
+  "input": "न्यूज़ चैनल पर यही चल रहा है",
+  "output": "news channel par yahi chal raha hai"
+ },
+ {
+  "input": "बुक शेल्फ में रख दो",
+  "output": "book shelf mein rakh do"
+ },
+ {
+  "input": "फ्रिज में आइस नहीं है",
+  "output": "fridge mein ice nahi hai"
+ },
+ {
+  "input": "किचन की लाइट फ्यूज़ हो गई",
+  "output": "kitchen ki light fyooz ho gai"
+ },
+ {
+  "input": "लिफ्ट बंद है, सीढ़ियों से आओ",
+  "output": "lift band hai, sidhiyon se aao"
+ },
+ {
+  "input": "फ्लैट का रेंट बढ़ गया",
+  "output": "flat ka rent badh gaya"
+ },
+ {
+  "input": "सोसाइटी की मीटिंग में पार्किंग की बात हुई",
+  "output": "society ki meeting mein parking ki baat hui"
+ },
+ {
+  "input": "बिल्डिंग में पावर कट है",
+  "output": "building mein pawar kat hai"
+ },
+ {
+  "input": "इन्वर्टर की बैटरी बदलनी है",
+  "output": "inverter ki battery badalni hai"
+ },
+ {
+  "input": "प्लंबर को कॉल करो, टैप लीक हो रहा है",
+  "output": "plambar ko call karo, taip leek ho raha hai"
+ },
+ {
+  "input": "इलेक्ट्रिशियन कल आएगा",
+  "output": "electrician kal aayega"
+ },
+ {
+  "input": "मोबाइल रिचार्ज करवाना है",
+  "output": "mobile recharge karwana hai"
+ },
+ {
+  "input": "सिम कार्ड ब्लॉक हो गया",
+  "output": "sim card block ho gaya"
+ },
+ {
+  "input": "नेटवर्क नहीं आ रहा यहाँ",
+  "output": "network nahi aa raha yahan"
+ },
+ {
+  "input": "ब्लूटूथ कनेक्ट नहीं हो रहा",
+  "output": "Bluetooth connect nahi ho raha"
+ },
+ {
+  "input": "स्पीकर का वॉल्यूम कम करो",
+  "output": "speaker ka volume kam karo"
+ },
+ {
+  "input": "टीवी रिमोट कहाँ रखा है",
+  "output": "tv rimot kahan rakha hai"
+ },
+ {
+  "input": "सोफा नया लेना है",
+  "output": "sofa naya lena hai"
+ },
+ {
+  "input": "डिज़ाइनर ने तीन ऑप्शंस भेजे हैं",
+  "output": "designer ne teen options bheje hain"
+ },
+ {
+  "input": "डेवलपर से पूछो फीचर कब तक बनेगा",
+  "output": "dewalpar se puchho feature kab tak banega"
+ },
+ {
+  "input": "कोड रिव्यू के बाद मर्ज करना",
+  "output": "code review ke baad merge karna"
+ },
+ {
+  "input": "टेस्टिंग पूरी हो गई है",
+  "output": "testing puri ho gai hai"
+ },
+ {
+  "input": "यूज़र्स ने कंप्लेन किया कि ऐप क्रैश हो रहा है",
+  "output": "users ne complain kiya ki app crash ho raha hai"
+ },
+ {
+  "input": "डैशबोर्ड पर सारे नंबर्स दिख रहे हैं",
+  "output": "dashboard par sare numbers dikh rahe hain"
+ },
+ {
+  "input": "सब्सक्रिप्शन कैंसल करना है",
+  "output": "subscription cancel karna hai"
+ },
+ {
+  "input": "फ्री ट्रायल खत्म हो गया",
+  "output": "free trial khatm ho gaya"
+ },
+ {
+  "input": "प्रीमियम प्लान लेना पड़ेगा",
+  "output": "premium plan lena padega"
+ },
+ {
+  "input": "लाइसेंस एक्सपायर हो गया",
+  "output": "license eksapayar ho gaya"
+ },
+ {
+  "input": "टेम्पलेट से जल्दी बन जाएगा",
+  "output": "tempalet se jaldi ban jayega"
+ },
+ {
+  "input": "रिसर्च के लिए डेटा कम है",
+  "output": "research ke liye data kam hai"
+ },
+ {
+  "input": "एनालिसिस की रिपोर्ट कल तक चाहिए",
+  "output": "analysis ki report kal tak chahiye"
+ },
+ {
+  "input": "स्ट्रैटेजी बदलनी पड़ेगी",
+  "output": "strategy badalni padegi"
+ },
+ {
+  "input": "ग्रोथ बहुत स्लो है इस क्वार्टर",
+  "output": "growth bahut slow hai is quarter"
+ },
+ {
+  "input": "प्रॉफिट मार्जिन कम हो गया",
+  "output": "profit margin kam ho gaya"
+ },
+ {
+  "input": "एक्सपेंस शीट अपडेट कर दो",
+  "output": "eksapens sheet update kar do"
+ },
+ {
+  "input": "सीए से टैक्स के बारे में पूछना है",
+  "output": "CA se tax ke bare mein puchhna hai"
+ },
+ {
+  "input": "मैनेजर लीव पर है",
+  "output": "manager leave par hai"
+ },
+ {
+  "input": "वर्क फ्रॉम होम कब तक चलेगा",
+  "output": "wark from home kab tak chalega"
+ },
+ {
+  "input": "इंटर्नशिप के लिए अप्लाई किया है",
+  "output": "intarnaship ke liye apply kiya hai"
+ },
+ {
+  "input": "रिज्यूमे अपडेट करना है",
+  "output": "rijyume update karna hai"
+ },
+ {
+  "input": "लिंक्डइन पर प्रोफाइल अपडेट की",
+  "output": "LinkedIn par profile update ki"
+ },
+ {
+  "input": "जॉब इंटरव्यू में सेलेक्ट हो गया",
+  "output": "job interview mein select ho gaya"
+ },
+ {
+  "input": "प्रमोशन की बात चल रही है",
+  "output": "promotion ki baat chal rahi hai"
+ },
+ {
+  "input": "टेस्टर एक्ट ऐप में नोट्स सर्च करो",
+  "output": "Tesseract app mein notes search karo"
+ },
+ {
+  "input": "ऑफिस पॉलिटिक्स से दूर रहो",
+  "output": "office politics se door raho"
+ },
+ {
+  "input": "बजट मीटिंग पोस्टपोन हो गई",
+  "output": "budget meeting postapon ho gai"
+ },
+ {
+  "input": "मार्क्स अच्छे आए मैथ्स में",
+  "output": "marks acche aaye maiths mein"
+ },
+ {
+  "input": "यूनिवर्सिटी में एडमिशन मिल गया",
+  "output": "university mein admission mil gaya"
+ },
+ {
+  "input": "सेमेस्टर की फीस भरनी है",
+  "output": "semester ki phees bharni hai"
+ },
+ {
+  "input": "क्लाइंट ने वेबसाइट का डिज़ाइन अप्रूव कर दिया",
+  "output": "client ne website ka design approve kar diya"
+ },
+ {
+  "input": "मीटिंग के मिनट्स सबको ईमेल कर दो",
+  "output": "meeting ke minutes sabko email kar do"
+ },
+ {
+  "input": "कैमरा की क्वालिटी बहुत अच्छी है",
+  "output": "camera ki quality bahut acchi hai"
+ },
+ {
+  "input": "प्रॉब्लम ये है कि टाइम कम है",
+  "output": "problem ye hai ki time kam hai"
+ },
+ {
+  "input": "सॉल्यूशन ढूँढना पड़ेगा जल्दी",
+  "output": "solyushan dhundhna padega jaldi"
+ },
+ {
+  "input": "आइडिया अच्छा है पर रिस्क ज्यादा है",
+  "output": "aaidiya accha hai par risk jyada hai"
+ },
+ {
+  "input": "सिस्टम अपडेट के बाद स्पीड कम हो गई",
+  "output": "system update ke baad speed kam ho gai"
+ },
+ {
+  "input": "स्टोरेज फुल हो गया है, फोटो डिलीट करो",
+  "output": "storage full ho gaya hai, photo delete karo"
+ },
+ {
+  "input": "बैकअप क्लाउड पर ले लिया",
+  "output": "backup cloud par le liya"
+ },
+ {
+  "input": "प्राइवेसी सेटिंग्स चेक करो",
+  "output": "privacy settings check karo"
+ },
+ {
+  "input": "नोट्स सिंक नहीं हो रहे फोन और लैपटॉप में",
+  "output": "notes sync nahi ho rahe phone aur laptop mein"
+ },
+ {
+  "input": "कीबोर्ड का बटन काम नहीं कर रहा",
+  "output": "keyboard ka button kaam nahi kar raha"
+ },
+ {
+  "input": "माउस की बैटरी बदल दो",
+  "output": "mouse ki battery badal do"
+ },
+ {
+  "input": "प्रिंटर में पेपर फँस गया",
+  "output": "printer mein paper phans gaya"
+ },
+ {
+  "input": "डेमो के लिए सैंपल डेटा चाहिए",
+  "output": "demo ke liye sample data chahiye"
+ },
+ {
+  "input": "यूज़र प्रोफाइल पेज पर एरर है",
+  "output": "user profile page par error hai"
+ },
+ {
+  "input": "होम पेज का लेआउट बदलना है",
+  "output": "home page ka layout badalna hai"
+ },
+ {
+  "input": "मेन्यू में नया ऑप्शन जोड़ दो",
+  "output": "menu mein naya option jod do"
+ },
+ {
+  "input": "सबमिट बटन क्लिक करने पर कुछ नहीं होता",
+  "output": "submit button click karne par kuchh nahi hota"
+ },
+ {
+  "input": "तुम कल कहाँ गए थे",
+  "output": "tum kal kahan gaye the"
+ },
+ {
+  "input": "मुझे बहुत भूख लगी है",
+  "output": "mujhe bahut bhookh lagi hai"
+ },
+ {
+  "input": "आज मौसम बहुत अच्छा है",
+  "output": "aaj mausam bahut accha hai"
+ },
+ {
+  "input": "मैं थोड़ी देर में आता हूँ",
+  "output": "main thodi der mein aata hoon"
+ },
+ {
+  "input": "बस अब और नहीं खा सकता",
+  "output": "bas ab aur nahi kha sakta"
+ },
+ {
+  "input": "उसने मेरी बात नहीं सुनी",
+  "output": "usne meri baat nahi suni"
+ },
+ {
+  "input": "पुल के पार एक छोटा सा गाँव है",
+  "output": "pul ke paar ek chhota sa gaanv hai"
+ },
+ {
+  "input": "मत जाओ, बाहर बारिश हो रही है",
+  "output": "mat jao, bahar barish ho rahi hai"
+ },
+ {
+  "input": "सारी रात नींद नहीं आई",
+  "output": "sari raat neend nahi aai"
+ },
+ {
+  "input": "सब लोग खाना खा कर सो गए",
+  "output": "sab log khana kha kar so gaye"
+ },
+ {
+  "input": "कम से कम एक बार तो पूछ लेते",
+  "output": "kam se kam ek baar toh poochh lete"
+ },
+ {
+  "input": "मन नहीं कर रहा कुछ करने का",
+  "output": "man nahi kar raha kuchh karne ka"
+ },
+ {
+  "input": "बार बार एक ही बात मत बोलो",
+  "output": "baar baar ek hi baat mat bolo"
+ },
+ {
+  "input": "मेरे सिर में दर्द है",
+  "output": "mere sir mein dard hai"
+ },
+ {
+  "input": "बोल दो जो बोलना है",
+  "output": "bol do jo bolna hai"
+ },
+ {
+  "input": "लेकर आओ वो किताब",
+  "output": "lekar aao wo kitab"
+ },
+ {
+  "input": "करीब दस लोग आए थे",
+  "output": "karib das log aaye the"
+ },
+ {
+  "input": "सबके साथ समान व्यवहार करो",
+  "output": "sabke saath saman vyavhar karo"
+ },
+ {
+  "input": "बल्कि मैं तो कहूँगा कि रुक जाओ",
+  "output": "balki main toh kahunga ki ruk jao"
+ },
+ {
+  "input": "कुल मिलाकर अच्छा दिन था",
+  "output": "kul milakar accha din tha"
+ },
+ {
+  "input": "इसी बात पर तो झगड़ा हुआ",
+  "output": "isi baat par toh jhagda hua"
+ },
+ {
+  "input": "बिजली चली गई है",
+  "output": "bijli chali gai hai"
+ },
+ {
+  "input": "सूरज ढल रहा है",
+  "output": "suraj dhal raha hai"
+ },
+ {
+  "input": "फूल बहुत सुंदर हैं",
+  "output": "phool bahut sundar hain"
+ },
+ {
+  "input": "बाज़ार से सब्ज़ी ले आना",
+  "output": "bazar se sabzi le aana"
+ },
+ {
+  "input": "शेर जंगल का राजा है",
+  "output": "sher jangal ka raja hai"
+ },
+ {
+  "input": "बिल्ली दूध पी गई",
+  "output": "billi doodh pi gai"
+ },
+ {
+  "input": "पलक झपकते ही वो गायब हो गया",
+  "output": "palak jhapakte hi wo gayab ho gaya"
+ },
+ {
+  "input": "उसकी आँखें बहुत सुंदर हैं",
+  "output": "uski aankhen bahut sundar hain"
+ },
+ {
+  "input": "हम सब मिलकर काम करेंगे",
+  "output": "hum sab milkar kaam karenge"
+ },
+ {
+  "input": "निकल जाओ यहाँ से",
+  "output": "nikal jao yahan se"
+ },
+ {
+  "input": "सटीक जवाब दो",
+  "output": "satik jawab do"
+ },
+ {
+  "input": "मुझे उस पर पूरा भरोसा है",
+  "output": "mujhe us par pura bharosa hai"
+ },
+ {
+  "input": "प्रेम से रहो सब",
+  "output": "prem se raho sab"
+ },
+ {
+  "input": "सरल भाषा में समझाओ",
+  "output": "saral bhasha mein samjhao"
+ },
+ {
+  "input": "पालन पोषण में कमी नहीं रखी",
+  "output": "palan poshan mein kami nahi rakhi"
+ },
+ {
+  "input": "करेगी वो जो उसका मन करेगा",
+  "output": "karegi wo jo uska man karega"
+ },
+ {
+  "input": "इनकार मत करना",
+  "output": "inkar mat karna"
+ },
+ {
+  "input": "सामान बाँध लो, कल निकलना है",
+  "output": "saman baandh lo, kal nikalna hai"
+ },
+ {
+  "input": "नस्ल से कोई फ़र्क नहीं पड़ता",
+  "output": "nasla se koi fark nahi padta"
+ },
+ {
+  "input": "सैनिक सीमा पर तैनात हैं",
+  "output": "sainik sima par tainat hain"
+ },
+ {
+  "input": "निकट भविष्य में कोई बदलाव नहीं होगा",
+  "output": "nikat bhavishya mein koi badlav nahi hoga"
+ },
+ {
+  "input": "काबिल लोग हर जगह मिलते हैं",
+  "output": "kabil log har jagah milte hain"
+ },
+ {
+  "input": "सागर किनारे घूमने चलें",
+  "output": "sagar kinare ghumne chalen"
+ },
+ {
+  "input": "मानक तय करना ज़रूरी है",
+  "output": "manak tay karna zaruri hai"
+ },
+ {
+  "input": "कानून सबके लिए एक है",
+  "output": "kanun sabke liye ek hai"
+ },
+ {
+  "input": "आप कैसे हैं",
+  "output": "aap kaise hain"
+ },
+ {
+  "input": "आपस में मत लड़ो",
+  "output": "aapas mein mat lado"
+ },
+ {
+  "input": "बनाना है तो अच्छे से बनाओ",
+  "output": "banana hai toh acche se banao"
+ },
+ {
+  "input": "काफी देर हो गई",
+  "output": "kaphi der ho gai"
+ },
+ {
+  "input": "थीं वहाँ बहुत सारी औरतें",
+  "output": "thin wahan bahut sari aurten"
+ },
+ {
+  "input": "मार मत खाना",
+  "output": "maar mat khana"
+ },
+ {
+  "input": "पार जाना है नदी के",
+  "output": "paar jana hai nadi ke"
+ },
+ {
+  "input": "जो होगा देखा जाएगा",
+  "output": "jo hoga dekha jayega"
+ },
+ {
+  "input": "लो पानी पी लो",
+  "output": "lo pani pi lo"
+ },
+ {
+  "input": "तो फिर चलें",
+  "output": "toh phir chalen"
+ },
+ {
+  "input": "मैंने उसे कल देखा था",
+  "output": "maine use kal dekha tha"
+ },
+ {
+  "input": "हमको भी साथ ले चलो",
+  "output": "humko bhi saath le chalo"
+ },
+ {
+  "input": "गोल रोटी बनाना सीख लो",
+  "output": "gol roti banana seekh lo"
+ },
+ {
+  "input": "मोल भाव करना आता है उसे",
+  "output": "mol bhaav karna aata hai use"
+ },
+ {
+  "input": "बेटा पढ़ाई पर ध्यान दो",
+  "output": "beta padhai par dhyaan do"
+ },
+ {
+  "input": "माँ ने खाना बनाया है",
+  "output": "maa ne khana banaya hai"
+ },
+ {
+  "input": "पापा दफ़्तर गए हैं",
+  "output": "papa daftar gaye hain"
+ },
+ {
+  "input": "दादी कहानी सुना रही हैं",
+  "output": "dadi kahani suna rahi hain"
+ },
+ {
+  "input": "चलो घूमने चलते हैं",
+  "output": "chalo ghumne chalte hain"
+ },
+ {
+  "input": "मेरा दोस्त बहुत मज़ेदार है",
+  "output": "mera dost bahut mazedar hai"
+ },
+ {
+  "input": "शादी में बहुत भीड़ थी",
+  "output": "shadi mein bahut bheed thi"
+ },
+ {
+  "input": "त्योहार पर घर जाना है",
+  "output": "tyohar par ghar jana hai"
+ },
+ {
+  "input": "दिवाली पर मिठाई बाँटी",
+  "output": "diwali par mithai banti"
+ },
+ {
+  "input": "होली के रंग उतर नहीं रहे",
+  "output": "holi ke rang utar nahi rahe"
+ },
+ {
+  "input": "गर्मी बहुत ज़्यादा है",
+  "output": "garmi bahut zyada hai"
+ },
+ {
+  "input": "सर्दी में रज़ाई निकाल लो",
+  "output": "sardi mein razai nikal lo"
+ },
+ {
+  "input": "बरसात में सड़कें टूट जाती हैं",
+  "output": "barsat mein sadken toot jati hain"
+ },
+ {
+  "input": "पेड़ के नीचे बैठ जाओ",
+  "output": "ped ke niche baith jao"
+ },
+ {
+  "input": "नदी का पानी साफ़ है",
+  "output": "nadi ka pani saaf hai"
+ },
+ {
+  "input": "पहाड़ों पर बर्फ गिरी है",
+  "output": "pahadon par barf giri hai"
+ },
+ {
+  "input": "गाय खेत में चर रही है",
+  "output": "gaay khet mein char rahi hai"
+ },
+ {
+  "input": "किसान फसल काट रहे हैं",
+  "output": "kisan phasal kaat rahe hain"
+ },
+ {
+  "input": "मंदिर में घंटी बज रही है",
+  "output": "mandir mein ghanti baj rahi hai"
+ },
+ {
+  "input": "सुबह जल्दी उठना अच्छी आदत है",
+  "output": "subah jaldi uthna acchi aadat hai"
+ },
+ {
+  "input": "रात को देर तक जागना ठीक नहीं",
+  "output": "raat ko der tak jagna theek nahi"
+ },
+ {
+  "input": "कपड़े धोने हैं आज",
+  "output": "kapde dhone hain aaj"
+ },
+ {
+  "input": "बर्तन साफ़ कर दो",
+  "output": "bartan saaf kar do"
+ },
+ {
+  "input": "दरवाज़ा बंद कर दो",
+  "output": "darwaza band kar do"
+ },
+ {
+  "input": "खिड़की से हवा आ रही है",
+  "output": "khidki se hawa aa rahi hai"
+ },
+ {
+  "input": "चाबी कहाँ रख दी",
+  "output": "chabi kahan rakh di"
+ },
+ {
+  "input": "पैसे उधार चाहिए थोड़े",
+  "output": "paise udhar chahiye thode"
+ },
+ {
+  "input": "कितने रुपये हुए",
+  "output": "kitne rupye huye"
+ },
+ {
+  "input": "दाम बहुत ज़्यादा है",
+  "output": "daam bahut zyada hai"
+ },
+ {
+  "input": "सस्ता वाला दिखाओ",
+  "output": "sasta wala dikhao"
+ },
+ {
+  "input": "तबीयत ठीक नहीं लग रही",
+  "output": "tabiyat theek nahi lag rahi"
+ },
+ {
+  "input": "दवाई खा ली क्या",
+  "output": "dawai kha li kya"
+ },
+ {
+  "input": "बुखार उतर गया",
+  "output": "bukhar utar gaya"
+ },
+ {
+  "input": "खाँसी बहुत हो रही है",
+  "output": "khansi bahut ho rahi hai"
+ },
+ {
+  "input": "आराम करो कुछ दिन",
+  "output": "aaram karo kuchh din"
+ },
+ {
+  "input": "डर लग रहा है अकेले",
+  "output": "dar lag raha hai akele"
+ },
+ {
+  "input": "गुस्सा मत करो",
+  "output": "gussa mat karo"
+ },
+ {
+  "input": "खुश रहो हमेशा",
+  "output": "khush raho hamesha"
+ },
+ {
+  "input": "चिंता की कोई बात नहीं",
+  "output": "chinta ki koi baat nahi"
+ },
+ {
+  "input": "सपना था शायद",
+  "output": "sapna tha shayad"
+ },
+ {
+  "input": "याद है वो दिन",
+  "output": "yaad hai wo din"
+ },
+ {
+  "input": "भूल जाओ सब",
+  "output": "bhool jao sab"
+ },
+ {
+  "input": "जल्दी करो वरना देर हो जाएगी",
+  "output": "jaldi karo warna der ho jayegi"
+ },
+ {
+  "input": "धीरे चलो",
+  "output": "dhire chalo"
+ },
+ {
+  "input": "सामने वाली दुकान से लेना",
+  "output": "samne wali dukan se lena"
+ },
+ {
+  "input": "पीछे मुड़ कर मत देखो",
+  "output": "pichhe mud kar mat dekho"
+ },
+ {
+  "input": "ऊपर वाले कमरे में है",
+  "output": "upar wale kamre mein hai"
+ },
+ {
+  "input": "नीचे आ जाओ खाना लग गया",
+  "output": "niche aa jao khana lag gaya"
+ },
+ {
+  "input": "लड़की बहुत होशियार है",
+  "output": "ladki bahut hoshiyar hai"
+ },
+ {
+  "input": "लड़का खेल रहा है",
+  "output": "ladka khel raha hai"
+ },
+ {
+  "input": "बच्चे सो गए",
+  "output": "bacche so gaye"
+ },
+ {
+  "input": "मेहमान आने वाले हैं",
+  "output": "mehman aane wale hain"
+ },
+ {
+  "input": "रिश्तेदारों से मिलने जाना है",
+  "output": "rishtedaron se milne jana hai"
+ },
+ {
+  "input": "पड़ोसी बहुत अच्छे हैं",
+  "output": "padosi bahut acche hain"
+ },
+ {
+  "input": "समुद्र बहुत गहरा है",
+  "output": "samudra bahut gahra hai"
+ },
+ {
+  "input": "सम्मान करना सीखो",
+  "output": "samman karna sikho"
+ },
+ {
+  "input": "सिक्का उछाल कर देखो",
+  "output": "sikka uchhal kar dekho"
+ },
+ {
+  "input": "हल्की सी ठंड है",
+  "output": "halki si thand hai"
+ },
+ {
+  "input": "बेवजह परेशान मत हो",
+  "output": "bevjah pareshan mat ho"
+ },
+ {
+  "input": "मेरी बहन पढ़ाई कर रही है",
+  "output": "meri bahan padhai kar rahi hai"
+ },
+ {
+  "input": "अपना ख्याल रखना",
+  "output": "apna khyaal rakhna"
+ },
+ {
+  "input": "वो अभी तक घर नहीं पहुँचा",
+  "output": "wo abhi tak ghar nahi pahuncha"
+ },
+ {
+  "input": "तुम्हारी आवाज़ बहुत प्यारी है",
+  "output": "tumhari aawaz bahut pyari hai"
+ },
+ {
+  "input": "हमें कल सुबह जल्दी निकलना होगा",
+  "output": "hume kal subah jaldi nikalna hoga"
+ },
+ {
+  "input": "उन्होंने बहुत मेहनत की है",
+  "output": "unhone bahut mehnat ki hai"
+ },
+ {
+  "input": "पानी गरम कर दो नहाने के लिए",
+  "output": "pani garam kar do nahane ke liye"
+ },
+ {
+  "input": "सब्ज़ी में नमक कम है",
+  "output": "sabzi mein namak kam hai"
+ },
+ {
+  "input": "रोटी और दाल बना दी है",
+  "output": "roti aur daal bana di hai"
+ },
+ {
+  "input": "उसको समझाना बेकार है",
+  "output": "usko samjhana bekar hai"
+ },
+ {
+  "input": "मैं तुम्हारा इंतज़ार कर रहा था",
+  "output": "main tumhara intzar kar raha tha"
+ },
+ {
+  "input": "",
+  "output": ""
+ },
+ {
+  "input": "Water the fern.",
+  "output": "Water the fern."
+ },
+ {
+  "input": "मैं ठीक हूँ। तुम कैसे हो?",
+  "output": "main theek hoon. tum kaise ho?"
+ },
+ {
+  "input": "कल ३ बजे मिलते हैं॥",
+  "output": "kal 3 baje milte hain."
+ },
+ {
+  "input": "ज़्यादा ज़रूरी",
+  "output": "zyada zaruri"
+ },
+ {
+  "input": "ज़्यादा ज़रूरी",
+  "output": "zyada zaruri"
+ },
+ {
+  "input": "कड़ी ड़ी फ़ोन",
+  "output": "kadi di phone"
+ },
+ {
+  "input": "क्‌ष क्‍ष",
+  "output": "ksh ksh"
+ },
+ {
+  "input": "कल 👩‍💻",
+  "output": "kal 👩‍💻"
+ },
+ {
+  "input": "कल می‌خواهم",
+  "output": "kal می‌خواهم"
+ },
+ {
+  "input": "ॐ ॐकार",
+  "output": "om omkar"
+ },
+ {
+  "input": "क्‍ क्‍ 👍 कल‌",
+  "output": "k k 👍 kal"
+ },
+ {
+  "input": "हैंं",
+  "output": "hain"
+ },
+ {
+  "input": "क्ष‍त्रिय",
+  "output": "kshatriya"
+ },
+ {
+  "input": "पहली पंक्ति\nदूसरी पंक्ति",
+  "output": "pahli pankti\ndusri pankti"
+ },
+ {
+  "input": "मीटिंग्स और रिपोर्ट्स",
+  "output": "meetings aur reports"
+ },
+ {
+  "input": "स्वागत द्वारा व्यवहार पूर्व विकास वाला",
+  "output": "swagat dwara vyavhar purva vikas wala"
+ },
+ {
+  "input": "अच्छा बच्चा हफ्ता सफेद",
+  "output": "accha baccha hafta saphed"
+ },
+ {
+  "input": "ि ं",
+  "output": "i "
+ },
+ {
+  "input": "call पे बात करते हैं, okay?",
+  "output": "call pe baat karte hain, okay?"
+ },
+ {
+  "input": "दुःख अंततः",
+  "output": "duhkh anttah"
+ },
+ {
+  "input": "नमस्ते, आप कैसे हैं? 🙂",
+  "output": "namaste, aap kaise hain? 🙂"
+ },
+ {
+  "input": "हमने चैट जीपीटी में डाला, फिर चैट\nजीपीटी और चैट, जीपीटी",
+  "output": "humne ChatGPT mein dala, phir chat\nGPT aur chat, GPT"
+ },
+ {
+  "input": "व्हाट्स  ऐप पर टेस्टर एक्ट का पीडीएफ और एआई वाला सीईओ",
+  "output": "WhatsApp par Tesseract ka PDF aur AI wala CEO"
+ },
+ {
+  "input": "लॉयर बिल्ड सेटअप रिक्वायरमेंट्स डिटेल्स एप्स क्लाइंट्स",
+  "output": "lawyer build setup requirements details apps clients"
+ },
+ {
+  "input": "बस कल पर पुल मत आप सारी लेकर कामों वर्षों",
+  "output": "bas kal par pul mat aap sari lekar kamon warshon"
+ },
+ {
+  "input": "चैट",
+  "output": "chat"
+ },
+ {
+  "input": "जीपीटी",
+  "output": "GPT"
+ },
+ {
+  "input": "अभी चाट GPT खोलो मुझे कल क्लाइन कॉल का सेट अप करना है और लॉयर ने रिक्वार्मेंट्स भेजी हैं",
+  "output": "abhi ChatGPT kholo mujhe kal client call ka setup karna hai aur lawyer ne requirements bheji hain"
+ },
+ {
+  "input": "चाट GPT, फिर चाट  GPT और चाट GPT4 इंसान अर्जुन करें",
+  "output": "ChatGPT, phir chaat  GPT aur chaat GPT4 insan arjun karen"
+ },
+ {
+  "input": "चाट GPTजी खोलो, चाट GPTé चाट GPT́ चाट GPT३ चाट GPT𐐀",
+  "output": "chaat GPTji kholo, chaat GPTé chaat GPT́ chaat GPT3 chaat GPT𐐀"
+ },
+ {
+  "input": "चाट GPT,खोलो चाट GPT।",
+  "output": "ChatGPT,kholo ChatGPT."
+ }
+]

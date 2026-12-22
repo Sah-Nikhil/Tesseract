@@ -9,3 +9,4 @@ export * from './untitled';
 export * from './badge-count';
 export * from './transcript';
 export * from './licences';
+export * from './hindi-script';

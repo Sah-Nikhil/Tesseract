@@ -1,0 +1,57 @@
+{
+  "about": "v0.37.1 (ADR-0057, 2026-12-10 amendment): the data both Hindi romanizers read — packages/shared/src/hindi-script.ts (both apps' TypeScript) and apps/desktop/src-tauri/src/ai/romanize.rs (the desktop's Rust, through include_str!). Change it here only; romanize-parity.json (bun run romanize:parity) then pins what both must write. Vowel codes: a (inherent), A (aa), i, I (ii), u, U (uu), R (ri), e, E (ai), o, O (au).",
+  "consonants": {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n",
+    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "n",
+    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+    "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+    "ष": "sh", "स": "s", "ह": "h", "ळ": "l",
+    "क़": "k", "ख़": "kh", "ग़": "g", "ज़": "z", "ड़": "d",
+    "ढ़": "dh", "फ़": "f", "य़": "y", "ऩ": "n", "ऱ": "r", "ऴ": "l"
+  },
+  "vowels": {
+    "अ": "a", "आ": "A", "इ": "i", "ई": "I", "उ": "u", "ऊ": "U", "ऋ": "R", "ॠ": "R",
+    "ए": "e", "ऐ": "E", "ओ": "o", "औ": "O", "ऍ": "e", "ऎ": "e", "ऑ": "o", "ऒ": "o", "ॲ": "e"
+  },
+  "matras": {
+    "ा": "A", "ि": "i", "ी": "I", "ु": "u", "ू": "U", "ृ": "R", "ॄ": "R",
+    "े": "e", "ै": "E", "ो": "o", "ौ": "O", "ॅ": "e", "ॆ": "e", "ॉ": "o", "ॊ": "o"
+  },
+  "clusters": { "क्ष": "ksh", "ज्ञ": "gy", "च्छ": "cch", "च्च": "cch" },
+  "keepFinalAAfterCluster": ["य", "र", "व", "ल"],
+  "labials": ["प", "फ", "ब", "भ", "म"],
+  "words": {
+    "है": "hai", "हैं": "hain", "हूँ": "hoon", "हूं": "hoon",
+    "में": "mein", "मैं": "main", "मैंने": "maine", "नहीं": "nahi", "नही": "nahi",
+    "यह": "yeh", "वह": "woh", "वे": "ve", "तो": "toh",
+    "क्यों": "kyun", "क्यूँ": "kyun", "क्यूं": "kyun", "क्योंकि": "kyunki",
+    "हम": "hum", "हमें": "hume", "हमको": "humko", "हमसे": "humse", "हमने": "humne", "हमलोग": "humlog",
+    "तुम्हें": "tumhe", "उन्हें": "unhe", "इन्हें": "inhe", "जिन्हें": "jinhe", "किन्हें": "kinhe",
+    "उन्होंने": "unhone", "इन्होंने": "inhone", "जिन्होंने": "jinhone", "किन्होंने": "kinhone",
+    "इसमें": "ismein", "उसमें": "usmein", "जिसमें": "jismein", "किसमें": "kismein", "इनमें": "inmein", "उनमें": "unmein",
+    "हाँ": "haan", "हां": "haan", "माँ": "maa", "मां": "maa",
+    "चाय": "chai", "मम्मी": "mummy", "वैसे": "waise", "वैसा": "waisa", "वैसी": "waisi",
+    "ज़िंदगी": "zindagi", "जिंदगी": "zindagi", "सिंह": "singh", "ॐ": "om",
+    "ओके": "ok", "सॉरी": "sorry", "प्लीज़": "please", "प्लीज": "please", "थैंक्यू": "thank you", "थैंक्स": "thanks",
+    "मीटिंग": "meeting", "टाइम": "time", "फोन": "phone", "फ़ोन": "phone", "मोबाइल": "mobile",
+    "ऑफिस": "office", "ऑफ़िस": "office", "प्रोजेक्ट": "project", "लेट": "late", "मैसेज": "message",
+    "ब्रेड": "bread", "लिस्ट": "list", "लैपटॉप": "laptop", "कंप्यूटर": "computer", "इंटरनेट": "internet",
+    "वेबसाइट": "website", "ऑनलाइन": "online", "सॉफ्टवेयर": "software", "ऐप": "app", "लिंक": "link",
+    "वीडियो": "video", "डेटा": "data", "सिस्टम": "system", "वर्जन": "version", "वर्ज़न": "version",
+    "टेक्स्ट": "text", "बॉक्स": "box", "टाइप": "type", "क्लिक": "click", "ऑप्शन": "option", "बटन": "button",
+    "पासवर्ड": "password", "ईमेल": "email", "अपडेट": "update", "फाइल": "file", "फ़ाइल": "file", "फोल्डर": "folder",
+    "नोट": "note", "नोट्स": "notes", "चेक": "check", "टेस्ट": "test", "ट्यूटोरियल": "tutorial", "स्लाइड": "slide",
+    "ट्रेन": "train", "कार": "car", "टिकट": "ticket", "फ्लाइट": "flight", "होटल": "hotel", "रूम": "room",
+    "स्कूल": "school", "कॉलेज": "college", "क्लास": "class", "एग्ज़ाम": "exam", "जॉब": "job", "इंटरव्यू": "interview",
+    "सैलरी": "salary", "बॉस": "boss", "मैनेजर": "manager", "क्लाइंट": "client", "बजट": "budget", "डेडलाइन": "deadline",
+    "रिपोर्ट": "report", "प्लान": "plan", "मूड": "mood", "लाइट": "light", "चार्ज": "charge", "चार्जर": "charger",
+    "कप": "cup", "कॉल": "call", "पैक": "pack", "डॉक्टर": "doctor", "इंजीनियर": "engineer", "फिल्म": "film",
+    "स्लो": "slow", "मिनट": "minute", "बैंक": "bank", "कार्ड": "card", "बिल": "bill", "पेमेंट": "payment",
+    "ऑर्डर": "order", "डिलीवरी": "delivery", "पार्टी": "party", "टीम": "team", "मार्केट": "market", "शॉपिंग": "shopping",
+    "वीकेंड": "weekend", "जनवरी": "january", "फरवरी": "february", "मार्च": "march", "अप्रैल": "april",
+    "जून": "june", "जुलाई": "july", "अगस्त": "august", "सितंबर": "september", "अक्टूबर": "october",
+    "नवंबर": "november", "दिसंबर": "december", "मंडे": "monday", "संडे": "sunday", "टीवी": "tv"
+  }
+}

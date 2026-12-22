@@ -1,0 +1,2640 @@
+{
+ "shown": [
+  {
+   "original": {
+    "text": "मुझे नहीं पता कल मिलते हैं",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "मुझे नहीं पता"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "कल मिलते हैं"
+     }
+    ]
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "Mujhe nahi pata kal milte hain",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "Mujhe nahi pata"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "kal milte hain"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "मुझे नहीं पता कल मिलते हैं",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "मुझे नहीं पता"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "कल मिलते हैं"
+     }
+    ]
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "Mujhe nahi pata kal milte hain",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "Mujhe nahi pata"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "kal milte hain"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "मुझे नहीं पता कल मिलते हैं",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "मुझे नहीं पता"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "कल मिलते हैं"
+     }
+    ]
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "मुझे नहीं पता कल मिलते हैं",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "मुझे नहीं पता"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "कल मिलते हैं"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "मुझे नहीं पता कल मिलते हैं",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "मुझे नहीं पता"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "कल मिलते हैं"
+     }
+    ]
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "मुझे नहीं पता कल मिलते हैं",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "मुझे नहीं पता"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "कल मिलते हैं"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "११ बजे टेलीविजन पर पुलिस",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "११"
+     },
+     {
+      "startMs": 400,
+      "endMs": 2000,
+      "text": "बजे टेलीविजन पर पुलिस"
+     }
+    ]
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "11 Baje television par police",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "11"
+     },
+     {
+      "startMs": 400,
+      "endMs": 2000,
+      "text": "Baje television par police"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "११ बजे टेलीविजन पर पुलिस",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "११"
+     },
+     {
+      "startMs": 400,
+      "endMs": 2000,
+      "text": "बजे टेलीविजन पर पुलिस"
+     }
+    ]
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "11 Baje television par police",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "11"
+     },
+     {
+      "startMs": 400,
+      "endMs": 2000,
+      "text": "Baje television par police"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "११ बजे टेलीविजन पर पुलिस",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "११"
+     },
+     {
+      "startMs": 400,
+      "endMs": 2000,
+      "text": "बजे टेलीविजन पर पुलिस"
+     }
+    ]
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "११ बजे टेलीविजन पर पुलिस",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "११"
+     },
+     {
+      "startMs": 400,
+      "endMs": 2000,
+      "text": "बजे टेलीविजन पर पुलिस"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "११ बजे टेलीविजन पर पुलिस",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "११"
+     },
+     {
+      "startMs": 400,
+      "endMs": 2000,
+      "text": "बजे टेलीविजन पर पुलिस"
+     }
+    ]
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "११ बजे टेलीविजन पर पुलिस",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "११"
+     },
+     {
+      "startMs": 400,
+      "endMs": 2000,
+      "text": "बजे टेलीविजन पर पुलिस"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "call पे दिल्ली की बात",
+    "segments": null
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "Call pe dilli ki baat",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "call पे दिल्ली की बात",
+    "segments": null
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "Call pe Delhi ki baat",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "call पे दिल्ली की बात",
+    "segments": null
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "call पे दिल्ली की बात",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "call पे दिल्ली की बात",
+    "segments": null
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "call पे दिल्ली की बात",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "कल 👩‍💻 मिलेंगे",
+    "segments": null
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "Kal 👩‍💻 milenge",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "कल 👩‍💻 मिलेंगे",
+    "segments": null
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "Kal 👩‍💻 milenge",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "कल 👩‍💻 मिलेंगे",
+    "segments": null
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "कल 👩‍💻 मिलेंगे",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "कल 👩‍💻 मिलेंगे",
+    "segments": null
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "कल 👩‍💻 मिलेंगे",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "लॉयर ने चैट जीपीटी से ऐप बिल्ड किया",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "लॉयर ने चैट जीपीटी"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "से ऐप बिल्ड किया"
+     }
+    ]
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "Lawyer ne ChatGPT se app build kiya",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "Lawyer ne ChatGPT"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "se app build kiya"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "लॉयर ने चैट जीपीटी से ऐप बिल्ड किया",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "लॉयर ने चैट जीपीटी"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "से ऐप बिल्ड किया"
+     }
+    ]
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "Lawyer ne chat jipiti se app bild kiya",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "Lawyer ne chat jipiti"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "se app bild kiya"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "लॉयर ने चैट जीपीटी से ऐप बिल्ड किया",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "लॉयर ने चैट जीपीटी"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "से ऐप बिल्ड किया"
+     }
+    ]
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "लॉयर ने चैट जीपीटी से ऐप बिल्ड किया",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "लॉयर ने चैट जीपीटी"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "से ऐप बिल्ड किया"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "लॉयर ने चैट जीपीटी से ऐप बिल्ड किया",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "लॉयर ने चैट जीपीटी"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "से ऐप बिल्ड किया"
+     }
+    ]
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "लॉयर ने चैट जीपीटी से ऐप बिल्ड किया",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "लॉयर ने चैट जीपीटी"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "से ऐप बिल्ड किया"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "हमने चैट जीपीटी में डाला",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "हमने चैट"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "जीपीटी में डाला"
+     }
+    ]
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "Humne ChatGPT mein dala",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 2000,
+      "text": "Humne ChatGPT mein dala"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "हमने चैट जीपीटी में डाला",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "हमने चैट"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "जीपीटी में डाला"
+     }
+    ]
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "Humne chat jipiti mein dala",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "Humne chat"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "jipiti mein dala"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "हमने चैट जीपीटी में डाला",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "हमने चैट"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "जीपीटी में डाला"
+     }
+    ]
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "हमने चैट जीपीटी में डाला",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 2000,
+      "text": "हमने चैट जीपीटी में डाला"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "हमने चैट जीपीटी में डाला",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "हमने चैट"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "जीपीटी में डाला"
+     }
+    ]
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "हमने चैट जीपीटी में डाला",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "हमने चैट"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "जीपीटी में डाला"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "अभी चैट जी पी टी खोलो",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 300,
+      "text": "अभी चैट"
+     },
+     {
+      "startMs": 300,
+      "endMs": 600,
+      "text": "जी पी"
+     },
+     {
+      "startMs": 600,
+      "endMs": 1000,
+      "text": "टी खोलो"
+     },
+     {
+      "startMs": 1000,
+      "endMs": 1500,
+      "text": "अभी"
+     }
+    ]
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "Abhi ChatGPT kholo",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 1000,
+      "text": "Abhi ChatGPT kholo"
+     },
+     {
+      "startMs": 1000,
+      "endMs": 1500,
+      "text": "abhi"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "अभी चैट जी पी टी खोलो",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 300,
+      "text": "अभी चैट"
+     },
+     {
+      "startMs": 300,
+      "endMs": 600,
+      "text": "जी पी"
+     },
+     {
+      "startMs": 600,
+      "endMs": 1000,
+      "text": "टी खोलो"
+     },
+     {
+      "startMs": 1000,
+      "endMs": 1500,
+      "text": "अभी"
+     }
+    ]
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "Abhi ChatGPT kholo",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 1000,
+      "text": "Abhi ChatGPT kholo"
+     },
+     {
+      "startMs": 1000,
+      "endMs": 1500,
+      "text": "abhi"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "अभी चैट जी पी टी खोलो",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 300,
+      "text": "अभी चैट"
+     },
+     {
+      "startMs": 300,
+      "endMs": 600,
+      "text": "जी पी"
+     },
+     {
+      "startMs": 600,
+      "endMs": 1000,
+      "text": "टी खोलो"
+     },
+     {
+      "startMs": 1000,
+      "endMs": 1500,
+      "text": "अभी"
+     }
+    ]
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "अभी चैट जी पी टी खोलो",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 1000,
+      "text": "अभी चैट जी पी टी खोलो"
+     },
+     {
+      "startMs": 1000,
+      "endMs": 1500,
+      "text": "अभी"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "अभी चैट जी पी टी खोलो",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 300,
+      "text": "अभी चैट"
+     },
+     {
+      "startMs": 300,
+      "endMs": 600,
+      "text": "जी पी"
+     },
+     {
+      "startMs": 600,
+      "endMs": 1000,
+      "text": "टी खोलो"
+     },
+     {
+      "startMs": 1000,
+      "endMs": 1500,
+      "text": "अभी"
+     }
+    ]
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "अभी चैट जी पी टी खोलो",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 1000,
+      "text": "अभी चैट जी पी टी खोलो"
+     },
+     {
+      "startMs": 1000,
+      "endMs": 1500,
+      "text": "अभी"
+     }
+    ]
+   }
+  }
+ ],
+ "learn": [
+  {
+   "original": "कल टेलीविजन पर पुलिस की खबर थी",
+   "edited": "Kal television par police ki khabar thi",
+   "overrides": [],
+   "output": []
+  },
+  {
+   "original": "कल टेलीविजन पर पुलिस की खबर थी",
+   "edited": "Kal television par police ki khabar thi",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": []
+  },
+  {
+   "original": "कल टेलीविजन पर पुलिस की खबर थी",
+   "edited": "Kal raat television par police ki khabar thi",
+   "overrides": [],
+   "output": []
+  },
+  {
+   "original": "कल टेलीविजन पर पुलिस की खबर थी",
+   "edited": "Kal raat television par police ki khabar thi",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": []
+  },
+  {
+   "original": "कल टेलीविजन पर पुलिस की खबर थी",
+   "edited": "Parso telivijan par pulis ki khabar thi",
+   "overrides": [],
+   "output": [
+    {
+     "word": "पुलिस",
+     "latin": "pulis"
+    },
+    {
+     "word": "टेलीविजन",
+     "latin": "telivijan"
+    }
+   ]
+  },
+  {
+   "original": "कल टेलीविजन पर पुलिस की खबर थी",
+   "edited": "Parso telivijan par pulis ki khabar thi",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": [
+    {
+     "word": "पुलिस",
+     "latin": "pulis"
+    },
+    {
+     "word": "टेलीविजन",
+     "latin": "telivijan"
+    }
+   ]
+  },
+  {
+   "original": "टेलीविजन देखो",
+   "edited": "Television dekho",
+   "overrides": [],
+   "output": []
+  },
+  {
+   "original": "टेलीविजन देखो",
+   "edited": "Television dekho",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": []
+  },
+  {
+   "original": "मेरा laptop",
+   "edited": "Mera labtop",
+   "overrides": [],
+   "output": []
+  },
+  {
+   "original": "मेरा laptop",
+   "edited": "Mera labtop",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": []
+  },
+  {
+   "original": "थैंक्यू दिल्ली",
+   "edited": "thank you Dilli",
+   "overrides": [],
+   "output": []
+  },
+  {
+   "original": "थैंक्यू दिल्ली",
+   "edited": "thank you Dilli",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": [
+    {
+     "word": "दिल्ली",
+     "latin": "Dilli"
+    }
+   ]
+  },
+  {
+   "original": "मैं दिल्ली गया",
+   "edited": "Main Delhi gaya",
+   "overrides": [],
+   "output": [
+    {
+     "word": "दिल्ली",
+     "latin": "Delhi"
+    }
+   ]
+  },
+  {
+   "original": "मैं दिल्ली गया",
+   "edited": "Main Delhi gaya",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": []
+  },
+  {
+   "original": "हमने चैट जीपीटी में डाला",
+   "edited": "Humne ChatGPT mein dala",
+   "overrides": [],
+   "output": []
+  },
+  {
+   "original": "हमने चैट जीपीटी में डाला",
+   "edited": "Humne ChatGPT mein dala",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": []
+  },
+  {
+   "original": "हमने चैट जीपीटी में डाला",
+   "edited": "Humne Chat GPT mein dala",
+   "overrides": [],
+   "output": []
+  },
+  {
+   "original": "हमने चैट जीपीटी में डाला",
+   "edited": "Humne Chat GPT mein dala",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": []
+  },
+  {
+   "original": "लॉयर से बात की",
+   "edited": "Loyer se baat ki",
+   "overrides": [],
+   "output": [
+    {
+     "word": "लॉयर",
+     "latin": "loyer"
+    }
+   ]
+  },
+  {
+   "original": "लॉयर से बात की",
+   "edited": "Loyer se baat ki",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": [
+    {
+     "word": "लॉयर",
+     "latin": "loyer"
+    }
+   ]
+  },
+  {
+   "original": "अभी चाट GPT खोलो",
+   "edited": "Abhi ChatGPT kholo na",
+   "overrides": [],
+   "output": []
+  },
+  {
+   "original": "अभी चाट GPT खोलो",
+   "edited": "Abhi ChatGPT kholo na",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": []
+  },
+  {
+   "original": "चाट GPT́ बहुत",
+   "edited": "Chaat GPT́ bahoot",
+   "overrides": [],
+   "output": [
+    {
+     "word": "बहुत",
+     "latin": "bahoot"
+    }
+   ]
+  },
+  {
+   "original": "चाट GPT́ बहुत",
+   "edited": "Chaat GPT́ bahoot",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": [
+    {
+     "word": "बहुत",
+     "latin": "bahoot"
+    }
+   ]
+  },
+  {
+   "original": "११ बजे कूपन",
+   "edited": "11 Bajay coupon",
+   "overrides": [],
+   "output": [
+    {
+     "word": "कूपन",
+     "latin": "coupon"
+    },
+    {
+     "word": "बजे",
+     "latin": "bajay"
+    }
+   ]
+  },
+  {
+   "original": "११ बजे कूपन",
+   "edited": "11 Bajay coupon",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": [
+    {
+     "word": "कूपन",
+     "latin": "coupon"
+    },
+    {
+     "word": "बजे",
+     "latin": "bajay"
+    }
+   ]
+  },
+  {
+   "original": "मुझे सफेद कूपन चाहिए",
+   "edited": "Mujhe safed coupon chahiye",
+   "overrides": [],
+   "output": [
+    {
+     "word": "कूपन",
+     "latin": "coupon"
+    },
+    {
+     "word": "सफेद",
+     "latin": "safed"
+    }
+   ]
+  },
+  {
+   "original": "मुझे सफेद कूपन चाहिए",
+   "edited": "Mujhe safed coupon chahiye",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": [
+    {
+     "word": "कूपन",
+     "latin": "coupon"
+    },
+    {
+     "word": "सफेद",
+     "latin": "safed"
+    }
+   ]
+  }
+ ],
+ "represents": [
+  {
+   "original": {
+    "text": "टेलीविजन देखो",
+    "segments": null
+   },
+   "words": "Television dekho",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": true
+  },
+  {
+   "original": {
+    "text": "टेलीविजन देखो",
+    "segments": null
+   },
+   "words": "telivijan dekho",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": true
+  },
+  {
+   "original": {
+    "text": "टेलीविजन देखो",
+    "segments": null
+   },
+   "words": "TELIVIJAN   DEKHO",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": true
+  },
+  {
+   "original": {
+    "text": "टेलीविजन देखो",
+    "segments": null
+   },
+   "words": "टेलीविजन देखो",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": true
+  },
+  {
+   "original": {
+    "text": "टेलीविजन देखो",
+    "segments": null
+   },
+   "words": "something else",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": false
+  },
+  {
+   "original": {
+    "text": "कल कूपन पर सफेद",
+    "segments": null
+   },
+   "words": "Kal coupon par saphed",
+   "overrides": [
+    [
+     "कूपन",
+     "coupon"
+    ],
+    [
+     "सफेद",
+     "safed"
+    ]
+   ],
+   "output": true
+  },
+  {
+   "original": {
+    "text": "लॉयर से बात",
+    "segments": null
+   },
+   "words": "loyar se baat",
+   "overrides": [],
+   "output": true
+  },
+  {
+   "original": {
+    "text": "चैट जीपीटी में डाला",
+    "segments": null
+   },
+   "words": "chait jipiti mein dala",
+   "overrides": [],
+   "output": true
+  },
+  {
+   "original": {
+    "text": "कल कूपन पर",
+    "segments": null
+   },
+   "words": "Kal coupon par",
+   "overrides": [
+    [
+     "कूपन",
+     "cupon"
+    ]
+   ],
+   "output": false
+  }
+ ],
+ "classify": [
+  {
+   "word": "था",
+   "before": "tha",
+   "latin": "thi",
+   "output": "short"
+  },
+  {
+   "word": "आया",
+   "before": "aaya",
+   "latin": "aayi",
+   "output": "inflection"
+  },
+  {
+   "word": "का",
+   "before": "ka",
+   "latin": "ki",
+   "output": "short"
+  },
+  {
+   "word": "मैं",
+   "before": "main",
+   "latin": "mein",
+   "output": "inflection"
+  },
+  {
+   "word": "से",
+   "before": "se",
+   "latin": "pe",
+   "output": "short"
+  },
+  {
+   "word": "है",
+   "before": "hai",
+   "latin": "hain",
+   "output": "short"
+  },
+  {
+   "word": "आया",
+   "before": "aaya",
+   "latin": "gaya",
+   "output": "other-word"
+  },
+  {
+   "word": "खाया",
+   "before": "khaya",
+   "latin": "banaya",
+   "output": "other-word"
+  },
+  {
+   "word": "लड़का",
+   "before": "ladka",
+   "latin": "ladki",
+   "output": "inflection"
+  },
+  {
+   "word": "के",
+   "before": "ke",
+   "latin": "ki",
+   "output": "short"
+  },
+  {
+   "word": "की",
+   "before": "ki",
+   "latin": "ke",
+   "output": "short"
+  },
+  {
+   "word": "रहा",
+   "before": "raha",
+   "latin": "rahi",
+   "output": "inflection"
+  },
+  {
+   "word": "गया",
+   "before": "gaya",
+   "latin": "gayi",
+   "output": "inflection"
+  },
+  {
+   "word": "करो",
+   "before": "karo",
+   "latin": "karein",
+   "output": "inflection"
+  },
+  {
+   "word": "देखा",
+   "before": "dekha",
+   "latin": "dekhi",
+   "output": "inflection"
+  },
+  {
+   "word": "अच्छा",
+   "before": "accha",
+   "latin": "acchi",
+   "output": "inflection"
+  },
+  {
+   "word": "बड़ा",
+   "before": "bada",
+   "latin": "badi",
+   "output": "inflection"
+  },
+  {
+   "word": "मेरा",
+   "before": "mera",
+   "latin": "meri",
+   "output": "inflection"
+  },
+  {
+   "word": "उसका",
+   "before": "uska",
+   "latin": "uski",
+   "output": "inflection"
+  },
+  {
+   "word": "जाता",
+   "before": "jata",
+   "latin": "jaati",
+   "output": "inflection"
+  },
+  {
+   "word": "होगा",
+   "before": "hoga",
+   "latin": "hogi",
+   "output": "inflection"
+  },
+  {
+   "word": "सकता",
+   "before": "sakta",
+   "latin": "sakti",
+   "output": "inflection"
+  },
+  {
+   "word": "बोला",
+   "before": "bola",
+   "latin": "boli",
+   "output": "inflection"
+  },
+  {
+   "word": "चला",
+   "before": "chala",
+   "latin": "chali",
+   "output": "inflection"
+  },
+  {
+   "word": "यहाँ",
+   "before": "yahan",
+   "latin": "wahan",
+   "output": "other-word"
+  },
+  {
+   "word": "अभी",
+   "before": "abhi",
+   "latin": "kabhi",
+   "output": "different-word"
+  },
+  {
+   "word": "कमरा",
+   "before": "kamra",
+   "latin": "kamre",
+   "output": "inflection"
+  },
+  {
+   "word": "लड़की",
+   "before": "ladki",
+   "latin": "ladke",
+   "output": "inflection"
+  },
+  {
+   "word": "बच्चा",
+   "before": "baccha",
+   "latin": "bacche",
+   "output": "inflection"
+  },
+  {
+   "word": "पैसा",
+   "before": "paisa",
+   "latin": "paise",
+   "output": "inflection"
+  },
+  {
+   "word": "किताब",
+   "before": "kitab",
+   "latin": "kitaben",
+   "output": "inflection"
+  },
+  {
+   "word": "दुकान",
+   "before": "dukan",
+   "latin": "makaan",
+   "output": "different-word"
+  },
+  {
+   "word": "तुम्हारा",
+   "before": "tumhara",
+   "latin": "hamara",
+   "output": "different-word"
+  },
+  {
+   "word": "बहुत",
+   "before": "bahut",
+   "latin": "bohot",
+   "output": "ask"
+  },
+  {
+   "word": "अच्छा",
+   "before": "accha",
+   "latin": "achha",
+   "output": "ask"
+  },
+  {
+   "word": "ठीक",
+   "before": "theek",
+   "latin": "thik",
+   "output": "ask"
+  },
+  {
+   "word": "किताब",
+   "before": "kitab",
+   "latin": "kitaab",
+   "output": "ask"
+  },
+  {
+   "word": "ज़िंदगी",
+   "before": "zindagi",
+   "latin": "jindagi",
+   "output": "ask"
+  },
+  {
+   "word": "दिल्ली",
+   "before": "dilli",
+   "latin": "delhi",
+   "output": "ask"
+  },
+  {
+   "word": "धन्यवाद",
+   "before": "dhanyawad",
+   "latin": "dhanyavaad",
+   "output": "ask"
+  },
+  {
+   "word": "ज़रूर",
+   "before": "zarur",
+   "latin": "zaroor",
+   "output": "ask"
+  },
+  {
+   "word": "दुकान",
+   "before": "dukan",
+   "latin": "dukaan",
+   "output": "ask"
+  },
+  {
+   "word": "सब्ज़ी",
+   "before": "sabzi",
+   "latin": "sabji",
+   "output": "ask"
+  },
+  {
+   "word": "इंतज़ार",
+   "before": "intzar",
+   "latin": "intezaar",
+   "output": "ask"
+  },
+  {
+   "word": "बाज़ार",
+   "before": "bazar",
+   "latin": "bazaar",
+   "output": "ask"
+  },
+  {
+   "word": "सफेद",
+   "before": "saphed",
+   "latin": "safed",
+   "output": "ask"
+  },
+  {
+   "word": "जगहों",
+   "before": "jaghon",
+   "latin": "jagahon",
+   "output": "ask"
+  },
+  {
+   "word": "श्रद्धांजलि",
+   "before": "shraddhanjli",
+   "latin": "shraddhanjali",
+   "output": "ask"
+  },
+  {
+   "word": "कूपन",
+   "before": "kupan",
+   "latin": "coupon",
+   "output": "ask"
+  },
+  {
+   "word": "सॉल्यूशन",
+   "before": "solyushan",
+   "latin": "solution",
+   "output": "different-word"
+  },
+  {
+   "word": "गाड़ी",
+   "before": "gadi",
+   "latin": "gaadi",
+   "output": "ask"
+  },
+  {
+   "word": "गुड़गांव",
+   "before": "gudganv",
+   "latin": "gurgaon",
+   "output": "different-word"
+  },
+  {
+   "word": "बेंगलुरु",
+   "before": "bengluru",
+   "latin": "bengaluru",
+   "output": "ask"
+  },
+  {
+   "word": "ऑटोरिक्शा",
+   "before": "otoriksha",
+   "latin": "autorickshaw",
+   "output": "different-word"
+  },
+  {
+   "word": "प्लंबर",
+   "before": "plambar",
+   "latin": "plumber",
+   "output": "ask"
+  },
+  {
+   "word": "शेड्यूल",
+   "before": "shedyul",
+   "latin": "schedule",
+   "output": "different-word"
+  },
+  {
+   "word": "डेवलपर",
+   "before": "dewalpar",
+   "latin": "developer",
+   "output": "ask"
+  },
+  {
+   "word": "मेहमान",
+   "before": "mehman",
+   "latin": "mehmaan",
+   "output": "ask"
+  },
+  {
+   "word": "आसमान",
+   "before": "aasman",
+   "latin": "asmaan",
+   "output": "ask"
+  },
+  {
+   "word": "बच्चा",
+   "before": "baccha",
+   "latin": "bachcha",
+   "output": "ask"
+  },
+  {
+   "word": "अनीता",
+   "before": "anita",
+   "latin": "anitha",
+   "output": "ask"
+  },
+  {
+   "word": "बैठा",
+   "before": "baitha",
+   "latin": "baithi",
+   "output": "inflection"
+  },
+  {
+   "word": "लिखा",
+   "before": "likha",
+   "latin": "likhi",
+   "output": "inflection"
+  },
+  {
+   "word": "पढ़ा",
+   "before": "padha",
+   "latin": "padhi",
+   "output": "inflection"
+  },
+  {
+   "word": "सोया",
+   "before": "soya",
+   "latin": "soyi",
+   "output": "inflection"
+  },
+  {
+   "word": "मिला",
+   "before": "mila",
+   "latin": "mili",
+   "output": "inflection"
+  },
+  {
+   "word": "कहा",
+   "before": "kaha",
+   "latin": "kahi",
+   "output": "inflection"
+  },
+  {
+   "word": "दादी",
+   "before": "dadi",
+   "latin": "nani",
+   "output": "different-word"
+  },
+  {
+   "word": "बेटा",
+   "before": "beta",
+   "latin": "beti",
+   "output": "inflection"
+  },
+  {
+   "word": "राजा",
+   "before": "raja",
+   "latin": "rani",
+   "output": "different-word"
+  },
+  {
+   "word": "लंबा",
+   "before": "lamba",
+   "latin": "lambi",
+   "output": "inflection"
+  },
+  {
+   "word": "छोटा",
+   "before": "chhota",
+   "latin": "chhoti",
+   "output": "inflection"
+  },
+  {
+   "word": "मोहल्ला",
+   "before": "mohalla",
+   "latin": "muhalla",
+   "output": "ask"
+  },
+  {
+   "word": "ज़्यादा",
+   "before": "zyada",
+   "latin": "jyada",
+   "output": "ask"
+  },
+  {
+   "word": "खिड़की",
+   "before": "khidki",
+   "latin": "khirki",
+   "output": "different-word"
+  },
+  {
+   "word": "पकौड़ा",
+   "before": "pakauda",
+   "latin": "pakoda",
+   "output": "ask"
+  },
+  {
+   "word": "दरवाज़ा",
+   "before": "darwaza",
+   "latin": "darwaaja",
+   "output": "ask"
+  },
+  {
+   "word": "ख़ूबसूरत",
+   "before": "khubsurat",
+   "latin": "khoobsurat",
+   "output": "ask"
+  },
+  {
+   "word": "परेशान",
+   "before": "pareshan",
+   "latin": "pareshaan",
+   "output": "ask"
+  },
+  {
+   "word": "कोशिश",
+   "before": "koshish",
+   "latin": "koshis",
+   "output": "ask"
+  },
+  {
+   "word": "नमस्ते",
+   "before": "namaste",
+   "latin": "namastey",
+   "output": "inflection"
+  },
+  {
+   "word": "ज़रूरत",
+   "before": "zarurat",
+   "latin": "zaroorat",
+   "output": "ask"
+  },
+  {
+   "word": "तकलीफ़",
+   "before": "taklif",
+   "latin": "takleef",
+   "output": "ask"
+  },
+  {
+   "word": "इलाज",
+   "before": "ilaj",
+   "latin": "ilaaj",
+   "output": "ask"
+  },
+  {
+   "word": "सुकून",
+   "before": "sukun",
+   "latin": "sukoon",
+   "output": "inflection"
+  },
+  {
+   "word": "वक़्त",
+   "before": "wakt",
+   "latin": "waqt",
+   "output": "ask"
+  },
+  {
+   "word": "ग़ुस्सा",
+   "before": "gussa",
+   "latin": "ghussa",
+   "output": "ask"
+  },
+  {
+   "word": "फ़िक्र",
+   "before": "fikra",
+   "latin": "fikr",
+   "output": "inflection"
+  },
+  {
+   "word": "पहाड़",
+   "before": "pahad",
+   "latin": "pahaad",
+   "output": "ask"
+  },
+  {
+   "word": "मीठा",
+   "before": "mitha",
+   "latin": "meetha",
+   "output": "ask"
+  },
+  {
+   "word": "बाहर",
+   "before": "bahar",
+   "latin": "baahar",
+   "output": "ask"
+  },
+  {
+   "word": "लाल",
+   "before": "laal",
+   "latin": "lal",
+   "output": "short"
+  }
+ ],
+ "suggestions": [
+  {
+   "original": "वो कल आया था",
+   "edited": "Vah kal aayi thi",
+   "output": []
+  },
+  {
+   "original": "बहुत अच्छा है",
+   "edited": "Bohot achha hai",
+   "output": [
+    {
+     "word": "अच्छा",
+     "latin": "achha"
+    },
+    {
+     "word": "बहुत",
+     "latin": "bohot"
+    }
+   ]
+  },
+  {
+   "original": "मेरी किताब दुकान से आई",
+   "edited": "Meri kitaab dukaan se aai",
+   "output": [
+    {
+     "word": "दुकान",
+     "latin": "dukaan"
+    },
+    {
+     "word": "किताब",
+     "latin": "kitaab"
+    }
+   ]
+  },
+  {
+   "original": "वो लड़का है",
+   "edited": "Wo ladki hai",
+   "output": []
+  }
+ ],
+ "pinned": [
+  {
+   "original": {
+    "text": "कूपन पर सफेद",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "कूपन पर"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "सफेद"
+     }
+    ],
+    "spellings": {
+     "कूपन": "coupon"
+    }
+   },
+   "script": "latin",
+   "output": {
+    "text": "Coupon par saphed",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "Coupon par"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "saphed"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "कूपन पर सफेद",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "कूपन पर"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "सफेद"
+     }
+    ],
+    "spellings": {
+     "कूपन": "coupon"
+    }
+   },
+   "script": "devanagari",
+   "output": {
+    "text": "कूपन पर सफेद",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "कूपन पर"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "सफेद"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "कल कूपन",
+    "segments": null,
+    "spellings": null
+   },
+   "script": "latin",
+   "output": {
+    "text": "Kal kupan",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "कल कूपन",
+    "segments": null,
+    "spellings": null
+   },
+   "script": "devanagari",
+   "output": {
+    "text": "कल कूपन",
+    "segments": null
+   }
+  }
+ ],
+ "pinnedRepresents": [
+  {
+   "original": {
+    "text": "कूपन पर सफेद",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "कूपन पर"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "सफेद"
+     }
+    ],
+    "spellings": {
+     "कूपन": "coupon"
+    }
+   },
+   "words": "Coupon par saphed",
+   "output": true
+  },
+  {
+   "original": {
+    "text": "कूपन पर सफेद",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "कूपन पर"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "सफेद"
+     }
+    ],
+    "spellings": {
+     "कूपन": "coupon"
+    }
+   },
+   "words": "Kupan par saphed",
+   "output": true
+  },
+  {
+   "original": {
+    "text": "कूपन पर सफेद",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "कूपन पर"
+     },
+     {
+      "startMs": 900,
+      "endMs": 2000,
+      "text": "सफेद"
+     }
+    ],
+    "spellings": {
+     "कूपन": "coupon"
+    }
+   },
+   "words": "Cupon par saphed",
+   "output": false
+  }
+ ],
+ "capitals": [
+  {
+   "text": "Ⅳ kupan",
+   "output": "Ⅳ kupan"
+  },
+  {
+   "text": "𝐀 kupan",
+   "output": "𝐀 kupan"
+  },
+  {
+   "text": "११ kupan",
+   "output": "११ Kupan"
+  },
+  {
+   "text": "कल kupan",
+   "output": "कल kupan"
+  },
+  {
+   "text": "¿kupan?",
+   "output": "¿Kupan?"
+  },
+  {
+   "text": " kupan",
+   "output": " Kupan"
+  }
+ ]
+}
