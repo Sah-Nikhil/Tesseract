@@ -7,6 +7,7 @@ pub mod download;
 pub mod prompts;
 pub mod loanwords;
 pub mod romanize;
+pub mod heard_language;
 pub mod scripts;
 pub mod setup;
 pub mod slots;

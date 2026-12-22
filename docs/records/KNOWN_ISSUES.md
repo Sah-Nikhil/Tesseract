@@ -3219,7 +3219,7 @@ fixed in general in v0.37.2, at the user's decision (rounds 3 and 4, below).
   than as a revocation — the same as for any phone that has not yet seen a remint (v0.30.2). The
   next current check, or the next walk, adopts the remint and then reads a real revocation as one.
 
-## 2026-12-22 — The microphone stayed on behind Android's crash dialog (v0.37.2; fixed in code, not yet checked on a phone)
+## 2026-12-22 — The microphone stayed on behind Android's crash dialog (v0.37.2; fixed and checked on a phone)
 
 - **What happened.** On the 2026-12-21 device run a resumed recording was ended with
   `adb shell am crash`, 30 s after a first crash. The part kept growing to 304,660 ms: the
@@ -3232,9 +3232,26 @@ fixed in general in v0.37.2, at the user's decision (rounds 3 and 4, below).
   An ordinary uncaught exception takes the same path as `am crash`, so this was never limited to
   the simulated crash.
 - **Status:** fixed in v0.37.2 (`RecorderCrashStop.kt`; the rules are in ADR-0058, 2026-12-22, and
-  `apps/mobile/CLAUDE.md`). The handler was compiled and run on a desktop JVM with a fake recorder,
-  never on a phone: `mobile_test.md` § v0.37.2, the crash rows.
+  `apps/mobile/CLAUDE.md`). Device run 2026-12-22: the mic closed 97 ms after a crash with the dialog
+  up, and was still closed a minute later. Not run: a recents swipe during the dialog and a fatal
+  JS error (`mobile_test.md` § v0.37.2, the crash rows).
 - **Not covered.** A crash in C++ code never reaches the handler; Android ends the process for it,
   so the microphone should stop with it (not checked). While Android's "isn't responding" dialog
   is up the app is hung, not crashed, and a recording goes on until the user picks Close or the
   app recovers.
+
+## 2026-12-22 — A deleted memo's audio could stay on the phone (v0.37.2; fixed, not yet checked on a phone)
+
+- **What happened.** On the 2026-12-22 device run a memo whose transcription had failed for good
+  was permanently deleted on the desktop. The phone removed the memo, but its WAV stayed in
+  `files/memos`, also after a relaunch.
+- **Why.** The phone keeps two files for a memo: the attachment's, and the WAV kept for
+  transcription (`wav_path`), which a finished transcription releases. A tombstone listed only the
+  attachments' files, so a memo deleted before its transcription finished left the WAV.
+- **Fix.** `applyTombstone` lists both (`DELETED_OBJECT_FILES_SQL`, `db/wavRelease.ts`), never a
+  file another memo uses. Pairing with another Vault already removed both.
+- **Audio left behind by earlier versions** (the user's decision, 2026-12-22): removed once, at the
+  first launch of this version (`db/orphanAudio.ts`). A file goes only when a Deletion Marker
+  shows its memo was deleted; one nothing refers to and no marker explains is kept, because it may
+  be a recording that never became a memo. Pairing with another Vault clears the markers, so
+  audio left from before a switch stays.

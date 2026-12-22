@@ -109,6 +109,11 @@ success while doing nothing. The rules below are the ones that have already caus
   Only `ai::transcribe::SPEECH_LANGUAGE_CODES` is ever sent (whisper-server checks `-l` at start,
   never a request's field); `scripts/lib/speech-languages-at-capture.test.ts` keeps it equal to
   the phone's `SPEECH_LANGUAGES`.
+- **A wrong language is a fluent answer, not an error** (v0.37.2, `ai::heard_language`): Hindi
+  decoded as English comes back as an English paraphrase that passes every text check. English
+  picked with a probability under 0.9 is checked against the memo's other language, by confidence.
+  Try any change to those thresholds on recordings with no speech too: forced to Hindi, Whisper
+  writes a confident invented word for silence, where English writes "." and the job rightly fails.
 - **A Hindi transcript is shown in the Vault's script, derived from what Whisper wrote** (v0.37.1,
   ADR-0060 amended 2026-12-10). `objects.transcript_original` keeps the recognizer's text and
   lines (only when they hold Devanagari); `content` / `transcript_segments` hold them as shown

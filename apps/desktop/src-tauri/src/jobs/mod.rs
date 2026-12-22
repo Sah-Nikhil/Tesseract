@@ -2889,20 +2889,43 @@ pub(crate) fn memo_languages(conn: &Connection, obj_id: &str) -> Result<Vec<&'st
     Ok(crate::ai::transcribe::known_languages(stored.as_deref()))
 }
 
-/// v0.37.2 (the user's decision of 2026-12-21): one wrong-script memo, appended as a JSON line to
-/// `script-checks.jsonl` in the app's data folder and logged. The count decides whether the script
-/// converter (`ai::scripts::convert_script`) is worth building. Never fails the job.
-fn record_script_check(app: &AppHandle, obj_id: &str, languages: &[&str], check: &crate::ai::scripts::ScriptCheck) {
+/// v0.37.2 (the user's decision of 2026-12-21): each wrong-script memo. The count decides whether
+/// the script converter (`ai::scripts::convert_script`) is worth building.
+const SCRIPT_CHECKS_FILE: &str = "script-checks.jsonl";
+
+/// v0.37.2 (the user's decision of 2026-12-22): each memo whose English was checked against its
+/// other language (`ai::heard_language`). A file of its own, so the wrong-script count stays one.
+const LANGUAGE_CHECKS_FILE: &str = "language-checks.jsonl";
+
+/// One memo's check, appended as a JSON line to `file` in the app's data folder and logged under
+/// `[tag]`. Never fails the job.
+fn record_check(app: &AppHandle, tag: &str, file: &str, line: &str) {
     use std::io::Write;
-    let line = script_check_line(obj_id, languages, check, now_ms());
     // `writeln!` on stderr, never `eprintln!`: that panics when stderr is gone, and this runs
     // before the transcript is written.
-    let _ = writeln!(std::io::stderr().lock(), "[script] {line}");
+    let _ = writeln!(std::io::stderr().lock(), "[{tag}] {line}");
     if let Ok(dir) = app.path().app_data_dir() {
-        if let Err(e) = append_script_check(&dir.join("script-checks.jsonl"), &line) {
-            let _ = writeln!(std::io::stderr().lock(), "[script] could not record the check: {e}");
+        if let Err(e) = append_check(&dir.join(file), line) {
+            let _ = writeln!(std::io::stderr().lock(), "[{tag}] could not record the check: {e}");
         }
     }
+}
+
+/// One `language-checks.jsonl` line: which language was kept and the numbers that decided it, never
+/// the memo's words.
+pub(crate) fn language_check_line(obj_id: &str, languages: &[&str], check: &crate::ai::heard_language::LanguageCheck, at: i64) -> String {
+    serde_json::json!({
+        "at": at,
+        "memoId": obj_id,
+        "kept": check.kept,
+        "other": check.other,
+        "englishProbability": check.english_probability,
+        "otherProbability": check.other_probability,
+        "englishLogprob": check.english_logprob,
+        "otherLogprob": check.other_logprob,
+        "languages": languages,
+    })
+    .to_string()
 }
 
 /// One `script-checks.jsonl` line: the phone's `ScriptCheckEntry` fields (`scriptChecks.ts`).
@@ -2918,7 +2941,7 @@ pub(crate) fn script_check_line(obj_id: &str, languages: &[&str], check: &crate:
     .to_string()
 }
 
-pub(crate) fn append_script_check(path: &std::path::Path, line: &str) -> std::io::Result<()> {
+pub(crate) fn append_check(path: &std::path::Path, line: &str) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -2939,17 +2962,22 @@ async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio
     // v0.31.33: the plain transcript, timestamps off (`Transcriber::transcribe`). v0.37.1 (device
     // run F2): with several languages, decoded in the most probable of the memo's own languages,
     // never one it wasn't captured in (`Transcriber::transcribe_memo`).
-    let (settled, check) = {
+    let decode = {
         let guard = state.transcriber.lock().await;
         let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
         t.transcribe_memo(&pcm, &languages).await
     };
+    // v0.37.2 (the user's decision of 2026-12-22): a memo Whisper was not sure is English was also
+    // decoded in its other language; which one was kept goes into the record.
+    if let Some(check) = &decode.language_check {
+        record_check(app, "language", LANGUAGE_CHECKS_FILE, &language_check_line(obj_id, &languages, check, now_ms()));
+    }
     // v0.37.2 (the user's decision of 2026-12-21): a memo first decoded in the wrong script is
     // counted, rescued or failed, before the result is used.
-    if let Some(check) = &check {
-        record_script_check(app, obj_id, &languages, check);
+    if let Some(check) = &decode.script_check {
+        record_check(app, "script", SCRIPT_CHECKS_FILE, &script_check_line(obj_id, &languages, check, now_ms()));
     }
-    let transcript = settled?.0;
+    let transcript = decode.settled?.0;
 
     if transcript.trim().is_empty() {
         // Not an error the user can act on, but not a success either: writing `""`
@@ -3270,8 +3298,8 @@ mod tests {
         let path = dir.join("script-checks.jsonl");
         let failed = crate::ai::scripts::ScriptCheck { outcome: "failed", first_script: Some("Arab"), language: "hi".into() };
         let rescued = crate::ai::scripts::ScriptCheck { outcome: "redecoded", first_script: Some("Arab"), language: "hi".into() };
-        append_script_check(&path, &script_check_line("m1", &["en", "hi"], &rescued, 10)).unwrap();
-        append_script_check(&path, &script_check_line("m2", &["en", "hi"], &failed, 20)).unwrap();
+        append_check(&path, &script_check_line("m1", &["en", "hi"], &rescued, 10)).unwrap();
+        append_check(&path, &script_check_line("m2", &["en", "hi"], &failed, 20)).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(lines.len(), 2);
@@ -3281,6 +3309,29 @@ mod tests {
         );
         assert_eq!(lines[0]["outcome"], "redecoded");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v0.37.2 (the user's decision of 2026-12-22): a memo checked for English becomes one line in
+    /// a file of its own, with the numbers that decided it.
+    #[test]
+    fn v0_37_2_language_checks_say_which_language_was_kept() {
+        let check = crate::ai::heard_language::LanguageCheck {
+            kept: "hi",
+            other: "hi",
+            english_probability: 0.466,
+            other_probability: 0.488,
+            english_logprob: Some(-0.58),
+            other_logprob: Some(-0.16),
+        };
+        let line: serde_json::Value = serde_json::from_str(&language_check_line("m1", &["en", "hi"], &check, 10)).unwrap();
+        assert_eq!(
+            line,
+            serde_json::json!({
+                "at": 10, "memoId": "m1", "kept": "hi", "other": "hi", "englishProbability": 0.466, "otherProbability": 0.488,
+                "englishLogprob": -0.58, "otherLogprob": -0.16, "languages": ["en", "hi"]
+            })
+        );
+        assert_ne!(LANGUAGE_CHECKS_FILE, SCRIPT_CHECKS_FILE, "the wrong-script count stays its own");
     }
     use crate::test_support::{embedding_vec, make_note, make_object, TestVault};
 

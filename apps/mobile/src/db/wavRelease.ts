@@ -7,6 +7,20 @@
 
 import { WAV_IS_MEMO_AUDIO_SQL } from './pipelineSql';
 
+/**
+ * v0.37.2 (device run 2026-12-22): every file a permanently deleted Object leaves behind, read
+ * before its row goes: its attachments' files and the WAV kept for transcription (`wav_path`).
+ * The WAV was missed until then, so a memo whose transcription had failed for good was deleted
+ * on the desktop and its audio stayed on the phone. Never a file another Object still uses.
+ * Parameters: the Object's id, four times.
+ */
+export const DELETED_OBJECT_FILES_SQL =
+  'SELECT path FROM (' +
+  'SELECT local_path AS path FROM attachments WHERE object_id = ? AND local_path IS NOT NULL ' +
+  "UNION SELECT wav_path AS path FROM objects WHERE id = ? AND wav_path IS NOT NULL AND wav_path <> ''" +
+  ') f WHERE NOT EXISTS (SELECT 1 FROM attachments a WHERE a.object_id <> ? AND a.local_path = f.path) ' +
+  'AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.id <> ? AND o.wav_path = f.path)';
+
 /** Runs one read; resolves to its rows. */
 export type ReadRows = (sql: string, params: unknown[]) => Promise<readonly unknown[]>;
 

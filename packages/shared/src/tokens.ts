@@ -181,7 +181,7 @@ export const LIGHT: Palette = {
   'danger-subtle': 'oklch(0.9500 0.0250 33.3390)',
   'code-bg': 'oklch(0.2000 0 0)', // code blocks stay dark in the light theme
   'code-text': 'oklch(0.9300 0 0)',
-  'board-dot': 'oklch(0.9200 0.0030 80)',
+  'board-dot': 'oklch(0.8700 0.0040 80)',
   'box-fill': 'oklch(0.5000 0.0100 70 / 0.035)',
   overlay: 'oklch(0.3000 0.0120 60 / 0.24)',
   'tint-foreground': 'oklch(0.9700 0 0)',
@@ -250,7 +250,7 @@ export const DARK: Palette = {
   'danger-subtle': 'oklch(0.2700 0.0500 33.3390)',
   'code-bg': 'oklch(0.2134 0 0)',
   'code-text': 'oklch(0.9300 0 0)',
-  'board-dot': 'oklch(0.2380 0.0030 66)',
+  'board-dot': 'oklch(0.3000 0.0040 66)',
   'box-fill': 'oklch(1 0 0 / 0.018)',
   overlay: 'oklch(0 0 0 / 0.50)',
   'tint-foreground': 'oklch(0.9700 0 0)', // same as light, on purpose — see the type

@@ -110,8 +110,12 @@ describe("v0_37_1 a memo with several languages is decoded in one of them", () =
   test("v0_37_1 the desktop's transcript and timing pass detect among the memo's languages", () => {
     expect(has(jobsRs, "t.transcribe_memo(&pcm, &languages).await")).toBe(true);
     // v0.37.2: the wrong-script count is recorded before the result is used.
-    expect(has(jobsRs, "record_script_check(app, obj_id, &languages, check);")).toBe(true);
-    expect(has(jobsRs, "let transcript = settled?.0;")).toBe(true);
+    expect(has(jobsRs, 'record_check(app, "script", SCRIPT_CHECKS_FILE, &script_check_line(obj_id, &languages, check, now_ms()));')).toBe(true);
+    // v0.37.2 (2026-12-22): unsure English is checked against the memo's other language, and the
+    // check is recorded, or a Hindi memo heard as English is silently an English paraphrase again.
+    expect(has(transcribeRs, "settle_language(&body, allowed, picked, |language| self.infer(pcm, heard_fields(language))).await")).toBe(true);
+    expect(has(jobsRs, 'record_check(app, "language", LANGUAGE_CHECKS_FILE, &language_check_line(obj_id, &languages, check, now_ms()));')).toBe(true);
+    expect(has(jobsRs, "let transcript = decode.settled?.0;")).toBe(true);
     expect(has(timingsRs, "t.timing_language(&pcm, &languages,")).toBe(true);
     // Neither sends the memo's bare decode rule ('auto' for several) any more.
     expect(has(jobsRs, "t.transcribe(&pcm, &language)")).toBe(false);

@@ -97,6 +97,11 @@ pub fn stand_in_for(detected: &str) -> Option<&'static str> {
     table().stand_ins.get(detected).map(String::as_str)
 }
 
+/// The detected languages that stand in for a chosen one (`hi` → `ur`).
+pub fn stand_ins_of(code: &str) -> Vec<&'static str> {
+    table().stand_ins.iter().filter(|(_, chosen)| *chosen == code).map(|(heard, _)| heard.as_str()).collect()
+}
+
 fn script_of(c: char) -> &'static str {
     let cp = c as u32;
     table()
@@ -225,7 +230,7 @@ pub fn convert_script(_text: &str, _from_script: &str, _to_language: &str) -> Op
 
 /// v0.37.2 (the user's decision of 2026-12-21): how a memo whose first decode came out in the
 /// wrong script ended, counted to decide whether the script converter is worth building
-/// (`jobs::record_script_check`). The phone's `ScriptCheck` (`language-scripts.ts`), same words.
+/// (`jobs::record_check`). The phone's `ScriptCheck` (`language-scripts.ts`), same words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptCheck {
     /// `redecoded` (the second decode fitted), `converted` ([`convert_script`]) or `failed`.

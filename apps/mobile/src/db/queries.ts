@@ -47,7 +47,7 @@ import {
   SYNCED_TAG_NAMES_COL,
   parseSyncedTagNames,
 } from './pipelineSql';
-import { releaseWavUnlessAudio } from './wavRelease';
+import { DELETED_OBJECT_FILES_SQL, releaseWavUnlessAudio } from './wavRelease';
 import { speechQueueLock } from './speechQueueLock';
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
 import { CLEAR_COMMENT_SQL, COMMENT_CLEARED_COL, DROP_SENT_CLEAR_SQL, SET_COMMENT_SQL } from './bookmarkCommentSql';
@@ -1856,14 +1856,10 @@ export async function applyTombstone(db: DB, id: string, purgedAt: number): Prom
         `SELECT id, type, created_at, ? FROM objects WHERE id = ? AND source = 'capture_stream'`,
       [purgedAt, id],
     );
-    const files = await tx.execute(
-      'SELECT DISTINCT a.local_path FROM attachments a WHERE a.object_id = ? AND a.local_path IS NOT NULL ' +
-        'AND NOT EXISTS (SELECT 1 FROM attachments b WHERE b.object_id <> a.object_id AND b.local_path = a.local_path)',
-      [id],
-    );
+    const files = await tx.execute(DELETED_OBJECT_FILES_SQL, [id, id, id, id]);
     // Keep any text the desktop never got before deleting the row that held its phone copies.
     await deleteObjectKeepingCopies(execIn(tx), id, { now: nowMs(), newId: uuidv7 });
-    paths = files.rows.map((row) => row.local_path as string);
+    paths = files.rows.map((row) => row.path as string);
     // op-sqlite does not await its implicit commit. Never release file paths before commit.
     await tx.commit();
   });

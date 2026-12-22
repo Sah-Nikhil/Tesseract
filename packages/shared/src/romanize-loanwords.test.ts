@@ -64,6 +64,18 @@ describe('v0_37_1 round 5: English loanwords in the Latin view', () => {
     expect(romanizeHindi('बीवी')).toBe('bivi');
   });
 
+  test('v0_37_2 ChatGPT is recognized when the model mishears its letters, only after "chat"', () => {
+    // Device run 2026-12-22: the phone's model wrote "चैट जीपीडी" and the memo said "chat jipidi".
+    expect(romanizeHindi('अभी चैट जीपीडी खोलो')).toBe('abhi ChatGPT kholo');
+    for (const heard of ['चाट जीपीटी', 'चेट जीपीटी', 'चैट जीबीटी', 'चैट जी पी डी', 'चैटजीपीडी', 'चेट GPT'])
+      expect(romanizeHindi(heard)).toBe('ChatGPT');
+    // On its own a misheard form is not GPT, and chaat without it stays the food.
+    expect(romanizeHindi('जीपीडी')).toBe('jipidi');
+    expect(romanizeHindi('चाट खाते हैं')).toBe('chaat khate hain');
+    // A comma between them means two words, not one name.
+    expect(romanizeHindi('चैट, जीपीडी')).toBe('chat, jipidi');
+  });
+
   test('v0_37_1 a phrase joins words separated by spaces only', () => {
     expect(romanizeHindi('चैट जीपीटी में')).toBe('ChatGPT mein');
     expect(romanizeHindi('चैट  जीपीटी')).toBe('ChatGPT');
