@@ -17,6 +17,7 @@ import {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
+import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { View, Pressable } from '@/tw';
@@ -28,6 +29,7 @@ import { useTokens } from '@/hooks/use-tokens';
 import { glow } from '@/lib/color';
 import type { Palette } from '@tesseract/shared';
 import { getDb } from '@/db';
+import { LOCAL_VAULT_MISMATCH_MESSAGE } from '@/db/pairingBound';
 import { countPendingBreakdown } from '@/db/queries';
 import { getLastSyncInfo, runSync } from '@/api/sync';
 import { useSyncActivity } from '@/hooks/use-sync-activity';
@@ -45,6 +47,7 @@ export const SYNC_STATUS_QUERY_KEY = ['syncStatus'];
 const DOT_CLASS: Record<SyncHealth, string> = {
   syncing: 'bg-info',
   failed: 'bg-destructive',
+  paused: 'bg-warn',
   pending: 'bg-warn',
   ok: 'bg-success',
   never: 'bg-muted-foreground',
@@ -57,6 +60,7 @@ const DOT_CLASS: Record<SyncHealth, string> = {
 const DOT_TOKEN: Record<SyncHealth, keyof Palette> = {
   syncing: 'info',
   failed: 'destructive',
+  paused: 'warn',
   pending: 'warn',
   ok: 'success',
   never: 'muted-foreground',
@@ -222,8 +226,10 @@ function SyncDetailSheet({
   last: { at: number | null; status: string | null };
 }) {
   const qc = useQueryClient();
+  const router = useRouter();
   const now = useNow();
   const failed = last.status !== null && last.status !== 'ok';
+  const localVaultMismatch = last.status === LOCAL_VAULT_MISMATCH_MESSAGE;
 
   const syncNow = () => {
     // Fire-and-forget, same contract as everywhere else: `runSync` records the
@@ -260,7 +266,9 @@ function SyncDetailSheet({
       {failed ? (
         <View className="mt-3 rounded-xl bg-danger-subtle p-3">
           <Text variant="overline" className="mb-1 text-danger-text">
-            Last error
+            {/* v0.37.1 round 10 (ADR-0059): a paused sync is not an error; it names the device
+                to update, and nothing waiting here is lost. */}
+            {health === 'paused' ? 'Sync paused' : 'Last error'}
           </Text>
           {/* Verbatim and selectable: the error is usually a transport string
               worth copying into a bug report, and paraphrasing it loses the only
@@ -281,12 +289,19 @@ function SyncDetailSheet({
 
       <View className="mt-5 flex-row justify-end gap-2">
         <Button label="Close" variant="ghost" onPress={onClose} />
-        <Button
-          label={health === 'syncing' ? 'Syncing…' : 'Sync now'}
-          icon="sync-outline"
-          onPress={syncNow}
-          disabled={health === 'syncing'}
-        />
+        {localVaultMismatch ? (
+          <Button label="Open Settings" onPress={() => {
+            onClose();
+            router.push('/settings');
+          }} />
+        ) : (
+          <Button
+            label={health === 'syncing' ? 'Syncing…' : 'Sync now'}
+            icon="sync-outline"
+            onPress={syncNow}
+            disabled={health === 'syncing'}
+          />
+        )}
       </View>
     </Sheet>
   );

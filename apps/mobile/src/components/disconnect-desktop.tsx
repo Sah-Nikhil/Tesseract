@@ -15,7 +15,7 @@ import { countPendingPush } from '@/db/queries';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
 import { disconnectWarning, workInProgress, type PhoneWork } from '@/lib/disconnect-guard';
-import { clearPairing, loadPairing } from '@/lib/pairing-store';
+import { clearPairing, getCredentialGeneration, isCredentialCurrent, loadPairing } from '@/lib/pairing-store';
 import {
   disconnectFailureMessage,
   disconnectOutcome,
@@ -28,10 +28,10 @@ type Step =
   | { kind: 'closed' }
   // `pending` is null until the count arrives: the sheet opens on the tap, not after
   // an await, so a slow database read can never make the button look dead.
-  | { kind: 'confirm'; pending: number | null; work: PhoneWork }
+  | { kind: 'confirm'; pending: number | null; work: PhoneWork; generation: number }
   | { kind: 'syncing' }
   | { kind: 'working' }
-  | { kind: 'failed'; outcome: Exclude<DisconnectOutcome, 'done'> };
+  | { kind: 'failed'; outcome: Exclude<DisconnectOutcome, 'done'>; generation: number };
 
 /**
  * v0.30.3 — Settings → **Desktop**: this phone's Disconnect.
@@ -62,14 +62,20 @@ export function DesktopSection() {
     downloading: downloadsInFlight(),
   });
 
+  const close = () => setStep({ kind: 'closed' });
+
   const open = async () => {
-    setStep({ kind: 'confirm', pending: null, work: workNow() });
+    const generation = getCredentialGeneration();
+    const confirming = { kind: 'confirm', pending: null, work: workNow(), generation } as const;
+    setStep(confirming);
     const pending = await pendingNow();
-    setStep((s) => (s.kind === 'confirm' ? { ...s, pending } : s));
+    setStep((s) => (s === confirming ? { ...s, pending } : s));
   };
 
-  const syncFirst = async () => {
-    setStep({ kind: 'syncing' });
+  const syncFirst = async (generation: number) => {
+    if (!isCredentialCurrent(generation)) return close();
+    const syncing = { kind: 'syncing' } as const;
+    setStep(syncing);
     // A failed sync is reported by the header dot as always; here only the count
     // that follows it matters. v0.31.14: waited on for at most 30 s. On 2026-10-01 it
     // joined a run that sat on "Syncing…" for 4+ minutes, and the sheet had no way
@@ -78,27 +84,31 @@ export function DesktopSection() {
       runSync().catch(() => undefined),
       new Promise<void>((resolve) => setTimeout(resolve, SYNC_FIRST_WAIT_MS)),
     ]);
-    setStep({ kind: 'confirm', pending: await pendingNow(), work: workNow() });
+    const pending = await pendingNow();
+    const next: Step = isCredentialCurrent(generation)
+      ? { kind: 'confirm', pending, work: workNow(), generation }
+      : { kind: 'closed' };
+    setStep((s) => (s === syncing ? next : s));
   };
 
-  const disconnect = async () => {
-    setStep({ kind: 'working' });
-    const outcome = disconnectOutcome(await disconnectSelf());
-    if (outcome !== 'done') {
-      setStep({ kind: 'failed', outcome });
-      return;
-    }
+  const disconnect = async (generation: number) => {
+    if (!isCredentialCurrent(generation)) return close();
+    const working = { kind: 'working' } as const;
+    setStep(working);
+    const outcome = disconnectOutcome(await disconnectSelf(generation));
     // Close before clearing: the clear sends the gate to /pairing, which unmounts this.
-    setStep({ kind: 'closed' });
-    await clearPairing('disconnected');
+    const next: Step = outcome !== 'done' && isCredentialCurrent(generation)
+      ? { kind: 'failed', outcome, generation }
+      : { kind: 'closed' };
+    setStep((s) => (s === working ? next : s));
+    if (outcome === 'done') await clearPairing('disconnected', generation);
   };
 
-  const forgetHere = async () => {
-    setStep({ kind: 'closed' });
-    await clearPairing('disconnected');
+  const forgetHere = async (generation: number) => {
+    close();
+    await clearPairing('disconnected', generation);
   };
 
-  const close = () => setStep({ kind: 'closed' });
   // v0.30.3: the desktop's own name (its Windows device name, sent on `/pair` and
   // `/health`), never its address — an IP says nothing to a person, and it changes.
   // A desktop older than v0.30.3 sends no name, so this falls back to the generic noun.
@@ -169,12 +179,12 @@ export function DesktopSection() {
             <View className="mt-5 flex-row flex-wrap justify-end gap-2">
               <Button label="Cancel" variant="ghost" onPress={close} />
               {pending > 0 && (
-                <Button label="Sync first" icon="sync-outline" variant="ghost" onPress={() => void syncFirst()} />
+                <Button label="Sync first" icon="sync-outline" variant="ghost" onPress={() => void syncFirst(step.generation)} />
               )}
               <Button
                 label={warning ? 'Disconnect anyway' : 'Disconnect'}
                 variant="destructive"
-                onPress={() => void disconnect()}
+                onPress={() => void disconnect(step.generation)}
               />
             </View>
           </>
@@ -192,12 +202,12 @@ export function DesktopSection() {
             <View className="mt-5 flex-row flex-wrap justify-end gap-2">
               <Button label="Cancel" variant="ghost" onPress={close} />
               {step.outcome === 'unreachable' && (
-                <Button label="Try again" variant="ghost" onPress={() => void disconnect()} />
+                <Button label="Try again" variant="ghost" onPress={() => void disconnect(step.generation)} />
               )}
               <Button
                 label="Forget on this phone only"
                 variant="destructive"
-                onPress={() => void forgetHere()}
+                onPress={() => void forgetHere(step.generation)}
               />
             </View>
           </>

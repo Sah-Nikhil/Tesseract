@@ -447,23 +447,77 @@ pub(crate) fn prepare(conn: &Connection, id: &str) -> Result<Result<String, Stri
     }
 }
 
+/// v0.37.1 (ADR-0060, 2026-12-10): the words a re-run is aligned against — the memo's original
+/// (the recognizer's own script), when it has one, else its stored content. A Hindi memo shown
+/// in Latin would never align with Whisper's Devanagari otherwise.
+pub(crate) fn align_source(original_read: Option<&str>, content: &str) -> String {
+    original_read.map(crate::jobs::wrap_plain_text).unwrap_or_else(|| content.to_string())
+}
+
+/// v0.37.1 fix round 1 (S2): the original's text as the job read it, before Whisper. The
+/// alignment uses it and `apply` checks it is still the memo's: a script toggle while Whisper
+/// runs rewrites the displayed `content`, not the original, so it must not cost the timings.
+pub(crate) fn original_text(conn: &Connection, id: &str) -> Result<Option<String>, String> {
+    Ok(original_of(conn, id)?.map(|o| o.text))
+}
+
+fn original_of(conn: &Connection, id: &str) -> Result<Option<crate::ai::romanize::TranscriptOriginal>, String> {
+    let raw: Option<String> = conn
+        // Round 8: a stale original is not what the words came from; time the words themselves.
+        .query_row("SELECT transcript_original FROM objects WHERE id = ?1 AND transcript_original_stale = 0", [id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .flatten();
+    Ok(raw.as_deref().and_then(crate::ai::romanize::TranscriptOriginal::parse))
+}
+
 /// Store aligned timings — only if the memo still has the content the job read, is not
 /// the user's and has none, so nothing that happened while Whisper ran is overwritten.
 /// Phone-visible but not a content edit: `synced_at` moves, `modified_at` stays.
+///
+/// v0.37.1: for a memo with an original, `segments` are in the original's script
+/// (`align_source`); they are kept in the original and stored as shown, in the Vault's script
+/// as it is at this commit. Fix round 1 (S2): such a memo is checked by the original the job
+/// read (`original_read`), not by its displayed `content`, which a script toggle during the
+/// run rewrote; one with no original by its content, as before. The edit and delete guards
+/// stay either way.
 pub(crate) fn apply(
     conn: &Connection,
     id: &str,
     content_read: &str,
+    original_read: Option<&str>,
     segments: &[TranscriptSegment],
 ) -> Result<bool, String> {
-    let json = crate::jobs::segments_json(segments)?;
+    let current = original_of(conn, id)?;
+    if current.as_ref().map(|o| o.text.as_str()) != original_read {
+        return Ok(false);
+    }
+    // v0.37.1 round 11 (review of round 10, finding 7): stored with any boundary inside a phrase
+    // spelled as one already joined (`join_split_phrases`), as every rendering of it shows.
+    let original = current.map(|o| {
+        let own = o.own_spellings();
+        crate::ai::romanize::TranscriptOriginal {
+            segments: Some(crate::ai::romanize::join_split_phrases(segments, &own)).filter(|s| !s.is_empty()),
+            ..o
+        }
+    });
+    let shown: Vec<TranscriptSegment> = match &original {
+        Some(o) => o
+            .shown_own(crate::ai::romanize::current_script(conn))
+            .1
+            .unwrap_or_default(),
+        None => segments.to_vec(),
+    };
+    let json = crate::jobs::segments_json(&shown)?;
     let Some(json) = json else { return Ok(false) };
+    let original_json = original.as_ref().map(|o| o.column()).transpose()?;
     let n = conn
         .execute(
-            "UPDATE objects SET transcript_segments = ?1, synced_at = ?2 \
-             WHERE id = ?3 AND content = ?4 AND transcript_by IS NOT 'user' \
+            "UPDATE objects SET transcript_segments = ?1, synced_at = ?2, \
+               transcript_original = COALESCE(?5, transcript_original) \
+             WHERE id = ?3 AND (?5 IS NOT NULL OR content = ?4) AND transcript_by IS NOT 'user' \
                AND transcript_segments IS NULL AND deleted_at IS NULL",
-            params![json, next_watermark(conn)?, id, content_read],
+            params![json, next_watermark(conn)?, id, content_read, original_json],
         )
         .map_err(|e| e.to_string())?;
     Ok(n > 0)
@@ -506,11 +560,15 @@ pub(crate) fn finish(conn: &Connection, job_id: &str, object_id: &str, outcome: 
 /// Run one job: Whisper on the stored audio, then `judge` and `apply`.
 pub(crate) async fn time_one(app: &AppHandle, id: &str) -> Result<TimingOutcome, String> {
     let state = app.state::<AppState>();
-    let content = {
+    // v0.37 (ADR-0060): the timing re-run decodes in the memo's language too, or a Hindi
+    // transcript would be compared with an English re-run and never align.
+    // v0.37.1 (device run F2): with several languages, the one the stored transcript is in
+    // (`Transcriber::timing_language`), never Whisper's free pick, which heard Hindi as Urdu.
+    let (content, original_read, languages) = {
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("no Vault is open")?;
         match prepare(conn, id)? {
-            Ok(c) => c,
+            Ok(c) => (c, original_text(conn, id)?, crate::jobs::memo_languages(conn, id)?),
             Err(reason) => return Ok(TimingOutcome::Skipped(reason)),
         }
     };
@@ -518,15 +576,19 @@ pub(crate) async fn time_one(app: &AppHandle, id: &str) -> Result<TimingOutcome,
     let reply = {
         let guard = state.transcriber.lock().await;
         let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
-        t.transcribe_timed(&pcm).await?
+        let language = t.timing_language(&pcm, &languages, original_read.as_deref().unwrap_or(&content)).await;
+        t.transcribe_timed(&pcm, &language).await?
     };
-    let segments = match judge(&content, &reply.segments) {
+    // v0.37.1: a Hindi memo shown in Latin is aligned against what Whisper wrote (its original),
+    // which is what this re-run writes too.
+    let source = align_source(original_read.as_deref(), &content);
+    let segments = match judge(&source, &reply.segments) {
         Ok(s) => s,
         Err(reason) => return Ok(TimingOutcome::Skipped(reason)),
     };
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("no Vault is open")?;
-    if apply(conn, id, &content, &segments)? {
+    if apply(conn, id, &content, original_read.as_deref(), &segments)? {
         Ok(TimingOutcome::Timed)
     } else {
         Ok(TimingOutcome::Skipped("the memo changed while Whisper ran".to_string()))
@@ -749,19 +811,19 @@ mod tests {
             .conn
             .query_row("SELECT modified_at, synced_at FROM objects WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
-        assert!(!apply(&v.conn, &id, &wrap_plain_text("other words"), &[seg(0, 1, "x")]).unwrap());
-        assert!(apply(&v.conn, &id, &content, &[seg(0, 900, "Water the fern.")]).unwrap());
+        assert!(!apply(&v.conn, &id, &wrap_plain_text("other words"), None, &[seg(0, 1, "x")]).unwrap());
+        assert!(apply(&v.conn, &id, &content, None, &[seg(0, 900, "Water the fern.")]).unwrap());
         let o = crate::commands::objects::fetch_one(&v.conn, &id).unwrap();
         assert_eq!(o.transcript_segments, Some(vec![seg(0, 900, "Water the fern.")]));
         assert_eq!(o.modified_at, before_mod);
         let after_sync: Option<i64> =
             v.conn.query_row("SELECT synced_at FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
         assert!(after_sync > before_sync, "the phone pulls the timings");
-        assert!(!apply(&v.conn, &id, &content, &[seg(0, 5, "again")]).unwrap(), "already timed");
+        assert!(!apply(&v.conn, &id, &content, None, &[seg(0, 5, "again")]).unwrap(), "already timed");
 
         let edited = memo(&v, "Water the fern.", true);
         v.conn.execute("UPDATE objects SET transcript_by = 'user' WHERE id = ?1", [&edited]).unwrap();
-        assert!(!apply(&v.conn, &edited, &content, &[seg(0, 1, "x")]).unwrap());
+        assert!(!apply(&v.conn, &edited, &content, None, &[seg(0, 1, "x")]).unwrap());
         assert!(prepare(&v.conn, &edited).unwrap().is_err(), "and the job skips it before running Whisper");
         assert!(prepare(&v.conn, &id).unwrap().is_err(), "already timed");
     }
@@ -812,5 +874,55 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM sync_jobs WHERE job_type = 'segment_memo' AND auto = 1", [], |r| r.get(0))
             .unwrap();
         assert_eq!(autos, 0);
+    }
+
+    /// v0.37.1 (ADR-0060, 2026-12-10): a Hindi memo shown in Latin is aligned against its
+    /// original (what Whisper writes), and its lines are kept in both scripts: Devanagari in
+    /// the original, the Vault's script in `transcript_segments`, matching the shown words.
+    #[test]
+    fn v0_37_1_a_latin_memo_is_timed_against_its_original() {
+        let v = TestVault::new();
+        let id = memo(&v, "draft", true);
+        crate::jobs::write_desktop_transcript(&v.conn, &id, "मुझे नहीं पता कल मिलते हैं", now_ms()).unwrap();
+        let content: String = v.conn.query_row("SELECT content FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(crate::jobs::flatten_tiptap(&content), "Mujhe nahi pata kal milte hain");
+        let original = original_text(&v.conn, &id).unwrap();
+        let source = align_source(original.as_deref(), &content);
+        assert_eq!(crate::jobs::flatten_tiptap(&source), "मुझे नहीं पता कल मिलते हैं");
+        let rerun = vec![seg(0, 900, "मुझे नहीं पता"), seg(900, 2000, "कल मिलते हैं")];
+        let segments = judge(&source, &rerun).unwrap();
+        assert!(apply(&v.conn, &id, &content, original.as_deref(), &segments).unwrap());
+        let o = crate::commands::objects::fetch_one(&v.conn, &id).unwrap();
+        let shown: Vec<String> = o.transcript_segments.unwrap().into_iter().map(|s| s.text).collect();
+        assert_eq!(shown, vec!["Mujhe nahi pata", "kal milte hain"]);
+        let kept: Vec<String> = o.transcript_original.flatten().unwrap().segments.unwrap().into_iter().map(|s| s.text).collect();
+        assert_eq!(kept, vec!["मुझे नहीं पता", "कल मिलते हैं"]);
+    }
+
+    /// v0.37.1 fix round 1 (S2): switching the Hindi script while Whisper times a memo must not
+    /// cost the timings. The job read the memo in Latin; the toggle rewrote its displayed words
+    /// to Devanagari; the commit still lands (checked by the original), in the new script.
+    #[test]
+    fn v0_37_1_a_script_toggle_during_timing_keeps_the_timings() {
+        use crate::ai::romanize::{apply_script, HindiScript};
+        let v = TestVault::new();
+        let id = memo(&v, "draft", true);
+        crate::jobs::write_desktop_transcript(&v.conn, &id, "मुझे नहीं पता कल मिलते हैं", now_ms()).unwrap();
+        let content = prepare(&v.conn, &id).unwrap().unwrap();
+        let original = original_text(&v.conn, &id).unwrap();
+        // … Whisper runs; meanwhile the user switches to Devanagari.
+        apply_script(&v.conn, HindiScript::Devanagari).unwrap();
+        let segments = judge(&align_source(original.as_deref(), &content), &[seg(0, 900, "मुझे नहीं पता"), seg(900, 2000, "कल मिलते हैं")]).unwrap();
+        assert!(apply(&v.conn, &id, &content, original.as_deref(), &segments).unwrap(), "the timings land");
+        let o = crate::commands::objects::fetch_one(&v.conn, &id).unwrap();
+        let shown: Vec<String> = o.transcript_segments.unwrap().into_iter().map(|s| s.text).collect();
+        assert_eq!(shown, vec!["मुझे नहीं पता", "कल मिलते हैं"], "in the script of the commit");
+        // A memo whose original changed while Whisper ran is still refused.
+        let other = memo(&v, "draft", true);
+        crate::jobs::write_desktop_transcript(&v.conn, &other, "पिता", now_ms()).unwrap();
+        let c2 = prepare(&v.conn, &other).unwrap().unwrap();
+        let o2 = original_text(&v.conn, &other).unwrap();
+        crate::jobs::write_desktop_transcript(&v.conn, &other, "पीता", now_ms() + 5).unwrap();
+        assert!(!apply(&v.conn, &other, &c2, o2.as_deref(), &[seg(0, 900, "पिता")]).unwrap());
     }
 }

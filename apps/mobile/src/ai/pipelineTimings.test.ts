@@ -118,6 +118,28 @@ describe('v0_21_2 totalMs / memoTotalMs', () => {
   })
 })
 
+describe('v0_37 formatTimingLine shows an engine fallback and a cut-short decode', () => {
+  test('v0_37 the line names the failed model and its error, and says when a decode stopped early', () => {
+    const line = formatTimingLine(
+      transcribe({
+        detail: { audioSeconds: 20, transcriptChars: 100, modelId: 'whisper-small-q5_1', fellBackFrom: 'tc-nemotron', engineError: 'bad args', partial: true },
+      }),
+    )
+    expect(line).toContain('ENGINE ERROR in tc-nemotron, fell back: bad args')
+    expect(line).toContain('stopped early')
+    expect(formatTimingLine(transcribe())).not.toContain('ENGINE ERROR')
+  })
+
+  test('v0_37_1 the line says when a memo was decoded again in its language', () => {
+    const line = formatTimingLine(
+      transcribe({ detail: { audioSeconds: 20, transcriptChars: 100, redecodedIn: 'hi', languageIgnored: true } }),
+    )
+    expect(line).toContain('decoded again in hi')
+    expect(line).toContain('language hint rejected')
+    expect(formatTimingLine(transcribe())).not.toContain('decoded again')
+  })
+})
+
 describe('v0_21_2 formatTimingLine', () => {
   it('reports realtime factor and transcript size for a transcribe step', () => {
     const line = formatTimingLine(transcribe())

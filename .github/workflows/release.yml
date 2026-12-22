@@ -382,7 +382,22 @@ jobs:
           # Says what each checksum file covers, so a person can verify a download
           # without reading the workflow. The macOS line is only true when that
           # best-effort job produced anything; it costs nothing when it did not.
+          # v0.37.1 round 10 (ADR-0059): the paired-update notice. Round 11: the same words as
+          # scripts/release-sync-notice.md, which the local publish (scripts/local-release.ps1)
+          # uses; scripts/lib/release-sync-protocol-notice.test.ts fails when the two differ or
+          # the protocol number is not SYNC_PROTOCOL (sync-protocol.ts and server/compat.rs).
           body: |
+            **Update the desktop and every paired phone together.** This release speaks
+            sync protocol 1 (ADR-0059). A phone and a desktop sync only when both run a
+            release with the same sync protocol, and releases 0.17.0 and earlier have
+            none. When updating from 0.17.0 or earlier, install this release on the
+            desktop and on each paired phone (the APK below). Until both match, sync
+            pauses. An updated phone names the device to update in its sync status, and
+            an updated desktop names it in Settings → Phone sync; a phone still on 0.17.0
+            or earlier only shows "API error 426" as its sync error. Changes not yet
+            synced stay on the phone and sync once both are updated; nothing is lost and
+            the pairing is kept.
+
             Verify a download against its checksum file:
 
             - Windows installer — `sha256sum -c SHA256SUMS.txt`

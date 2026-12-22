@@ -144,9 +144,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 54 written (0001–0057); one-line summaries and amendments in
+- ADRs: 57 written (0001–0060); one-line summaries and amendments in
   `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
-  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0058.**
+  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0061.**
 
 ## Rules for working here
 
@@ -163,6 +163,11 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   not the network. The local-Wi-Fi fallback is unencrypted while `allowLanFallback`
   (`VaultConfig::allow_lan_fallback`, off by default since v0.24.11) is on; v0.22 fixes that.
   **Every token lookup must filter `revoked_at IS NULL`**, or revoked phones get back in.
+- **Sync protocol (ADR-0059):** phone and desktop sync only when their `SYNC_PROTOCOL` matches
+  (`packages/shared/src/sync-protocol.ts` and `server/compat.rs`, kept equal by
+  `scripts/lib/sync-protocol.test.ts`). Raise it on both sides in the same release whenever a
+  wire change would let an older peer lose or corrupt data; that replaces writing another
+  older-peer guess. Every phone request's headers come from `authHeaders` (`lib/sync-compat.ts`).
 
 ## Colours, fonts and icons (ADR-0017, ADR-0040)
 
@@ -225,8 +230,8 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   the committed `.m4a` fixtures in `ai::audio`.
 - **Some rules are checked by tests that scan whole folders** (`scripts/lib/*.test.ts`): no
   `className` on third-party mobile components, no `window.confirm`/`alert`/`prompt` or dialog-plugin
-  message box in the desktop app, the Android service manifest matching its plugin, the same Whisper model on
-  both apps, the whisper.rn patch registered for the exact pinned version (v0.31.2), and `release.yml` never saving a CI cache (a tag can't read another tag's cache;
+  message box in the desktop app, the Android service manifest matching its plugin, the Windows audio slot built
+  from the shared `whisper-turbo.json` (ADR-0058 lets the phone use another model), the whisper.rn patch registered for the exact pinned version (v0.31.2), and `release.yml` never saving a CI cache (a tag can't read another tag's cache;
   v0.30.5). A rule written only in a CLAUDE.md gets broken; prefer a test like these.
 - **Screenshots** (`docs/ops/visual-tests.md`): `bun run test:visual` renders the desktop's
   screens in a browser with fake data (`apps/desktop/src/mock/`, which fakes

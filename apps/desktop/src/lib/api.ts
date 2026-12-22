@@ -29,6 +29,7 @@ import type {
   ThirdPartyLicences,
 } from "@tesseract/shared";
 import type { TranscriptionMode } from "./transcriptionMode";
+import type { HindiScript, PartialAcceptAfter } from "@tesseract/shared";
 
 export const vaultStatus = () => invoke<boolean>("vault_status");
 
@@ -127,6 +128,29 @@ export interface RestoredNote {
 // user's (`transcriptBy: 'user'`), which nothing automatic overwrites (ADR-0049).
 export const setMemoTranscript = (id: string, text: string) =>
   invoke<TesseractObject>("set_memo_transcript", { id, text });
+
+// v0.37.1 round 6 (ADR-0060, 2026-12-13): learned spellings. The corrections a memo edit makes
+// that look like spelling fixes (asked before the save, while the memo shows its derived
+// Latin); a yes stores one for new memos; Settings lists and deletes them (the delete syncs).
+export interface LearnedSpelling {
+  word: string;
+  latin: string;
+}
+export const memoSpellingSuggestions = (id: string, text: string) =>
+  invoke<LearnedSpelling[]>("memo_spelling_suggestions", { id, text });
+export const learnSpelling = (word: string, latin: string) => invoke<null>("learn_spelling", { word, latin });
+export const forgetSpelling = (word: string) => invoke<null>("forget_spelling", { word });
+export const listLearnedSpellings = () => invoke<LearnedSpelling[]>("list_learned_spellings");
+
+// v0.37.1 round 4 (ADR-0060, 2026-12-12): which of an edited Hindi memo's kept edit and its
+// original it shows. Nothing is replaced; the choice syncs.
+export const setTranscriptView = (id: string, view: "edit" | "original") =>
+  invoke<TesseractObject>("set_transcript_view", { id, view });
+
+// v0.37 (ADR-0058, 2026-12-08): "Transcribe again" on an incomplete memo — the desktop's own
+// Whisper on the recording the phone uploaded. The job replaces the cut-short words and
+// clears the Incomplete mark; errors when the recording isn't on the desktop yet.
+export const transcribeMemoAgain = (id: string) => invoke<void>("transcribe_memo_again", { id });
 
 // --- Timings for older memos (v0.31.31, ADR-0054, `memo_timings`) ---
 
@@ -477,15 +501,14 @@ export const listSlots = () => invoke<SlotInfo[]>("list_slots");
 export const downloadModel = (slot: string, modelId: string) =>
   invoke<void>("download_model", { slot, modelId });
 
-// Fetches the llama-server binary at runtime (latest llama.cpp Windows Vulkan
-// build) into {app_data}/bin — the in-app equivalent of fetch-llama-server.ps1.
+// Fetches the llama-server binary at runtime (the pinned, hash-checked llama.cpp
+// Windows Vulkan build, `ai/catalog.rs`) into {ai_root}/bin/llama.
 // Progress arrives on "model-download-progress" keyed slot="server".
 export const downloadLlamaServer = () => invoke<void>("download_llama_server");
 
-// v0.28 (ADR-0044): fetches whisper.cpp's whisper-server into the same {app_data}/bin.
-// NOT the same release shape as llama.cpp — whisper.cpp's semver tags carry no
-// assets at all and the binaries live on its nightly b#### tags, which is why the
-// Rust side scans /releases rather than asking for /releases/latest.
+// v0.28 (ADR-0044): fetches whisper.cpp's whisper-server into {ai_root}/bin/whisper —
+// since one-tap AI setup the pinned cuBLAS build on an NVIDIA machine, the CPU build
+// elsewhere, each checked against its sha256 before it is unpacked.
 // Progress arrives on "model-download-progress" keyed slot="server".
 export const downloadWhisperServer = () => invoke<void>("download_whisper_server");
 
@@ -497,6 +520,57 @@ export const deleteModel = (slot: string, modelId: string) =>
 // the partial file, and the download_* promise rejects with an "aborted" error.
 export const cancelDownload = (slot: string, modelId: string) =>
   invoke<void>("cancel_download", { slot, modelId });
+
+// --- One-tap AI setup (Windows) ---
+//
+// The desktop's model bundle (missing runtimes + each slot's recommended model) as one
+// app-lifetime install in Rust (`ai/setup.rs`), shared by first run and Settings. It
+// keeps running when the screen that started it goes away. The per-file progress
+// still arrives on "model-download-progress", so each Settings row shows its own bar.
+
+export type AiSetupItemState =
+  | "installed"
+  | "waiting"
+  | "downloading"
+  | "verifying"
+  | "done"
+  | "failed"
+  | "stopped";
+
+export interface AiSetupItem {
+  /** `"{slot}:{id}"`, the progress-channel key — e.g. `"server:llama-server"`. */
+  key: string;
+  kind: "runtime" | "model";
+  slot: string;
+  id: string;
+  label: string;
+  bytes: number;
+  remaining: number;
+  state: AiSetupItemState;
+  error: string | null;
+}
+
+export type AiSetupPhase = "idle" | "running" | "stopping" | "done" | "failed" | "stopped";
+
+export interface AiSetupStatus {
+  /** False off Windows: there is no verified runtime installer there yet. */
+  supported: boolean;
+  phase: AiSetupPhase;
+  items: AiSetupItem[];
+  remainingBytes: number;
+  neededBytes: number;
+  freeBytes: number | null;
+  runDownloaded: number;
+  runTotal: number;
+  current: string | null;
+  error: string | null;
+}
+
+export const AI_SETUP_EVENT = "ai-setup-status";
+export const aiSetupStatus = () => invoke<AiSetupStatus>("ai_setup_status");
+/** Starts, resumes or retries; returns at once. Rejects with the reason (disk space). */
+export const startAiSetup = () => invoke<AiSetupStatus>("start_ai_setup");
+export const stopAiSetup = () => invoke<AiSetupStatus>("stop_ai_setup");
 
 export const pendingJobsCount = () => invoke<number>("pending_jobs_count");
 
@@ -754,6 +828,12 @@ export interface VaultConfig {
   // "both". The phone can change it too (`PUT /settings/transcription-mode`), which
   // arrives here as `SETTINGS_CHANGED_EVENT`.
   transcriptionMode: TranscriptionMode;
+  // v0.37 (ADR-0058, 2026-12-08): when an incomplete phone transcript is kept as it is.
+  // Vault-level like `transcriptionMode`; the phone can change it too.
+  partialAcceptAfter: PartialAcceptAfter;
+  // v0.37.1 (ADR-0060, 2026-12-10): the script a Hindi transcript is shown in, "latin" (the
+  // default) or "devanagari". Vault-level; the phone can change it too.
+  hindiScript: HindiScript;
   // v0.35 (ADR-0055): days of Note version history kept — 7, 30, 90, 365, or null for
   // forever. Default 30.
   versionHistoryDays: number | null;
@@ -786,6 +866,8 @@ export interface SettingsPatch {
   canvasOpenMode?: CanvasOpenMode; // v0.30.7 — anything else is refused
   canvasReadableZoom?: number; // v0.30.7 — clamped to 0.2–1 in Rust
   transcriptionMode?: TranscriptionMode; // v0.31.11, ADR-0050 — anything else is refused
+  partialAcceptAfter?: PartialAcceptAfter; // v0.37 — anything else is refused
+  hindiScript?: HindiScript; // v0.37.1 — anything else is refused; re-derives every Hindi memo
   versionHistoryDays?: number | null; // v0.35, ADR-0055 — 7/30/90/365 or null; anything else is refused
 }
 

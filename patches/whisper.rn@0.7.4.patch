@@ -1,40 +1,166 @@
 diff --git a/cpp/jsi/RNWhisperJSI.cpp b/cpp/jsi/RNWhisperJSI.cpp
-index ac3403e283ec724e97dfb1f99c0e9158a36599e0..c533cef76e45f9dba8fd8a81db39b7f08e230567 100644
+index ac3403e..430c89f 100644
 --- a/cpp/jsi/RNWhisperJSI.cpp
 +++ b/cpp/jsi/RNWhisperJSI.cpp
-@@ -888,6 +888,9 @@
+@@ -888,6 +888,13 @@ TranscribeConfig createTranscribeConfig(
      config.params.max_len = getIntProperty(runtime, options, "maxLen", config.params.max_len);
      config.params.n_max_text_ctx =
          getIntProperty(runtime, options, "maxContext", config.params.n_max_text_ctx);
 +    // Tesseract patch: whisper.cpp's audio_ctx (0 = the model default, a full 30 s window).
 +    config.params.audio_ctx =
 +        getIntProperty(runtime, options, "audioCtx", config.params.audio_ctx);
++    // Tesseract patch: decode without timestamp tokens (one segment per 30 s window). Some
++    // fine-tunes garble each window's first word in timestamp mode; the lab measures both.
++    config.params.no_timestamps =
++        getBoolProperty(runtime, options, "noTimestamps", config.params.no_timestamps);
      config.params.offset_ms =
          getIntProperty(runtime, options, "offset", config.params.offset_ms);
      config.params.duration_ms =
+@@ -1332,6 +1339,91 @@ std::vector<float> readWaveAudio(const std::string &pathOrBase64) {
+     return decodeWaveBytes(rnwhisper_jsi::hostLoadFileBytes(pathOrBase64));
+ }
+ 
++// Tesseract patch: whisper.cpp returns segment text as raw token bytes, and Whisper's
++// byte-level BPE can split a multi-byte character (every Devanagari letter is three
++// bytes) across tokens, so a segment can start or end mid-character. Hermes'
++// createFromUtf8 stops converting at the first ill-formed byte (LLVM ConvertUTF8toUTF16
++// with IgnoreInputErrors), so one stray byte at the start of a segment blanked that
++// segment and the joined `result`. readSegments moves a character split across a segment
++// boundary whole into the later segment and drops any byte that is still not part of a
++// well-formed sequence. Well-formed text passes through unchanged.
++
++// Length of the well-formed UTF-8 sequence at p (Unicode Table 3-7, the rules LLVM's
++// isLegalUTF8 applies), or 0 if it is ill-formed or runs past end.
++size_t utf8SequenceLength(const unsigned char *p, const unsigned char *end) {
++    const unsigned char c = p[0];
++    if (c < 0x80) {
++        return 1;
++    }
++    size_t length = 0;
++    unsigned char low = 0x80;
++    unsigned char high = 0xBF;
++    if (c >= 0xC2 && c <= 0xDF) {
++        length = 2;
++    } else if (c == 0xE0) {
++        length = 3;
++        low = 0xA0;
++    } else if ((c >= 0xE1 && c <= 0xEC) || c == 0xEE || c == 0xEF) {
++        length = 3;
++    } else if (c == 0xED) {
++        length = 3;
++        high = 0x9F;
++    } else if (c == 0xF0) {
++        length = 4;
++        low = 0x90;
++    } else if (c >= 0xF1 && c <= 0xF3) {
++        length = 4;
++    } else if (c == 0xF4) {
++        length = 4;
++        high = 0x8F;
++    } else {
++        return 0;
++    }
++    if (static_cast<size_t>(end - p) < length || p[1] < low || p[1] > high) {
++        return 0;
++    }
++    for (size_t i = 2; i < length; ++i) {
++        if (p[i] < 0x80 || p[i] > 0xBF) {
++            return 0;
++        }
++    }
++    return length;
++}
++
++// Bytes at the end of text that begin a multi-byte character without finishing it.
++size_t utf8IncompleteTail(const std::string &text) {
++    const size_t size = text.size();
++    for (size_t back = 1; back <= 3 && back <= size; ++back) {
++        const unsigned char c = static_cast<unsigned char>(text[size - back]);
++        if (c >= 0x80 && c <= 0xBF) {
++            continue;
++        }
++        size_t need = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC2 ? 2 : 1;
++        if (c >= 0xF5 || (c >= 0x80 && c < 0xC2)) {
++            need = 1;
++        }
++        return need > back ? back : 0;
++    }
++    return 0;
++}
++
++std::string utf8DropIllFormed(const std::string &text) {
++    std::string out;
++    out.reserve(text.size());
++    const unsigned char *p = reinterpret_cast<const unsigned char *>(text.data());
++    const unsigned char *end = p + text.size();
++    while (p < end) {
++        const size_t length = utf8SequenceLength(p, end);
++        if (length == 0) {
++            ++p;
++            continue;
++        }
++        out.append(reinterpret_cast<const char *>(p), length);
++        p += length;
++    }
++    return out;
++}
++
+ std::vector<SegmentData> readSegments(
+     whisper_context *context,
+     int start,
+@@ -1344,8 +1436,24 @@ std::vector<SegmentData> readSegments(
+     }
+ 
+     segments.reserve(static_cast<size_t>(count - start));
++    // Tesseract patch: a character split across a segment boundary moves into the later
++    // segment. A callback reading only the newest segments replays the carry over the
++    // segments before them, so a character whose lead bytes sit two or more segments back
++    // (or behind an empty segment) is rebuilt exactly as the final read rebuilds it.
++    std::string carry;
++    for (int index = 0; index < start; ++index) {
++        const std::string text = carry + whisper_full_get_segment_text(context, index);
++        carry = text.substr(text.size() - utf8IncompleteTail(text));
++    }
+     for (int index = start; index < count; ++index) {
+-        std::string text = whisper_full_get_segment_text(context, index);
++        std::string text = carry + whisper_full_get_segment_text(context, index);
++        carry.clear();
++        if (index + 1 < count) {
++            const size_t tail = utf8IncompleteTail(text);
++            carry = text.substr(text.size() - tail);
++            text.resize(text.size() - tail);
++        }
++        text = utf8DropIllFormed(text);
+         if (tdrzEnable && whisper_full_get_segment_speaker_turn_next(context, index)) {
+             text += " [SPEAKER_TURN]";
+         }
 diff --git a/lib/typescript/NativeRNWhisper.d.ts b/lib/typescript/NativeRNWhisper.d.ts
-index 0d1a41b4fbe0d302b9ad3ce8461322f9e04ecddf..9500b9697d5623f05e74621a6f63257a86077ef1 100644
+index 0d1a41b..ed6d031 100644
 --- a/lib/typescript/NativeRNWhisper.d.ts
 +++ b/lib/typescript/NativeRNWhisper.d.ts
-@@ -10,6 +10,8 @@
+@@ -10,6 +10,10 @@ export type TranscribeOptions = {
      nProcessors?: number;
      /** Maximum number of text context tokens to store */
      maxContext?: number;
 +    /** Audio context size (0 = the full 30 s window); smaller encodes short clips faster */
 +    audioCtx?: number;
++    /** Decode without timestamp tokens: one segment per 30 s window */
++    noTimestamps?: boolean;
      /** Maximum segment length in characters */
      maxLen?: number;
      /** Enable token-level timestamps */
 diff --git a/src/NativeRNWhisper.ts b/src/NativeRNWhisper.ts
-index 61250ef5754900744f342d52f3e3883ed48d064e..dcbe35f7b5db3307135657468bc33b88d1c31afd 100644
+index 61250ef..30b0453 100644
 --- a/src/NativeRNWhisper.ts
 +++ b/src/NativeRNWhisper.ts
-@@ -13,6 +13,8 @@
+@@ -13,6 +13,10 @@ export type TranscribeOptions = {
    nProcessors?: number
    /** Maximum number of text context tokens to store */
    maxContext?: number
 +  /** Audio context size (0 = the full 30 s window); smaller encodes short clips faster */
 +  audioCtx?: number
++  /** Decode without timestamp tokens: one segment per 30 s window */
++  noTimestamps?: boolean
    /** Maximum segment length in characters */
    maxLen?: number
    /** Enable token-level timestamps */

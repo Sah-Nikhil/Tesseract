@@ -41,6 +41,8 @@ export interface SegmentedProps<T extends string> {
   value: T;
   onChange: (value: T) => void;
   className?: string;
+  /** v0.37: shown dimmed and ignores taps (AI setup while memos still transcribe). */
+  disabled?: boolean;
 }
 
 export function Segmented<T extends string>({
@@ -48,6 +50,7 @@ export function Segmented<T extends string>({
   value,
   onChange,
   className,
+  disabled = false,
 }: SegmentedProps<T>) {
   // Measured rather than assumed: the segments are equal-width, but the track's
   // own width depends on its parent, and reading it during render would be a
@@ -80,16 +83,10 @@ export function Segmented<T extends string>({
   });
 
   return (
-    // v0.24.1: the track was `bg-muted` (#222222) and the indicator
-    // `bg-surface-floating` (#23211f) — one value step apart, so the whole control
-    // read as a single flat shape with no visible selection. A segmented control
-    // only works if the track is clearly RECESSED relative to the thing sliding in
-    // it, so the track is now the app's darkest ground and the indicator keeps its
-    // lit top edge like every other raised object.
     <View
       onLayout={onLayout}
       className={cn('flex-row p-[3px]', isDark ? 'bg-muted' : 'bg-secondary')}
-      style={{ borderRadius: RADIUS.pill }}
+      style={{ borderRadius: RADIUS.pill, opacity: disabled ? 0.45 : 1 }}
     >
       {segmentWidth > 0 ? (
         <Animated.View
@@ -103,7 +100,8 @@ export function Segmented<T extends string>({
               ...(isDark ? null : { borderTopWidth: 1, borderColor: tokens['hairline-top'] }),
               // `boxShadow`, never `elevation` (v0.31.32, see `castShadow`): the
               // indicator is a pill.
-              boxShadow: castShadow(tokens['hairline-bottom'], 0.4, 6, 1),            },
+              boxShadow: castShadow(tokens['hairline-bottom'], 0.4, 6, 1),
+            },
             indicatorStyle,
           ]}
         />
@@ -117,8 +115,9 @@ export function Segmented<T extends string>({
             onPress={() => {
               onChange(option.value);
             }}
+            disabled={disabled}
             accessibilityRole="button"
-            accessibilityState={{ selected: active }}
+            accessibilityState={{ selected: active, disabled }}
             android_ripple={null}
             // v0.30.4: each segment is ~32dp tall; padded vertically to 48dp. Not
             // sideways — the segments touch, so horizontal slop would steal taps

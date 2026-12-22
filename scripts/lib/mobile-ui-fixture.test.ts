@@ -50,6 +50,8 @@ describe("v0_35 the mobile UI fixture stays out of real builds", () => {
     expect(layout).toContain("usePipelineForegroundTrigger(splashDone && !UI_FIXTURE)");
     expect(layout).toContain("useSyncTrigger(splashDone && !UI_FIXTURE)");
     expect(layout).toContain("useCommandChannel(splashDone && !UI_FIXTURE)");
+    expect(layout).toContain("useAiSetupStart(splashDone && !UI_FIXTURE)");
+    expect(layout).toContain("useHindiScriptRederive(queryClient, splashDone && !UI_FIXTURE)");
   });
 
   it("v0_35 the fixture turns the network off before anything else", () => {

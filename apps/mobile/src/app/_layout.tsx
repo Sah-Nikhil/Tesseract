@@ -1,7 +1,7 @@
 import '@/global.css';
 
 import { useCallback, useEffect, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, StatusBar } from 'react-native';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
 import { useColorScheme } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -17,8 +17,10 @@ import { ThemePreferenceProvider, useThemeHydrated } from '@/lib/theme-preferenc
 import { PairingGate } from '@/components/pairing-gate';
 import { Splash } from '@/components/splash';
 import { runPipelineQueue } from '@/ai/pipeline';
+import { startAiSetup } from '@/ai/setup/setup';
 import { useCommandChannel } from '@/api/use-command-channel';
 import { useSyncTrigger } from '@/api/use-sync-trigger';
+import { useHindiScriptRederive } from '@/hooks/use-hindi-script-rederive';
 
 // v0.11: no auth (CONTEXT.md — single-user, one Vault; device pairing is the gate,
 // not identity, ADR-0011/v0.10 D2). `PairingGate` redirects to /pairing until the
@@ -73,6 +75,14 @@ function usePipelineForegroundTrigger(enabled: boolean) {
   }, [enabled]);
 }
 
+// One-tap AI setup: resume the model install queue (and a setup interrupted before it was
+// recorded) after the launch, never during it — the same gate as the queue and sync above.
+function useAiSetupStart(enabled: boolean) {
+  useEffect(() => {
+    if (enabled) startAiSetup();
+  }, [enabled]);
+}
+
 // v0.35: a test build for UI review screenshots, holding only invented data
 // (`mock/ui-fixture.ts`). Set by the test build script and nothing else; a test
 // (`scripts/lib/mobile-ui-fixture.test.ts`) checks that.
@@ -121,6 +131,7 @@ export default function RootLayout() {
   // `splashDone` cannot hang: `components/splash.tsx` carries an unconditional 6s
   // backstop, so this is a deferral with a ceiling, not a dependency.
   usePipelineForegroundTrigger(splashDone && !UI_FIXTURE);
+  useAiSetupStart(splashDone && !UI_FIXTURE);
   // Sync fix (post-v0.12): before this hook, on-capture was the ONLY sync
   // trigger — a capture made while the desktop was unreachable sat unpushed
   // until the next capture happened to retry it.
@@ -129,6 +140,8 @@ export default function RootLayout() {
   // `splashDone` for the same reason as the two triggers above — it is a held socket,
   // not a deadline, and nothing about it can matter before the app is on screen.
   useCommandChannel(splashDone && !UI_FIXTURE);
+  // v0.37.1 (ADR-0060, 2026-12-10): a change of the Hindi script reaches the memos on screen.
+  useHindiScriptRederive(queryClient, splashDone && !UI_FIXTURE);
 
   // v0.24.4: this used to `return null` until ready, which kept the bare native
   // splash on screen and — now that readiness includes the theme — would have
@@ -147,6 +160,16 @@ export default function RootLayout() {
         <ThemePreferenceProvider>
           <QueryClientProvider client={queryClient}>
             <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+              {/* The status bar's clock and icons follow the app's theme, not the phone's.
+                  Nothing set them before, so they kept the system's (white on a dark phone)
+                  and were unreadable on the light theme's near-white header (2026-12-12 phone
+                  check). Edge-to-edge draws the app under the bar, so only the icon colour
+                  matters; the bar itself stays transparent (styles.xml). */}
+              <StatusBar
+                barStyle={colorScheme === 'dark' ? 'light-content' : 'dark-content'}
+                translucent
+                backgroundColor="transparent"
+              />
               {/* v0.24 (ADR-0036): every `components/ui/sheet.tsx` Sheet portals
                   here. It must sit INSIDE GestureHandlerRootView (the sheet's
                   pan-to-dismiss is an RNGH gesture) and above the navigator, so a

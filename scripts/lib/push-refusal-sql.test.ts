@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 
 import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import { DROP_SENT_CLEAR_SQL } from "../../apps/mobile/src/db/bookmarkCommentSql";
-import { CLEAR_OBJECT_PUSH_SQL } from "../../apps/mobile/src/db/pushSql";
+import { acknowledgeObjectPush, CLEAR_OBJECT_PUSH_SQL } from "../../apps/mobile/src/db/pushSql";
 import {
   DELETE_PUSH_REFUSAL_SQL,
   GET_PUSH_REFUSAL_SQL,
@@ -94,6 +94,24 @@ describe("v0_35 round 12: the refusal record", () => {
     expect(read(db, "n1")).toBeNull();
     db.run("DELETE FROM objects WHERE id = 'n1'");
     expect(read(db, "n1")).toBeNull();
+  });
+
+  test("an old acknowledgement preserves the newer comment clear and refusal", async () => {
+    const db = phoneDb();
+    note(db, "n1", 200, 1);
+    db.run("INSERT INTO object_ext_bookmark (object_id, comment) VALUES ('n1', NULL)");
+    record(db, "n1", 200);
+    const execute = async (sql: string, params: (string | number)[]) => {
+      const result = db.query(sql).run(...params);
+      return { rowsAffected: result.changes };
+    };
+    await acknowledgeObjectPush(execute, "n1", 100);
+    expect(db.query("SELECT object_id FROM object_ext_bookmark WHERE object_id = 'n1'").get()).not.toBeNull();
+    expect(rawRecord(db, "n1")).not.toBeNull();
+    expect(db.query("SELECT needs_push FROM objects WHERE id = 'n1'").get()).toEqual({ needs_push: 1 });
+    await acknowledgeObjectPush(execute, "n1", 200);
+    expect(db.query("SELECT object_id FROM object_ext_bookmark WHERE object_id = 'n1'").get()).toBeNull();
+    expect(rawRecord(db, "n1")).toBeNull();
   });
 
   test("ends with the clear of a delivered push, in the same transaction, and with nothing else", () => {

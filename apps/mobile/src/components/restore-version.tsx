@@ -19,7 +19,8 @@ import type { TesseractObject } from '@tesseract/shared';
 import { View } from '@/tw';
 import { restoreNoteVersion } from '@/api/client';
 import { pushNoteNow } from '@/api/push-note';
-import { getDb } from '@/db';
+import { pairingForRun } from '@/api/sync';
+import { isCredentialCurrent } from '@/lib/pairing-store';
 import { applyRestoredNote, getNoteSyncState } from '@/db/queries';
 import { Button } from '@/components/ui/button';
 import { Sheet } from '@/components/ui/sheet';
@@ -43,19 +44,21 @@ type Step =
 function realDeps(
   noteId: string,
   versionId: string,
+  generation: number,
   cache: { seed: (local: TesseractObject) => void; forget: () => void },
 ): PhoneRestoreDeps {
+  const run = () => pairingForRun(generation);
   return {
     flushOpen: () => noteDrafts.flushOpen(noteId),
     whenClosed: () => noteDrafts.whenClosed(noteId),
-    loadNote: async () => getNoteSyncState(await getDb(), noteId),
-    pushPending: () => pushNoteNow(noteId),
-    restore: (modifiedAt) => restoreNoteVersion(noteId, versionId, modifiedAt),
+    loadNote: async () => getNoteSyncState((await run()).db, noteId),
+    pushPending: () => pushNoteNow(noteId, generation),
+    restore: (modifiedAt) => restoreNoteVersion(noteId, versionId, modifiedAt, generation),
     // One transaction for the check and the write, then a read-back (`applyRestoredNote`).
     // Also writes a 409's current row.
-    writeLocal: async (object) => applyRestoredNote(await getDb(), object),
-    seed: cache.seed,
-    forget: cache.forget,
+    writeLocal: async (object) => applyRestoredNote((await run()).db, object),
+    seed: (local) => { if (isCredentialCurrent(generation)) cache.seed(local); },
+    forget: () => { if (isCredentialCurrent(generation)) cache.forget(); },
   };
 }
 
@@ -73,7 +76,7 @@ function canRetry(result: Failure): boolean {
   }
 }
 
-export function RestoreVersionControl({ noteId, versionId }: { noteId: string; versionId: string }) {
+export function RestoreVersionControl({ noteId, versionId, generation }: { noteId: string; versionId: string; generation: number }) {
   const router = useRouter();
   const qc = useQueryClient();
   // A restore of this note may already be running (started before this screen was
@@ -116,10 +119,10 @@ export function RestoreVersionControl({ noteId, versionId }: { noteId: string; v
     let live = true;
     (running.promise as Promise<PhoneRestoreResult>).then(
       (result) => {
-        if (live) finish(result);
+        if (live && isCredentialCurrent(generation)) finish(result);
       },
       (e: unknown) => {
-        if (live) fail(e);
+        if (live && isCredentialCurrent(generation)) fail(e);
       },
     );
     return () => {
@@ -130,6 +133,10 @@ export function RestoreVersionControl({ noteId, versionId }: { noteId: string; v
   }, []);
 
   const restore = async () => {
+    if (!isCredentialCurrent(generation)) {
+      setStep({ kind: 'result', result: { kind: 'failed', reason: 'offline' } });
+      return;
+    }
     // `claimRestore` is the double-submit guard: a second call joins the first.
     setStep({ kind: 'working' });
     try {
@@ -137,7 +144,7 @@ export function RestoreVersionControl({ noteId, versionId }: { noteId: string; v
         noteWriteGate,
         noteId,
         versionId,
-        realDeps(noteId, versionId, {
+        realDeps(noteId, versionId, generation, {
           seed: (local) => qc.setQueryData(['note', noteId], local),
           // No verified row (or a restore that changed nothing): never let the body mount
           // from the cache. A reset, not a remove: the note screen's observer stays
@@ -145,9 +152,11 @@ export function RestoreVersionControl({ noteId, versionId }: { noteId: string; v
           forget: () => void qc.resetQueries({ queryKey: ['note', noteId], exact: true }),
         }),
       );
-      finish(result);
+      if (isCredentialCurrent(generation)) finish(result);
+      else setStep({ kind: 'result', result: { kind: 'failed', reason: 'offline' } });
     } catch (e) {
-      fail(e);
+      if (isCredentialCurrent(generation)) fail(e);
+      else setStep({ kind: 'result', result: { kind: 'failed', reason: 'offline' } });
     }
   };
 

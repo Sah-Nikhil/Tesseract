@@ -4,7 +4,7 @@
 // in jest). Applied in one transaction by `db/vault-switch.ts`, through `applyVaultSwitch`
 // below, which the SQL test drives too.
 
-import { PHONE_COPY_KEY_PREFIX, PHONE_COPY_RESCUE_KEY_PREFIX } from './phoneCopySql';
+import { COUNT_PHONE_COPIES_SQL, PHONE_COPY_KEY_PREFIX, PHONE_COPY_RESCUE_KEY_PREFIX } from './phoneCopySql';
 import { PUSH_REFUSAL_KEY_PREFIX } from './pushRefusalSql';
 import { rescuePhoneCopies, type SqlExec } from '../lib/phone-copy-rescue';
 
@@ -12,6 +12,53 @@ import { rescuePhoneCopies, type SqlExec } from '../lib/phone-copy-rescue';
  *  not in the pairing: a Disconnect or a revoke forgets the pairing, and the next pairing
  *  still has to know where the notes on the phone belong. */
 export const DATA_VAULT_KEY = 'tesseract.dataVaultId';
+
+/** Receipt for the pairing committed with the current Vault. */
+export const COMMITTED_PAIRING_KEY = 'tesseract.committedPairing';
+
+const SETTINGS_VAULT_ALIAS_PREFIX = 'tesseract.settingsVaultAlias.';
+
+/** A re-minted ID keeps the same settings records, including after leaving and returning. */
+export async function readVaultSettingScope(exec: SqlExec, vaultId: string): Promise<string> {
+  const { rows } = await exec('SELECT value FROM sync_meta WHERE key = ?', [SETTINGS_VAULT_ALIAS_PREFIX + vaultId]);
+  const scope = rows[0]?.value;
+  return typeof scope === 'string' && scope !== '' ? scope : vaultId;
+}
+
+export class VaultContentsChangedError extends Error {
+  constructor() {
+    super('The notes on this phone changed while pairing. Ask your desktop for a new code and scan it again.');
+  }
+}
+
+export interface VaultPairingChoiceSnapshot {
+  vaultId: string | null;
+  receipt: string | null;
+  unsent: readonly string[];
+}
+
+export async function readLocalVaultIdentity(exec: SqlExec): Promise<Omit<VaultPairingChoiceSnapshot, 'unsent'>> {
+  const { rows } = await exec('SELECT key, value FROM sync_meta WHERE key IN (?, ?)', [DATA_VAULT_KEY, COMMITTED_PAIRING_KEY]);
+  const get = (key: string) => rows.find((row) => row.key === key)?.value;
+  const vaultId = get(DATA_VAULT_KEY);
+  const receipt = get(COMMITTED_PAIRING_KEY);
+  return {
+    vaultId: typeof vaultId === 'string' && vaultId !== '' ? vaultId : null,
+    receipt: typeof receipt === 'string' ? receipt : null,
+  };
+}
+
+/** Snapshot the records whose only copy or latest revision may still be on this phone. */
+export async function unsentVaultSnapshot(exec: SqlExec): Promise<string[]> {
+  const { rows } = await exec(
+    `SELECT 'object' AS kind, id, CAST(modified_at AS TEXT) AS revision FROM objects WHERE needs_push = 1
+     UNION ALL SELECT 'file', id, file_path FROM attachments WHERE needs_push = 1
+     UNION ALL SELECT 'copy', key, value FROM sync_meta WHERE substr(key, 1, ?) = ?
+     ORDER BY kind, id`,
+    [PHONE_COPY_KEY_PREFIX.length, PHONE_COPY_KEY_PREFIX],
+  );
+  return rows.map(({ kind, id, revision }) => JSON.stringify([kind, id, revision]));
+}
 
 /** The `sync_meta` keys that describe the old Vault's sync and must not carry over: the
  *  pull cursor would skip most of the new Vault's history. */
@@ -73,6 +120,9 @@ export function vaultSwitchStatements(keepUnsent: boolean): string[] {
     `DELETE FROM collections`,
     `DELETE FROM relationships`,
     `DELETE FROM stream_tombstones`,
+    // v0.37.1 round 6 (review S-1): learned spellings belong to a Vault (synced through its
+    // desktop), so they go either way; unsent ones would otherwise be pushed into the new Vault.
+    `DELETE FROM romanize_overrides`,
     `DELETE FROM sync_meta WHERE key IN (${SYNC_STATE_KEYS.map((k) => `'${k}'`).join(', ')})`,
     ...(keepUnsent ? [] : [metaPrefixDelete(PHONE_COPY_KEY_PREFIX)]),
     metaPrefixDelete(PUSH_REFUSAL_KEY_PREFIX),
@@ -87,6 +137,18 @@ function metaPrefixDelete(prefix: string): string {
 /** Records the Vault the phone's notes now belong to. */
 export const SET_DATA_VAULT_SQL =
   'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
+
+/** An authenticated desktop re-minted the ID of the same Vault. Keep all of its data. */
+export async function applyVaultIdChange(exec: SqlExec, oldId: string, newId: string, receipt: string): Promise<void> {
+  const current = (await exec('SELECT value FROM sync_meta WHERE key = ?', [DATA_VAULT_KEY])).rows[0]?.value;
+  if (typeof current === 'string' && current !== '' && current !== oldId && current !== newId) {
+    throw new Error('Local notes belong to a different Vault');
+  }
+  const scope = await readVaultSettingScope(exec, oldId);
+  await exec(SET_DATA_VAULT_SQL, [SETTINGS_VAULT_ALIAS_PREFIX + newId, scope]);
+  await exec(SET_DATA_VAULT_SQL, [DATA_VAULT_KEY, newId]);
+  await exec(SET_DATA_VAULT_SQL, [COMMITTED_PAIRING_KEY, receipt]);
+}
 
 /**
  * The whole switch, inside the caller's transaction: read the files to remove, turn the
@@ -106,5 +168,36 @@ export async function applyVaultSwitch(
   if (keepUnsent) await rescuePhoneCopies(exec, { kind: 'vault-switch' }, { reason: 'vault-switch', ...opts });
   for (const sql of vaultSwitchStatements(keepUnsent)) await exec(sql);
   await exec(SET_DATA_VAULT_SQL, [DATA_VAULT_KEY, newVaultId]);
+  return files;
+}
+
+/** Apply the chosen Vault change and record its credential in the same transaction. */
+export async function applyVaultPairing(
+  exec: SqlExec,
+  vaultId: string,
+  keepUnsent: boolean | null,
+  opts: { deviceId: string; now: number; newId: () => string; confirmed?: VaultPairingChoiceSnapshot },
+): Promise<string[]> {
+  let files: string[] = [];
+  const existing = await readLocalVaultIdentity(exec);
+  if (keepUnsent === null) {
+    if (existing.vaultId !== vaultId) {
+      const objects = await exec('SELECT 1 FROM objects LIMIT 1');
+      const copies = await exec(COUNT_PHONE_COPIES_SQL);
+      if (objects.rows.length > 0 || Number(copies.rows[0]?.n) > 0) throw new VaultContentsChangedError();
+      // An empty phone may still have a previous Vault's cursor, vocabulary or overrides.
+      files = await applyVaultSwitch(exec, vaultId, false, opts);
+    }
+  } else {
+    if (!opts.confirmed || existing.vaultId !== opts.confirmed.vaultId || existing.receipt !== opts.confirmed.receipt) {
+      throw new VaultContentsChangedError();
+    }
+    // A newly captured or edited item needs its own choice before it can be dropped or moved.
+    const confirmed = new Set(opts.confirmed.unsent);
+    const pending = await unsentVaultSnapshot(exec);
+    if (pending.some((item) => !confirmed.has(item))) throw new VaultContentsChangedError();
+    files = await applyVaultSwitch(exec, vaultId, keepUnsent, opts);
+  }
+  await exec(SET_DATA_VAULT_SQL, [COMMITTED_PAIRING_KEY, opts.deviceId]);
   return files;
 }

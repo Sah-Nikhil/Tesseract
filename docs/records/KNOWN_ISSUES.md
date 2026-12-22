@@ -2829,6 +2829,19 @@ on the 28:30 memo (63%, twice, after a clean timestamps-off transcript), so long
 keep no timings. Not a transcript regression; a possible follow-up
 is a looser threshold or chunked alignment, which would need the user's decision.
 
+### whisper.rn dropped text after a stray byte (fixed in the patch, 2026-12-05)
+
+Found in the one-tap AI setup phone lab. IIT Madras's Hindi fine-tune of Whisper small
+(`wrn:whisper-hindi-small-q5_1`) came back empty on every short Hindi clip. whisper.cpp had
+decoded the words; its first token was a lone UTF-8 continuation byte, and Hermes'
+`jsi::String::createFromUtf8` (LLVM `ConvertUTF8toUTF16`, errors ignored) keeps only what it
+converted before the first ill-formed byte. A stock model hit it too: whisper small's 41 s Hindi
+clip lost its last word. Fixed in `patches/whisper.rn@0.7.4.patch` (`readSegments` repairs each
+segment; reviewed by GPT-6.2 Astra, native tests in the uncommitted scratch folder `tmp/whisperrn-utf8/harness/`); checked on
+the phone with the lab: IIT Madras's Hindi clips are no longer empty, and whisper small's
+transcripts are byte-identical except that word coming back. Not yet seen on a real memo. Lesson:
+a native string handed to JS must be valid UTF-8, or Hermes truncates it without an error.
+
 ## v0.34 — The note editor behaves like Obsidian (desktop)
 
 | Issue | Status | Detail |
@@ -2908,3 +2921,243 @@ is a looser threshold or chunked alignment, which would need the user's decision
 | **An `.excalidraw` file dropped from Explorer isn't opened** | ⚪ Minor, open | With `dragDropEnabled` on, Excalidraw never sees an OS drop, so a scene or library file dropped from Explorer is named in the "Not added" toast instead. PNGs and SVGs exported with their scene do load. |
 | **A drawing image dropped on a drawing replaces its scene** | ⚪ Accepted (Excalidraw's behaviour) → superseded by the user's decision of 2026-12-09 (fix round 6) | As Excalidraw's own load does; Undo brings the old shapes back. Since fix round 5 the old photos stay loaded, so they no longer show as placeholders after Undo. **Fix round 6:** round 5 made this reachable from Explorer, and drawings have no version history, so the user decided (plan § Decisions, 2026-12-09): when the open drawing has live shapes, the editor asks "Replace this drawing?" — Replace / Add as photo (stored first, like any photo) / Cancel. An empty drawing is replaced without asking. Explorer and HTML drops both ask (`sceneDropNeedsAsking`, `sceneDropStep`). |
 | **Insights "Merge" failed on two drawings and moved a drawing's photos away** | ✅ Fixed (fix round 6, test `v0_39_merge_objects_leaves_drawing_picture_and_photos_with_the_loser`) | Review r5 F1. `merge_objects` moved every attachment of the loser, so two rendered drawings hit migration 0026's unique indexes (`UNIQUE constraint failed: attachments.object_id`) and could never be merged, and a drawing merged into a note lost its photos (empty placeholders after a restore from the Trash). A drawing's picture and photo rows now stay with the loser, so they come back on restore and go on purge. |
+
+## 2026-12-11 — A re-chosen setting value keeps its old time (desktop, transcription mode and incomplete threshold; open)
+
+Found by the v0.37.1 re-check review (`tmp/review-v0.37.1-recheck.md`, limit 2), present since
+v0.31.22. `vault::setting_change_wins` refuses a change whose value equals the stored one, so a
+phone that chooses A, then B, then A again offline has its final A acknowledged with the old
+time; another phone's delayed older choice of B then wins. Needs two paired phones and a delayed
+choice; the result is a visible, correctable setting, no data loss. The Hindi script setting was
+moved to the newer-time-is-stored rule in v0.37.1 fix round 1 (`hindi_script_update`); the
+transcription mode and `partialAcceptAfter` should follow it.
+
+## 2026-12-13 — Learned spellings: what round 6 left open (v0.37.1; open, by design)
+
+From the round-3 review (`tmp/review-v0.37.1-round3.md`), recorded rather than fixed:
+
+- **A word re-learned with a different spelling still drops an original on an older echo
+  (S-2 remainder, and R2-1).** `represents` now accepts, word by word, the Devanagari, the
+  spelling with or without the current learned spellings, and the romanizer before round 5's
+  loanwords. A word's *earlier* learned spelling is not kept, so a memo shown with "cupon" and
+  echoed by a peer that knows nothing of originals, after the word was re-learned as "coupon",
+  is read as new words and its original is dropped (its words survive). The same holds for a
+  future `ROMANIZER_REVISION` beyond the forms listed. Fix if it matters: keep a
+  `previous_latin` per word.
+- **A learned spelling is per word, so homographs share it (N-1 remainder).** "पूजा" kept as
+  "Pooja" (a name) also spells "पूजा" (worship); a name at the start of a memo is offered in lower
+  case ("pooja"), because the opening capital can't be told from the user's. Inherent to a
+  word → spelling map; the question shows the spelling before anything is kept.
+- **The learning classifier misses some real spelling fixes.** On its cases, 11 of 50 spelling
+  fixes are not offered (English loanwords the loanword layer gets wrong in another way, a
+  renamed place like Gurgaon, a vowel-length-only fix like laal → lal, a final schwa like fikra
+  → fikr). Nothing is learned for them; the user's edit still stands in that memo.
+
+## 2026-12-13 — Learned spellings after round 7 (v0.37.1; updates the entry above)
+
+The review of rounds 4–6 (`tmp/review-v0.37.1-rounds4-6.md`) found two more ways an echo erased
+an original and that learning or deleting a spelling still respelled existing memos; round 7
+fixed both (pinned spellings per memo; an echo of words the device already has keeps the
+original). What stays open:
+
+- **An echo of words neither device still has.** If a memo's words changed on this device
+  after the peer last saw them, and the peer then echoes its older words spelled with a
+  spelling the memo's original never pinned, the echo is read as new words and the original
+  goes (the words survive). Needs an older peer plus a later edit here; the user's kept edit
+  and the current transcript are both recognised.
+- **Memos transcribed in rounds 3–6** carry no pinned spellings; the one full re-derive after
+  this update (`ROMANIZER_REVISION` 4) spells them with none. Test builds only.
+- **The Hindi common-word guard costs some recall**: an English loanword that is also common in
+  Hindi subtitles and is not trusted, marked or long stays phonetic (dev recall 97.0 → 95.1 %,
+  held out 87.5 → 85.9 %); "नर्सरी" now reads "narsari". Growing the trusted list fixes such
+  words one by one.
+- **Phone timings unmeasured (review N-5):** the learning alignment and the first loanword
+  lookup were measured on the desktop's Bun only (the lookup's index about 160 ms once; a
+  2,500-word edit changed at both ends about 106 ms); Hermes on a phone is slower and was not
+  measured.
+
+## 2026-12-13 — Originals after round 8 (v0.37.1; updates the two entries above)
+
+Round 8 (`tmp/review-v0.37.1-round7.md`) settled the echo question by the user's principle: a
+peer never deletes an original; words that don't match it keep it, marked stale
+(`transcript_original_stale`). The round-7 open item "an echo of words neither device still has"
+no longer loses anything: such an echo marks the original stale and the memo shows the echoed
+words. What stays open:
+
+- **A stale mark is sticky.** Once marked, only an original a peer carries or this device's own
+  new transcript clears it; the same words coming back later do not. A stale memo shows the words
+  it was sent and stops following the Hindi script setting until it is transcribed again. By
+  design (no comparison decides that words are "back").
+- **Possible false stale on timings.** ~~Lines added to words that had none marked the original
+  stale.~~ Fixed in round 9: a timing fill keeps it current and times an untimed original. Still
+  stale: other times on lines this device already had (that is how a re-transcription with the
+  same words looks).
+- **Round-6 and round-7 test builds** still delete their own copy of an original on words they
+  don't recognise (their code). A round-8 device keeps its copy and serves it again only once a
+  later original arrives. Test builds only; release 0.17.0 knows nothing of originals.
+- **The desktop's own Latin-only re-transcription** stores no original (its own new transcript,
+  not a peer's): the phone keeps its older original, marked stale.
+- **The Hindi common-word guard's rule** (trusted, ॉ/ॅ, or five strong consonants) is still the
+  user's call; round 8 kept it and moved the ॉ words whose sound-alike was wrong to the curated
+  table (कॉलर, हॉस्टल, स्क्रॉल, डॉन, कॉम, वॉल्ट, फॉक्स, क्लॉस, स्ट्रॉस, वॉन). Other marked words
+  in the frequency list (72 still matched through the exception) were read through and left.
+- **The phone's stale note** was not seen on a phone (no ADB run this round); the desktop's was
+  rendered by the visual suite.
+
+## 2026-12-13 — Originals after round 9 (v0.37.1; updates the entry above)
+
+Round 9 (`tmp/review-v0.37.1-round8.md`) closed the paths the write audit found: a type change, a
+peer `PATCH`, a timing fill, an equal-version explicit original, the Incomplete mark beside a
+retained original, and a phone's first sync. What stays open:
+
+- **Lines spread by proportion.** ~~An untimed original that takes a peer's lines gets its words
+  spread over them in proportion to each line's word count; exact when the counts agree, off by a
+  word near a line break when a loanword phrase ("चैट जीपीटी" → "ChatGPT") changes the count.~~
+  Fixed in round 10: lines are matched to the words they show (entry below).
+- **A note that was a voice memo** keeps the memo's transcript columns on the row, unused. If it
+  later arrives as a voice memo again, its words decide (current or stale) as for any push.
+  Round 10: the note's own body no longer counts as an echo of the transcript (entry below).
+- **A stale mark without an original** (a phone that never had one) is shown and pushed but
+  explains an original kept on the desktop only.
+- **Mixed versions** (traced from the old source by the reviewer, not run): a round-8 or round-9
+  phone pushing a stale original to a round-6/7 desktop build can still lose that desktop's copy
+  on new words, and round 7 can restore old timings on matching words. Test builds only. Since
+  round 10 a round-10 build refuses every build before it (ADR-0059); this remains only between
+  two pre-round-10 test builds.
+
+## 2026-12-14 — Sync protocol gate and originals after round 10 (v0.37.1; updates the entry above)
+
+Round 10 (`tmp/review-v0.37.1-round9.md`, then the review of round 10's first pass) made sync
+require the same sync protocol on both sides (ADR-0059) and fixed every finding of both reviews:
+
+| Issue | Status |
+|---|---|
+| Round-9 review 1: an obsolete push's kept-edit recovery replaced the saved original | ✅ Fixed (needs a words version at least the stored one) |
+| Round-9 review 2: a memo returning from a note re-derived the old original over the note's words | ✅ Fixed, both platforms (the note's body is no echo) |
+| Round-9 review 3: a timing fill around a loanword phrase lost every time | ✅ Fixed, both platforms (lines matched to the words they show; else untimed) |
+| Round-9 review 4: a stale original hid a new Incomplete transcript | ✅ Fixed (only a current original is compared) |
+| Round-10 review 1: a late `/health` answer reopened the phone's gate | ✅ Fixed (the answer is bound to its route and send order) |
+| Round-10 review 2: a phone hand edit's words and kept edit were two writes | ✅ Fixed (one statement) |
+| Round-10 review 3: an unversioned phone edit replaced a newer desktop edit | ✅ Fixed (the desktop's words stay; the phone's become a Note) |
+| Round-10 review 4: the desktop showed a paused phone as "sync failed" | ✅ Fixed (paused, amber, the whole sentence) |
+| Round-10 review 5: nothing told users to update both apps | ✅ Fixed in `release.yml` (no release has been made with it yet) |
+
+All of the above are proven by automated tests only. What stays open:
+
+- **Every released pair pauses.** A 0.17.0 (or older) phone or desktop paired with a round-10
+  build stops syncing until both are updated. Nothing is lost on either side, but an older phone
+  can only say "API error 426"; the desktop's Settings → Phone sync and Inbox pill are where the
+  explanation is. The release page now says to update both; no release carrying it exists yet.
+- **An edit that waited across the update becomes a Note when it competes.** A hand edit made on a
+  0.17.0 (or older) phone and not yet pushed goes out with no words version after the update. If
+  the desktop holds a different hand edit of the same memo, the memo keeps the desktop's words and
+  the phone's words arrive as a Note titled "Phone edit not applied: <memo title>". The user
+  approved preventing the loss; a Note is this round's reversible choice (the user copies the words
+  back and deletes it) and can be revisited. The case where the phone's edit really was newer
+  therefore needs a manual step. A Note the user deletes is not made again for the same words.
+- **Not checked on a device.** The gate is tested through real HTTP requests against the
+  production gate function, the phone's pure rules and source scans; no released build, test APK
+  or TesseractTest desktop has been run against it, and neither app's paused UI has been rendered
+  (`mobile_test.md` / `user_test.md` § v0.37.1 round 10).
+- **Same protocol number, different commits.** Test builds on protocol 1 built from different
+  commits are not told apart; the number protects released pairs only if every data-affecting wire
+  change raises it.
+- **Older-peer compatibility code stays** (ADR-0059 decision 7) until the gate is proven on
+  devices; it is now reachable only between builds on the same protocol, plus the unversioned
+  edit above.
+
+## 2026-12-14 — After the recheck of round 10 (v0.37.1 round 11; updates the entry above)
+
+The recheck of round 10 (GPT-6.2 Sol) reproduced eight problems; round 11 fixed each, every one
+first reproduced by a test that failed:
+
+| Issue | Status |
+|---|---|
+| 1: a sync reply erased a hand edit saved while it was applied (and an interrupted run could leave an acknowledged memo unreconciled) | ✅ Fixed (guarded row write; the kept transcript applied and acknowledged in one transaction for the sent revision) |
+| 2: a late `/health` answer from the previous Vault reinstalled its route and token after re-pairing | ✅ Fixed (route, probe side effects, settings sends and unpairing bound to the pairing credential) |
+| 3: a refused unversioned edit still moved the transcript clock and cleared the view | ✅ Fixed (both kept) |
+| 4: a phone edit carrying the same original without lines erased the desktop's new timings | ✅ Fixed, both platforms |
+| 5: the kept-edit Note's retry key was its mutable title and body, shared across memos | ✅ Fixed (a receipt, desktop migration 0033) |
+| 6: a returning memo's kept edit counted as an echo of the old original | ✅ Fixed, both platforms |
+| 7: the desktop's own timing pass could still cut "ChatGPT" across two lines | ✅ Fixed (lines joined wherever an original's lines are shown; romanizer revision 5) |
+| 8: the release notice was missing from a hand-published release and said each device names the update | ✅ Fixed (one notice for both paths; says an older phone only shows "API error 426") |
+
+Still open (in addition to the entry above, which stands):
+
+- **Not checked on a device.** All of round 11 is proven by automated tests only
+  (`mobile_test.md` / `user_test.md` § v0.37.1 round 11). The re-pairing fix runs the production
+  API client with fetch, SecureStore and the native modules replaced, not on a phone.
+- **Other local writes than a transcript edit** (a rename, a pin, a note's body) still use a bare
+  op-sqlite `execute`, which can run inside a sync's open transaction. The guarded row write keeps
+  any of them from being overwritten (its flag is set before the write is checked), but if that
+  sync transaction then failed and rolled back, such a write would be rolled back with it. Only
+  the transcript edit was moved into its own transaction this round.
+- **A Note the user deleted for good is not made again**, by design (the receipt outlives it);
+  the refused words are then gone from the desktop unless the phone still shows them.
+
+## 2026-12-14 — After the review of round 11 (v0.37.1 round 12; updates the entries above)
+
+The review of round 11 (GPT-6.2 Sol) reproduced eight more problems; round 12 fixed each, every
+one first reproduced by a test that failed:
+
+| Issue | Status |
+|---|---|
+| 1: a rename, note body, bookmark comment or learned spelling saved during a sync joined the sync's open transaction and was undone when it failed; a pull landing between a note body and its push flag left the desktop's body marked as the phone's edit | ✅ Fixed (every write outside a transaction queues as its own; multi-statement saves commit with their revision). This closes round 11's open item on other local writes |
+| 2: a sync run that crossed a re-pair (Start fresh or not) wrote the old Vault's notes and cursor into the new Vault's database, replayed a restart retry under the new credential, and an old pairing-metadata read could write the previous token back | ✅ Fixed (each run's requests and writes bound to its pairing credential and Vault; answers after a re-pair refused; pairing-store changes take turns) |
+| 3: a kept-transcript answer re-created a row the phone had removed | ✅ Fixed (needs the row pending at the sent revision) |
+| 4: an unversioned repeat of the stored hand edit moved the words' version, so another phone's genuine edit was refused | ✅ Fixed (the version stays, both write paths) |
+| 5: a memo returning from a note kept the note's body (the old memo's `transcript_by = 'user'` survived the type change) | ✅ Fixed (transcript kept only memo to memo; a note's body pushed over a memo is taken too; the phone's pull takes the served owner the same way) |
+| 6: a write could reach a desktop rolled back to 0.17.0 at the same address and token | ✅ Fixed (a write, and a synced setting's send, re-reads `/health` unless read within 1 s; fails closed) |
+| 7: a phrase cut across three or more lines lost timed playback; the same original with `segments: []` erased stored lines | ✅ Fixed, both platforms (romanizer revision 5 hash updated; it had not shipped) |
+| 8: `bun run release --local` and releases-master mode A published without the paired-update notice | ✅ Fixed (`writeReleaseNotes`, the printed command and the doc pass `--notes-file`) |
+
+Still open (in addition to the entries above, which stand):
+
+- **Not checked on a device.** All of round 12 is proven by automated tests only
+  (`mobile_test.md` / `user_test.md` § v0.37.1 round 12). The write queue and the Vault binding run
+  the real phone SQL on an op-sqlite emulator (one bun:sqlite connection with op-sqlite's
+  transaction queue), not op-sqlite on Android.
+- **Reads during a sync see its uncommitted rows.** Only writes are queued; a screen that reads
+  while a sync transaction is open can show a pulled row that a failing sync then rolls back. The
+  next read shows the truth; nothing is written from such a read without its own transaction.
+- **One second of trust after a protocol check.** A write leans on a `/health` read made within
+  `WRITE_COMPAT_FRESH_MS` (1 s). A desktop replaced by a build without the sync protocol inside
+  that second would take the write; replacing a desktop takes far longer.
+- **An extra `/health` per write burst.** A push of many rows reads `/health` about once a second;
+  on a slow link the first sync after "Bring the unsent" takes somewhat longer.
+
+
+## 2026-12-16 — After the device run's fixes (v0.37.1 round 13)
+
+The device run of 2026-12-16 (`tmp/syncgate/device-checks/REPORT.md`) found five failures; round 13
+fixed four and explained the fifth's observation:
+
+| Issue | Status |
+|---|---|
+| F1: `scripts/api-smoke.ps1` sent no sync-protocol header and stopped at 426 | ✅ Fixed (reads the number and header from `sync-protocol.ts`); not yet run against a desktop |
+| F2: a plain Hindi memo with English + Hindi chosen was transcribed as Urdu, in Arabic script, and never romanized | ✅ Fixed (desktop: detection limited to the memo's languages; phone: decoded again in Hindi) |
+| F3: English words the recognizer spelled loosely stayed Hindi-looking ("klain", "set ap", "rikwarments", "chaat GPT") | ✅ Fixed for these by the near match and the phrase tables (the AI clean-up half is a separate branch) |
+| F4: a bookmark comment was lost on Back while typing | ✅ Fixed ("Save this comment?" before leaving) |
+| N1: Apply in Offline transcription started no download | Not a bug: "Transcribed by" was Desktop, which downloads nothing by design. The status now says so and how to start it |
+| F5: Hinglish lines not tappable | Not changed; re-check after "Memo timings" has run (the timing pass now uses Hindi for these memos) |
+
+Still open:
+
+- **Not checked on a device.** Round 13 is proven by automated tests only (`mobile_test.md` /
+  `user_test.md` § v0.37.1 round 13). The desktop's detection request was checked by hand against
+  the test desktop's whisper-server build with the real memo; the full job was not run.
+- **The phone pays a second pass.** whisper.rn cannot limit detection to the memo's languages, so a
+  memo Whisper hears as Urdu is transcribed twice on the phone. A transcribe.cpp model with no
+  language hint (Nemotron, hint mode `none`) cannot be told the language at all: if it ever wrote
+  Arabic script, the memo would stay that way.
+- **Detection reads the first 30 seconds.** A long memo that opens in English and turns to Hindi is
+  decoded in English, as Whisper's own `auto` did.
+- **The near match can still reach a rare Hindi word.** It never changes a word in the common-Hindi
+  list (12,035 words), and changes no word of the Hindi gold sets. Run over the common list with
+  that guard off, it would have changed 15 words, 7 of them Hindi (करें "current", इंसान
+  "innocent", अर्जुन "urgent"); a rarer Hindi word that sounds like a common English word can be
+  changed the same way. A wrong spelling can be fixed by hand and learned.
+- **"क्लेश" reads as "clash".** The phonetic match (layer 4, since round 5) already did this; round
+  13 did not change it.
+- **Device-run side observations not addressed:** the stale `voice_memo_recording` notification
+  (N2) and the desktop summary written from the pre-edit transcript (N4).

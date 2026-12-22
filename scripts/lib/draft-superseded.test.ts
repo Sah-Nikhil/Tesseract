@@ -23,7 +23,7 @@ function freshDb(): Database {
   const db = new Database(":memory:");
   db.run(`CREATE TABLE objects (
     id TEXT PRIMARY KEY, ai_title TEXT, ai_summary TEXT, ai_enriched_by TEXT,
-    needs_push INTEGER NOT NULL DEFAULT 0, pending_pipeline TEXT, draft_tags TEXT,
+    needs_push INTEGER NOT NULL DEFAULT 0, modified_at INTEGER NOT NULL DEFAULT 0, pending_pipeline TEXT, draft_tags TEXT,
     pipeline_error TEXT, pipeline_next_at INTEGER, pipeline_started_at INTEGER,
     pipeline_priority INTEGER, deleted_at INTEGER)`);
   db.run("CREATE TABLE tags (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE)");
@@ -75,7 +75,7 @@ describe("v0_30_6 draft superseded by the desktop", () => {
   test("v0_30_6 a draft that finishes after the desktop's title does not replace it", () => {
     const db = freshDb();
     insert(db, "m", "mold", "desktop", "Desktop title");
-    db.run(APPLY_MOLD_SQL, ["Phone draft", "Phone summary", '["test","memo"]', "m"]);
+    db.run(APPLY_MOLD_SQL, ["Phone draft", "Phone summary", '["test","memo"]', 1000, "m"]);
     expect(db.query("SELECT * FROM objects WHERE id = 'm'").get()).toMatchObject({
       ai_title: "Desktop title",
       ai_enriched_by: "desktop",
@@ -88,7 +88,7 @@ describe("v0_30_6 draft superseded by the desktop", () => {
   test("v0_30_6 a draft that finishes first is written as a mobile draft, as before", () => {
     const db = freshDb();
     insert(db, "m", "mold", null);
-    db.run(APPLY_MOLD_SQL, ["Phone draft", "Phone summary", '["test","memo"]', "m"]);
+    db.run(APPLY_MOLD_SQL, ["Phone draft", "Phone summary", '["test","memo"]', 1000, "m"]);
     expect(db.query("SELECT * FROM objects WHERE id = 'm'").get()).toMatchObject({
       ai_title: "Phone draft",
       ai_summary: "Phone summary",

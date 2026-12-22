@@ -199,9 +199,26 @@ export function captureTranscription(mode: TranscriptionMode, kind: CaptureKind)
  * every one of them final phone text with no desktop correction, which ADR-0050's "a mode
  * change never rewrites memos already captured" forbids.
  */
-export function transcriptByAfterPhone(mode: TranscriptionMode, audioCtx: number): 'mobile_draft' | null {
+export function transcriptByAfterPhone(
+  mode: TranscriptionMode,
+  audioCtx: number,
+  { incomplete = false }: { incomplete?: boolean } = {},
+): 'mobile_draft' | null {
   if (mode === 'phone') return null;
-  return isDraftWindow(audioCtx) ? 'mobile_draft' : null;
+  // v0.37: a decode that stopped early (transcribe.cpp `partial`) is not a complete transcript;
+  // in Both mode it is a draft the desktop replaces, like a short-window one. Phone mode has no
+  // replacement: the pipeline saves it with a mark instead (`keepsWavForRerun`).
+  return incomplete || isDraftWindow(audioCtx) ? 'mobile_draft' : null;
+}
+
+/**
+ * v0.37 (the user's decision of 2026-12-08): whether a transcript is saved with an
+ * "incomplete" mark, its WAV kept so the step can run again (`APPLY_INCOMPLETE_TRANSCRIPT_SQL`),
+ * instead of being applied normally. Only a cut-short transcript in Phone mode: in Both mode the
+ * desktop replaces the draft, and `desktop` mode never transcribes here.
+ */
+export function keepsWavForRerun(mode: TranscriptionMode, incomplete: boolean): boolean {
+  return incomplete && mode === 'phone';
 }
 
 /**
@@ -225,12 +242,47 @@ export function shouldDiscardWav(plan: CaptureTranscription, wavPath: string, au
 export function pushedTranscriptBy(
   type: ObjectType,
   transcriptBy: TranscriptBy | null | undefined,
-): { transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'user' } {
+  desktopTakesPartial = false,
+): { transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'user' | 'mobile_partial' } {
   if (type !== 'voice_memo') return {};
   if (transcriptBy === 'mobile_draft' || transcriptBy === 'desktop_pending' || transcriptBy === 'user') {
     return { transcriptBy };
   }
+  // v0.37 (ADR-0058, 2026-12-08): and the Incomplete mark, so the desktop shows the text
+  // labelled and makes no title or summary from it. Its absence later (complete or kept)
+  // clears it there.
+  // v0.37 (review of 2026-12-09, S4): only to a desktop that knows the mark
+  // (`desktopTakesPartialMark`). An older one stores `COALESCE(pushed, stored)` and could never
+  // clear it, so a memo completed or kept here would stay marked there — and on this phone's
+  // next pull. To such a desktop the text goes up as an ordinary final transcript, as before
+  // the mark existed.
+  if (transcriptBy === 'mobile_partial' && desktopTakesPartial) return { transcriptBy };
   return {};
+}
+
+/**
+ * v0.37 (review of 2026-12-09, S4): whether the desktop that answered `/health` understands
+ * the Incomplete mark. Every desktop that does serves `partialAcceptAfter` (the setting that
+ * clears it), and no older one does. An unparsed body says nothing, so it counts as no.
+ */
+export function desktopTakesPartialMark(health: { partialAcceptAfter?: unknown } | null | undefined): boolean {
+  return typeof health?.partialAcceptAfter === 'string';
+}
+
+/**
+ * v0.37 (review of 2026-12-09, N-a): the version of the words a push carries — only with a
+ * `'user'` transcript, and only when known (`transcript_edited_at`: this phone's edit, or the
+ * desktop's version it pulled). The desktop keeps its own later edit of the words against a
+ * push whose version is not newer, even when the push wins last-write-wins for a rename. An
+ * older desktop ignores the field.
+ */
+export function pushedTranscriptVersion(
+  type: ObjectType,
+  transcriptBy: TranscriptBy | null | undefined,
+  editedAt: number | null | undefined,
+): { transcriptVersion?: number } {
+  if (type !== 'voice_memo' || transcriptBy !== 'user') return {};
+  return typeof editedAt === 'number' && editedAt > 0 ? { transcriptVersion: editedAt } : {};
 }
 
 /**
@@ -261,8 +313,23 @@ export function pushedTranscriptSegments(
 export function desktopKeptItsTranscript(
   sent: TranscriptBy | null | undefined,
   stored: TranscriptBy | null | undefined,
+  sentContent?: string | null,
+  storedContent?: string | null,
 ): boolean {
+  // v0.37 (review of 2026-12-09, N-a): a 'user' push the desktop answered with other 'user'
+  // words: it kept its own newer edit (`transcriptVersion` not newer). Taken now, because the
+  // push may have won last-write-wins with this phone's clock and the pull's cursor may already
+  // be past the row.
+  if (stored === 'user' && sent === 'user') {
+    return sentContent !== undefined && storedContent !== undefined && sentContent !== storedContent;
+  }
   if (stored === 'user') return sent !== 'user';
+  // v0.37 (review of 2026-12-09, N1): and a `'desktop'` transcript after an unmarked push. The
+  // desktop's "Transcribe again" can land while this phone's complete re-run waits to push; the
+  // pull skips the unpushed row and moves its cursor past the desktop's write, and the desktop
+  // keeps its words against the push. Without this each device would show different complete
+  // text for good. A row taken here is skipped if it was changed again meanwhile (`needs_push`).
+  if (stored === 'desktop') return true;
   return sent != null && stored != null && stored !== sent;
 }
 
@@ -308,7 +375,7 @@ export interface TranscriptionModeStore {
   epoch(): number;
   /** A `/health` answer's mode, and when the desktop says it was chosen (v0.31.22).
    *  Resolves to the mode to `PUT`, or null. */
-  learn(fromDesktop: unknown, requestedAtEpoch: number, desktopChangedAt?: number): Promise<TranscriptionMode | null>;
+  learn(fromDesktop: unknown, requestedAtEpoch: number, desktopChangedAt?: number, isCurrent?: () => boolean): Promise<TranscriptionMode | null>;
   /** The outcome of a `PUT`, including the value the desktop kept (v0.31.22). */
   sent(mode: TranscriptionMode, outcome: SendOutcome): void;
 }
@@ -357,7 +424,7 @@ export function createTranscriptionModeStore(
         if (changedBy === 'desktop' && !stored.pending) return;
         set(stored.mode === state.mode && stored.pending === state.pending ? state : stored, false);
       })
-      .catch(() => {});
+      .catch(() => { hydration = null; });
     return hydration;
   };
 
@@ -387,8 +454,9 @@ export function createTranscriptionModeStore(
       set(next, true);
     },
     epoch: () => epoch,
-    async learn(fromDesktop, requestedAtEpoch, desktopChangedAt) {
+    async learn(fromDesktop, requestedAtEpoch, desktopChangedAt, isCurrent = () => true) {
       await ready();
+      if (!isCurrent()) return null;
       const { state: next, send } = reconcile(state, fromDesktop, desktopChangedAt);
       if (send !== null) return send;
       // Asked before the last local change was made or confirmed: the answer may be the

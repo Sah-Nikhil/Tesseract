@@ -55,6 +55,7 @@ import SearchPopup from "./components/SearchPopup";
 import ShortcutsHelp from "./components/ShortcutsHelp";
 import TextContextMenu from "./components/TextContextMenu";
 import PairingApprovalDialog from "./components/PairingApprovalDialog";
+import { AiSetupOffer } from "./components/AiSetup";
 import { useRetagRunWatcher } from "./components/RetagProgress";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "./lib/utils";
@@ -341,6 +342,9 @@ export default function App() {
   useEffect(() => {
     const un = listen(api.SETTINGS_CHANGED_EVENT, () => {
       void qc.invalidateQueries({ queryKey: ["settings"] });
+      // v0.37.1 (ADR-0060, 2026-12-10): the phone's change of the Hindi script re-derived memo
+      // transcripts in Rust; every open list and memo reads them again. Rare, so all of them.
+      void qc.invalidateQueries();
     });
     return () => void un.then((f) => f());
   }, [qc]);
@@ -382,6 +386,10 @@ export default function App() {
     });
     return () => void un.then((f) => f());
   }, [qc, setStack]);
+
+  // One-tap AI setup: where its offer and its outcome toasts send the user. Stable, so
+  // `AiSetupOffer`'s effect does not re-run on every render.
+  const openModelSettings = useCallback(() => setStack([{ kind: "settings", page: "models" }]), []);
 
   // v0.31.24: Folders reports what it shows, and the top stack entry keeps it, so Back
   // from a note opened inside a Collection returns to that Collection, not the root.
@@ -886,6 +894,9 @@ export default function App() {
           here for the same reason TextContextMenu is: it belongs to the app, not to
           a screen. The Rust side shows the window before emitting. */}
       <PairingApprovalDialog />
+      {/* One-tap AI setup (Windows): first run's offer, which FirstRun cannot show
+          because it unmounts once the Vault exists, and the run's outcome toasts. */}
+      <AiSetupOffer onOpenSettings={openModelSettings} />
       <Toaster position="bottom-center" />
     </div>
   );

@@ -404,16 +404,22 @@ pub fn enqueue_embed_image(conn: &Connection, object_id: &str) -> rusqlite::Resu
 /// v0.5: enqueue enrichment appropriate to the object's current state. Called on
 /// create/update alongside enqueue_embed, and by the backlog scan.
 pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Result<()> {
-    let row: Option<(String, Option<String>, Option<String>, Option<String>)> = conn
+    let row: Option<(String, Option<String>, Option<String>, Option<String>, Option<String>)> = conn
         .query_row(
-            "SELECT type, content, ai_title, ai_enriched_by FROM objects WHERE id = ?1 AND deleted_at IS NULL",
+            "SELECT type, content, ai_title, ai_enriched_by, transcript_by FROM objects WHERE id = ?1 AND deleted_at IS NULL",
             [object_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
-    let Some((type_, content, ai_title, ai_enriched_by)) = row else {
+    let Some((type_, content, ai_title, ai_enriched_by, transcript_by)) = row else {
         return Ok(());
     };
+    // v0.37 (ADR-0058, 2026-12-08): no title or summary from an incomplete phone transcript.
+    // Clearing the mark (complete re-run, "Keep this text", auto-accept, the desktop's own
+    // transcript) asks again.
+    if type_ == "voice_memo" && transcript_by.as_deref() == Some(PARTIAL_TRANSCRIPT) {
+        return Ok(());
+    }
     let has_content = content.as_deref().is_some_and(|c| !c.trim().is_empty());
 
     match type_.as_str() {
@@ -473,6 +479,115 @@ pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Resul
         insert_job(conn, object_id, "title_summary")?;
     }
     Ok(())
+}
+
+/// v0.37 (ADR-0058, 2026-12-08): `objects.transcript_by` of an incomplete Phone-mode
+/// transcript. While a memo carries it, no title or summary is made from its words.
+pub(crate) const PARTIAL_TRANSCRIPT: &str = "mobile_partial";
+
+/// v0.37: whether an Object already has an AI title (the refresh after a transcript change
+/// asks for a new one outright, because `enqueue_enrichment` skips titled memos).
+pub(crate) fn has_ai_title(conn: &Connection, object_id: &str) -> rusqlite::Result<bool> {
+    Ok(conn
+        .query_row("SELECT ai_title IS NOT NULL FROM objects WHERE id = ?1", [object_id], |r| r.get::<_, bool>(0))
+        .optional()?
+        .unwrap_or(false))
+}
+
+/// v0.37: a `title_summary` job claimed for a memo that is (again) Incomplete is finished
+/// without a call: its words are not final. Clearing the mark queues a new one.
+pub(crate) fn title_held_for_partial(conn: &Connection, object_id: &str) -> rusqlite::Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT type = 'voice_memo' AND transcript_by IS 'mobile_partial' FROM objects WHERE id = ?1",
+            [object_id],
+            |r| r.get::<_, bool>(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
+/// v0.37 (ADR-0058, 2026-12-08): keep incomplete phone transcripts nobody acted on.
+///
+/// A memo marked `'mobile_partial'` for at least `after_ms` (counted from
+/// `transcript_flagged_at`, when this desktop first saw the mark) is accepted as it is: the
+/// mark goes, `synced_at` moves so the phone pulls the cleared mark (phone-visible, not a
+/// content edit: the words don't change, ADR-0028), and its title and summary are queued.
+/// `after_ms = None` ("Never") does nothing. Returns the ids it accepted. Never fails the
+/// caller's loop over one row.
+pub(crate) fn accept_stale_partials(conn: &Connection, now: i64, after_ms: Option<i64>) -> Result<Vec<String>, String> {
+    // v0.37 (review of 2026-12-09, S4): a mark with no clock started — stored by a desktop
+    // older than migration 0027 (it kept a newer phone's mark), or a row from before the push
+    // stamped it — counts from now, so it is accepted one threshold after the upgrade instead of
+    // never. Also under "Never", so a later change of the setting counts from this first sight.
+    conn.execute(
+        "UPDATE objects SET transcript_flagged_at = ?1 \
+         WHERE transcript_by = 'mobile_partial' AND transcript_flagged_at IS NULL AND deleted_at IS NULL",
+        [now],
+    )
+    .map_err(|e| e.to_string())?;
+    let Some(after) = after_ms else {
+        return Ok(Vec::new());
+    };
+    let ids: Vec<String> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id FROM objects WHERE transcript_by = 'mobile_partial' AND deleted_at IS NULL \
+                 AND transcript_flagged_at IS NOT NULL AND transcript_flagged_at <= ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([now - after], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    let mut accepted = Vec::new();
+    for id in ids {
+        let watermark = crate::commands::objects::next_watermark(conn)?;
+        let n = conn
+            .execute(
+                "UPDATE objects SET transcript_by = NULL, transcript_flagged_at = NULL, synced_at = ?1 \
+                 WHERE id = ?2 AND transcript_by = 'mobile_partial'",
+                params![watermark, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if n > 0 {
+            let _ = enqueue_enrichment(conn, &id);
+            let _ = insert_job(conn, &id, "title_summary");
+            accepted.push(id);
+        }
+    }
+    Ok(accepted)
+}
+
+/// v0.37 (ADR-0058, 2026-12-08): the desktop's "Transcribe again" on an incomplete memo.
+/// Queues the ordinary `transcribe` job on the memo's uploaded recording; the job's
+/// `write_desktop_transcript` replaces the cut-short words with `'desktop'` ones, which clears
+/// the mark, and the title follows. Works while the phone is offline. A failed earlier job of
+/// the same memo is removed first, so the new one is not read as "already failed for good".
+/// Errors when the memo has no audio here (nothing to transcribe) or is not a voice memo.
+pub(crate) fn queue_retranscribe(conn: &Connection, object_id: &str) -> Result<(), String> {
+    let row: Option<(bool, bool)> = conn
+        .query_row(
+            "SELECT o.type = 'voice_memo' AND o.deleted_at IS NULL, \
+                    EXISTS (SELECT 1 FROM attachments a WHERE a.object_id = o.id \
+                            AND COALESCE(a.mime_type,'') LIKE 'audio/%') \
+             FROM objects o WHERE o.id = ?1",
+            [object_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match row {
+        None | Some((false, _)) => Err("only a voice memo can be transcribed again".to_string()),
+        Some((true, false)) => Err("this memo's recording has not reached the desktop yet".to_string()),
+        Some((true, true)) => {
+            conn.execute(
+                "DELETE FROM sync_jobs WHERE object_id = ?1 AND job_type = 'transcribe' AND status = 'failed'",
+                [object_id],
+            )
+            .map_err(|e| e.to_string())?;
+            insert_job(conn, object_id, "transcribe").map_err(|e| e.to_string())
+        }
+    }
 }
 
 /// v0.39: queue `caption` when a drawing's picture has no reading yet. Only the picture
@@ -695,6 +810,10 @@ fn claim_after(conn: &Connection, job_type: &str, cursor: &str, limit: usize) ->
 
 /// What `title_summary` sends the model for an Object: its embedding input, clipped.
 fn summary_input(conn: &Connection, obj_id: &str) -> rusqlite::Result<Option<String>> {
+    // Both dispatch and the final revision check must reject an incomplete transcript.
+    if title_held_for_partial(conn, obj_id)? {
+        return Ok(None);
+    }
     Ok(embed_input_for(conn, obj_id)?.map(|input| input.chars().take(12_000).collect()))
 }
 
@@ -946,6 +1065,18 @@ pub(crate) fn doc_paragraphs(content: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// v0.37.1: a memo whose `transcribe` job failed because the transcript stayed in the wrong
+/// script (`ai::scripts::wrong_script_message`). Nothing automatic transcribes it again — not the
+/// launch retry, not the backlog — only "Transcribe again" (`queue_retranscribe`), because the
+/// same model on the same audio writes the same text and the retry would hide the message while
+/// it ran. `?1` is `ai::scripts::WRONG_SCRIPT_PREFIX`; `{alias}` the `objects` row's alias.
+fn wrong_script_failed_sql(alias: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM sync_jobs w WHERE w.object_id = {alias}.id AND w.job_type = 'transcribe' \
+         AND w.status = 'failed' AND substr(COALESCE(w.last_error, ''), 1, length(?1)) = ?1)"
+    )
+}
+
 /// v0.28 (ADR-0043): enqueue `transcribe` for voice memos the phone cannot do.
 ///
 /// The desktop cannot see `wav_path` or `pending_pipeline` — both are mobile-local
@@ -957,18 +1088,22 @@ pub(crate) fn doc_paragraphs(content: &str) -> Vec<String> {
 /// `TRANSCRIBE_ABANDONED_AFTER_MS` is the guard, and it is a heuristic on purpose:
 /// see the constant for why six hours and why v0.29 replaces it with ADR-0043's
 /// explicit one-owner state.
+///
+/// v0.37.1: never a memo whose transcription stayed in the wrong script (`wrong_script_failed_sql`).
 pub fn enqueue_transcriptions(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
     let cutoff = now - config::TRANSCRIBE_ABANDONED_AFTER_MS;
     let ids: Vec<String> = {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT o.id FROM objects o \
              WHERE o.type = 'voice_memo' AND o.deleted_at IS NULL \
              AND (o.content IS NULL OR TRIM(o.content) = '') \
-             AND o.modified_at < ?1 \
+             AND o.modified_at < ?2 \
              AND EXISTS (SELECT 1 FROM attachments a WHERE a.object_id = o.id \
-                         AND COALESCE(a.mime_type,'') LIKE 'audio/%')",
-        )?;
-        let rows = stmt.query_map([cutoff], |r| r.get::<_, String>(0))?;
+                         AND COALESCE(a.mime_type,'') LIKE 'audio/%') \
+             AND NOT {}",
+            wrong_script_failed_sql("o")
+        ))?;
+        let rows = stmt.query_map(params![crate::ai::scripts::WRONG_SCRIPT_PREFIX, cutoff], |r| r.get::<_, String>(0))?;
         rows.filter_map(|r| r.ok()).collect()
     };
     let n = ids.len();
@@ -1053,34 +1188,62 @@ pub(crate) fn write_desktop_transcript(
     text: &str,
     now: i64,
 ) -> Result<(), String> {
-    let row: Option<(Option<String>, Option<String>)> = conn
+    let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
         .query_row(
-            "SELECT content, transcript_by FROM objects WHERE id = ?1",
+            "SELECT content, transcript_by, transcript_original FROM objects WHERE id = ?1",
             [obj_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    let Some((stored, by)) = row else {
+    let Some((stored, by, stored_original)) = row else {
         return Err("the memo no longer exists".to_string());
     };
     if by.as_deref() == Some("user") {
         return Ok(());
     }
-    let unchanged = stored.as_deref().map(flatten_tiptap).as_deref() == Some(text.trim());
+    // v0.37 (ADR-0058, 2026-12-08): the desktop's words replace an incomplete phone
+    // transcript ("Transcribe again" on the desktop). The mark goes with the owner change
+    // below; the auto-accept clock stops, and the title is asked for outright, because one
+    // may exist from cut-short text titled before the mark existed.
+    if by.as_deref() == Some(PARTIAL_TRANSCRIPT) {
+        conn.execute("UPDATE objects SET transcript_flagged_at = NULL WHERE id = ?1", [obj_id])
+            .map_err(|e| e.to_string())?;
+        insert_job(conn, obj_id, "title_summary").map_err(|e| e.to_string())?;
+    }
+    // v0.37.1 (ADR-0060, 2026-12-10): Whisper writes Hindi in Devanagari. That text is kept as
+    // the memo's original, and the memo shows it in the Vault's Hindi script (Latin by default);
+    // an English transcript has no original and shows as it is.
+    // Round 7 (review B2): with the learned spellings that apply now, kept with it.
+    let original =
+        crate::ai::romanize::TranscriptOriginal::pinned(text.trim(), None, &crate::ai::romanize::load_overrides(conn));
+    let original_json = original.as_ref().map(|o| o.column()).transpose()?;
+    let shown = match &original {
+        Some(o) => o.shown_own(crate::ai::romanize::current_script(conn)).0,
+        None => text.to_string(),
+    };
+    let text = shown.as_str();
+    // v0.37.1 fix round 1 (S1, B3): "the same words" means the same recognizer text, not only
+    // the same display. Same text: the stored original stays as it is — with the phone draft's
+    // timed lines, which the timing pass then needs not redo. Different text that happens to
+    // display alike (पिता / पीता, both "pita") is new words: rewritten, lines cleared and
+    // re-timed, like any change.
+    let same_original = stored_original.as_deref().and_then(crate::ai::romanize::TranscriptOriginal::parse).map(|o| o.text)
+        == original.as_ref().map(|o| o.text.clone());
+    let unchanged = same_original && stored.as_deref().map(flatten_tiptap).as_deref() == Some(text.trim());
     if unchanged {
         let watermark = crate::commands::objects::next_watermark(conn)?;
         conn.execute(
-            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1 \
+            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1, transcript_original_stale = 0 \
              WHERE id = ?2 AND transcript_by IS NOT 'user'",
             params![watermark, obj_id],
         )
     } else {
         conn.execute(
             "UPDATE objects SET content = ?1, transcript_by = 'desktop', transcript_segments = NULL, \
-               modified_at = MAX(?2, modified_at + 1) \
+               transcript_original = ?4, transcript_original_stale = 0, modified_at = MAX(?2, modified_at + 1) \
              WHERE id = ?3 AND transcript_by IS NOT 'user'",
-            params![wrap_plain_text(text), now, obj_id],
+            params![wrap_plain_text(text), now, obj_id, original_json],
         )
     }
     .map_err(|e| e.to_string())?;
@@ -1138,9 +1301,25 @@ pub(crate) fn fill_missing_duration(conn: &Connection, obj_id: &str, decoded_sec
 /// the memo's timings (`memo_timings::enqueue_after_transcript`), which skips a `'user'`
 /// transcript and one that kept its timings. It runs after titles and captions
 /// (`drain_inner`'s phase 5b), so the second Whisper pass never delays them.
-fn finish_transcribe_job(conn: &Connection, job_id: &str, obj_id: &str, outcome: Result<(), String>) {
+///
+/// v0.37.1 (the user's decision of 2026-12-16): a transcript still in the wrong script
+/// (`ai::scripts::wrong_script_message`) fails the job at once: the same model on the same audio
+/// writes the same text, so the retries would only spend minutes of Whisper. The Memo View shows
+/// the message with "Transcribe again" (`queue_retranscribe`), which replaces this failed job.
+pub(crate) fn finish_transcribe_job(conn: &Connection, job_id: &str, obj_id: &str, outcome: Result<(), String>) {
     let succeeded = outcome.is_ok();
-    mark(conn, job_id, outcome);
+    match &outcome {
+        // One statement, so an exit between two writes can never leave it pending.
+        Err(e) if crate::ai::scripts::is_wrong_script_message(e) => {
+            let msg: String = e.chars().take(ERROR_MAX_CHARS).collect();
+            let _ = conn.execute(
+                "UPDATE sync_jobs SET attempts = attempts + 1, status = 'failed', last_error = ?2, \
+                 last_failed_at = ?3 WHERE id = ?1",
+                params![job_id, msg, now_ms()],
+            );
+        }
+        _ => mark(conn, job_id, outcome),
+    }
     // v0.28: the transcript is the thing `enqueue_enrichment`'s `has_content` gate
     // was waiting for. ADR-0041 was explicit that the gate must not be loosened;
     // giving it real content is the legitimate way past it.
@@ -1448,6 +1627,13 @@ pub(crate) fn settle_jobs(conn: &Connection, object_id: &str, job_type: &str) {
 /// one more failed row: 16 dead jobs read "76 failed" after five launches. The newest
 /// failed row (latest reason) is the one kept.
 pub(crate) fn retry_failed(conn: &Connection) -> rusqlite::Result<usize> {
+    retry_failed_where(conn, false)
+}
+
+/// `retry_failed`, and with `keep_wrong_script` (the launch retry) a `transcribe` job that failed
+/// because the transcript stayed in the wrong script stays failed (`wrong_script_failed_sql`).
+/// "Retry failed", which the user presses, retries it too.
+fn retry_failed_where(conn: &Connection, keep_wrong_script: bool) -> rusqlite::Result<usize> {
     let tx = conn.unchecked_transaction()?;
     tx.execute(
         "DELETE FROM sync_jobs
@@ -1474,12 +1660,138 @@ pub(crate) fn retry_failed(conn: &Connection) -> rusqlite::Result<usize> {
                       AND f.object_id = sync_jobs.object_id)",
         [],
     )?;
-    let n = tx.execute(
-        &format!("UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed' AND {LIVE_JOB_SQL}"),
-        [],
-    )?;
+    let n = if keep_wrong_script {
+        tx.execute(
+            &format!(
+                "UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed' AND {LIVE_JOB_SQL} \
+                 AND NOT (sync_jobs.job_type = 'transcribe' \
+                          AND substr(COALESCE(sync_jobs.last_error, ''), 1, length(?1)) = ?1)"
+            ),
+            [crate::ai::scripts::WRONG_SCRIPT_PREFIX],
+        )?
+    } else {
+        tx.execute(
+            &format!("UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed' AND {LIVE_JOB_SQL}"),
+            [],
+        )?
+    };
     tx.commit()?;
     Ok(n)
+}
+
+/// Failure reasons a model install cures (one-tap AI setup). Named so the wake below
+/// matches only the jobs that failed for want of a model or runtime.
+pub(crate) const TRANSCRIBER_START_FAILED: &str = "the transcription engine could not be started";
+pub(crate) const GENERATIVE_MISSING: &str = "the generative model is not installed";
+
+/// Which models are usable now, as far as the waiting jobs care.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReadyResources {
+    /// whisper-server and the audio weights both resolve.
+    pub audio: bool,
+    /// llama-server and a generative model both resolve.
+    pub generative: bool,
+}
+
+/// The `(job_type, last_error)` pairs that `ready` makes runnable again.
+fn wake_pairs(ready: ReadyResources) -> Vec<(&'static str, &'static str)> {
+    let mut out = Vec::new();
+    if ready.audio {
+        for job in ["transcribe", crate::memo_timings::TIMING_JOB] {
+            for reason in [
+                crate::models_host::AUDIO_ENGINE_MISSING,
+                crate::models_host::AUDIO_MODEL_MISSING,
+                TRANSCRIBER_START_FAILED,
+            ] {
+                out.push((job, reason));
+            }
+        }
+    }
+    if ready.generative {
+        out.push((crate::sync::retag::RETAG_JOB, GENERATIVE_MISSING));
+    }
+    out
+}
+
+/// One-tap AI setup: bring back the jobs that failed **only because a model or runtime
+/// was missing**, now that it is installed.
+///
+/// Matched on `(job_type, last_error)` exactly, so a job that failed for any other
+/// reason stays failed with its reason showing (ADR-0030) — this is not "Retry failed".
+/// The phases whose slot was missing and that skip gracefully (embeddings, captions,
+/// titles) left their jobs `pending` and need only the drain the caller starts.
+///
+/// Such a job goes back to `pending` with a fresh attempt budget; `last_error` stays
+/// until it succeeds, as everywhere else. A pending twin is dropped first, and older
+/// failed duplicates with the same reason, for the reason `retry_failed` does it:
+/// `idx_sync_jobs_dedup` allows one pending row per `(object_id, job_type)`.
+pub(crate) fn wake_waiting_jobs(conn: &Connection, ready: ReadyResources) -> rusqlite::Result<usize> {
+    let pairs = wake_pairs(ready);
+    if pairs.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction()?;
+    let mut woken = 0;
+    for (job, reason) in pairs {
+        tx.execute(
+            "DELETE FROM sync_jobs
+               WHERE status = 'failed' AND job_type = ?1 AND last_error = ?2
+                 AND object_id IS NOT NULL
+                 AND EXISTS (
+                       SELECT 1 FROM sync_jobs n
+                        WHERE n.status = 'failed' AND n.job_type = sync_jobs.job_type
+                          AND n.object_id = sync_jobs.object_id AND n.last_error = ?2
+                          AND (COALESCE(n.last_failed_at, 0) > COALESCE(sync_jobs.last_failed_at, 0)
+                               OR (COALESCE(n.last_failed_at, 0) = COALESCE(sync_jobs.last_failed_at, 0)
+                                   AND n.id > sync_jobs.id)))",
+            params![job, reason],
+        )?;
+        tx.execute(
+            "DELETE FROM sync_jobs
+               WHERE status = 'pending' AND job_type = ?1 AND object_id IS NOT NULL
+                 AND EXISTS (
+                       SELECT 1 FROM sync_jobs f
+                        WHERE f.status = 'failed' AND f.job_type = sync_jobs.job_type
+                          AND f.object_id = sync_jobs.object_id AND f.last_error = ?2)",
+            params![job, reason],
+        )?;
+        woken += tx.execute(
+            &format!(
+                "UPDATE sync_jobs SET status = 'pending', attempts = 0                  WHERE job_type = ?1 AND last_error = ?2 AND status IN ('failed', 'pending')                  AND {LIVE_JOB_SQL}"
+            ),
+            params![job, reason],
+        )?;
+    }
+    tx.commit()?;
+    Ok(woken)
+}
+
+/// After a model or runtime lands (`ai::download`'s install functions, so per-row
+/// downloads and the installer alike): wake what was waiting for it and start a drain,
+/// unless a Sync is running (it drains itself).
+pub(crate) fn wake_ready_jobs(app: &AppHandle) {
+    let ready = ReadyResources {
+        audio: crate::models_host::audio_slot_paths(app).is_ok(),
+        generative: llama_server_path(app).is_some()
+            && crate::ai::installed_model(app, crate::ai::slots::Slot::Generative).is_some(),
+    };
+    let state = app.state::<AppState>();
+    {
+        let guard = state.db.lock().unwrap();
+        let Some(conn) = guard.as_ref() else { return };
+        match wake_waiting_jobs(conn, ready) {
+            Ok(0) => {}
+            Ok(n) => eprintln!("[tesseract] {n} job(s) waiting for a model can run now"),
+            Err(e) => eprintln!("[tesseract] could not wake jobs after a model install: {e}"),
+        }
+    }
+    if state.sync_running.load(Ordering::SeqCst) {
+        return;
+    }
+    let bg = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = drain_embeddings(&bg).await;
+    });
 }
 
 /// Called once from `setup`, after the Vault opens (v0.20.5).
@@ -1495,8 +1807,10 @@ pub(crate) fn retry_failed(conn: &Connection) -> rusqlite::Result<usize> {
 /// so a job that fails again lands back in the list with its reason, and the rail
 /// badge returns. Once per launch, never on a timer — a loop would rediscover the
 /// v0.20.3 failure mode of retrying the same impossible work forever.
+///
+/// v0.37.1: except a transcription that stayed in the wrong script (`retry_failed_where`).
 pub fn retry_failed_on_launch(conn: &Connection) -> usize {
-    match retry_failed(conn) {
+    match retry_failed_where(conn, true) {
         Ok(0) => 0,
         Ok(n) => {
             eprintln!("[tesseract] retrying {n} failed job(s) left over from the last session");
@@ -1971,7 +2285,7 @@ async fn drain_retags(app: &AppHandle) -> Result<(), String> {
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
         for (job_id, _) in retag::claim_retags(conn, usize::MAX >> 1)? {
-            mark(conn, &job_id, Err("the generative model is not installed".to_string()));
+            mark(conn, &job_id, Err(GENERATIVE_MISSING.to_string()));
         }
         return Ok(());
     }
@@ -2224,7 +2538,7 @@ async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
                     conn,
                     &job_id,
                     &obj_id,
-                    Err("the transcription engine could not be started".to_string()),
+                    Err(TRANSCRIBER_START_FAILED.to_string()),
                 );
             }
             return Ok(());
@@ -2279,7 +2593,7 @@ async fn drain_memo_timings(app: &AppHandle) -> Result<(), String> {
             if t.is_none() {
                 *t = crate::ai::make_transcriber(app);
             }
-            t.is_none().then(|| "the transcription engine could not be started".to_string())
+            t.is_none().then(|| TRANSCRIBER_START_FAILED.to_string())
         }
     };
     if let Some(reason) = unavailable {
@@ -2372,14 +2686,46 @@ pub(crate) async fn decode_memo_audio(app: &AppHandle, obj_id: &str) -> Result<c
         .map_err(|e| format!("the decoder panicked: {e}"))?
 }
 
+/// v0.37 (ADR-0060): the language whisper-server decodes this memo in, from the languages
+/// the phone fixed when it was captured (`objects.speech_languages`). NULL — a desktop
+/// recording, an older phone, a memo from before migration 0034 — is English, as before.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn memo_decode_language(conn: &Connection, obj_id: &str) -> Result<String, String> {
+    let stored: Option<String> = conn
+        .query_row("SELECT speech_languages FROM objects WHERE id = ?1", [obj_id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .flatten();
+    Ok(crate::ai::transcribe::decode_language(stored.as_deref()))
+}
+
+/// v0.37.1 (device run F2): the known languages the memo was captured with
+/// (`ai::transcribe::known_languages`); empty for NULL, which decodes in English.
+pub(crate) fn memo_languages(conn: &Connection, obj_id: &str) -> Result<Vec<&'static str>, String> {
+    let stored: Option<String> = conn
+        .query_row("SELECT speech_languages FROM objects WHERE id = ?1", [obj_id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .flatten();
+    Ok(crate::ai::transcribe::known_languages(stored.as_deref()))
+}
+
 /// The rest of `transcribe_one`, once the audio is decoded.
 async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio::Pcm) -> Result<(), String> {
     let state = app.state::<AppState>();
-    // v0.31.33: the plain transcript, timestamps off (`Transcriber::transcribe`).
+    // v0.37: read before the `await` below, in its own block, so the database guard is gone.
+    let languages = {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("no Vault is open")?;
+        memo_languages(conn, obj_id)?
+    };
+    // v0.31.33: the plain transcript, timestamps off (`Transcriber::transcribe`). v0.37.1 (device
+    // run F2): with several languages, decoded in the most probable of the memo's own languages,
+    // never one it wasn't captured in (`Transcriber::transcribe_memo`).
     let transcript = {
         let guard = state.transcriber.lock().await;
         let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
-        t.transcribe(&pcm).await?
+        t.transcribe_memo(&pcm, &languages).await?.0
     };
 
     if transcript.trim().is_empty() {
@@ -3807,6 +4153,22 @@ mod tests {
         id
     }
 
+    #[test]
+    fn v0_37_partial_memos_reject_queued_and_in_flight_titles() {
+        let v = TestVault::new();
+        let id = draft_memo(&v.conn, "A memo cut short.");
+        insert_job(&v.conn, &id, "title_summary").unwrap();
+        let (job, _, sent) = claim_summary_batch(&v.conn, &mut String::new()).unwrap().0.pop().unwrap();
+        v.conn.execute("UPDATE objects SET transcript_by = 'mobile_partial' WHERE id = ?1", [&id]).unwrap();
+
+        apply_summary_answer(&v.conn, &job, &id, &sent, "Wrong title", "Wrong summary");
+        let title: String = v.conn.query_row("SELECT ai_title FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(title, "Draft title");
+        insert_job(&v.conn, &id, "title_summary").unwrap();
+        assert!(claim_summary_batch(&v.conn, &mut String::new()).unwrap().0.is_empty());
+        assert_eq!(pending_of(&v.conn, &id, "title_summary"), 0);
+    }
+
     fn clocks(conn: &Connection, id: &str) -> (i64, i64, Option<String>, Option<String>) {
         conn.query_row(
             "SELECT modified_at, synced_at, content, transcript_by FROM objects WHERE id = ?1",
@@ -4025,6 +4387,57 @@ mod tests {
         assert_eq!(pending_of(&v.conn, &id, "transcribe"), 0, "no new job next to the failed one");
     }
 
+    /// v0.37.1 (the user's decision of 2026-12-16): a transcript still in the wrong script stores
+    /// nothing, fails the job at once with the message the Memo View shows, and "Transcribe
+    /// again" replaces the failed job with a fresh one. The audio is untouched.
+    #[test]
+    fn v0_37_1_a_wrong_script_transcript_fails_at_once_and_stores_nothing() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        let job_id = one_job_id(&v.conn, &id);
+        let message = crate::ai::scripts::wrong_script_message("hi");
+
+        finish_transcribe_job(&v.conn, &job_id, &id, Err(message.clone()));
+
+        let (status, attempts, error) = job_state(&v.conn, &job_id);
+        assert_eq!((status.as_str(), attempts), ("failed", 1), "no retries of the same decode");
+        assert_eq!(error.as_deref(), Some("Couldn't transcribe this memo in Hindi."));
+        let (_, _, content, by) = clocks(&v.conn, &id);
+        assert_eq!((content, by.as_deref()), (None, Some("desktop_pending")), "nothing stored");
+        let audio: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM attachments WHERE object_id = ?1", [&id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(audio, 1, "the recording is kept");
+
+        // Nothing automatic transcribes it again: not the launch retry, not the backlog (the memo
+        // is old enough for it), not a re-push. The message stays on the memo.
+        v.conn.execute("UPDATE objects SET modified_at = 0 WHERE id = ?1", [&id]).unwrap();
+        assert_eq!(retry_failed_on_launch(&v.conn), 0);
+        enqueue_transcriptions(&v.conn, now_ms()).unwrap();
+        assert!(!queue_desktop_transcript(&v.conn, &id).unwrap());
+        assert_eq!(pending_of(&v.conn, &id, "transcribe"), 0, "no automatic retry");
+        assert_eq!(job_state(&v.conn, &job_id).0, "failed");
+        // The backlog still finds an old memo without such a failure.
+        let stranded = make_stranded_memo(&v.conn, "Voice memo (0:04)", 0);
+        enqueue_transcriptions(&v.conn, now_ms()).unwrap();
+        assert_eq!(pending_of(&v.conn, &stranded, "transcribe"), 1);
+
+        queue_retranscribe(&v.conn, &id).unwrap();
+        assert_eq!(pending_of(&v.conn, &id, "transcribe"), 1, "Transcribe again queues a fresh job");
+        let failed: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND status = 'failed'", [&id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(failed, 0);
+
+        // Any other failure keeps its retries.
+        let other = one_job_id(&v.conn, &id);
+        finish_transcribe_job(&v.conn, &other, &id, Err("whisper-server /inference failed".to_string()));
+        assert_eq!(job_state(&v.conn, &other).0, "pending");
+    }
+
     // ── v0.31.12: a memo with no length gets the one the desktop decoded ────────────
 
     fn duration_of(conn: &Connection, id: &str) -> Option<i64> {
@@ -4213,6 +4626,96 @@ mod tests {
         assert_eq!(segments_of(&v.conn, &same).as_deref(), Some(kept), "same words, same timings");
         assert!(timing_jobs(&v.conn, &same).is_empty(), "nothing left to time");
     }
+
+    // ── One-tap AI setup: waking jobs that waited for a model ────────────────
+
+    fn put_failed(conn: &Connection, object_id: &str, job_type: &str, status: &str, reason: &str, at: i64) -> String {
+        let id = uuid::Uuid::now_v7().to_string();
+        conn.execute(
+            "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, last_error, last_failed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![id, object_id, job_type, status, if status == "failed" { 3 } else { 1 }, now_ms(), reason, at],
+        )
+        .unwrap();
+        id
+    }
+
+    fn find_job_row(conn: &Connection, id: &str) -> Option<(String, i64, Option<String>)> {
+        conn.query_row("SELECT status, attempts, last_error FROM sync_jobs WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()
+        .unwrap()
+    }
+
+    /// Installing the audio slot brings back exactly the transcriptions that failed
+    /// for want of it — with their reason kept until they succeed — and nothing else.
+    #[test]
+    fn v0_37_installing_the_audio_slot_wakes_only_its_jobs() {
+        let v = TestVault::new();
+        let memo = make_object(&v.conn, "voice_memo", "memo");
+        let other = make_object(&v.conn, "voice_memo", "memo 2");
+        let note = make_note(&v.conn, "n", "hello");
+        clear_jobs(&v.conn);
+        let missing = put_failed(&v.conn, &memo, "transcribe", "failed", crate::models_host::AUDIO_MODEL_MISSING, 1);
+        let crashed = put_failed(&v.conn, &other, "transcribe", "failed", "whisper-server exited: 0xc0000005", 1);
+        let unrelated = put_failed(&v.conn, &note, "embed_text", "failed", "the model fell over", 1);
+        let retag = put_failed(&v.conn, &note, crate::sync::retag::RETAG_JOB, "failed", GENERATIVE_MISSING, 1);
+
+        let n = wake_waiting_jobs(&v.conn, ReadyResources { audio: true, generative: false }).unwrap();
+        assert_eq!(n, 1);
+        let (status, attempts, err) = find_job_row(&v.conn, &missing).unwrap();
+        assert_eq!((status.as_str(), attempts), ("pending", 0), "a fresh budget");
+        assert_eq!(err.as_deref(), Some(crate::models_host::AUDIO_MODEL_MISSING), "only success clears it");
+        assert_eq!(find_job_row(&v.conn, &crashed).unwrap().0, "failed", "a crash is not cured by an install");
+        assert_eq!(find_job_row(&v.conn, &unrelated).unwrap().0, "failed", "unrelated errors stay visible");
+        assert_eq!(find_job_row(&v.conn, &retag).unwrap().0, "failed", "the generative model is still missing");
+
+        // Nothing ready ⇒ nothing changes.
+        assert_eq!(wake_waiting_jobs(&v.conn, ReadyResources::default()).unwrap(), 0);
+        // The generative model lands ⇒ the re-tag job comes back.
+        assert_eq!(wake_waiting_jobs(&v.conn, ReadyResources { audio: false, generative: true }).unwrap(), 1);
+        assert_eq!(find_job_row(&v.conn, &retag).unwrap().0, "pending");
+    }
+
+    /// A job still `pending` after a slot-missing attempt gets its attempts back too,
+    /// and memo-timing jobs wake with transcriptions.
+    #[test]
+    fn v0_37_pending_and_timing_jobs_get_a_fresh_budget() {
+        let v = TestVault::new();
+        let memo = make_object(&v.conn, "voice_memo", "memo");
+        clear_jobs(&v.conn);
+        let pending = put_failed(&v.conn, &memo, "transcribe", "pending", crate::models_host::AUDIO_ENGINE_MISSING, 1);
+        let timing = put_failed(&v.conn, &memo, crate::memo_timings::TIMING_JOB, "failed", TRANSCRIBER_START_FAILED, 1);
+        assert_eq!(wake_waiting_jobs(&v.conn, ReadyResources { audio: true, generative: false }).unwrap(), 2);
+        assert_eq!(find_job_row(&v.conn, &pending).unwrap().1, 0);
+        assert_eq!(find_job_row(&v.conn, &timing).unwrap().0, "pending");
+    }
+
+    /// The dedup index allows a failed row beside a pending twin; waking the failed one
+    /// must not collide with it (v0.28.2's rollback), and two failed duplicates leave one.
+    #[test]
+    fn v0_37_waking_survives_a_pending_twin_and_duplicates() {
+        let v = TestVault::new();
+        let memo = make_object(&v.conn, "voice_memo", "memo");
+        clear_jobs(&v.conn);
+        let reason = crate::models_host::AUDIO_ENGINE_MISSING;
+        let older = put_failed(&v.conn, &memo, "transcribe", "failed", reason, 1);
+        let newer = put_failed(&v.conn, &memo, "transcribe", "failed", reason, 2);
+        put_job(&v.conn, &memo, "transcribe", "pending", 0);
+
+        let n = wake_waiting_jobs(&v.conn, ReadyResources { audio: true, generative: false })
+            .expect("must not roll back on the twin");
+        assert_eq!(n, 1);
+        assert!(find_job_row(&v.conn, &older).is_none(), "the older duplicate goes");
+        assert_eq!(find_job_row(&v.conn, &newer).unwrap().0, "pending", "the newest reason is kept");
+        let rows: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1", [&memo], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+
     // ── v0.39 (ADR-0057): a drawing is read, not its coordinates ─────────────────────
 
     use crate::test_support::make_drawing;
@@ -4740,8 +5243,7 @@ A cell with a nucleus."),
     // ── v0.39 fix round 3 ─────────────────────────────────────────────────────────────
 
     fn job_row(conn: &Connection, job: &str) -> (String, i64, Option<String>) {
-        conn.query_row("SELECT status, attempts, last_error FROM sync_jobs WHERE id = ?1", [job], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .unwrap()
+        find_job_row(conn, job).unwrap()
     }
 
     /// Claim a caption batch and bind each job as the drain does at dispatch.

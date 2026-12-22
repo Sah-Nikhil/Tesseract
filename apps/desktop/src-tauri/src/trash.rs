@@ -125,16 +125,25 @@ pub(crate) fn restore_object_core(conn: &Connection, id: &str) -> Result<Tessera
     )
     .map_err(|e| e.to_string())?;
 
+    let mut restored_ids = vec![id.to_string()];
     if let Some(deleted_at) = deleted_at {
         for child in crate::commands::canvas::descendant_object_ids(conn, id)? {
-            conn.execute(
-                "UPDATE objects SET deleted_at = NULL, modified_at = ?1 \
-                 WHERE id = ?2 AND deleted_at = ?3",
-                params![now, child, deleted_at],
-            )
-            .map_err(|e| e.to_string())?;
+            let n = conn
+                .execute(
+                    "UPDATE objects SET deleted_at = NULL, modified_at = ?1 \
+                     WHERE id = ?2 AND deleted_at = ?3",
+                    params![now, child, deleted_at],
+                )
+                .map_err(|e| e.to_string())?;
+            if n > 0 {
+                restored_ids.push(child);
+            }
         }
     }
+    // v0.37.1 fix round 1 (S7): a Hindi memo re-derived while it was in the Trash (a script
+    // change) has its shown words in the new script, but search and the embedding skip trashed
+    // Objects; they catch up now, for every Object this restored.
+    crate::ai::romanize::refresh_restored(conn, &restored_ids)?;
 
     // v0.18.4: trashing a member re-laid its box (`delete_object_core`), so restoring
     // one has to put the card back into that layout — otherwise Restore (and Ctrl+Z on

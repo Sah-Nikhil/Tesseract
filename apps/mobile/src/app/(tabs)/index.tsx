@@ -12,17 +12,20 @@ import { Bloom } from '@/components/ui/bloom';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { getDb } from '@/db';
 import {
+  captureRowsExist,
   createCapture,
   createLocalAttachment,
   listCaptureStream,
   listPurgedStreamCaptures,
   listTrashedStreamCaptures,
+  keepPartialTranscript,
   retryPipelineStage,
 } from '@/db/queries';
 import { ensureAttachmentDownloaded } from '@/api/attachments';
 import { wrapPlainText } from '@/lib/tiptap';
 import { uuidv7 } from '@/lib/uuid';
 import { captureTranscription, shouldDiscardWav } from '@/lib/transcription-mode';
+import { audioMimeForPath } from '@/lib/wav-repair';
 import { currentTranscriptionMode } from '@/lib/transcription-mode-store';
 import { runSync } from '@/api/sync';
 import { runPipelineQueue } from '@/ai/pipeline';
@@ -201,15 +204,30 @@ export default function StreamScreen() {
   }, [refresh, syncThenRefresh]);
 
   const onVoiceMemoRecorded = useCallback(
-    async (localAudioPath: string, wavPath: string, durationMs: number) => {
+    async (
+      localAudioPath: string,
+      wavPath: string,
+      durationMs: number,
+      recordedAt?: number,
+      ids?: { objectId: string; attachmentId: string },
+    ) => {
       const db = await getDb();
-      const objectId = uuidv7();
+      // v0.37 fix round 1 (ADR-0058, 2026-12-12): a recording's ids come from its finishing
+      // record, so a delivery replayed after a kill writes only the rows still missing and
+      // never a second memo. The recorder forgets the record only after this resolves.
+      const objectId = ids?.objectId ?? uuidv7();
+      const attachmentId = ids?.attachmentId ?? uuidv7();
+      const have = ids ? await captureRowsExist(db, objectId, attachmentId) : { object: false, attachment: false };
+      if (have.object && have.attachment) {
+        refresh();
+        return;
+      }
       // v0.31.11 (ADR-0050): who transcribes this memo is decided now, from the mode
       // this phone knows, and written on the memo. `both` and `phone` queue the
       // phone's pipeline as before; `desktop` queues nothing and marks it for the
       // desktop, which transcribes it once the audio below has been uploaded.
       const transcription = captureTranscription(await currentTranscriptionMode(), 'recorded');
-      await createCapture(db, {
+      if (!have.object) await createCapture(db, {
         id: objectId,
         type: 'voice_memo',
         // Deliberately null, NOT a "Voice memo (0:12)" placeholder: `title` is the
@@ -232,8 +250,16 @@ export default function StreamScreen() {
         // pushed with the row (the duration the old placeholder title carried,
         // now a real field instead of a string baked into `title`).
         durationMs,
+        // v0.37 (review N4): a recording rescued after an app kill is dated when it started.
+        ...(recordedAt !== undefined ? { createdAt: recordedAt } : {}),
       });
-      await createLocalAttachment(db, { id: uuidv7(), objectId, localPath: localAudioPath, mimeType: 'audio/m4a' });
+      // v0.37 (review S3): the content type follows the file — a rescued memo's audio is its WAV.
+      if (!have.attachment) await createLocalAttachment(db, {
+        id: attachmentId,
+        objectId,
+        localPath: localAudioPath,
+        mimeType: audioMimeForPath(localAudioPath),
+      });
       // After the attachment row exists, never before: until then the WAV could be the
       // only trace of the recording this phone can find again.
       if (shouldDiscardWav(transcription, wavPath, localAudioPath)) discardWav(wavPath, localAudioPath);
@@ -261,6 +287,23 @@ export default function StreamScreen() {
     async (id: string) => {
       const db = await getDb();
       await retryPipelineStage(db, id);
+      refresh();
+      void runPipelineQueue().then(() => {
+        refresh();
+        syncThenRefresh();
+      });
+    },
+    [refresh, syncThenRefresh],
+  );
+
+  // v0.37 (ADR-0058, 2026-12-08): "Keep this text" on an incomplete memo. The mark goes, the
+  // push tells the desktop (which then titles it), the WAV kept for a re-run is released, and
+  // the queue drafts the title here as after a complete run.
+  const onKeepTranscript = useCallback(
+    async (id: string) => {
+      const db = await getDb();
+      // Releases the kept WAV inside (`releaseWav`), never when it is the memo's only audio.
+      await keepPartialTranscript(db, id);
       refresh();
       void runPipelineQueue().then(() => {
         refresh();
@@ -360,6 +403,7 @@ export default function StreamScreen() {
                 object={item.object.object}
                 attachmentUri={attachmentPaths[item.object.id] ?? null}
                 onRetryPipeline={onRetryPipeline}
+                onKeepTranscript={onKeepTranscript}
               />
             );
           }}

@@ -481,6 +481,8 @@ export type NotePushResult =
 
 /** What `loadHistoryAfterPush` needs, injected so jest can drive the order. */
 export interface HistoryAfterPushDeps<T> {
+  /** Whether the pairing that started this load still owns it. */
+  isCurrent: () => boolean;
   /** Round 10: the open note's close handshake (body and title saved now, while the
    *  editor is still mounted). True when everything typed is on disk. */
   flush: () => Promise<boolean>;
@@ -510,15 +512,21 @@ export interface HistoryAfterPushDeps<T> {
  *      desktop" 404 stays for a note the desktop already had.
  */
 export async function loadHistoryAfterPush<T>(deps: HistoryAfterPushDeps<T>): Promise<HistoryOutcome<T>> {
+  const offline = { ok: false, reason: 'offline' } as const;
+  if (!deps.isCurrent()) return offline;
   const flushed = await deps.flush().catch(() => false);
+  if (!deps.isCurrent()) return offline;
   if (!flushed) return { ok: false, reason: 'flush-failed' };
   const refused = await deps.gate().catch((): HistoryFailure => 'offline');
+  if (!deps.isCurrent()) return offline;
   if (refused === 'cleartext') return { ok: false, reason: 'cleartext' };
   const before = await deps.localState().catch(() => null);
+  if (!deps.isCurrent()) return offline;
   const pending = before?.needsPush === true;
   if (pending) {
     if (refused) return { ok: false, reason: 'not-synced' };
     const pushed = await deps.push().catch((error: unknown): NotePushResult => ({ kind: 'failed', error }));
+    if (!deps.isCurrent()) return offline;
     switch (pushed.kind) {
       case 'pushed':
       case 'nothing':
@@ -533,6 +541,7 @@ export async function loadHistoryAfterPush<T>(deps: HistoryAfterPushDeps<T>): Pr
     return { ok: false, reason: refused };
   }
   const outcome = await deps.fetch();
+  if (!deps.isCurrent()) return offline;
   if (!outcome.ok && outcome.reason === 'not-found' && pending) return { ok: false, reason: 'not-synced' };
   return outcome;
 }

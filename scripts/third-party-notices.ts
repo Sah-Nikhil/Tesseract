@@ -20,9 +20,11 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
+  BUNDLED_DATA,
   BUNDLED_FONTS,
   BUNDLED_SOURCES,
   PREBUILT_LIBRARIES,
+  bundledData,
   bundledFonts,
   bundledJs,
   bundledSources,
@@ -103,7 +105,8 @@ if (import.meta.main) {
   const rust = cargoComponents();
   const js = bundledJs(APP, BUILD_ONLY);
   const fonts = bundledFonts(BUNDLED_FONTS, join(LICENCES, "upstream"));
-  const all = [...rust, ...js, ...fonts];
+  const data = bundledData(BUNDLED_DATA, join(LICENCES, "upstream"));
+  const all = [...rust, ...js, ...fonts, ...data];
   const canonical = canonicalTexts(LICENCES);
   writeFileSync(OUT, render(all, canonical));
   writeFileSync(OUT_JSON, `${JSON.stringify(catalogue(all, canonical))}\n`);

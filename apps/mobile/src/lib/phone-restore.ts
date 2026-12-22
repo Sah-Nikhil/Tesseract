@@ -122,6 +122,9 @@ async function restoreClosedSteps(
   if (closed.value === 'unsaved') return { kind: 'save-failed' };
 
   return gate.hold(noteId, async (): Promise<PhoneRestoreResult> => {
+    // Even an interrupted restore may have changed the desktop before the reply failed.
+    // Invalidate push and pull snapshots taken before this attempt.
+    gate.markChanged(noteId);
     const outcome = await restoreVersion(deps);
     const applied = (local: TesseractObject | null) => {
       gate.markChanged(noteId);

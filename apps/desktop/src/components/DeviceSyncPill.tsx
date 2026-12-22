@@ -146,6 +146,13 @@ function DeviceDetail({ device, now }: { device: api.Device; now: number }) {
         {device.connected ? " · connected" : ""}
       </div>
 
+      {/* v0.37.1 round 10 (ADR-0059): which device to update, in full. */}
+      {link === "paused" && (
+        <div className="mt-2 rounded-md border border-warn/30 bg-warn/10 px-2.5 py-2">
+          <p className="text-[12px] break-words text-foreground select-text">{device.lastSyncStatus}</p>
+        </div>
+      )}
+
       {link === "failed" && (
         <div className="mt-2 rounded-md bg-danger-subtle px-2.5 py-2">
           <div className="text-[12px] font-medium text-destructive">

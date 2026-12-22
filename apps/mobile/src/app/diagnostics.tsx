@@ -1,5 +1,6 @@
-import { useEffect, useSyncExternalStore } from 'react';
-import { useRouter } from 'expo-router';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import type { TranscribeCppCpuVariant, TranscribeCppLanguageHint } from '@tesseract/shared';
 
 import { View, ScrollView } from '@/tw';
 import { Bloom } from '@/components/ui/bloom';
@@ -10,6 +11,8 @@ import { ScreenHeader } from '@/components/ui/screen-header';
 import { Text } from '@/components/ui/text';
 import { formatMs, formatTimingLine, isTimedStep, memoTotalMs } from '@/ai/pipelineTimings';
 import { clearTimings, getTimings, hydrateTimings, subscribeTimings } from '@/ai/timingLog';
+import { isLabBenchmarkRunning, isLabBuild, runLabBenchmark } from '@/ai/setup/labBenchmark';
+import { labHintParam, labVariantParam } from '@/ai/setup/labCatalog';
 
 /**
  * v0.30.4 — Settings → About → Diagnostics.
@@ -26,6 +29,12 @@ import { clearTimings, getTimings, hydrateTimings, subscribeTimings } from '@/ai
  */
 export default function DiagnosticsScreen() {
   const router = useRouter();
+  // Lab builds only: `tesseract://diagnostics?run=1` starts the benchmark without a tap, so
+  // `tmp/ai-setup-benchmark/run-lab.ps1` can drive a run over adb.
+  // `&only=<lab id>` runs just that catalog entry (run-lab.ps1 passes the one it pushed).
+  // `&variant=armv8|dotprod` forces transcribe.cpp's CPU build (run-lab.ps1 -Variant);
+  // `&hint=native|none` sets its language-hint mode (run-lab.ps1 -Hint).
+  const { run, only, variant, hint } = useLocalSearchParams<{ run?: string; only?: string; variant?: string; hint?: string }>();
   const timings = useSyncExternalStore(subscribeTimings, getTimings);
 
   useEffect(() => {
@@ -88,7 +97,77 @@ export default function DiagnosticsScreen() {
             </GroupRow>
           </Group>
         )}
+        {isLabBuild() ? <LabBenchmarkGroup
+            autoStart={run === '1'}
+            only={only}
+            variant={labVariantParam(variant).variant}
+            variantError={labVariantParam(variant).error}
+            hint={labHintParam(hint)}
+          /> : null}
       </ScrollView>
     </View>
+  );
+}
+
+/**
+ * One-tap AI setup's lab harness (`ai/setup/labBenchmark.ts`). Lab builds only: built with
+ * `EXPO_PUBLIC_TESSERACT_LAB=1` and installed as the `.test` app. `autoStart` (the
+ * `?run=1` deep link) starts one run when the screen opens; a second link while a run is going
+ * is ignored.
+ */
+function LabBenchmarkGroup({
+  autoStart,
+  only,
+  variant,
+  variantError,
+  hint,
+}: {
+  autoStart: boolean;
+  only?: string;
+  variant?: TranscribeCppCpuVariant;
+  /** The deep link asked for a CPU build this app does not ship: shown, and nothing starts. */
+  variantError?: string;
+  hint?: TranscribeCppLanguageHint;
+}) {
+  const [lines, setLines] = useState<string[]>(variantError ? [variantError] : []);
+  const [running, setRunning] = useState(false);
+  const autoStarted = useRef(false);
+  const start = () => {
+    if (isLabBenchmarkRunning()) return;
+    setRunning(true);
+    setLines([]);
+    const say = (line: string) => setLines((prev) => [...prev.slice(-30), line]);
+    // A tap runs every model present; the deep link's `only` limits the run to one entry, its
+    // `variant` forces transcribe.cpp's CPU build and its `hint` the language-hint mode. A link
+    // with an unsupported `variant` never starts; a tap after it runs the plain, untargeted set.
+    void runLabBenchmark(
+      say,
+      autoStart && !variantError ? { ...(only ? { only } : {}), ...(variant ? { variant } : {}), ...(hint ? { hint } : {}) } : {},
+    )
+      .catch((e: unknown) => say(`stopped: ${e instanceof Error ? e.message : String(e)}`))
+      .finally(() => setRunning(false));
+  };
+  useEffect(() => {
+    if (!autoStart || autoStarted.current || variantError) return;
+    autoStarted.current = true;
+    // Out of the effect body: the run sets state, which an effect must not do synchronously.
+    const timer = setTimeout(start, 0);
+    return () => clearTimeout(timer);
+  }, [autoStart, only, variant, variantError, hint]);
+  return (
+    <Group
+      label="Lab benchmark"
+      footnote="Runs every lab model in the lab folder (Whisper, Parakeet, transcribe.cpp) over its clips. Keep the screen on."
+      className="mb-6"
+    >
+      <GroupRow>
+        <Button label={running ? 'Running…' : 'Run benchmark'} size="sm" disabled={running} onPress={start} />
+        {lines.map((line, i) => (
+          <Text key={`${i}-${line}`} variant="mono" className="mt-1.5">
+            {line}
+          </Text>
+        ))}
+      </GroupRow>
+    </Group>
   );
 }

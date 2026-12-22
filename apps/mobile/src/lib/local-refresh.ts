@@ -27,6 +27,9 @@ export const LOCAL_LIST_QUERY_KEYS: readonly (readonly string[])[] = [
   // v0.31.30: an open Tag's Objects in Browse, every Tag.
   ['tagMembers'],
   ['search', 'keyword'],
+  // v0.37.1 round 7 (review S5): Settings' learned spellings, which a sync can change (a spelling
+  // or a delete made on the desktop).
+  ['learned-spellings'],
 ];
 
 /**

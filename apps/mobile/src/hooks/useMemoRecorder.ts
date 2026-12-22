@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { AudioStudioModule, useAudioRecorder as useStudioRecorder } from '@siteed/audio-studio'
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio'
-import { Directory, File, Paths } from 'expo-file-system'
+import { File } from 'expo-file-system'
 
 import { pauseMemoPlayback } from '@/components/ui/memo-player'
-import { memoDurationMs, mp4DurationMs } from '@/lib/memo-duration'
 import { notificationAccess } from '@/lib/notifications'
 import {
   afterOrphan,
@@ -17,9 +16,38 @@ import {
   type OrphanStopResult,
   type RecoveryTrigger,
 } from '@/lib/recorder-recovery'
+import {
+  abortRecording,
+  ackFinishing,
+  beginRecording,
+  discardInterrupted,
+  dropActive,
+  listInterrupted,
+  makeClientId,
+  MEMOS_DIR,
+  parkActive,
+  placeFinishing,
+  recorderLog,
+  releaseInFlight,
+  releaseRecordingToken,
+  settleRecorder,
+  startFinishInterrupted,
+  startFinishStopped,
+  type CapturedMemo,
+} from '@/lib/recorder-session'
+import {
+  RECORDING_KEPT_TOAST,
+  RESUMED_PART_DISCARDED_TOAST,
+  sessionDurationMs,
+  type InterruptedCard,
+} from '@/lib/recording-interrupt'
 import { showToast } from '@/lib/toast'
 import { MIC_TOASTS } from '@/lib/toast-messages'
+import { getDb } from '@/db'
+import { captureRowsExist } from '@/db/queries'
 import { stopRecordingService } from '@modules/pipeline-service'
+
+export type { CapturedMemo } from '@/lib/recorder-session'
 
 /**
  * Dual-output voice capture via @siteed/audio-studio:
@@ -27,101 +55,17 @@ import { stopRecordingService } from '@modules/pipeline-service'
  *  - compressed M4A/AAC   → the kept, listenable copy (small, the memo's audio)
  *
  * 16 kHz mono is exactly Whisper's input, so transcription needs no resampling.
- * The WAV is moved into permanent storage on stop; the pipeline (M3) deletes it
- * after transcription, keeping only the compressed copy unless the user opts to
- * retain raw audio.
+ * The WAV is moved into permanent storage on stop; the pipeline deletes it after
+ * transcription, keeping only the compressed copy.
+ *
+ * v0.37 (ADR-0058, 2026-12-12): every recording is written down before its native start
+ * (`lib/recorder-session.ts`), under a file name of ours (`partStem`). A recording the app was
+ * killed in waits on the Stream as interrupted (Resume / Finish / Discard), unless the user
+ * ended the app themself, which discards it (`lib/recording-interrupt.ts`).
  */
-const MEMOS_DIR = new Directory(Paths.document, 'memos')
 
 /** Soft target length for a quick memo (~2 minutes). */
 export const MEMO_TARGET_MS = 2 * 60 * 1000
-
-export type CapturedMemo = {
-  /** Stable client id; also the audio filename stem and Convex dedupe key. */
-  clientId: string
-  /** Compressed M4A — the kept, listenable copy (stored as the memo's audio). */
-  localAudioPath: string
-  /** Raw WAV — transcription input; transient (deleted post-transcription in M3). */
-  wavPath: string
-  durationMs: number
-  recordedAt: number
-}
-
-function makeClientId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-}
-
-/**
- * Move `src` to `dest`, tolerating the move having already happened.
- *
- * expo-file-system's `File.move` defaults to `overwrite: false` and throws
- * "Destination already exists" rather than clobbering — right default, but it makes
- * the call non-idempotent, and finalising a recording is exactly the operation that
- * can arrive twice (see `finalizeRef` below). If the destination is there and the
- * source is gone, the earlier attempt already did this; that is success, not a
- * failure. `overwrite: true` would be the wrong fix — it would let a genuine second
- * recording quietly destroy the first one's audio.
- */
-async function moveOnce(src: File, dest: File): Promise<void> {
-  if (!src.exists && dest.exists) return
-  await src.move(dest)
-}
-
-/** The m4a's own length in ms, from its `mvhd` box (`lib/memo-duration.ts`); null if
- *  it can't be read. A few small synchronous reads of box headers, never the audio. */
-function m4aDurationMs(file: File): number | null {
-  try {
-    const size = file.size ?? 0
-    if (size <= 0) return null
-    const handle = file.open()
-    try {
-      return mp4DurationMs((offset, length) => {
-        handle.offset = offset
-        return handle.readBytes(Math.max(0, Math.min(length, size - offset)))
-      }, size)
-    } finally {
-      handle.close()
-    }
-  } catch {
-    return null
-  }
-}
-
-/** Move a stopped recording's files into `memos/` under `clientId` and describe the
- *  memo. The one path both a normal stop and a recovered orphan (v0.31.12) take.
- *
- *  v0.31.17: `recorderDurationMs` is audio-studio's figure, counted from the WAV; the
- *  memo is saved with the m4a's own length when it has one, because the m4a can run
- *  ~2 s past the WAV (`lib/memo-duration.ts` has why). */
-async function saveToMemos(
-  clientId: string,
-  wavUri: string,
-  compressedUri: string | null,
-  recorderDurationMs: number,
-): Promise<CapturedMemo> {
-  MEMOS_DIR.create({ idempotent: true, intermediates: true })
-  // Move the raw WAV into permanent storage (audio-studio writes to its own
-  // working dir; those files can be evicted).
-  const wavDest = new File(MEMOS_DIR, `${clientId}.wav`)
-  await moveOnce(new File(wavUri), wavDest)
-
-  // Move the compressed copy too (kept + listenable).
-  let localAudioPath = wavDest.uri
-  // The WAV is the kept audio only when there is no compressed copy, and the
-  // recorder's figure is the WAV's length, so it needs no second reading.
-  let fileDurationMs: number | null = null
-  if (compressedUri) {
-    const src = new File(compressedUri)
-    const ext = src.extension || '.m4a'
-    const compressedDest = new File(MEMOS_DIR, `${clientId}${ext}`)
-    await moveOnce(src, compressedDest)
-    localAudioPath = compressedDest.uri
-    fileDurationMs = m4aDurationMs(compressedDest)
-  }
-
-  const durationMs = memoDurationMs(fileDurationMs, recorderDurationMs)
-  return { clientId, localAudioPath, wavPath: wavDest.uri, durationMs, recordedAt: Date.now() }
-}
 
 /** audio-studio's own status of the native recorder — a synchronous native call, which
  *  its hook only makes while its state already says "recording". `null` if unreadable,
@@ -142,15 +86,44 @@ function fileExists(uri: string): boolean {
   }
 }
 
-export type MemoRecorderOptions = {
-  /** v0.31.12: a native recording this hook didn't open was stopped and kept. The
-   *  caller turns it into a capture exactly as it does a normal `stop`'s memo. */
-  onOrphanSaved?: (memo: CapturedMemo) => void
+/** v0.37 fix round 1 (review B6): the recorder is closed only when its status was read and
+ *  says so. An unreadable status counts as open: cleaning up under a live recorder would cut
+ *  the file it is still writing. */
+function nativeKnownClosed(): boolean {
+  try {
+    return !nativeSessionOpen(AudioStudioModule.status() as NativeRecorderStatus)
+  } catch {
+    return false
+  }
 }
 
-export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
+export type MemoRecorderOptions = {
+  /**
+   * v0.37 fix round 1: write the memo's rows for a finished recording — a normal stop, an
+   * orphan, a card's Finish, or a finish replayed after a kill. Awaited; it must use
+   * `memo.objectId` / `memo.attachmentId` and write only rows that are missing, because the
+   * recording's record is forgotten (and its sources deleted) only after it resolves. A throw
+   * keeps the recording on its card.
+   */
+  onMemo: (memo: CapturedMemo) => Promise<void>
+}
+
+export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
   const studio = useStudioRecorder()
   const [error, setError] = useState<string | null>(null)
+  /** v0.37: recordings cut off by the end of the app, waiting for Resume / Finish / Discard. */
+  const [interrupted, setInterrupted] = useState<InterruptedCard[]>([])
+  /** v0.37: the earlier parts' length while a resumed recording runs, so the strip's clock
+   *  goes on from where it was cut off. */
+  const [baseDurationMs, setBaseDurationMs] = useState(0)
+  /** v0.37: the interrupted recording a card button is working on (one at a time). */
+  const [cardBusy, setCardBusy] = useState<string | null>(null)
+  const cardBusyRef = useRef<string | null>(null)
+  const refreshInterrupted = useCallback(() => {
+    try {
+      setInterrupted(listInterrupted())
+    } catch {}
+  }, [])
   // v0.31.1: every recorder error is a toast (`lib/toast.ts`). The composer used to
   // render it as a line inside its own row, which pushed the controls out of line.
   // `error` stays for anything that wants to read the last one.
@@ -179,14 +152,44 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
   const mountCheckedRef = useRef(false)
 
   /**
+   * v0.37 fix round 1 (review B4): a finishing record becomes a memo — its file(s) placed in
+   * `memos/`, the memo's rows written by `onMemo` with the record's ids, and only then the
+   * record forgotten and its sources deleted (`ackFinishing`). Any failure keeps the record and
+   * the audio, and the card offers Finish again (same ids). Null on failure (already toasted).
+   */
+  const deliver = useCallback(
+    async (id: string): Promise<CapturedMemo | null> => {
+      try {
+        const memo = await placeFinishing(id)
+        await onMemo(memo)
+        await ackFinishing(id)
+        return memo
+      } catch (e) {
+        releaseInFlight(id)
+        recorderLog(`delivery of ${id} failed: ${e instanceof Error ? e.message : String(e)}; kept on its card`)
+        fail(e instanceof Error && e.message ? `${e.message} ${RECORDING_KEPT_TOAST}` : RECORDING_KEPT_TOAST)
+        return null
+      } finally {
+        refreshInterrupted()
+      }
+    },
+    [onMemo, fail, refreshInterrupted],
+  )
+
+  /**
    * v0.31.12: stop a native recording this hook didn't open, and keep its audio as a
    * memo if it has any (`lib/recorder-recovery.ts` has the whole story and the rules).
    *
    * It is a finalisation like `stop` and `cancel`: it sits in `finalizeRef` while it
-   * runs, so neither can overlap it, and it saves through the same `saveToMemos`
-   * (`moveOnce`, a fresh client id — never `clientIdRef`, which belongs to this hook's
-   * own recordings). Callers await `finalizeRef` before reading the native status, so
-   * they never mistake a stop in flight for an orphan.
+   * runs, so neither can overlap it, and it finishes through the same finishing record
+   * (a fresh client id — never `clientIdRef`, which belongs to this hook's own recordings).
+   * Callers await `finalizeRef` before reading the native status, so they never mistake a
+   * stop in flight for an orphan.
+   *
+   * v0.37 fix round 1 (review B6, B7): nothing is cleaned up unless the recorder is known
+   * closed afterwards; a stop that gave no result keeps the persisted part as an interrupted
+   * recording (never deleted by its name), and a "too short" result is deleted only once the
+   * file's own header says so.
    */
   const recoverOrphan = useCallback(async (): Promise<OrphanOutcome> => {
     if (orphanRef.current) return orphanRef.current
@@ -200,29 +203,41 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
         // Through the hook, not the native module, so its own stop de-dupe applies.
         rec = await studio.stopRecording()
       } catch {
-        // NOT_RECORDING: it ended between the status read and here. Checked below.
+        // NOT_RECORDING / STOP_FAILED: checked below; the files are recovered by name.
       }
-      // Still recording: leave its service alone, it is what lets the mic keep going.
-      if (nativeSessionOpen(readNativeStatus())) return 'still-open'
+      // Still recording, or unknown: leave everything alone (its service lets the mic go on).
+      if (!nativeKnownClosed()) return 'still-open'
+      releaseRecordingToken()
       // Whether the orphan had its notification on is unknown, so its service is
       // stopped either way (stopping a stopped service does nothing).
       silentServiceRef.current = true
       releaseSilentService()
 
+      const fileUri = rec?.fileUri
+      if (!rec || !fileUri) {
+        const parked = await parkActive({ verifyShort: false })
+        recorderLog(`orphan stop gave no result: ${parked}`)
+        refreshInterrupted()
+        if (parked === 'parked') showToast(RECORDING_KEPT_TOAST)
+        return 'failed'
+      }
       const plan = orphanDisposition(rec, fileExists)
+      recorderLog(`orphan stopped: ${plan.keep ? `keeping ${plan.durationMs} ms` : 'reported too short or missing'}`)
       if (!plan.keep) {
-        for (const uri of plan.leftovers) {
-          try {
-            new File(uri).delete()
-          } catch {}
+        const parked = await parkActive({ verifyShort: true }, { fileUri })
+        refreshInterrupted()
+        if (parked === 'parked') {
+          showToast(RECORDING_KEPT_TOAST)
+          return 'failed'
         }
         return 'discarded'
       }
       try {
-        const memo = await saveToMemos(makeClientId(), plan.wavUri, plan.compressedUri, plan.durationMs)
-        onOrphanSaved?.(memo)
-        return 'saved'
+        // v0.37: a resumed recording is joined with its earlier parts.
+        const id = await startFinishStopped({ fileUri: plan.wavUri, compressedUri: plan.compressedUri }, makeClientId())
+        return (await deliver(id)) ? 'saved' : 'failed'
       } catch (e) {
+        refreshInterrupted()
         fail(e instanceof Error ? e.message : 'Failed to save recording.')
         return 'failed'
       }
@@ -236,7 +251,7 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
       orphanRef.current = null
       finalizeRef.current = null
     }
-  }, [studio, fail, releaseSilentService, onOrphanSaved])
+  }, [studio, fail, releaseSilentService, refreshInterrupted, deliver])
 
   /** Recover an orphan and show what `afterOrphan` says; true when a new recording
    *  should follow. */
@@ -249,6 +264,24 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
     [recoverOrphan],
   )
 
+  /** v0.37: settle, then replay finishes an earlier process left half done. */
+  const settleAndReplay = useCallback(
+    (): Promise<void> =>
+      settleRecorder(nativeKnownClosed)
+        .then(async ({ cards, replay }) => {
+          setInterrupted(cards)
+          for (const id of replay) {
+            recorderLog(`replaying the finish of ${id}`)
+            await deliver(id)
+          }
+        })
+        .catch((e: unknown) => {
+          recorderLog(`settle failed: ${e instanceof Error ? e.message : String(e)}`)
+          refreshInterrupted()
+        }),
+    [deliver, refreshInterrupted],
+  )
+
   // v0.31.12: the composer mounting is the one moment an orphan can be found without a
   // failed tap: a rebuilt React tree is exactly how the hook ends up idle over a live
   // native recording. One synchronous status read per mount, never a poll. The strip
@@ -257,15 +290,23 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
   const checkForOrphanOnMount = useEffectEvent(() => {
     if (mountCheckedRef.current) return
     mountCheckedRef.current = true
-    if (!hasOrphan(readNativeStatus(), studio.isRecording || studio.isPaused)) return
-    void recoverAndReport('mount')
+    if (!hasOrphan(readNativeStatus(), studio.isRecording || studio.isPaused)) {
+      // v0.37 (ADR-0058, 2026-12-12): no recording open, so one still marked active, or a
+      // working file no recording names, was cut off. Kept as a card unless the evidence says
+      // the user closed the app while it recorded. `settleRecorder` re-checks that the
+      // recorder is known closed (an unreadable status defers it).
+      void settleAndReplay()
+      return
+    }
+    void recoverAndReport('mount').finally(() => void settleAndReplay())
   })
   useEffect(() => {
     checkForOrphanOnMount()
   }, [])
 
-  /** Permission, then the native start. Throws whatever `startRecording` rejects with. */
-  const openRecording = useCallback(async (): Promise<boolean> => {
+  /** Permission, then the native start. Throws whatever `startRecording` rejects with.
+   *  v0.37: `resumeId` records a new part of that interrupted recording. */
+  const openRecording = useCallback(async (resumeId: string | null): Promise<boolean> => {
     let perm = await getRecordingPermissionsAsync()
     if (!perm.granted && perm.canAskAgain) {
       perm = await requestRecordingPermissionsAsync()
@@ -280,52 +321,78 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
     }
 
     MEMOS_DIR.create({ idempotent: true, intermediates: true })
-    clientIdRef.current = makeClientId()
 
     // Only when it can be posted: audio-studio rejects the whole recording with
     // NOTIFICATION_PERMISSION_DENIED if `showNotification` is on without it.
     const notify = (await notificationAccess()) === 'granted'
+
+    // v0.37 (ADR-0058, 2026-12-12): written down before the native start, under a file name
+    // of ours, so a kill from here on leaves a record of its files, pid and token. Fix round 1
+    // (review B5): a failed write throws here and nothing starts; a resumed recording stays
+    // on its card.
+    const begun = await beginRecording(resumeId, makeClientId(), nativeKnownClosed())
+    if (!begun) {
+      refreshInterrupted()
+      fail('That recording is no longer there.')
+      return false
+    }
+    clientIdRef.current = begun.session.id
+    setBaseDurationMs(sessionDurationMs(begun.session))
+    if (resumeId) refreshInterrupted()
+
     // v0.31.1: without the notification, audio-studio's stop leaves its service up.
     silentServiceRef.current = !notify
 
     // v0.31.9: a memo playing through the speaker would be recorded into this one.
     pauseMemoPlayback()
-    await studio.startRecording({
-      sampleRate: 16000,
-      channels: 1,
-      encoding: 'pcm_16bit',
-      // Live amplitude analysis drives the on-screen waveform. ~100ms buckets
-      // (~10 bars/sec) is plenty for a scrolling meter and cheap on CPU.
-      enableProcessing: true,
-      intervalAnalysis: 100,
-      output: {
-        primary: { enabled: true, format: 'wav' },
-        compressed: { enabled: true, format: 'aac', bitrate: 64000 },
-      },
-      // v0.30.3: without this the card was blank and outlived the recording.
-      // `keepAwake` (on by default) starts audio-studio's foreground service, whose
-      // own notification has a single space for its title and text; the stop path
-      // only stops that service when `showNotification` is set, so after every
-      // recording the blank card stayed until the app was killed. Setting it gives
-      // the card a title and makes stop take it down. Same id as the service's (1),
-      // so it replaces the blank one instead of sitting beside it. No Pause button:
-      // the Stream's strip is the one place a recording is paused.
-      showNotification: notify,
-      notification: {
-        title: 'Recording a voice memo',
-        text: 'Tap to return to Tesseract',
-        android: {
-          channelId: 'voice_memo_recording',
-          channelName: 'Recording',
-          channelDescription: 'Shown while a voice memo is being recorded',
-          showPauseResumeActions: false,
+    try {
+      await studio.startRecording({
+        // v0.37: `<filename>.wav` and `<filename>.m4a` in the files dir (audio-studio's
+        // `createRecordingFile`), instead of a random UUID nothing could tell apart.
+        filename: begun.stem,
+        sampleRate: 16000,
+        channels: 1,
+        encoding: 'pcm_16bit',
+        // Live amplitude analysis drives the on-screen waveform. ~100ms buckets
+        // (~10 bars/sec) is plenty for a scrolling meter and cheap on CPU.
+        enableProcessing: true,
+        intervalAnalysis: 100,
+        output: {
+          primary: { enabled: true, format: 'wav' },
+          compressed: { enabled: true, format: 'aac', bitrate: 64000 },
         },
-      },
-    })
+        // v0.30.3: without this the card was blank and outlived the recording.
+        // `keepAwake` (on by default) starts audio-studio's foreground service, whose
+        // own notification has a single space for its title and text; the stop path
+        // only stops that service when `showNotification` is set, so after every
+        // recording the blank card stayed until the app was killed. Setting it gives
+        // the card a title and makes stop take it down. Same id as the service's (1),
+        // so it replaces the blank one instead of sitting beside it. No Pause button:
+        // the Stream's strip is the one place a recording is paused.
+        showNotification: notify,
+        notification: {
+          title: 'Recording a voice memo',
+          text: 'Tap to return to Tesseract',
+          android: {
+            channelId: 'voice_memo_recording',
+            channelName: 'Recording',
+            channelDescription: 'Shown while a voice memo is being recorded',
+            showPauseResumeActions: false,
+          },
+        },
+      })
+    } catch (e) {
+      // Nothing was recorded: forget the part (a resumed recording waits again).
+      await abortRecording()
+      setBaseDurationMs(0)
+      refreshInterrupted()
+      throw e
+    }
     return true
-  }, [studio, fail])
+  }, [studio, fail, refreshInterrupted])
 
-  const start = useCallback(async (): Promise<boolean> => {
+  /** v0.37: `resumeId` continues that interrupted recording (Resume on its card). */
+  const start = useCallback(async (resumeId: string | null = null): Promise<boolean> => {
     // v0.31.12: a second tap while the first start is still in flight joins it. The mic
     // shows idle until the start resolves, and without this the second tap would read
     // the first one's native recording before the hook knows it and stop it as an orphan.
@@ -346,12 +413,12 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
           if (!(await recoverAndReport('tap'))) return false
         }
         try {
-          return await openRecording()
+          return await openRecording(resumeId)
         } catch (e) {
           // The status read missed it (or couldn't be read): recover once, retry once.
           if (!shouldRecoverAfterStartError(e, recovered)) throw e
           if (!(await recoverAndReport('tap'))) return false
-          return await openRecording()
+          return await openRecording(resumeId)
         }
       } catch (e) {
         fail(e instanceof Error ? e.message : 'Failed to start recording.')
@@ -386,16 +453,13 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
    * **Must not run twice for one recording.** audio-studio de-dupes the *native*
    * stop — two concurrent `stopRecording()` calls get handed the identical promise
    * and therefore the identical `rec` — but nothing de-dupes the JS work after it.
-   * So two callers would both try to move the same file to the same destination:
-   * one wins, the other throws "Call to function 'FileSystemFile.move' has been
-   * rejected → Destination already exists". That is reachable from the UI the moment
-   * a recording has a dedicated stop button that stays live during the ~100-500ms
-   * the native stop plus two file moves take (v0.19.2 — the old single mic toggle
-   * couldn't produce it, because a second tap started a new recording instead).
-   *
    * `finalizeRef` holds the in-flight run so a second caller joins it and gets the
-   * same memo back. `moveOnce` is the second line of defence for the case where the
+   * same memo back; `moveOnce` and the finishing record's ids cover the case where the
    * two calls aren't concurrent at all.
+   *
+   * v0.37 fix round 1 (review B4, B5): the stopped recording becomes a finishing record
+   * before anything moves, and the memo's rows are written (`onMemo`) before the record is
+   * forgotten. A failed stop or a failed write keeps the audio on a card.
    */
   const stop = useCallback(async (): Promise<CapturedMemo | null> => {
     if (finalizeRef.current) return finalizeRef.current
@@ -403,28 +467,43 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
     const run = (async (): Promise<CapturedMemo | null> => {
       try {
         await unpause()
-        const rec = await studio.stopRecording()
-        if (!rec) {
-          fail('Recording produced no audio.')
+        let rec: Awaited<ReturnType<typeof studio.stopRecording>> | null = null
+        let stopError: unknown = null
+        try {
+          rec = await studio.stopRecording()
+        } catch (e) {
+          stopError = e
+        }
+        const closed = nativeKnownClosed()
+        if (closed) releaseRecordingToken()
+        if (stopError || !rec?.fileUri) {
+          // Never deleted by its persisted name: kept as an interrupted recording, unless its
+          // own header says it holds less than a second.
+          if (closed) await parkActive({ verifyShort: !stopError })
+          refreshInterrupted()
+          fail(stopError instanceof Error ? `${stopError.message} ${RECORDING_KEPT_TOAST}` : 'Recording produced no audio.')
           return null
         }
         const clientId = clientIdRef.current ?? makeClientId()
-        const memo = await saveToMemos(
+        // v0.37: a fresh recording keeps its AAC; a resumed one is joined with its earlier
+        // parts into one WAV memo dated when the first part started.
+        const id = await startFinishStopped(
+          { fileUri: rec.fileUri, compressedUri: rec.compression?.compressedFileUri ?? null },
           clientId,
-          rec.fileUri,
-          rec.compression?.compressedFileUri ?? null,
-          rec.durationMs,
         )
-
         // Retire the id with the recording it belongs to. Leaving it set meant a
         // later finalisation that ran without a `start()` would aim at the files
         // this one just wrote.
         clientIdRef.current = null
-        return memo
+        return await deliver(id)
       } catch (e) {
+        // The finishing record could not be written: the files are where they were, and the
+        // recording is still marked active, so the next launch shows it as a card.
+        refreshInterrupted()
         fail(e instanceof Error ? e.message : 'Failed to save recording.')
         return null
       } finally {
+        setBaseDurationMs(0)
         releaseSilentService()
       }
     })()
@@ -435,7 +514,7 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
     } finally {
       finalizeRef.current = null
     }
-  }, [studio, unpause, fail, releaseSilentService])
+  }, [studio, unpause, fail, releaseSilentService, refreshInterrupted, deliver])
 
   const pause = useCallback(async (): Promise<void> => {
     try {
@@ -457,7 +536,10 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
    *  `finalizeRef` with `stop` for the same reason: two finalisations of one
    *  recording must not both run. If a keep is already in flight it wins — the memo
    *  is saved and this call just waits for it rather than issuing a second native
-   *  stop and deleting files the keep is mid-way through moving. */
+   *  stop and deleting files the keep is mid-way through moving.
+   *
+   *  v0.37 fix round 1: the files are deleted (by the recording's record) only once the
+   *  recorder is known closed; the X on a resumed recording drops only the new part. */
   const cancel = useCallback(async (): Promise<void> => {
     if (finalizeRef.current) {
       await finalizeRef.current
@@ -467,23 +549,26 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
     const run = (async (): Promise<CapturedMemo | null> => {
       try {
         await unpause()
-        const rec = await studio.stopRecording()
-        if (rec) {
-          try {
-            new File(rec.fileUri).delete()
-          } catch {}
-          const compressed = rec.compression?.compressedFileUri
-          if (compressed) {
-            try {
-              new File(compressed).delete()
-            } catch {}
-          }
-        }
+        await studio.stopRecording()
       } catch {
         // Best-effort: discarding shouldn't surface an error.
       }
       releaseSilentService()
       clientIdRef.current = null
+      setBaseDurationMs(0)
+      if (!nativeKnownClosed()) {
+        recorderLog('discard: the recorder did not close; its files are left for the next launch')
+        return null
+      }
+      releaseRecordingToken()
+      // v0.37: the X on a resumed recording drops only the new part; the earlier ones are
+      // never thrown away with it (their card's Discard does that).
+      try {
+        if ((await dropActive()) === 'kept-earlier') {
+          refreshInterrupted()
+          showToast(RESUMED_PART_DISCARDED_TOAST)
+        }
+      } catch {}
       return null
     })()
 
@@ -493,7 +578,63 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
     } finally {
       finalizeRef.current = null
     }
-  }, [studio, unpause, releaseSilentService])
+  }, [studio, unpause, releaseSilentService, refreshInterrupted])
+
+  /** v0.37: one card action at a time; a second tap while one runs is ignored. */
+  const runCardAction = useCallback(
+    async (id: string, action: () => Promise<void>): Promise<void> => {
+      if (cardBusyRef.current) return
+      cardBusyRef.current = id
+      setCardBusy(id)
+      try {
+        await action()
+      } finally {
+        cardBusyRef.current = null
+        setCardBusy(null)
+        refreshInterrupted()
+      }
+    },
+    [refreshInterrupted],
+  )
+
+  /** v0.37: Resume — record a new part; finishing joins the parts into one memo. */
+  const resumeInterrupted = useCallback(
+    (id: string) =>
+      runCardAction(id, async () => {
+        await start(id)
+      }),
+    [runCardAction, start],
+  )
+
+  /** v0.37: Finish — the interrupted recording becomes a memo, transcribed as usual. */
+  const finishInterruptedRecording = useCallback(
+    (id: string) =>
+      runCardAction(id, async () => {
+        try {
+          const ready = await startFinishInterrupted(id)
+          if (ready) await deliver(ready)
+        } catch (e) {
+          fail(e instanceof Error ? e.message : 'Failed to save recording.')
+        }
+      }),
+    [runCardAction, deliver, fail],
+  )
+
+  /** v0.37: Discard — its files are deleted (a memo already written keeps its audio). */
+  const discardInterruptedRecording = useCallback(
+    (id: string) =>
+      runCardAction(id, async () => {
+        try {
+          await discardInterrupted(id, async (objectId) => {
+            const db = await getDb()
+            return (await captureRowsExist(db, objectId, '')).object
+          })
+        } catch (e) {
+          fail(e instanceof Error ? e.message : 'Failed to discard the recording.')
+        }
+      }),
+    [runCardAction, fail],
+  )
 
   // Normalised (0..1) live amplitudes for the waveform. The library accumulates
   // every analysis bucket for the session; the UI only needs a recent window.
@@ -507,7 +648,8 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
   return {
     isRecording: studio.isRecording,
     isPaused: studio.isPaused,
-    durationMillis: studio.durationMs,
+    // v0.37: a resumed recording's clock goes on from its earlier parts.
+    durationMillis: baseDurationMs + studio.durationMs,
     amplitudes,
     isPreparing: false,
     error,
@@ -516,5 +658,10 @@ export function useMemoRecorder({ onOrphanSaved }: MemoRecorderOptions = {}) {
     pause,
     resume,
     cancel,
+    interrupted,
+    cardBusy,
+    resumeInterrupted,
+    finishInterrupted: finishInterruptedRecording,
+    discardInterrupted: discardInterruptedRecording,
   }
 }

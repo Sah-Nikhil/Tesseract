@@ -7,6 +7,8 @@ offline ([ADR-0009](0009-laptop-only-backend-for-v1.md)); the desktop still take
 cannot do; there is still no automatic length threshold. Uses the audio slot of
 [ADR-0044](0044-the-desktop-gets-an-audio-slot.md).
 
+**Amended 2026-12-05:** [ADR-0058](0058-the-phone-selects-its-transcription-model.md) allows the selected Android model to write both shortened-window drafts and full-window final transcripts after it passes the corresponding tests.
+
 ## Context
 
 v0.31.2 made the phone transcribe memos of up to 14 s with a shortened Whisper window

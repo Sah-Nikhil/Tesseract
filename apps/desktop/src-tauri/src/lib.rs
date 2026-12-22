@@ -185,6 +185,21 @@ pub fn run() {
                             continue;
                         }
                     }
+                    // v0.37 (ADR-0058, 2026-12-08): keep incomplete phone transcripts nobody
+                    // acted on within the Vault's `partialAcceptAfter`, before the drain, so
+                    // their titles run in this pass.
+                    {
+                        let after = vault::read_config(&bg).and_then(|c| vault::partial_accept_after_ms(&c.partial_accept_after));
+                        let st = bg.state::<AppState>();
+                        let guard = st.db.lock().unwrap();
+                        if let Some(conn) = guard.as_ref() {
+                            match jobs::accept_stale_partials(conn, commands::objects::now_ms(), after) {
+                                Ok(ids) if !ids.is_empty() => eprintln!("[partial transcripts] kept as they are: {}", ids.len()),
+                                Ok(_) => {}
+                                Err(e) => eprintln!("[partial transcripts] auto-accept failed: {e}"),
+                            }
+                        }
+                    }
                     let _ = jobs::drain_embeddings(&bg).await;
                     // v0.31.23: a drain hands back after `RETAG_PHASE_BUDGET_MS` of
                     // re-tagging; while a run has jobs left, come back for them soon.
@@ -319,6 +334,12 @@ pub fn run() {
             commands::objects::set_pinned,
             commands::objects::set_bookmark_comment,
             commands::objects::set_memo_transcript,
+            commands::objects::set_transcript_view,
+            commands::objects::memo_spelling_suggestions,
+            commands::objects::learn_spelling,
+            commands::objects::forget_spelling,
+            commands::objects::list_learned_spellings,
+            commands::objects::transcribe_memo_again,
             memo_timings::memo_timings_preview,
             memo_timings::start_memo_timings,
             memo_timings::memo_timings_progress,
@@ -335,6 +356,9 @@ pub fn run() {
             ai::download::download_whisper_server,
             ai::download::delete_model,
             ai::download::cancel_download,
+            ai::setup::ai_setup_status,
+            ai::setup::start_ai_setup,
+            ai::setup::stop_ai_setup,
             jobs::pending_jobs_count,
             link_preview::refresh_link_preview,
             commands::relationships::create_relationship,

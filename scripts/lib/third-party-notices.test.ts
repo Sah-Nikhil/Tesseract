@@ -8,10 +8,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import {
+  BUNDLED_DATA,
   BUNDLED_FONTS,
   BUNDLED_SOURCES,
   PREBUILT_LIBRARIES,
   UPSTREAM_LICENCES,
+  bundledData,
   bundledFonts,
   bundledJs,
   bundledSources,
@@ -393,6 +395,23 @@ describe("the repo's wiring", () => {
     for (const f of BUNDLED_FONTS) {
       for (const file of f.pinned) expect(readFileSync(join(ROOT, "scripts/licences/upstream", file), "utf8")).toContain("SIL Open Font License");
     }
+  });
+
+  test("v0_37_1 the romanizer's word lists are listed with their pinned licence texts (round 5)", () => {
+    const data = bundledData(BUNDLED_DATA, join(ROOT, "scripts/licences/upstream"));
+    expect(data.map((d) => `${d.kind}:${d.name} ${d.licence}`)).toEqual([
+      "data:CMU Pronouncing Dictionary BSD-2-Clause",
+      "data:SCOWL LicenseRef-SCOWL",
+      "data:FrequencyWords (Hindi) CC-BY-SA-4.0",
+    ]);
+    expect(data[2]!.files[0]!.text).toContain("Attribution-ShareAlike 4.0 International");
+    expect(data[0]!.files[0]!.text).toContain("Carnegie Mellon University");
+    expect(data[1]!.files[0]!.text).toContain("Kevin Atkinson");
+    expect(licenceNames("LicenseRef-SCOWL")).toContain("SCOWL");
+    // The generated word list says where it came from.
+    const words = readFileSync(join(ROOT, "packages/shared/romanize/en-words.json"), "utf8");
+    expect(words).toContain("CMU Pronouncing Dictionary");
+    expect(words).toContain("SCOWL 2020.12.07");
   });
 
   test("v0_36_1 resources/bin ships nothing but its README", () => {

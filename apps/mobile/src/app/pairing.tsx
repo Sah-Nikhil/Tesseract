@@ -22,7 +22,8 @@ import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { glow, withAlpha } from '@/lib/color';
-import { savePairing } from '@/lib/pairing-store';
+import { pairingSaveDefinitelyUncommitted, savePairing } from '@/lib/pairing-store';
+import { shouldOfferSetupAfterPairing } from '@/ai/setup/setup';
 import { pairFailureMessage, parsePairingPayload, type PairingPayload } from '@/lib/pairing-payload';
 import {
   keepsUnsent,
@@ -31,8 +32,9 @@ import {
   vaultQuestion,
   type VaultChoice,
 } from '@/lib/vault-switch';
-import { getDataVaultId, localDataSummary, setDataVaultId, switchVault } from '@/db/vault-switch';
-import { ApiError, pairWithDesktop } from '@/api/client';
+import { localDataSummary } from '@/db/vault-switch';
+import { VaultContentsChangedError, type VaultPairingChoiceSnapshot } from '@/db/vaultSwitchSql';
+import { ApiError, pairWithDesktop, revokeUncommittedPairing } from '@/api/client';
 
 type ScanState =
   | { kind: 'scanning' }
@@ -41,7 +43,7 @@ type ScanState =
   | { kind: 'awaiting' }
   // v0.31.15 (ADR-0051): the scanned code is for another Vault; the user decides what
   // happens to the notes on the phone before it is claimed.
-  | { kind: 'choose'; payload: PairingPayload; known: boolean; objects: number; unsent: number }
+  | { kind: 'choose'; payload: PairingPayload; known: boolean; objects: number; unsent: number; choiceSnapshot: VaultPairingChoiceSnapshot }
   // v0.31.15: after Cancel on that question. The camera stays on but reads nothing until
   // "Scan again".
   | { kind: 'paused' }
@@ -95,13 +97,16 @@ export default function PairingScreen() {
   const tokens = useTokens();
   const [state, setState] = useState<ScanState>({ kind: 'scanning' });
   const handledRef = useRef(false);
+  const approvingRef = useRef(false);
   const router = useRouter();
   const queryClient = useQueryClient();
   const { reason } = useLocalSearchParams<{ reason?: string }>();
   const banner = reason ? REASON_BANNERS[reason] : undefined;
 
   const pairNow = useCallback(
-    async (payload: PairingPayload, choice: VaultChoice | null) => {
+    async (payload: PairingPayload, choice: VaultChoice | null, choiceSnapshot?: VaultPairingChoiceSnapshot) => {
+      if (approvingRef.current) return;
+      approvingRef.current = true;
       setState({ kind: 'awaiting' });
 
       // The code is single-use, so this gets ONE address, not a walk over both. A
@@ -114,6 +119,7 @@ export default function PairingScreen() {
           message: 'That code has no address to connect to. Check Tailscale is running on the desktop.',
         });
         handledRef.current = false;
+        approvingRef.current = false;
         return;
       }
 
@@ -123,27 +129,47 @@ export default function PairingScreen() {
           deviceName: describeThisDevice(),
           platform: Platform.OS === 'ios' ? 'ios' : 'android',
         });
-        // v0.31.15 (ADR-0051): only after the desktop approved, so a refused or failed
-        // pairing never empties the phone. Before `savePairing`, which starts a sync.
-        if (choice) {
-          await switchVault(res.vaultId, keepsUnsent(choice));
-          queryClient.clear();
-        } else {
-          await setDataVaultId(res.vaultId);
+        // A code can authorize only its own Vault. Re-scan after a desktop Vault change.
+        if (res.vaultId !== payload.vaultId) {
+          await revokeUncommittedPairing(addr, payload.port, res.token);
+          setState({ kind: 'error', message: 'The desktop changed Vaults. Ask your desktop for a new code and scan it again.' });
+          handledRef.current = false;
+          return;
         }
-        await savePairing({
-          tsAddr: payload.tsAddr,
-          lanAddr: payload.lanAddr,
-          port: payload.port,
-          vaultId: res.vaultId,
-          token: res.token,
-          deviceId: res.deviceId,
-          desktopName: res.desktopName ?? null,
-        });
-        router.replace('/(tabs)');
+        // The selected Vault and its credential commit before the pairing gate starts sync.
+        try {
+          await savePairing(
+            {
+              tsAddr: payload.tsAddr,
+              lanAddr: payload.lanAddr,
+              port: payload.port,
+              vaultId: res.vaultId,
+              token: res.token,
+              deviceId: res.deviceId,
+              desktopName: res.desktopName ?? null,
+            },
+            choice ? keepsUnsent(choice) : null,
+            choiceSnapshot,
+          );
+        } catch (e) {
+          if (pairingSaveDefinitelyUncommitted(e)) await revokeUncommittedPairing(addr, payload.port, res.token);
+          if (e instanceof VaultContentsChangedError) throw e;
+          setState({ kind: 'error', message: 'Your desktop approved this phone, but the pairing couldn’t be saved. Scan a new code to retry.' });
+          handledRef.current = false;
+          return;
+        }
+        queryClient.clear();
+        // One-tap AI setup: a phone that has never chosen offers the Fast / Balanced /
+        // Accurate step once, right after its first pairing; a re-pair goes straight on.
+        router.replace((await shouldOfferSetupAfterPairing()) ? '/ai-setup?onboarding=1' : '/(tabs)');
       } catch (e) {
-        setState({ kind: 'error', message: pairFailureMessage(asFailure(e)) });
+        setState({
+          kind: 'error',
+          message: e instanceof VaultContentsChangedError ? e.message : pairFailureMessage(asFailure(e)),
+        });
         handledRef.current = false;
+      } finally {
+        approvingRef.current = false;
       }
     },
     [router, queryClient],
@@ -160,13 +186,15 @@ export default function PairingScreen() {
       handledRef.current = true;
       // v0.31.15 (ADR-0051): a Vault the phone's notes didn't come from is asked about
       // before the code is claimed, so "Cancel" costs nothing. The QR names its Vault.
-      const [dataVaultId, local] = await Promise.all([
-        getDataVaultId().catch(() => null),
-        localDataSummary().catch(() => ({ objects: 0, unsent: 0 })),
-      ]);
-      const decision = vaultPairingFor(dataVaultId, payload.vaultId, local.objects);
+      const local = await localDataSummary().catch(() => null);
+      if (!local) {
+        setState({ kind: 'error', message: 'Couldn’t check the notes on this phone. Scan the code again to retry.' });
+        handledRef.current = false;
+        return;
+      }
+      const decision = vaultPairingFor(local.choiceSnapshot.vaultId, payload.vaultId, local.objects);
       if (decision.kind === 'ask') {
-        setState({ kind: 'choose', payload, known: decision.known, objects: local.objects, unsent: local.unsent });
+        setState({ kind: 'choose', payload, known: decision.known, ...local });
         return;
       }
       await pairNow(payload, null);
@@ -261,7 +289,7 @@ export default function PairingScreen() {
                 known={state.known}
                 objects={state.objects}
                 unsent={state.unsent}
-                onChoose={(choice) => void pairNow(state.payload, choice)}
+                onChoose={(choice) => void pairNow(state.payload, choice, state.choiceSnapshot)}
                 // v0.31.15: pause, not back to scanning. The QR is usually still in front
                 // of the camera, and scanning again re-asked the same question at once, so
                 // Cancel looked as if it did nothing (the user's choice, 2026-10-02).

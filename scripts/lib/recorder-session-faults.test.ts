@@ -1,0 +1,584 @@
+// v0.37 fix round 1 (ADR-0058, 2026-12-12; review tmp/recorder-interrupt/REVIEW-codex.md) —
+// the interrupted-recording file work, run for real.
+//
+// `apps/mobile/src/lib/recorder-session.ts` is the production code that moves, joins and
+// deletes recordings. It imports expo-file-system and two native modules, which cannot load
+// here, so this file swaps them for an in-memory files dir (`MemFs`) with fault injection
+// (a failed open, write, delete or state write) and a fake exit-record probe, then drives the
+// real functions through each reviewer scenario: kills between steps ("restart" = forgetting
+// what the process held in memory, then `settleRecorder` again), failed writes, failed
+// deletes, and every exit-record shape. The WAVs are the real fixture
+// `fixtures/crashed-recording.wav` (audio-studio's layout, sizes 0, 1.5 s of 16 kHz PCM16).
+
+import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { webcrypto } from "node:crypto";
+import { join } from "node:path";
+
+const FIXTURE = new Uint8Array(readFileSync(join(import.meta.dir, "fixtures", "crashed-recording.wav")));
+const PKG = "com.v3sper.tesseract.test";
+const FILES = "/files";
+
+// ---------------------------------------------------------------------------------------------
+// An in-memory expo-file-system
+
+const store = new Map<string, Uint8Array>();
+const mtimes = new Map<string, number>();
+/** A file's reported size, when a test needs one too large to hold (SF7). */
+const sizes = new Map<string, number>();
+const dirs = new Set<string>([FILES]);
+const faults = {
+  open: new Set<string>(),
+  write: new Set<string>(),
+  handleWrite: new Set<string>(),
+  delete: new Set<string>(),
+};
+
+function norm(p: string): string {
+  return p.replace(/^file:\/\//, "");
+}
+
+function pathOf(parts: unknown[]): string {
+  const segs = parts.map((p) => (typeof p === "string" ? norm(p) : (p as { path: string }).path));
+  return segs.join("/").replace(/\/+/g, "/");
+}
+
+class MemFile {
+  path: string;
+  constructor(...parts: unknown[]) {
+    this.path = pathOf(parts);
+  }
+  get uri() {
+    return `file://${this.path}`;
+  }
+  get name() {
+    return this.path.slice(this.path.lastIndexOf("/") + 1);
+  }
+  get extension() {
+    const n = this.name;
+    return n.includes(".") ? n.slice(n.lastIndexOf(".")) : "";
+  }
+  get exists() {
+    return store.has(this.path);
+  }
+  get size() {
+    return sizes.get(this.path) ?? store.get(this.path)?.length ?? 0;
+  }
+  get lastModified() {
+    return mtimes.get(this.path) ?? null;
+  }
+  textSync() {
+    if (!this.exists) throw new Error("missing");
+    return new TextDecoder().decode(store.get(this.path)!);
+  }
+  write(content: string | Uint8Array) {
+    if (faults.write.has(this.path)) throw new Error(`write refused: ${this.path}`);
+    store.set(this.path, typeof content === "string" ? new TextEncoder().encode(content) : content.slice());
+    mtimes.set(this.path, Date.now());
+  }
+  delete() {
+    if (faults.delete.has(this.path)) throw new Error(`delete refused: ${this.path}`);
+    if (!store.delete(this.path)) throw new Error("missing");
+  }
+  create() {
+    if (this.exists) throw new Error("exists");
+    store.set(this.path, new Uint8Array(0));
+  }
+  async move(dest: MemFile) {
+    if (dest.exists) throw new Error("Destination already exists");
+    if (!this.exists) throw new Error("Source missing");
+    store.set(dest.path, store.get(this.path)!);
+    mtimes.set(dest.path, mtimes.get(this.path) ?? Date.now());
+    store.delete(this.path);
+  }
+  open() {
+    if (faults.open.has(this.path)) throw new Error(`open refused: ${this.path}`);
+    if (!this.exists) throw new Error("missing");
+    const path = this.path;
+    let offset = 0;
+    return {
+      get offset() {
+        return offset;
+      },
+      set offset(v: number) {
+        offset = v;
+      },
+      readBytes(n: number) {
+        const b = store.get(path)!;
+        const out = b.slice(offset, offset + n);
+        offset += out.length;
+        return out;
+      },
+      writeBytes(bytes: Uint8Array) {
+        if (faults.handleWrite.has(path)) throw new Error(`no space: ${path}`);
+        const b = store.get(path)!;
+        const end = Math.max(b.length, offset + bytes.length);
+        const next = new Uint8Array(end);
+        next.set(b);
+        next.set(bytes, offset);
+        store.set(path, next);
+        offset += bytes.length;
+      },
+      close() {},
+    };
+  }
+}
+
+class MemDirectory {
+  path: string;
+  constructor(...parts: unknown[]) {
+    this.path = pathOf(parts);
+  }
+  get exists() {
+    return dirs.has(this.path);
+  }
+  create() {
+    dirs.add(this.path);
+  }
+  list() {
+    const out: unknown[] = [];
+    for (const p of store.keys()) if (p.slice(0, p.lastIndexOf("/")) === this.path) out.push(new MemFile(p));
+    return out;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Native modules
+
+const native = {
+  pid: 5000 as number | null,
+  exits: [] as unknown[] | null,
+  tokens: [] as string[],
+  watch: [] as string[],
+};
+const logs: string[] = [];
+
+mock.module("expo-file-system", () => ({ File: MemFile, Directory: MemDirectory, Paths: { document: new MemDirectory(FILES) } }));
+mock.module("expo-crypto", () => ({ getRandomBytes: (n: number) => webcrypto.getRandomValues(new Uint8Array(n)) }));
+mock.module("@modules/share-intent", () => ({ shareLog: (m: string) => logs.push(m) }));
+mock.module("@modules/pipeline-service", () => ({
+  currentProcessId: () => native.pid,
+  readHardwareProfile: () => ({ packageName: PKG }),
+  readRecentExits: () => native.exits,
+  setRecordingToken: (t: string) => {
+    native.tokens.push(t);
+    return true;
+  },
+  startTaskWatch: (t: string) => {
+    native.watch.push(`start ${t}`);
+    return true;
+  },
+  stopTaskWatch: () => {
+    native.watch.push("stop");
+    return true;
+  },
+}));
+
+// By a computed path: the scripts typecheck (tsconfig.scripts.json) has no `@/` aliases, and
+// following this import would type-check the app's module graph from here. Bun resolves the
+// aliases at run time from the app's tsconfig.
+const SESSION_MODULE = join(import.meta.dir, "..", "..", "apps", "mobile", "src", "lib", "recorder-session.ts");
+type Card = { id: string; durationMs: number; canResume: boolean };
+type Memo = { objectId: string; attachmentId: string; localAudioPath: string; durationMs: number };
+/** The part of `recorder-session.ts` these tests drive (typed here, see above). */
+interface RecorderSessionModule {
+  settleRecorder(nativeClosed: () => boolean): Promise<{ cards: Card[]; replay: string[] }>;
+  beginRecording(resumeId: string | null, freshId: string, nativeClosed: boolean): Promise<{ session: { id: string }; stem: string } | null>;
+  dropActive(): Promise<"dropped" | "kept-earlier">;
+  parkActive(opts: { verifyShort: boolean }, rec?: { fileUri: string } | null): Promise<"parked" | "dropped" | "none">;
+  startFinishStopped(rec: { fileUri: string; compressedUri: string | null }, fallbackId: string): Promise<string>;
+  startFinishInterrupted(id: string): Promise<string | null>;
+  placeFinishing(id: string): Promise<Memo>;
+  ackFinishing(id: string): Promise<void>;
+  releaseInFlight(id: string): void;
+  discardInterrupted(id: string, captureExists: (objectId: string) => Promise<boolean>): Promise<void>;
+  listInterrupted(): Card[];
+}
+const S = (await import(SESSION_MODULE)) as RecorderSessionModule;
+const { partStem, EXIT_REASON } = await import("../../apps/mobile/src/lib/recording-interrupt");
+
+// ---------------------------------------------------------------------------------------------
+// Helpers
+
+const STATE = `${FILES}/recorder-state.json`;
+const MEMOS = `${FILES}/memos`;
+let seq = 0;
+
+function freshId(): string {
+  seq++;
+  return `17966000000${String(seq).padStart(2, "0")}-t${seq}`;
+}
+
+function put(path: string, bytes: Uint8Array, mtime = Date.now()) {
+  store.set(path, bytes.slice());
+  mtimes.set(path, mtime);
+}
+
+/** A cut-off part: the fixture (sizes 0) or a truncated copy of it. */
+function wav(ms = 1500): Uint8Array {
+  return FIXTURE.slice(0, 44 + Math.round((ms / 1000) * 32_000));
+}
+
+function dataSizeOf(path: string): number {
+  const b = store.get(path)!;
+  return new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(40, true);
+}
+
+function state(): any {
+  return store.has(STATE) ? JSON.parse(new TextDecoder().decode(store.get(STATE)!)) : null;
+}
+
+function writeState(s: unknown) {
+  put(STATE, new TextEncoder().encode(JSON.stringify(s)));
+}
+
+const closed = () => true;
+
+function exitRec(over: Partial<Record<string, unknown>>) {
+  return { pid: 4242, reason: EXIT_REASON.CRASH, status: 0, importance: 100, timestamp: Date.now(), description: null, processName: PKG, summary: null, ...over };
+}
+
+/** Start a recording through the real `beginRecording` as an earlier process (pid 4242), with
+ *  `ms` of audio on disk; then "restart" as pid 5000. */
+async function recordAndDie(ms = 1500, resumeId: string | null = null) {
+  native.pid = 4242;
+  const begun = (await S.beginRecording(resumeId, freshId(), true))!;
+  put(`${FILES}/${begun.stem}.wav`, wav(ms));
+  put(`${FILES}/${begun.stem}.m4a`, new Uint8Array([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]));
+  native.pid = 5000;
+  return begun;
+}
+
+/** A finished delivery, as the hook does it: place, write rows (recorded), ack. */
+const rows: { objectId: string; attachmentId: string; path: string; durationMs: number }[] = [];
+async function deliver(id: string) {
+  const memo = await S.placeFinishing(id);
+  rows.push({ objectId: memo.objectId, attachmentId: memo.attachmentId, path: memo.localAudioPath, durationMs: memo.durationMs });
+  await S.ackFinishing(id);
+  return memo;
+}
+
+beforeEach(() => {
+  store.clear();
+  mtimes.clear();
+  sizes.clear();
+  dirs.clear();
+  dirs.add(FILES);
+  for (const f of Object.values(faults)) f.clear();
+  native.pid = 5000;
+  native.exits = [];
+  native.tokens = [];
+  native.watch = [];
+  logs.length = 0;
+  rows.length = 0;
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("v0_37 fix round 1: only unambiguous evidence discards (B1, B2, B3)", () => {
+  test("v0_37 a force-stop or swipe of the recording's own process discards", async () => {
+    for (const description of ["remove task", "stop com.v3sper.tesseract.test due to from pid 12345"]) {
+      const begun = await recordAndDie();
+      native.exits = [exitRec({ reason: EXIT_REASON.USER_REQUESTED, description, summary: begun.stem })];
+      const { cards } = await S.settleRecorder(closed);
+      expect(cards).toEqual([]);
+      expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(false);
+      expect(store.has(`${FILES}/${begun.stem}.m4a`)).toBe(false);
+    }
+  });
+
+  test("v0_37 a package update, component change, user stop or unknown wording keeps the card", async () => {
+    const cases = [
+      { reason: EXIT_REASON.USER_REQUESTED, description: "stop com.v3sper.tesseract.test due to pkg changed" },
+      { reason: EXIT_REASON.USER_REQUESTED, description: "stop com.v3sper.tesseract.test due to installPackageLI" },
+      { reason: EXIT_REASON.USER_REQUESTED, description: "change component state" },
+      { reason: EXIT_REASON.USER_REQUESTED, description: null },
+      { reason: EXIT_REASON.USER_STOPPED, description: "stop user 10" },
+      { reason: EXIT_REASON.OTHER, description: "remove task" },
+      { reason: EXIT_REASON.CRASH, description: "crash" },
+    ];
+    for (const c of cases) {
+      store.clear();
+      const begun = await recordAndDie();
+      native.exits = [exitRec({ ...c, summary: begun.stem })];
+      const { cards } = await S.settleRecorder(closed);
+      expect([c.description, cards.length]).toEqual([c.description, 1]);
+      expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(true);
+      expect(dataSizeOf(`${FILES}/${begun.stem}.wav`)).toBe(48_000);
+    }
+  });
+
+  test("v0_37 a later process that reused the pid never decides (B2: crash, then a swipe of pid 41's successor)", async () => {
+    const begun = await recordAndDie();
+    native.exits = [
+      // The successor reusing the pid was swiped; it was not recording this part.
+      exitRec({ timestamp: Date.now() + 60_000, reason: EXIT_REASON.USER_REQUESTED, description: "remove task", summary: "idle" }),
+      exitRec({ timestamp: Date.now() + 1_000, reason: EXIT_REASON.CRASH, summary: begun.stem }),
+    ];
+    const { cards } = await S.settleRecorder(closed);
+    expect(cards.length).toBe(1);
+    // Another process name, or no token at all, does not count either.
+    store.delete(STATE);
+    const again = await recordAndDie();
+    native.exits = [
+      exitRec({ reason: EXIT_REASON.USER_REQUESTED, description: "remove task", summary: again.stem, processName: `${PKG}:service` }),
+      exitRec({ reason: EXIT_REASON.USER_REQUESTED, description: "remove task", summary: null }),
+    ];
+    expect((await S.settleRecorder(closed)).cards.some((c) => c.id === again.session.id)).toBe(true);
+  });
+
+  test("v0_37 an earlier build's WAV is kept as a card even next to a user exit (B3)", async () => {
+    const legacy = "0d1f2e3a-1b2c-4d5e-8f90-a1b2c3d4e5f6.wav";
+    const now = Date.now();
+    put(`${FILES}/${legacy}`, wav(), now);
+    native.exits = [exitRec({ pid: 1, reason: EXIT_REASON.USER_REQUESTED, description: "remove task", timestamp: now + 20 })];
+    const { cards } = await S.settleRecorder(closed);
+    expect(cards.length).toBe(1);
+    expect(store.has(`${FILES}/${legacy}`)).toBe(true);
+  });
+});
+
+describe("v0_37 fix round 1: Finish survives a kill at every step (B4)", () => {
+  test("v0_37 one part moved, killed before the rows: the next launch replays with the same ids", async () => {
+    const begun = await recordAndDie();
+    native.exits = [];
+    const { cards } = await S.settleRecorder(closed);
+    const id = cards[0]!.id;
+    await S.startFinishInterrupted(id);
+    const placed = await S.placeFinishing(id);
+    expect(store.has(`${MEMOS}/${id}.wav`)).toBe(true);
+    // Killed here: no rows, no ack. Restart.
+    S.releaseInFlight(id);
+    const after = await S.settleRecorder(closed);
+    expect(after.replay).toEqual([id]);
+    expect(after.cards.map((c) => c.id)).toEqual([id]);
+    expect(after.cards[0]!.canResume).toBe(false);
+    const memo = await deliver(id);
+    expect([memo.objectId, memo.attachmentId]).toEqual([placed.objectId, placed.attachmentId]);
+    expect(memo.durationMs).toBe(1500);
+    expect(state()).toBeNull();
+    expect(store.has(`${FILES}/${begun.stem}.m4a`)).toBe(false);
+    expect(store.has(`${MEMOS}/${id}.wav`)).toBe(true);
+  });
+
+  test("v0_37 a normal stop killed after its WAV moved keeps its finalised AAC (B4, normal stop)", async () => {
+    const id = freshId();
+    const begun = (await S.beginRecording(null, id, true))!;
+    put(`${FILES}/${begun.stem}.wav`, repaired(wav()));
+    put(`${FILES}/${begun.stem}.m4a`, new Uint8Array([1, 2, 3, 4]));
+    await S.startFinishStopped({ fileUri: `file://${FILES}/${begun.stem}.wav`, compressedUri: `file://${FILES}/${begun.stem}.m4a` }, id);
+    // Killed after the WAV move only.
+    await new MemFile(`${FILES}/${begun.stem}.wav`).move(new MemFile(`${MEMOS}/${id}.wav`));
+    S.releaseInFlight(id);
+    const after = await S.settleRecorder(closed);
+    expect(after.replay).toEqual([id]);
+    expect(store.has(`${FILES}/${begun.stem}.m4a`)).toBe(true);
+    const memo = await deliver(id);
+    expect(memo.localAudioPath).toBe(`file://${MEMOS}/${id}.m4a`);
+    expect(store.has(`${MEMOS}/${id}.m4a`)).toBe(true);
+    expect(state()).toBeNull();
+  });
+
+  test("v0_37 a joined finish killed during cleanup does not collide with itself on retry", async () => {
+    const first = await recordAndDie();
+    await S.settleRecorder(closed);
+    const id = first.session.id;
+    await recordAndDie(1500, id); // Resume, then killed again
+    await S.settleRecorder(closed);
+    await S.startFinishInterrupted(id);
+    await S.placeFinishing(id);
+    // Cleanup dies part-way: the second part's delete fails.
+    faults.delete.add(`${FILES}/${partStem(id, 2)}.wav`);
+    await S.ackFinishing(id);
+    expect(state().interrupted).toEqual([]);
+    expect(state().pendingDeletes).toEqual([{ dir: "work", name: `${partStem(id, 2)}.wav` }]);
+    faults.delete.clear();
+    const after = await S.settleRecorder(closed);
+    expect(after.cards).toEqual([]); // never adopted again
+    expect(store.has(`${FILES}/${partStem(id, 2)}.wav`)).toBe(false);
+    expect(dataSizeOf(`${MEMOS}/${id}.wav`)).toBe(96_000);
+  });
+});
+
+describe("v0_37 fix round 1: a failed state write stops the operation (B5)", () => {
+  test("v0_37 Resume does not start when the write fails; part one keeps its card", async () => {
+    const first = await recordAndDie();
+    await S.settleRecorder(closed);
+    const before = state();
+    faults.write.add(STATE);
+    native.tokens = [];
+    await expect(S.beginRecording(first.session.id, freshId(), true)).rejects.toThrow();
+    faults.write.clear();
+    expect(state()).toEqual(before);
+    expect(native.tokens).toEqual([]);
+    expect(S.listInterrupted().map((c) => c.id)).toEqual([first.session.id]);
+  });
+
+  test("v0_37 a stop whose finishing record cannot be written moves nothing", async () => {
+    const id = freshId();
+    const begun = (await S.beginRecording(null, id, true))!;
+    put(`${FILES}/${begun.stem}.wav`, repaired(wav()));
+    faults.write.add(STATE);
+    await expect(S.startFinishStopped({ fileUri: `file://${FILES}/${begun.stem}.wav`, compressedUri: null }, id)).rejects.toThrow();
+    faults.write.clear();
+    expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(true);
+    expect(state().active.id).toBe(id);
+  });
+});
+
+describe("v0_37 fix round 1: an unknown recorder status counts as live (B6, B7)", () => {
+  test("v0_37 settle under an unreadable status touches nothing", async () => {
+    native.pid = 5000;
+    const begun = (await S.beginRecording(null, freshId(), true))!;
+    put(`${FILES}/${begun.stem}.wav`, wav(500)); // would be dropped as too short if settled
+    const before = new Map(store);
+    const r = await S.settleRecorder(() => false);
+    expect(r).toEqual({ cards: [], replay: [] });
+    expect(store).toEqual(before);
+    await expect(S.beginRecording(null, freshId(), false)).rejects.toThrow("still open");
+  });
+
+  test("v0_37 a stop with no result keeps the persisted part (never deleted by its name)", async () => {
+    const begun = (await S.beginRecording(null, freshId(), true))!;
+    put(`${FILES}/${begun.stem}.wav`, wav(500));
+    expect(await S.parkActive({ verifyShort: false })).toBe("parked");
+    expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(true);
+    // Reported short: deleted only when its own header agrees.
+    store.delete(STATE);
+    const b2 = (await S.beginRecording(null, freshId(), true))!;
+    put(`${FILES}/${b2.stem}.wav`, wav(1500));
+    expect(await S.parkActive({ verifyShort: true })).toBe("parked");
+    expect(store.has(`${FILES}/${b2.stem}.wav`)).toBe(true);
+    store.delete(STATE);
+    const b3 = (await S.beginRecording(null, freshId(), true))!;
+    put(`${FILES}/${b3.stem}.wav`, wav(400));
+    expect(await S.parkActive({ verifyShort: true })).toBe("dropped");
+    expect(store.has(`${FILES}/${b3.stem}.wav`)).toBe(false);
+  });
+});
+
+/** A WAV whose header was finalised by audio-studio's stop. */
+function repaired(b: Uint8Array): Uint8Array {
+  const out = b.slice();
+  const v = new DataView(out.buffer);
+  v.setUint32(4, 36 + (out.length - 44 - ((out.length - 44) % 2)), true);
+  v.setUint32(40, out.length - 44 - ((out.length - 44) % 2), true);
+  return out;
+}
+
+describe("v0_37 fix round 1: should-fix 1–7", () => {
+  test("v0_37 SF1 a swipe that stopped the recorder without an exit discards only that part", async () => {
+    const first = await recordAndDie();
+    await S.settleRecorder(closed);
+    const id = first.session.id;
+    // Resumed in this process (pid 5000), then swiped: audio-studio stopped it, the process lived.
+    const begun = (await S.beginRecording(id, freshId(), true))!;
+    const t = Date.now();
+    put(`${FILES}/${begun.stem}.wav`, repaired(wav()), t);
+    put(`${FILES}/recorder-task-removed`, new TextEncoder().encode(`${begun.stem}\n5000\n${t + 300}\n`));
+    const { cards } = await S.settleRecorder(closed);
+    expect(cards.map((c) => [c.id, c.durationMs])).toEqual([[id, 1500]]); // the earlier part stays
+    expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(false);
+    expect(store.has(`${FILES}/recorder-task-removed`)).toBe(false);
+    // A marker for another part, or far from the last write, is not evidence.
+    const b2 = (await S.beginRecording(id, freshId(), true))!;
+    put(`${FILES}/${b2.stem}.wav`, repaired(wav()), t);
+    put(`${FILES}/recorder-task-removed`, new TextEncoder().encode(`${begun.stem}\n5000\n${t}\n`));
+    expect((await S.settleRecorder(closed)).cards[0]!.durationMs).toBe(3000);
+  });
+
+  test("v0_37 SF2 a header repair that failed at settle is redone before Finish moves it", async () => {
+    const begun = await recordAndDie();
+    faults.open.add(`${FILES}/${begun.stem}.wav`);
+    const { cards } = await S.settleRecorder(closed);
+    expect(cards[0]!.durationMs).toBe(0);
+    faults.open.clear();
+    await S.startFinishInterrupted(cards[0]!.id);
+    const memo = await deliver(cards[0]!.id);
+    expect(memo.durationMs).toBe(1500);
+    expect(dataSizeOf(`${MEMOS}/${cards[0]!.id}.wav`)).toBe(48_000);
+  });
+
+  test("v0_37 SF3 a failed delete is remembered, never adopted again, and its stem is not reused", async () => {
+    const first = await recordAndDie();
+    await S.settleRecorder(closed);
+    const id = first.session.id;
+    const b2 = (await S.beginRecording(id, freshId(), true))!;
+    put(`${FILES}/${b2.stem}.wav`, repaired(wav()));
+    faults.delete.add(`${FILES}/${b2.stem}.wav`);
+    expect(await S.dropActive()).toBe("kept-earlier");
+    expect(state().pendingDeletes).toContainEqual({ dir: "work", name: `${b2.stem}.wav` });
+    const r = await S.settleRecorder(closed); // delete still failing
+    expect(r.cards.map((c) => c.durationMs)).toEqual([1500]);
+    const b3 = (await S.beginRecording(id, freshId(), true))!;
+    expect(b3.stem).not.toBe(b2.stem);
+  });
+
+  test("v0_37 SF4 a join that fails leaves no partial copy, and Discard removes every file", async () => {
+    const first = await recordAndDie();
+    await S.settleRecorder(closed);
+    const id = first.session.id;
+    await recordAndDie(1500, id);
+    await S.settleRecorder(closed);
+    await S.startFinishInterrupted(id);
+    faults.handleWrite.add(`${MEMOS}/${id}.joining.wav`);
+    await expect(S.placeFinishing(id)).rejects.toThrow("no space");
+    S.releaseInFlight(id);
+    expect(store.has(`${MEMOS}/${id}.joining.wav`)).toBe(false);
+    faults.handleWrite.clear();
+    // A temp left by a kill mid-copy is cleaned by the next settle; Discard takes everything.
+    put(`${MEMOS}/${id}.joining.wav`, new Uint8Array(100));
+    await S.settleRecorder(closed);
+    expect(store.has(`${MEMOS}/${id}.joining.wav`)).toBe(false);
+    await S.discardInterrupted(id, async () => false);
+    expect([...store.keys()].filter((k) => k.includes(id))).toEqual([]);
+  });
+
+  test("v0_37 SF5 an earlier build's AAC is never paired with a WAV by name", async () => {
+    const legacyWav = "0d1f2e3a-1b2c-4d5e-8f90-a1b2c3d4e5f6.wav";
+    const sameStemAac = "0d1f2e3a-1b2c-4d5e-8f90-a1b2c3d4e5f6.m4a";
+    const otherAac = "9e8d7c6b-1b2c-4d5e-8f90-a1b2c3d4e5f6.m4a";
+    put(`${FILES}/${legacyWav}`, wav());
+    put(`${FILES}/${sameStemAac}`, new Uint8Array(10));
+    put(`${FILES}/${otherAac}`, new Uint8Array(10));
+    const { cards } = await S.settleRecorder(closed);
+    await S.discardInterrupted(cards[0]!.id, async () => false);
+    expect(store.has(`${FILES}/${legacyWav}`)).toBe(false);
+    expect(store.has(`${FILES}/${sameStemAac}`)).toBe(true);
+    expect(store.has(`${FILES}/${otherAac}`)).toBe(true);
+    expect(logs.some((l) => l.includes("AAC left alone"))).toBe(true);
+  });
+
+  test("v0_37 SF6 a corrupt manifest cannot name an unrelated file", async () => {
+    put(`${FILES}/tesseract.db`, new Uint8Array([1]));
+    put(`${FILES}/${partStem("1796600000001-other", 1)}.wav`, wav());
+    const id = "1796600000002-mine";
+    writeState({
+      v: 1,
+      active: null,
+      pendingDeletes: [{ dir: "work", name: "tesseract.db" }],
+      interrupted: [
+        { id, startedAt: 1, live: null, parts: [{ wav: "tesseract.db", m4a: null, pid: null, token: null, startedAt: 1, legacy: true }] },
+        { id: "1796600000003-x", startedAt: 1, live: null, parts: [{ wav: `${partStem("1796600000001-other", 1)}.wav`, m4a: null, pid: 1, token: null, startedAt: 1 }] },
+      ],
+    });
+    const { cards } = await S.settleRecorder(closed);
+    await S.discardInterrupted(id, async () => false);
+    expect(store.has(`${FILES}/tesseract.db`)).toBe(true);
+    // The other session's real audio is recovered by name, under its own id.
+    expect(cards.map((c) => c.id)).toEqual(["1796600000001-other"]);
+    expect(logs.some((l) => l.includes("quarantined"))).toBe(true);
+  });
+
+  test("v0_37 SF7 a part too long for a RIFF header is kept untouched and Finish refuses", async () => {
+    const begun = await recordAndDie();
+    // A 4 GiB part: only its length matters to the header rule, so the store reports it.
+    const path = `${FILES}/${begun.stem}.wav`;
+    sizes.set(path, 44 + 4 * 1024 ** 3);
+    const { cards } = await S.settleRecorder(closed);
+    expect(dataSizeOf(path)).toBe(0);
+    await S.startFinishInterrupted(cards[0]!.id);
+    await expect(S.placeFinishing(cards[0]!.id)).rejects.toThrow("can't be read");
+    expect(store.has(path)).toBe(true);
+  });
+});

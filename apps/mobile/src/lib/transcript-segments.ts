@@ -34,6 +34,20 @@ export function segmentsToStore(
   return out
 }
 
+/**
+ * The segments to store for an engine that gives no per-line times: one line holding the whole
+ * transcript, from the start of the memo to its end (v0.37, Parakeet TDT on whisper.rn, whose
+ * parakeet.cpp stamps every segment t0 = 0 and t1 = the encoder frame count). Tapping it plays
+ * from the start; setup already says per-line tap-to-play won't work with such a model
+ * (`perLineTimings: false`). Empty text stores nothing.
+ */
+export function wholeMemoSegment(transcript: string, audioSeconds: number | null): TranscriptSegment[] {
+  const text = transcript.split(/\s+/).filter(Boolean).join(' ')
+  if (!text) return []
+  const endMs = audioSeconds && audioSeconds > 0 ? Math.round(audioSeconds * 1000) : 0
+  return [{ startMs: 0, endMs, text }]
+}
+
 /** The transcript text the stored segments stand for: their texts joined by spaces. */
 export function transcriptOfSegments(segments: readonly TranscriptSegment[]): string {
   return segments.map((s) => s.text).join(' ')

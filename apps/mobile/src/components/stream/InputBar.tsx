@@ -9,8 +9,10 @@ import { Animated } from '@/tw/animated';
 import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
 import { RADIUS } from '@/components/ui/surface';
 import { useTokens } from '@/hooks/use-tokens';
+import { cn } from '@/lib/cn';
 import { glow, withAlpha } from '@/lib/color';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
+import { InterruptedRecordingCard } from './InterruptedRecordingCard';
 import { askForNotificationsIfNeeded } from '@/lib/notifications';
 import { textSelectionColors } from '@/lib/text-selection';
 
@@ -23,7 +25,13 @@ export interface InputBarHandlers {
   onAttachFiles: () => Promise<void>;
   // v0.12 §5.2: wavPath is the raw 16kHz WAV the pipeline transcribes — discarded
   // once whisper.rn has run, kept only transiently (see useMemoRecorder's own note).
-  onVoiceMemoRecorded: (localAudioPath: string, wavPath: string, durationMs: number) => void;
+  onVoiceMemoRecorded: (
+    localAudioPath: string,
+    wavPath: string,
+    durationMs: number,
+    recordedAt?: number,
+    ids?: { objectId: string; attachmentId: string },
+  ) => Promise<void>;
 }
 
 /** Bars in the live meter. The recorder keeps the last 64 buckets (~6.4s at
@@ -100,8 +108,15 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
   const [finalizing, setFinalizing] = useState(false);
   // v0.31.12: a native recording the recorder had lost track of (see
   // `lib/recorder-recovery.ts`) is saved into the same capture as one stopped here.
+  // v0.37 fix round 1: every finished recording (a stop, an orphan, a card's Finish, a finish
+  // replayed after a kill) is written here with the ids its finishing record carries, and the
+  // recorder forgets the recording only after this resolves.
   const recorder = useMemoRecorder({
-    onOrphanSaved: (memo) => onVoiceMemoRecorded(memo.localAudioPath, memo.wavPath, memo.durationMs),
+    onMemo: (memo) =>
+      onVoiceMemoRecorded(memo.localAudioPath, memo.wavPath, memo.durationMs, memo.recordedAt, {
+        objectId: memo.objectId,
+        attachmentId: memo.attachmentId,
+      }),
   });
   const tokens = useTokens();
   const iconColor = useCSSVariable('--muted-foreground');
@@ -149,8 +164,9 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
     try {
       // `stop` un-pauses itself (see useMemoRecorder), so this is the same call
       // whether the strip was running or paused when the user hit it.
-      const memo = await recorder.stop();
-      if (memo) onVoiceMemoRecorded(memo.localAudioPath, memo.wavPath, memo.durationMs);
+      // v0.37 fix round 1: the recorder writes the memo itself (`onMemo`), before it forgets
+      // the recording.
+      await recorder.stop();
     } finally {
       setFinalizing(false);
     }
@@ -249,8 +265,35 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
     );
   }
 
+  // v0.37 (ADR-0058, 2026-12-12): recordings the app was killed in wait here, paused, until
+  // the user resumes, finishes or discards them. Never during a recording (the strip above
+  // replaces this whole bar then).
+  const interruptedCards =
+    recorder.interrupted.length > 0 ? (
+      <View className="gap-2 border-t border-hairline-top bg-surface-floating px-3 pt-2">
+        {recorder.interrupted.map((r) => (
+          <InterruptedRecordingCard
+            key={r.id}
+            durationMs={r.durationMs}
+            canResume={r.canResume}
+            busy={recorder.cardBusy === r.id}
+            locked={recorder.cardBusy !== null && recorder.cardBusy !== r.id}
+            onResume={() =>
+              void askForNotificationsIfNeeded()
+                .catch(() => undefined)
+                .then(() => recorder.resumeInterrupted(r.id))
+            }
+            onFinish={() => void recorder.finishInterrupted(r.id)}
+            onDiscard={() => void recorder.discardInterrupted(r.id)}
+          />
+        ))}
+      </View>
+    ) : null;
+
   return (
-    // The bar is a raised surface, never `bg-background`. Original reason (v0.19.2)
+    <>
+    {interruptedCards}
+    {/* The bar is a raised surface, never `bg-background`. Original reason (v0.19.2)
     // still holds: `--border` in dark is #201e18 on a #111111 ground — a divider you
     // genuinely cannot see — so a composer separated only by that hairline read as an
     // unbounded continuation of the list.
@@ -259,8 +302,14 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
     // `border-hairline-top`: same intent, now with tokens that exist for the job.
     // The pill inside no longer uses `border-input` either — the whole app's fields
     // take the lit top edge instead, so a field looks like every other raised thing
-    // rather than like the one control with a grey outline.
-    <View className="flex-row items-end gap-1 border-t border-hairline-top bg-surface-floating px-3 py-2">
+    // rather than like the one control with a grey outline. */}
+    <View
+      className={cn(
+        'flex-row items-end gap-1 bg-surface-floating px-3 py-2',
+        // v0.37: under the interrupted-recording cards, which carry the top edge.
+        !interruptedCards && 'border-t border-hairline-top',
+      )}
+    >
       <PressableSurface
         onPress={() => void pickFromCamera()}
         scaleTo={0.88}
@@ -388,5 +437,6 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
       {/* v0.31.1: recorder errors are toasts now (`useMemoRecorder`'s `fail`); a line
           here sat inside the composer row and pushed its controls out of line. */}
     </View>
+    </>
   );
 }

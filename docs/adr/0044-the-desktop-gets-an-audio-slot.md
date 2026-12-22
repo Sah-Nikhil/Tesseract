@@ -2,6 +2,8 @@
 
 **Status:** accepted (2026-09-17). Extends [ADR-0008](0008-ai-layer-architecture.md)'s swappable-slot design to a fifth slot; it is an extension, not a reversal, because 0008 already names whisper.cpp as the transcription engine and already says inference is *"tiered by hardware (smaller model variants on mobile, larger on desktop)"*. Supplies the mechanism [ADR-0043](0043-the-phone-transcribes-what-it-hears.md) depends on. Sits under [ADR-0025](0025-a-model-slot-owns-its-process-not-a-port.md), whose subprocess rule it follows rather than restates.
 
+**Amended 2026-12-05:** [ADR-0058](0058-the-phone-selects-its-transcription-model.md) allows a tested Android model to use different weights. Windows retains its large-v3-turbo Q5_0 default.
+
 ## Context
 
 ADR-0043 gives the desktop a job it currently has no way to do. `ai/slots.rs` registers exactly four slots — Text, Generative, Captioning, Image — and Settings renders that list, so "no audio slot" is visible to the user as well as true in code. There is no whisper binary on the desktop at all.

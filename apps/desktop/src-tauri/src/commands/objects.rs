@@ -194,6 +194,13 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         transcript_segments: row
             .get::<_, Option<String>>(22)?
             .and_then(|s| serde_json::from_str(&s).ok()),
+        // v0.37 (N-a): only the pull and the push answer attach it.
+        transcript_version: None,
+        // v0.37.1: only `fetch_one` and the pull attach it (`transcript_originals_for_objects`).
+        transcript_original: None,
+        transcript_original_stale: None,
+        transcript_user_edit: None,
+        transcript_view: None,
         // v0.15 Part A2: only `list_since_core`'s post-processing pass populates
         // these — every other caller through this row mapper gets `None`.
         tags: None,
@@ -289,6 +296,19 @@ pub(crate) fn fetch_one(conn: &Connection, id: &str) -> Result<TesseractObject, 
             comment: bookmark_comment(conn, id).map_err(|e| e.to_string())?,
         });
     }
+    // v0.37.1: a memo's original, for the memo screen and the push answer.
+    if object.r#type == "voice_memo" {
+        object.transcript_original = Some(
+            transcript_originals_for_objects(conn, std::slice::from_ref(&object.id)).map_err(|e| e.to_string())?.remove(id),
+        );
+        // Round 8: a stale original is served as `null` with the mark.
+        object.transcript_original_stale =
+            stale_original_ids(conn, std::slice::from_ref(&object.id)).map_err(|e| e.to_string())?.contains(id).then_some(true);
+        // v0.37.1 round 4: the kept edit and the view.
+        let (edit, view) = user_edit_and_view(conn, id)?;
+        object.transcript_user_edit = Some(edit);
+        object.transcript_view = Some(view);
+    }
     Ok(object)
 }
 
@@ -372,6 +392,14 @@ pub fn get_object(
             drawing_reading_failed: state.failed,
         })
     })
+}
+
+/// v0.37 (ADR-0058, 2026-12-08): "Transcribe again" on an incomplete memo — the desktop's
+/// own Whisper on the uploaded recording (`jobs::queue_retranscribe`). The queue's 20 s loop
+/// picks the job up; its result clears the Incomplete mark.
+#[tauri::command]
+pub fn transcribe_memo_again(state: State<AppState>, id: String) -> Result<(), String> {
+    with_conn!(state, conn => { crate::jobs::queue_retranscribe(conn, &id) })
 }
 
 /// Shared by the desktop IPC command and (future) list endpoints. Trash exclusion
@@ -458,6 +486,11 @@ fn patch_object_inner(
             .map_err(|e| e.to_string())?;
     }
     if let Some(content) = &patch.content {
+        // v0.37.1 round 9 (review finding 4): a voice memo's words written here follow the one
+        // rule a push follows (`original_for_words`): its original is kept, current only while
+        // these words are words it already has or one of the original's shown forms, stale
+        // otherwise, so no re-derive puts the original's words back over them.
+        let stale = patched_original_stale(conn, id, content)?;
         // v0.35 review: `content_source` remembers who wrote this body, so a later
         // checkpoint labels it by its writer, not by whoever left the Note.
         conn.execute(
@@ -465,6 +498,10 @@ fn patch_object_inner(
             params![content, id, source.content_source()],
         )
         .map_err(|e| e.to_string())?;
+        if let Some(stale) = stale {
+            conn.execute("UPDATE objects SET transcript_original_stale = ?2 WHERE id = ?1", params![id, i64::from(stale)])
+                .map_err(|e| e.to_string())?;
+        }
     }
     if let Some(list_pinned) = patch.list_pinned {
         conn.execute("UPDATE objects SET list_pinned = ?1 WHERE id = ?2", params![i64::from(list_pinned), id])
@@ -682,6 +719,14 @@ pub(crate) fn set_bookmark_comment_core(
     object_id: &str,
     comment: Option<&str>,
 ) -> Result<(), String> {
+    write_bookmark_comment(conn, object_id, comment)?;
+    // Local changes must advance even when the phone clock is ahead.
+    conn.execute("UPDATE objects SET modified_at = MAX(?1, modified_at + 1) WHERE id = ?2", params![now_ms(), object_id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn write_bookmark_comment(conn: &Connection, object_id: &str, comment: Option<&str>) -> Result<(), String> {
     let trimmed = comment.map(str::trim).filter(|c| !c.is_empty());
     match trimmed {
         Some(c) => conn.execute(
@@ -699,10 +744,6 @@ pub(crate) fn set_bookmark_comment_core(
             }),
     }
     .map_err(|e| e.to_string())?;
-    // A comment is user content, so it must ride the `?since=modified_at` sync pull
-    // to the phone — same reasoning as `set_task_status_core`'s bump.
-    conn.execute("UPDATE objects SET modified_at = ?1 WHERE id = ?2", params![now_ms(), object_id])
-        .map_err(|e| e.to_string())?;
     crate::jobs::enqueue_embed(conn, object_id).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -768,13 +809,24 @@ pub(crate) fn set_memo_transcript_core(
     if unchanged {
         return fetch_one(conn, id);
     }
+    // v0.37.1 round 6 (B-1): an edit teaches nothing by itself. The memo screen asks first
+    // (`memo_spelling_suggestions`, before this save) and `learn_spelling` stores a yes.
     // v0.31.31 (ADR-0054): an edit clears the timings — no line can be trusted to match
     // the audio after it.
+    // v0.37 (review of 2026-12-09, S1): the edit is also a transcript version
+    // (`phone_transcript_at`, which orders every transcript write the phone sends). A phone
+    // transcript push older than this edit (a hand edit made offline earlier, a late re-run)
+    // then never replaces it, even through the transcript-only update a push that loses
+    // last-write-wins still gets; a phone hand edit made after it still lands.
+    // S2: and the edit stops the Incomplete flag's clock: the words are the user's now.
     conn.execute(
         "UPDATE objects SET content = ?1, content_format = 'tiptap', transcript_by = 'user', \
-           transcript_segments = NULL, modified_at = MAX(?2, modified_at + 1) \
+           transcript_segments = NULL, modified_at = MAX(?2, modified_at + 1), \
+           transcript_user_edit = ?4, transcript_view = NULL, \
+           phone_transcript_at = MAX(COALESCE(phone_transcript_at, 0), ?2, modified_at + 1), \
+           transcript_flagged_at = NULL \
          WHERE id = ?3",
-        params![crate::jobs::wrap_paragraphs(&paragraphs), now, id],
+        params![crate::jobs::wrap_paragraphs(&paragraphs), now, id, paragraphs.join("\n")],
     )
     .map_err(|e| e.to_string())?;
     conn.execute(
@@ -795,6 +847,97 @@ pub(crate) fn set_memo_transcript_core(
 #[tauri::command]
 pub fn set_memo_transcript(state: State<AppState>, id: String, text: String) -> Result<TesseractObject, String> {
     with_conn!(state, c => { set_memo_transcript_core(c, &id, &text, now_ms()) })
+}
+
+/// v0.37.1 round 6: one learned spelling, as the memo screen and Settings show it.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LearnedSpelling {
+    pub word: String,
+    pub latin: String,
+}
+
+/// v0.37.1 round 6 (the user's decision of 2026-12-13, B-1 option c): the corrections the
+/// user's edit of a memo makes that look like spelling fixes, asked about after the save ("Always
+/// write <word> as '<spelling>'?"). Called before `set_memo_transcript`, while the memo still
+/// shows its derived Latin. Stores nothing.
+#[tauri::command]
+pub fn memo_spelling_suggestions(state: State<AppState>, id: String, text: String) -> Result<Vec<LearnedSpelling>, String> {
+    with_conn!(state, c => {
+        let paragraphs: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        Ok(crate::ai::romanize::memo_spelling_suggestions(c, &id, &paragraphs.join(" "))?
+            .into_iter()
+            .map(|(word, latin)| LearnedSpelling { word, latin })
+            .collect())
+    })
+}
+
+/// v0.37.1 round 6: the user said yes. Applies to memos transcribed from now on; the phone gets
+/// it at its next sync.
+#[tauri::command]
+pub fn learn_spelling(state: State<AppState>, word: String, latin: String) -> Result<(), String> {
+    with_conn!(state, c => { crate::ai::romanize::learn_spelling(c, &word, &latin, now_ms()).map(|_| ()) })
+}
+
+/// v0.37.1 round 6: delete a learned spelling (Settings); the delete syncs as a tombstone.
+#[tauri::command]
+pub fn forget_spelling(state: State<AppState>, word: String) -> Result<(), String> {
+    with_conn!(state, c => { crate::ai::romanize::forget_spelling(c, &word, now_ms()).map(|_| ()) })
+}
+
+/// v0.37.1 round 6: the learned spellings, newest first (Settings).
+#[tauri::command]
+pub fn list_learned_spellings(state: State<AppState>) -> Result<Vec<LearnedSpelling>, String> {
+    with_conn!(state, c => {
+        Ok(crate::ai::romanize::list_learned_spellings(c)?
+            .into_iter()
+            .map(|o| LearnedSpelling { word: o.word, latin: o.latin })
+            .collect())
+    })
+}
+
+/// v0.37.1 round 4 (the user's decision of 2026-12-12): "Show the original Devanagari" / "Back
+/// to my edit" on an edited Hindi memo. Nothing is replaced: the edit is kept
+/// (`transcript_user_edit`; an edit from before round 4 is copied from the words it showed the
+/// first time), and the view decides which the memo shows (`rederive_one`). A user choice, so it
+/// moves `modified_at` and reaches the phone.
+pub(crate) fn set_transcript_view_core(conn: &Connection, id: &str, view: &str, now: i64) -> Result<TesseractObject, String> {
+    let view = match view {
+        "original" => Some("original"),
+        "edit" => None,
+        other => return Err(format!("unknown view: {other}")),
+    };
+    let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT content, transcript_user_edit, transcript_original FROM objects \
+             WHERE id = ?1 AND type = 'voice_memo' AND transcript_by = 'user' AND deleted_at IS NULL \
+             AND transcript_original_stale = 0",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((content, kept, original)) = row else {
+        return Err("only an edited voice memo has an edit and an original to choose between".to_string());
+    };
+    if original.as_deref().and_then(crate::ai::romanize::TranscriptOriginal::parse).is_none() {
+        return Err("this memo has no original to show".to_string());
+    }
+    let kept = kept.unwrap_or_else(|| crate::jobs::doc_paragraphs(content.as_deref().unwrap_or("")).join("\n"));
+    conn.execute(
+        "UPDATE objects SET transcript_user_edit = ?1, transcript_view = ?2, modified_at = MAX(?3, modified_at + 1) \
+         WHERE id = ?4",
+        params![kept, view, now, id],
+    )
+    .map_err(|e| e.to_string())?;
+    crate::ai::romanize::rederive_one(conn, id, crate::ai::romanize::current_script(conn))?;
+    crate::jobs::enqueue_embed(conn, id).map_err(|e| e.to_string())?;
+    fetch_one(conn, id)
+}
+
+#[tauri::command]
+pub fn set_transcript_view(state: State<AppState>, id: String, view: String) -> Result<TesseractObject, String> {
+    with_conn!(state, c => { set_transcript_view_core(c, &id, &view, now_ms()) })
 }
 
 /// v0.15 Part A2: batched `object_ext_contact` lookup, keyed by object id. Only
@@ -884,7 +1027,24 @@ pub(crate) fn list_since_core(
         .collect();
     let mut bookmarks_by_id = ext_bookmarks_for_objects(conn, &bookmark_ids).map_err(|e| e.to_string())?;
 
+    // v0.37 (review of 2026-12-09, N-a): the version of each user-edited memo transcript.
+    let memo_ids: Vec<String> = rows.iter().filter(|o| o.r#type == "voice_memo").map(|o| o.id.clone()).collect();
+    let mut versions_by_id = transcript_versions_for_objects(conn, &memo_ids).map_err(|e| e.to_string())?;
+    // v0.37.1: and each memo's original, from which the phone re-derives its copy.
+    let mut originals_by_id = transcript_originals_for_objects(conn, &memo_ids).map_err(|e| e.to_string())?;
+    let stale_ids = stale_original_ids(conn, &memo_ids).map_err(|e| e.to_string())?;
+
     for o in &mut rows {
+        o.transcript_version = versions_by_id.remove(&o.id);
+        // Fix round 1 (B1): every voice memo says, null included, so the phone can tell "no
+        // original" from an older desktop that says nothing.
+        if o.r#type == "voice_memo" {
+            o.transcript_original = Some(originals_by_id.remove(&o.id));
+            o.transcript_original_stale = stale_ids.contains(&o.id).then_some(true);
+            let (edit, view) = user_edit_and_view(conn, &o.id)?;
+            o.transcript_user_edit = Some(edit);
+            o.transcript_view = Some(view);
+        }
         o.tags = Some(tags_by_id.remove(&o.id).unwrap_or_default());
         o.ext_task = tasks_by_id.remove(&o.id);
         o.ext_bookmark = bookmarks_by_id.remove(&o.id);
@@ -892,6 +1052,413 @@ pub(crate) fn list_since_core(
     }
 
     Ok(rows)
+}
+
+/// v0.37 (review of 2026-12-09, N-a): `objects.phone_transcript_at` for the voice memos among
+/// `ids` whose transcript is the user's — the version of the words the phone stores and sends
+/// back (`transcriptVersion`). Batched like `tags_for_objects`.
+pub(crate) fn transcript_versions_for_objects(
+    conn: &Connection,
+    ids: &[String],
+) -> rusqlite::Result<HashMap<String, i64>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        "SELECT id, phone_transcript_at FROM objects WHERE id IN ({placeholders}) \
+         AND type = 'voice_memo' AND transcript_by = 'user' AND phone_transcript_at IS NOT NULL"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
+    let rows = stmt.query_map(bind.as_slice(), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+    for row in rows {
+        let (id, v) = row?;
+        out.insert(id, v);
+    }
+    Ok(out)
+}
+
+/// v0.37.1 round 4: a memo's kept edit and view (`None` = the edit).
+pub(crate) fn user_edit_and_view(conn: &Connection, id: &str) -> Result<(Option<String>, Option<String>), String> {
+    conn.query_row("SELECT transcript_user_edit, transcript_view FROM objects WHERE id = ?1", [id], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })
+    .optional()
+    .map_err(|e| e.to_string())
+    .map(|r| r.unwrap_or((None, None)))
+}
+
+/// v0.37.1 round 8: the voice memos among `ids` whose original is stale (served as `null` with
+/// `transcriptOriginalStale: true`).
+pub(crate) fn stale_original_ids(conn: &Connection, ids: &[String]) -> rusqlite::Result<std::collections::HashSet<String>> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        "SELECT id FROM objects WHERE id IN ({placeholders}) AND type = 'voice_memo' \
+         AND transcript_original IS NOT NULL AND transcript_original_stale = 1"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
+    let rows = stmt.query_map(bind.as_slice(), |r| r.get::<_, String>(0))?;
+    rows.collect()
+}
+
+/// v0.37.1 (ADR-0060, 2026-12-10): `objects.transcript_original` for the voice memos among
+/// `ids` that have one (well-formed, with Devanagari). Batched like `tags_for_objects`.
+pub(crate) fn transcript_originals_for_objects(
+    conn: &Connection,
+    ids: &[String],
+) -> rusqlite::Result<HashMap<String, crate::ai::romanize::TranscriptOriginal>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        "SELECT id, transcript_original FROM objects WHERE id IN ({placeholders}) \
+         AND type = 'voice_memo' AND transcript_original IS NOT NULL AND transcript_original_stale = 0"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
+    let rows = stmt.query_map(bind.as_slice(), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (id, raw) = row?;
+        if let Some(o) = crate::ai::romanize::TranscriptOriginal::parse(&raw) {
+            out.insert(id, o);
+        }
+    }
+    Ok(out)
+}
+
+/// v0.37.1 round 9: what a push leaves of a voice memo's original.
+pub(crate) struct IncomingOriginal {
+    /// The original stored with the pushed transcript (`None`: the memo has none).
+    pub column: Option<String>,
+    /// Whether it no longer matches the memo's words.
+    pub stale: bool,
+    /// The original the push itself carried (well-formed, with Devanagari, not marked stale by
+    /// the phone), as stored; `None` when it carried none. Round 9 (review finding 2): only this
+    /// is compared by the Incomplete mark's "already accepted" test, never a retained original.
+    pub supplied: Option<String>,
+}
+
+/// v0.37.1 round 8 (the principle after four data-losing comparisons): the original a push
+/// leaves, and whether it is stale. **A push never deletes an original.** Only an original the
+/// phone explicitly carries replaces it (and clears the stale mark); one carried without pinned
+/// spellings that is the same text keeps the stored pins (review finding 2: a round-6 phone drops
+/// them). `null` or nothing (an older phone, one that never had it, one whose copy is stale) keeps
+/// the stored original, current or stale by [`original_for_words`]; the phone's own stale mark
+/// marks it stale. Any other type keeps the row's original columns as they are (round 9: a type
+/// change is no reason to delete it; `upsert_object_inner` leaves them alone).
+pub(crate) fn incoming_original(conn: &Connection, input: &IncomingObject) -> Result<IncomingOriginal, String> {
+    use crate::ai::romanize::TranscriptOriginal;
+    let none = IncomingOriginal { column: None, stale: false, supplied: None };
+    if input.r#type != "voice_memo" {
+        return Ok(none);
+    }
+    type Row = (Option<String>, i64, Option<String>, Option<String>, Option<String>, Option<String>);
+    let row: Option<Row> = conn
+        .query_row(
+            "SELECT transcript_original, transcript_original_stale, content, transcript_user_edit, transcript_segments, type \
+             FROM objects WHERE id = ?1",
+            [&input.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let (stored_raw, stored_stale, stored_content, stored_edit, stored_segments, stored_type) =
+        row.unwrap_or((None, 0, None, None, None, None));
+    let stored = stored_raw.as_deref().and_then(TranscriptOriginal::parse);
+    let pushed_stale = input.transcript_original_stale == Some(true);
+    if let (Some(Some(o)), false) = (&input.transcript_original, pushed_stale) {
+        let same = stored.as_ref().filter(|s| s.text == o.text);
+        let spellings = o.spellings.clone().or_else(|| same.and_then(|s| s.spellings.clone()));
+        // Round 11 (review of round 10, finding 4): the same recognizer text pushed without lines
+        // (the phone pulled it before this desktop timed it) keeps the lines stored for it.
+        // Round 12 (review of round 11, finding 7): pushed with an empty list of lines too. The
+        // same recognizer text has the same timings; an empty list is a phone that has none.
+        let segments = o
+            .segments
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or_else(|| same.and_then(|s| s.segments.clone()))
+            .or_else(|| o.segments.clone());
+        if let Some(t) = TranscriptOriginal::of(&o.text, segments) {
+            let column = TranscriptOriginal { spellings, ..t }.column()?;
+            return Ok(IncomingOriginal { column: Some(column.clone()), stale: false, supplied: Some(column) });
+        }
+        // An "original" with no Devanagari is no original: read like `null` below.
+    }
+    let Some(stored) = stored else { return Ok(none) };
+    if pushed_stale {
+        return Ok(IncomingOriginal { column: Some(stored.column()?), stale: true, supplied: None });
+    }
+    let words = input.content.as_deref().map(crate::jobs::flatten_tiptap).unwrap_or_default();
+    let stored_words = StoredWords {
+        // Round 10 (review of round 9, finding 2): the body of a row that isn't a voice memo (a
+        // note it became) is no transcript. A memo returning with the note's words brings new
+        // words, not an echo, so the unrelated original it kept is marked stale, never derived
+        // over them.
+        content: stored_content.as_deref().filter(|_| stored_type.as_deref().is_none_or(|t| t == "voice_memo")),
+        // Round 11 (review of round 10, finding 6): nor the memo's kept hand edit: across a type
+        // change, words matching it are the note's body coming back, not that edit.
+        edit: stored_edit.as_deref().filter(|_| stored_type.as_deref().is_none_or(|t| t == "voice_memo")),
+        segments: stored_segments.as_deref(),
+        stale: stored_stale != 0,
+    };
+    let pushed_segments = input.transcript_segments.as_ref().map(|s| s.as_deref().unwrap_or(&[]));
+    let (column, stale) = original_for_words(conn, &stored, &stored_words, &words, pushed_segments)?;
+    Ok(IncomingOriginal { column: Some(column), stale, supplied: None })
+}
+
+/// v0.37.1 round 9: the stale mark a voice memo's original takes when `content` (Tiptap JSON)
+/// is written as its words by a `PATCH`; `None` for a row with no original (or not a memo).
+pub(crate) fn patched_original_stale(conn: &Connection, id: &str, content: &str) -> Result<Option<bool>, String> {
+    type Row = (String, Option<String>, i64, Option<String>, Option<String>, Option<String>);
+    let row: Option<Row> = conn
+        .query_row(
+            "SELECT type, transcript_original, transcript_original_stale, content, transcript_user_edit, transcript_segments \
+             FROM objects WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((kind, raw, stale, stored_content, edit, segments)) = row else { return Ok(None) };
+    let Some(original) = raw.as_deref().and_then(crate::ai::romanize::TranscriptOriginal::parse) else { return Ok(None) };
+    if kind != "voice_memo" {
+        return Ok(None);
+    }
+    let row = StoredWords { content: stored_content.as_deref(), edit: edit.as_deref(), segments: segments.as_deref(), stale: stale != 0 };
+    let (_, stale) = original_for_words(conn, &original, &row, &crate::jobs::flatten_tiptap(content), None)?;
+    Ok(Some(stale))
+}
+
+/// What a voice memo row holds beside its original, for [`original_for_words`].
+pub(crate) struct StoredWords<'a> {
+    /// The stored body (Tiptap JSON).
+    pub content: Option<&'a str>,
+    /// The kept hand edit.
+    pub edit: Option<&'a str>,
+    /// The stored shown lines (JSON).
+    pub segments: Option<&'a str>,
+    /// The stored stale mark.
+    pub stale: bool,
+}
+
+/// v0.37.1 round 9: the one rule every write of a voice memo's words from a peer follows (the
+/// push upsert, the transcript-only fallback, a peer `PATCH`): the stored original is kept, and
+/// stays current only when the new words (plain text) are words this desktop already has — its
+/// transcript or kept edit — or one of the original's shown forms. Lines: different times on
+/// lines this desktop already had are a different transcript (round 8, finding 3: stale); lines
+/// added to words that had none are a timing pass (round 9, finding 5: still current, and an
+/// untimed original takes them, `time_original_by_lines`). Anything else marks it stale; a stale
+/// mark stays until an original replaces it. Returns the column and the mark.
+pub(crate) fn original_for_words(
+    conn: &Connection,
+    stored: &crate::ai::romanize::TranscriptOriginal,
+    row: &StoredWords<'_>,
+    words: &str,
+    lines: Option<&[crate::models::TranscriptSegment]>,
+) -> Result<(String, bool), String> {
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let echo = squash(words);
+    let same_words = !echo.is_empty()
+        && (row.content.map(crate::jobs::flatten_tiptap).is_some_and(|c| squash(&c) == echo)
+            || row.edit.is_some_and(|e| squash(e) == echo));
+    let overrides = crate::ai::romanize::load_overrides(conn);
+    let matches = same_words || stored.represents(words, &overrides);
+    let had: Vec<crate::models::TranscriptSegment> =
+        row.segments.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+    let (column, timings_changed) = match lines {
+        Some(new) if had.is_empty() && !new.is_empty() => {
+            let timed = if matches && !row.stale { crate::ai::romanize::time_original_by_lines(stored, new, &overrides) } else { None };
+            (timed.as_ref().unwrap_or(stored).column()?, false)
+        }
+        Some(new) => (stored.column()?, !had.is_empty() && !crate::ai::romanize::same_timings(new, &had)),
+        None => (stored.column()?, false),
+    };
+    Ok((column, row.stale || !matches || timings_changed))
+}
+
+/// v0.37.1 round 10 (review of round 10, finding 3): whether a voice memo push is a hand edit
+/// (`'user'`) with no `transcriptVersion` whose words differ from hand-edited words stored here.
+///
+/// Only one kind of phone sends that now (ADR-0059 refuses every phone without the protocol): a
+/// phone whose edit was made before its migration 17 (the words' version column) and still waits
+/// to be pushed. Migration 17 leaves such a row's version empty, because its `modified_at` may be
+/// a later rename's. The push then won last-write-wins by that rename's clock and replaced a
+/// newer edit made here. Neither side can tell which edit is newer, so neither is lost: the
+/// stored words stay (`KEEP_TRANSCRIPT`'s `?27`), and the phone's are kept as a Note
+/// (`preserve_unapplied_phone_edit`). The same words, whatever their spacing, are no conflict.
+pub(crate) fn legacy_edit_conflict(conn: &Connection, input: &IncomingObject, user_version: Option<i64>) -> Result<bool, String> {
+    if input.r#type != "voice_memo" || input.transcript_by.as_deref() != Some("user") || user_version.is_some() {
+        return Ok(false);
+    }
+    let stored: Option<(String, Option<String>, Option<String>, Option<String>)> = conn
+        .query_row("SELECT type, transcript_by, content, transcript_user_edit FROM objects WHERE id = ?1", [&input.id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((kind, Some(by), Some(content), kept_edit)) = stored else { return Ok(false) };
+    if kind != "voice_memo" || by != "user" {
+        return Ok(false);
+    }
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let pushed = input.content.as_deref().map(crate::jobs::flatten_tiptap).unwrap_or_default();
+    // Round 11: the stored kept edit is these words too. A memo showing its original displays
+    // other words than the edit it keeps, and the same edit coming back is no conflicting one.
+    if kept_edit.as_deref().is_some_and(|e| squash(e) == squash(&pushed)) {
+        return Ok(false);
+    }
+    Ok(squash(&crate::jobs::flatten_tiptap(&content)) != squash(&pushed))
+}
+
+/// v0.37.1 round 12 (review of round 11, finding 4): an unversioned hand edit (an older phone, or
+/// an upgraded phone's edit from before its migration 17) whose words are the hand edit already
+/// stored here: the same words, whatever their spacing, shown or kept. It carries no version of
+/// its own, only the row's clock, which a later rename or pin moved; taken as the words' version
+/// it advanced `phone_transcript_at` past a genuine edit made on another phone meanwhile, and that
+/// edit was then refused as older. Such a push leaves the words' version where it is.
+pub(crate) fn repeats_stored_edit(conn: &Connection, input: &IncomingObject, user_version: Option<i64>) -> Result<bool, String> {
+    if input.r#type != "voice_memo" || input.transcript_by.as_deref() != Some("user") || user_version.is_some() {
+        return Ok(false);
+    }
+    let stored: Option<(String, Option<String>, Option<String>, Option<String>)> = conn
+        .query_row("SELECT type, transcript_by, content, transcript_user_edit FROM objects WHERE id = ?1", [&input.id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((kind, Some(by), content, kept_edit)) = stored else { return Ok(false) };
+    if kind != "voice_memo" || by != "user" {
+        return Ok(false);
+    }
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let pushed = squash(&input.content.as_deref().map(crate::jobs::flatten_tiptap).unwrap_or_default());
+    Ok(kept_edit.as_deref().is_some_and(|e| squash(e) == pushed)
+        || content.as_deref().is_some_and(|c| squash(&crate::jobs::flatten_tiptap(c)) == pushed))
+}
+
+/// The title of the Note an unapplied phone edit is kept in.
+pub(crate) fn unapplied_edit_title(memo_title: Option<&str>) -> String {
+    let memo = memo_title.map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Voice memo");
+    format!("Phone edit not applied: {memo}")
+}
+
+/// Round 10 (finding 3): the phone's words of a conflicting unversioned edit
+/// (`legacy_edit_conflict`), as a new Note that syncs to every device: a sentence saying what
+/// happened, then the words. Once per memo and words: a retried push finds the Note already
+/// there (even if the user has since deleted it) and adds nothing.
+///
+/// Round 11 (review of round 10, finding 5): "already there" is a receipt
+/// (`unapplied_edit_receipts`, migration 0033) keyed by the memo and the refused words, written in
+/// the same savepoint as the Note (`upsert_object_core`). Round 10 looked for a Note with the same
+/// title and body, so a Note the user had renamed, edited or deleted was made again on a retry,
+/// and two memos with the same title and words shared one Note.
+fn preserve_unapplied_phone_edit(conn: &Connection, input: &IncomingObject) -> Result<(), String> {
+    let words = input.content.as_deref().map(crate::jobs::flatten_tiptap).unwrap_or_default();
+    let stored: Option<(Option<String>, Option<String>)> = conn
+        .query_row("SELECT title, content FROM objects WHERE id = ?1", [&input.id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let (memo_title, stored_content) = stored.unwrap_or((None, None));
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Applied after all (nothing kept the stored words): nothing to preserve.
+    if stored_content.as_deref().map(crate::jobs::flatten_tiptap).is_some_and(|c| squash(&c) == squash(&words)) {
+        return Ok(());
+    }
+    let receipt_words = squash(&words);
+    let receipted: bool = conn
+        .query_row(
+            "SELECT 1 FROM unapplied_edit_receipts WHERE memo_id = ?1 AND edit_words = ?2",
+            params![input.id, receipt_words],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .is_some();
+    if receipted {
+        return Ok(());
+    }
+    let title = unapplied_edit_title(memo_title.as_deref());
+    let note_line = format!(
+        "This edit of the voice memo \u{201c}{}\u{201d} was made on your phone before it was updated. \
+         The desktop has another edit of the memo's words, and there is no way to tell which is newer, \
+         so the memo keeps the desktop's words. Your phone's words are below.",
+        memo_title.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Voice memo")
+    );
+    let mut paragraphs: Vec<&str> = vec![note_line.as_str()];
+    paragraphs.extend(words.lines().map(str::trim).filter(|l| !l.is_empty()));
+    let content = crate::jobs::wrap_paragraphs(&paragraphs);
+    let note_id = insert_object_inner(
+        conn,
+        &NewObject {
+            r#type: "note".to_string(),
+            title: Some(title),
+            content: Some(content),
+            source: "capture_stream".to_string(),
+            canvas_id: None,
+            canvas_x: None,
+            canvas_y: None,
+            content_format: Some("tiptap".to_string()),
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO unapplied_edit_receipts (memo_id, edit_words, note_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![input.id, receipt_words, note_id, now_ms()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// v0.37.1 round 4: the kept edit and the view a push stores (before `KEEP_TRANSCRIPT`).
+///
+/// - The edit: a string is stored as said. `null` or absent (an older phone, or one that never
+///   had the edit: round 2's NEW-1 rule) keep the stored edit while the pushed words are still
+///   that edit or the original (either script) — a rename, a pin, an echo, the original shown —
+///   and clear it for new words.
+/// - The view: a v0.37.1 phone's value (`null` = the edit, `"original"`) is stored as said, under
+///   the row's last-write-wins. Absent (an older phone) keeps the stored view on the same words.
+pub(crate) fn incoming_user_edit_and_view(
+    conn: &Connection,
+    input: &IncomingObject,
+) -> Result<(Option<String>, Option<String>), String> {
+    use crate::ai::romanize::TranscriptOriginal;
+    if input.r#type != "voice_memo" {
+        return Ok((None, None));
+    }
+    let stored: Option<(Option<String>, Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT transcript_user_edit, transcript_view, transcript_original FROM objects WHERE id = ?1",
+            [&input.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let (stored_edit, stored_view, stored_original) = stored.unwrap_or((None, None, None));
+    let words = input.content.as_deref().map(crate::jobs::flatten_tiptap).unwrap_or_default();
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let same_words = stored_edit.as_deref().is_some_and(|e| squash(e) == squash(&words))
+        || stored_original
+            .as_deref()
+            .and_then(TranscriptOriginal::parse)
+            .is_some_and(|o| o.represents(&words, &crate::ai::romanize::load_overrides(conn)));
+    let edit = match &input.transcript_user_edit {
+        Some(Some(e)) if !e.trim().is_empty() => Some(e.clone()),
+        _ => stored_edit.filter(|_| same_words),
+    };
+    let view = match &input.transcript_view {
+        Some(v) => v.clone().filter(|v| v == "original"),
+        None => stored_view.filter(|_| same_words),
+    };
+    Ok((edit, view))
 }
 
 /// v0.10 D8: `POST /objects` — idempotent upsert by client-generated UUIDv7 id. A
@@ -951,40 +1518,160 @@ fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<Tess
     // v0.31.11 (ADR-0050): `'desktop_pending'` counts as a draft too. That push carries
     // no transcript at all, so letting it through would blank the desktop's and put the
     // memo back to "waiting" after the desktop had already transcribed it.
-    const KEEP_TRANSCRIPT: &str = "((objects.transcript_by = 'desktop' \
-           AND COALESCE(excluded.transcript_by, 'mobile_draft') IN ('mobile_draft', 'desktop_pending')) \
-         OR (objects.transcript_by = 'user' AND COALESCE(excluded.transcript_by, '') <> 'user'))";
+    // v0.37 (ADR-0058, 2026-12-08): and `'mobile_partial'` (an incomplete Phone-mode
+    // transcript) never replaces the desktop's either.
+    const KEEP_TRANSCRIPT: &str = "((objects.type = 'voice_memo' AND excluded.type = 'voice_memo' AND ( \
+            (objects.transcript_by = 'desktop' \
+              AND COALESCE(excluded.transcript_by, 'mobile_draft') IN ('mobile_draft', 'desktop_pending', 'mobile_partial')) \
+            OR (objects.transcript_by = 'user' AND COALESCE(excluded.transcript_by, '') <> 'user') \
+            OR (objects.transcript_by = 'user' AND excluded.transcript_by IS 'user' \
+                AND ?20 IS NOT NULL AND ?20 <= COALESCE(objects.phone_transcript_at, 0)))) \
+         OR ?27)";
+    // v0.37.1 round 12 (review of round 11, finding 5): transcript ownership is a voice memo's. A
+    // row that is a Note here keeps the `transcript_by` of the memo it once was, and a memo coming
+    // back from it with new words and no owner kept the Note's body and skipped the stale mark on
+    // its original. A Note pushed over a memo is a Note's body too, never a transcript to keep. So
+    // the stored transcript is kept only from memo to memo.
+    // v0.37 (review of 2026-12-09, N-a): the last clause. A `'user'` push whose words are not
+    // newer than the stored `'user'` words (`?20`, the push's `transcriptVersion`, against
+    // `phone_transcript_at`, the version of the stored words) keeps them, even when the push
+    // wins last-write-wins because of a later rename or pin: the newest edit of the words wins,
+    // whichever device made it. A push without a version (an older phone) keeps the old rule.
+    // v0.37: the same guard for the transcript-only update below, against the pushed
+    // owner `?3` instead of `excluded`.
+    // Round 10 (review of round 10, finding 3): `?27` / `?11`, an unversioned edit's conflict
+    // (`legacy_edit_conflict`), keeps the stored words on both paths.
+    // Round 11 (review of round 10, finding 3): and everything that belongs to them. Wherever the
+    // stored hand edit is kept (or a refused unversioned edit), `phone_transcript_at` — the version
+    // of the stored words — does not move, so a refused push never makes a genuine edit made
+    // meanwhile look older; a refused unversioned edit leaves the view as it was too.
+    const KEEP_TRANSCRIPT_PARAM: &str = "((transcript_by = 'desktop' \
+           AND COALESCE(?3, 'mobile_draft') IN ('mobile_draft', 'desktop_pending', 'mobile_partial')) \
+         OR (transcript_by = 'user' AND COALESCE(?3, '') <> 'user') \
+         OR ?11)";
+    // v0.37 (review of 2026-12-09, N2): the Incomplete mark arriving again on the very words
+    // this desktop already accepted (auto-accept serves the memo unmarked) is a phone that has
+    // not pulled the acceptance yet, pushing a rename or a pin with its local mark. It is not a
+    // new cut-short transcript, so it does not flag the memo again; the phone's next pull
+    // clears its own mark. New cut-short words (a re-run that stopped early again) are flagged.
+    // v0.37.1 fix round 1 (B3): "the very words" are the recognizer's, not the displayed ones.
+    // Two different originals can display alike (पिता and पीता are both "pita"), and one
+    // original displays differently in each script, so when both sides have an original their
+    // texts are compared; the displayed content only when either has none (an older peer).
+    // Round 10 (review of round 9, finding 4): a stored original counts only while current. A
+    // stale one belongs to earlier words, so matching it says nothing about the words the
+    // desktop accepted; the displayed content decides then.
+    const PARTIAL_ALREADY_ACCEPTED: &str = "(excluded.transcript_by IS 'mobile_partial' \
+           AND objects.transcript_by IS NULL \
+           AND CASE WHEN objects.transcript_original IS NOT NULL AND objects.transcript_original_stale = 0 \
+                         AND ?26 IS NOT NULL \
+                    THEN json_extract(objects.transcript_original, '$.text') IS json_extract(?26, '$.text') \
+                    ELSE objects.content IS excluded.content END)";
+    const PARTIAL_ALREADY_ACCEPTED_PARAM: &str = "(?3 IS 'mobile_partial' AND transcript_by IS NULL \
+           AND CASE WHEN transcript_original IS NOT NULL AND transcript_original_stale = 0 AND ?10 IS NOT NULL \
+                    THEN json_extract(transcript_original, '$.text') IS json_extract(?10, '$.text') \
+                    ELSE content IS ?2 END)";
     // v0.31.31 (ADR-0054): the segments go with the content they time. Kept wherever the
     // content is kept; cleared by a `'user'` push (an edit has no timings); set from the
     // push when it carried the field (`null` clears); otherwise left as they were (an
     // older phone never sends them).
+    // v0.37 (review of 2026-12-09, N-a): the version of a pushed `'user'` transcript's words;
+    // `None` for any other push (its version is `modifiedAt`, as before) or an older phone.
+    let user_version: Option<i64> =
+        if input.transcript_by.as_deref() == Some("user") { input.transcript_version } else { None };
     let segments_sent = input.transcript_segments.is_some();
     let segments_json = match &input.transcript_segments {
         Some(Some(segs)) => crate::jobs::segments_json(segs)?,
         _ => None,
     };
+    // v0.37 (ADR-0060): the memo's speech languages, in a safe shape; `None` when the push
+    // carried none (an older phone, any other type), which the COALESCE below keeps as is.
+    let speech_languages = input
+        .speech_languages
+        .as_deref()
+        .and_then(crate::ai::transcribe::speech_languages_column);
+    // v0.37.1 (ADR-0060, 2026-12-10): the recognizer's own text, stored wherever the pushed
+    // transcript is (`incoming_original_column`): what a v0.37.1 phone says (an original, or
+    // `null` for none), or — for an older phone that says nothing — the stored original while
+    // the pushed words are still one of its shown forms (fix round 1, B1). Round 9: `supplied` is
+    // only what the push itself carried, for `PARTIAL_ALREADY_ACCEPTED` (review finding 2).
+    let IncomingOriginal { column: original_json, stale: original_stale, supplied: supplied_original } =
+        incoming_original(conn, input)?;
+    // v0.37.1 round 4: the user's kept edit and the memo's view (`incoming_user_edit_and_view`).
+    let (user_edit, view) = incoming_user_edit_and_view(conn, input)?;
+    // Round 10 (review of round 10, finding 3): a hand edit with no version against other hand-
+    // edited words stored here. Kept here, and the phone's words kept as a Note after the write.
+    let legacy_conflict = legacy_edit_conflict(conn, input, user_version)?;
+    // Round 12 (review of round 11, finding 4): the same hand edit again, with no version: the
+    // words' version stays (`?28` / `?12`).
+    let repeated_edit = repeats_stored_edit(conn, input, user_version)?;
+    // Round 7 (review S1): a memo edited before round 4 has no kept edit. The phone's first
+    // "Show the original" fills it from the words it shows and sends it at the same transcript
+    // version, which `KEEP_TRANSCRIPT` refuses as no newer than the stored edit. Filling an empty
+    // kept edit with the very words this desktop shows is safe at any version, so it is taken.
+    let init_edit: Option<String> = if input.r#type == "voice_memo" {
+        let stored: Option<(Option<String>, Option<String>)> = conn
+            .query_row("SELECT transcript_user_edit, content FROM objects WHERE id = ?1", [&input.id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        match (stored, &user_edit) {
+            (Some((None, Some(content))), Some(e)) if squash(&crate::jobs::flatten_tiptap(&content)) == squash(e) => Some(e.clone()),
+            _ => None,
+        }
+    } else {
+        None
+    };
     // v0.31.31: what the push replaces, to tell an applied phone edit (1b below).
     // v0.36 (ADR-0055 Amendment 8): and its title, so a phone rename alone leaves a version.
-    let (prior_content, prior_title): (Option<String>, Option<String>) = conn
-        .query_row("SELECT content, title FROM objects WHERE id = ?1", [&input.id], |r| Ok((r.get(0)?, r.get(1)?)))
+    // v0.37: and who owned it, to tell an incomplete transcript being completed or kept.
+    let prior: Option<(Option<String>, Option<String>, Option<String>)> = conn
+        .query_row("SELECT content, title, transcript_by FROM objects WHERE id = ?1", [&input.id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
         .optional()
-        .map_err(|e| e.to_string())?
-        .unwrap_or((None, None));
+        .map_err(|e| e.to_string())?;
+    let row_existed = prior.is_some();
+    let (prior_content, prior_title, prior_by) = prior.unwrap_or((None, None, None));
     let sql = format!(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
          canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by, content_format, duration_ms, \
-         transcript_by, transcript_segments) \
+         transcript_by, transcript_segments, speech_languages, phone_transcript_at, transcript_original, \
+         transcript_user_edit, transcript_view, transcript_original_stale) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-                 CASE WHEN ?16 IS 'user' THEN NULL ELSE ?17 END) \
+                 CASE WHEN ?16 IS 'user' THEN NULL ELSE ?17 END, ?19, \
+                 CASE WHEN ?2 = 'voice_memo' THEN ?7 END, ?21, ?22, ?23, ?25) \
          ON CONFLICT(id) DO UPDATE SET \
          type = excluded.type, title = excluded.title, \
          content = CASE WHEN {KEEP_TRANSCRIPT} THEN objects.content ELSE excluded.content END, \
-         transcript_segments = CASE WHEN {KEEP_TRANSCRIPT} THEN objects.transcript_segments \
+         transcript_original = CASE WHEN excluded.type <> 'voice_memo' THEN objects.transcript_original \
+                                    WHEN {KEEP_TRANSCRIPT} THEN objects.transcript_original \
+                                    ELSE excluded.transcript_original END, \
+         transcript_original_stale = CASE WHEN excluded.type <> 'voice_memo' THEN objects.transcript_original_stale \
+                                          WHEN {KEEP_TRANSCRIPT} THEN objects.transcript_original_stale \
+                                          ELSE excluded.transcript_original_stale END, \
+         transcript_user_edit = CASE WHEN excluded.type <> 'voice_memo' THEN objects.transcript_user_edit \
+                                     WHEN {KEEP_TRANSCRIPT} THEN COALESCE(objects.transcript_user_edit, ?24) \
+                                     ELSE excluded.transcript_user_edit END, \
+         transcript_view = CASE WHEN excluded.type <> 'voice_memo' THEN objects.transcript_view \
+                                WHEN ?27 THEN objects.transcript_view \
+                                ELSE excluded.transcript_view END, \
+         transcript_segments = CASE WHEN excluded.type <> 'voice_memo' THEN objects.transcript_segments \
+                                    WHEN {KEEP_TRANSCRIPT} THEN objects.transcript_segments \
                                     WHEN excluded.transcript_by IS 'user' THEN NULL \
                                     WHEN ?18 THEN excluded.transcript_segments \
                                     ELSE objects.transcript_segments END, \
          transcript_by = CASE WHEN {KEEP_TRANSCRIPT} THEN objects.transcript_by \
+                              WHEN objects.type <> 'voice_memo' AND excluded.type = 'voice_memo' THEN excluded.transcript_by \
+                              WHEN excluded.transcript_by IS NULL AND objects.transcript_by IS 'mobile_partial' THEN NULL \
+                              WHEN {PARTIAL_ALREADY_ACCEPTED} THEN NULL \
                               ELSE COALESCE(excluded.transcript_by, objects.transcript_by) END, \
+         phone_transcript_at = CASE WHEN excluded.type <> 'voice_memo' THEN objects.phone_transcript_at \
+                                    WHEN ?27 OR ?28 OR (objects.transcript_by IS 'user' AND {KEEP_TRANSCRIPT}) \
+                                         THEN objects.phone_transcript_at \
+                                    ELSE MAX(COALESCE(objects.phone_transcript_at, 0), COALESCE(?20, excluded.modified_at)) END, \
          source = excluded.source, modified_at = excluded.modified_at, \
          canvas_id = COALESCE(excluded.canvas_id, objects.canvas_id), \
          canvas_x = COALESCE(excluded.canvas_x, objects.canvas_x), \
@@ -995,10 +1682,11 @@ fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<Tess
                            ELSE COALESCE(excluded.ai_summary, objects.ai_summary) END, \
          ai_enriched_by = CASE WHEN objects.ai_enriched_by = 'desktop' THEN objects.ai_enriched_by \
                                ELSE COALESCE(excluded.ai_enriched_by, objects.ai_enriched_by) END, \
-         duration_ms = COALESCE(excluded.duration_ms, objects.duration_ms) \
+         duration_ms = COALESCE(excluded.duration_ms, objects.duration_ms), \
+         speech_languages = COALESCE(excluded.speech_languages, objects.speech_languages) \
          WHERE excluded.modified_at >= objects.modified_at"
     );
-    conn.execute(
+    let lww_applied = conn.execute(
         &sql,
         params![
             input.id,
@@ -1019,7 +1707,114 @@ fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<Tess
             input.transcript_by,
             segments_json,
             segments_sent,
+            speech_languages,
+            user_version,
+            original_json,
+            user_edit,
+            view,
+            init_edit,
+            i64::from(original_stale),
+            supplied_original,
+            legacy_conflict,
+            repeated_edit,
         ],
+    )
+    .map_err(|e| e.to_string())?;
+    // v0.37 (ADR-0058, 2026-12-08): a voice memo's transcript is the phone's to set (unless
+    // `KEEP_TRANSCRIPT` keeps the desktop's or the user's), ordered by the phone's own clock
+    // (`phone_transcript_at`), not by the row's last-write-wins one. Without this, a rename
+    // made here after the capture refused the phone's later transcript push outright — a
+    // complete re-run or "Keep this text" never cleared the Incomplete mark — while letting
+    // the phone's push win the row by clock would take back the title the user typed here.
+    // So when the upsert above refused the row, the transcript fields alone are applied if
+    // this push is newer than the last phone transcript; title and everything else stay.
+    if lww_applied == 0 && row_existed && input.r#type == "voice_memo" {
+        let tsql = format!(
+            "UPDATE objects SET \
+               content = CASE WHEN {KEEP_TRANSCRIPT_PARAM} THEN content ELSE ?2 END, \
+               transcript_original = CASE WHEN {KEEP_TRANSCRIPT_PARAM} THEN transcript_original ELSE ?7 END, \
+               transcript_original_stale = CASE WHEN {KEEP_TRANSCRIPT_PARAM} THEN transcript_original_stale ELSE ?9 END, \
+               transcript_user_edit = CASE WHEN {KEEP_TRANSCRIPT_PARAM} THEN transcript_user_edit ELSE ?8 END, \
+               transcript_segments = CASE WHEN {KEEP_TRANSCRIPT_PARAM} THEN transcript_segments \
+                                          WHEN ?3 IS 'user' THEN NULL WHEN ?5 THEN ?4 \
+                                          ELSE transcript_segments END, \
+               transcript_by = CASE WHEN {KEEP_TRANSCRIPT_PARAM} THEN transcript_by \
+                                    WHEN ?3 IS NULL AND transcript_by IS 'mobile_partial' THEN NULL \
+                                    WHEN {PARTIAL_ALREADY_ACCEPTED_PARAM} THEN NULL \
+                                    ELSE COALESCE(?3, transcript_by) END, \
+               phone_transcript_at = CASE WHEN ?11 OR ?12 OR (transcript_by IS 'user' AND {KEEP_TRANSCRIPT_PARAM}) \
+                                          THEN phone_transcript_at ELSE ?6 END \
+             WHERE id = ?1 AND type = 'voice_memo' AND ?6 > COALESCE(phone_transcript_at, 0)"
+        );
+        conn.execute(
+            &tsql,
+            params![
+                input.id,
+                input.content,
+                input.transcript_by,
+                segments_json,
+                segments_sent,
+                user_version.unwrap_or(input.modified_at),
+                original_json,
+                user_edit,
+                i64::from(original_stale),
+                supplied_original,
+                legacy_conflict,
+                repeated_edit
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    // v0.37.1 round 9 (review finding 3): an original the phone explicitly carries for the very
+    // edit this desktop keeps replaces a stale one, whatever the transcript versions say:
+    // `KEEP_TRANSCRIPT` keeps an equal-version edit, and with it the stale mark, though the
+    // phone's original is the one those words were made from.
+    // Round 10 (review of round 9, finding 1): only for a version of those words at least as new
+    // as the stored one (`phone_transcript_at`). An obsolete push (an older `transcriptVersion`
+    // carrying the same edit string) once replaced the stored original, its timings and pins,
+    // with its own; a push without a version (a peer that never sends one) has no evidence of
+    // being the same edit, so it never recovers anything.
+    if let (Some(supplied), "voice_memo", Some("user"), Some(Some(edit)), Some(version)) = (
+        &supplied_original,
+        input.r#type.as_str(),
+        input.transcript_by.as_deref(),
+        &input.transcript_user_edit,
+        user_version,
+    ) {
+        conn.execute(
+            "UPDATE objects SET transcript_original = ?2, transcript_original_stale = 0 \
+             WHERE id = ?1 AND type = 'voice_memo' AND transcript_by = 'user' AND transcript_original_stale = 1 \
+               AND transcript_user_edit = ?3 AND ?4 >= COALESCE(phone_transcript_at, 0)",
+            params![input.id, supplied, edit, version],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    // Round 10 (review of round 10, finding 3): the phone's words this push did not apply are
+    // kept as a Note, never dropped.
+    if legacy_conflict {
+        preserve_unapplied_phone_edit(conn, input)?;
+    }
+    // v0.37.1 (ADR-0060, 2026-12-10): the stored transcript in this Vault's Hindi script. The
+    // phone derived the pushed one in its own copy of the setting, which can lag this one by a
+    // probe; re-deriving here (no clock moves) keeps the desktop's copy in its own script.
+    if input.r#type == "voice_memo" {
+        // v0.37.1 round 6 (review N-7): a v0.37 phone's Devanagari memo (no original, never
+        // edited by hand) gets its original now, so it follows the setting at once.
+        crate::ai::romanize::backfill_one(conn, &input.id)?;
+        crate::ai::romanize::rederive_one(conn, &input.id, crate::ai::romanize::current_script(conn))?;
+    }
+    // v0.37: the auto-accept clock (`jobs::accept_stale_partials`) counts from when this
+    // desktop first saw the Incomplete mark; any other owner clears it.
+    let now_by: Option<String> = conn
+        .query_row("SELECT transcript_by FROM objects WHERE id = ?1", [&input.id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .flatten();
+    let partial_now = now_by.as_deref() == Some("mobile_partial");
+    conn.execute(
+        "UPDATE objects SET transcript_flagged_at = CASE WHEN ?2 THEN COALESCE(transcript_flagged_at, ?3) ELSE NULL END \
+         WHERE id = ?1",
+        params![input.id, partial_now, now_ms()],
     )
     .map_err(|e| e.to_string())?;
     // v0.35 (ADR-0055): a phone edit of a Note may leave a version. Only when the push
@@ -1073,7 +1868,29 @@ fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<Tess
     let held = crate::jobs::queue_desktop_transcript(conn, &input.id).map_err(|e| e.to_string())?;
     if !held {
         crate::jobs::enqueue_embed(conn, &input.id).map_err(|e| e.to_string())?;
+        // v0.37: `enqueue_enrichment` itself holds the title while the memo is Incomplete.
         crate::jobs::enqueue_enrichment(conn, &input.id).map_err(|e| e.to_string())?;
+        // v0.37 (ADR-0058, 2026-12-08): a title and summary are never made from flagged text,
+        // and when the phone completes or keeps it they are made (again) from what is final.
+        // `enqueue_enrichment` alone skips a memo that already has an AI title, so this asks
+        // for one outright when either
+        //  - the Incomplete mark was just cleared (completed or kept), or
+        //  - the phone's push changed the words of a memo the desktop had already titled —
+        //    which covers memos titled from cut-short text pushed before the mark existed.
+        let now_content: Option<String> = conn
+            .query_row("SELECT content FROM objects WHERE id = ?1", [&input.id], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?
+            .flatten();
+        let words_changed = prior_content.is_some() && now_content != prior_content;
+        let mark_cleared = prior_by.as_deref() == Some("mobile_partial") && !partial_now;
+        if input.r#type == "voice_memo"
+            && !partial_now
+            && now_by.as_deref() != Some("user")
+            && (mark_cleared || (words_changed && crate::jobs::has_ai_title(conn, &input.id).map_err(|e| e.to_string())?))
+        {
+            crate::jobs::insert_job(conn, &input.id, "title_summary").map_err(|e| e.to_string())?;
+        }
     }
     crate::jobs::enqueue_embed_image(conn, &input.id).map_err(|e| e.to_string())?;
     // v0.11 D8: the phone doesn't know Canvas geometry, the desktop does — a
@@ -1089,8 +1906,10 @@ fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<Tess
     // `duration_ms` follows, so an older build (or any push that omits the field)
     // can't wipe a comment written on the desktop. Clearing is an explicit
     // `set_bookmark_comment(id, None)` on either side.
-    if let Some(comment) = input.comment.as_deref() {
-        set_bookmark_comment_core(conn, &input.id, Some(comment))?;
+    if lww_applied != 0 {
+        if let Some(comment) = input.comment.as_deref() {
+            write_bookmark_comment(conn, &input.id, Some(comment))?;
+        }
     }
 
     // v0.12 D4/D6: apply mobile's draft tags additively, never pinning (molding is
@@ -1148,7 +1967,12 @@ fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<Tess
         }
     }
 
-    let object = fetch_one(conn, &input.id)?;
+    let mut object = fetch_one(conn, &input.id)?;
+    // v0.37 (N-a): the push answer carries the words' version too, so a phone that adopts the
+    // row (`desktopKeptItsTranscript`) sends the right one with its next push.
+    object.transcript_version = transcript_versions_for_objects(conn, std::slice::from_ref(&input.id))
+        .map_err(|e| e.to_string())?
+        .remove(&input.id);
     // v0.15.3: `IncomingObject` itself carries no `primaryCollectionId` (mobile never
     // sets Collection membership via push), so this checks the row's post-upsert
     // state, not `input` — that's what actually covers a mobile push landing on an
@@ -1895,6 +2719,49 @@ mod tests {
         );
     }
 
+    /// v0.37 (ADR-0060): the phone's push carries a memo's speech languages
+    /// (`speechLanguages`, fixed at capture); the desktop stores them and the transcribe job
+    /// decodes in them. A push without the field (an older phone, a later rename) never
+    /// clears them, and a memo that never had them decodes in English as before.
+    #[test]
+    fn v0_37_the_push_stores_a_memo_speech_languages() {
+        let v = TestVault::new();
+        let stored = |id: &str| -> Option<String> {
+            v.conn.query_row("SELECT speech_languages FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        // The wire format, so the camelCase field name is what is tested.
+        let push = |id: &str, modified_at: i64, langs: Option<&str>| -> IncomingObject {
+            let field = langs.map(|l| format!(r#","speechLanguages":{l}"#)).unwrap_or_default();
+            serde_json::from_str(&format!(
+                r#"{{"id":"{id}","type":"voice_memo","title":null,"content":null,"source":"capture_stream","createdAt":100,"modifiedAt":{modified_at}{field}}}"#
+            ))
+            .unwrap()
+        };
+
+        let both = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &push(&both, 100, Some(r#"["en","hi"]"#))).unwrap();
+        assert_eq!(stored(&both).as_deref(), Some(r#"["en","hi"]"#));
+        assert_eq!(crate::jobs::memo_decode_language(&v.conn, &both).unwrap(), "auto");
+        // A later push that omits the field keeps them (COALESCE).
+        upsert_object_core(&v.conn, &push(&both, 200, None)).unwrap();
+        assert_eq!(stored(&both).as_deref(), Some(r#"["en","hi"]"#), "an omitted field must not clear them");
+
+        let hindi = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &push(&hindi, 100, Some(r#"["hi"]"#))).unwrap();
+        assert_eq!(crate::jobs::memo_decode_language(&v.conn, &hindi).unwrap(), "hi");
+
+        // An older phone sends nothing: NULL, decoded in English as before.
+        let old = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &push(&old, 100, None)).unwrap();
+        assert_eq!(stored(&old), None);
+        assert_eq!(crate::jobs::memo_decode_language(&v.conn, &old).unwrap(), "en");
+
+        // Junk is never stored as a language list.
+        let junk = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &push(&junk, 100, Some(r#"["EN","x y"]"#))).unwrap();
+        assert_eq!(stored(&junk), None);
+    }
+
     /// v0.18.2: a link's comment is user content — separate from the title, readable
     /// on every path that renders a bookmark, and never clobbered by a push that
     /// simply doesn't carry one.
@@ -1924,6 +2791,13 @@ mod tests {
             Some("the pit-stop maths in §3 is the interesting bit"),
         );
 
+        // A stale push cannot replace the comment or move the stored revision backwards.
+        let stale = IncomingObject { id: id.clone(), r#type: "bookmark".into(), modified_at: 99, comment: Some("stale".into()), ..Default::default() };
+        upsert_object_core(&v.conn, &stale).unwrap();
+        assert_eq!(bookmark_comment(&v.conn, &id).unwrap().as_deref(), Some("the pit-stop maths in §3 is the interesting bit"));
+        let revision: i64 = v.conn.query_row("SELECT modified_at FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(revision, pushed.modified_at);
+
         // A later push with no comment field must not wipe it (same rule as duration).
         let without = IncomingObject { modified_at: 200, comment: None, ..pushed };
         upsert_object_core(&v.conn, &without).unwrap();
@@ -1951,6 +2825,17 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM object_ext_bookmark WHERE object_id = ?1", [&id], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 0, "a blank comment deletes the row rather than storing \"\"");
+    }
+
+    #[test]
+    fn bookmark_comment_local_edit_advances_a_future_revision() {
+        let v = TestVault::new();
+        let id = crate::test_support::make_object(&v.conn, "bookmark", "");
+        let future = now_ms() + 1_000_000;
+        v.conn.execute("UPDATE objects SET modified_at = ?1 WHERE id = ?2", params![future, id]).unwrap();
+        set_bookmark_comment_core(&v.conn, &id, Some("desktop edit")).unwrap();
+        let revision: i64 = v.conn.query_row("SELECT modified_at FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(revision, future + 1);
     }
 
     /// v0.31.3: the row can also hold the page's description. Clearing the comment keeps
@@ -2433,6 +3318,7 @@ mod tests {
             &v.conn,
             &draft_id,
             &words,
+            None,
             &[crate::models::TranscriptSegment { start_ms: 0, end_ms: 1200, text: "Water the fern.".into() }],
         )
         .unwrap());
@@ -2747,6 +3633,392 @@ mod tests {
         // The scan must be finding the writers it exists for, or it proves nothing.
         assert!(writers.len() >= 11, "found only {} tag-link writers: {writers:#?}", writers.len());
         assert!(missing.is_empty(), "tag-link writers that don't move `synced_at` (ADR-0053): {missing:#?}");
+    }
+
+    // --- v0.37 (ADR-0058, 2026-12-08 amendment): incomplete Phone-mode transcripts ---
+
+    fn flagged_at(conn: &Connection, id: &str) -> Option<i64> {
+        conn.query_row("SELECT transcript_flagged_at FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn v0_37_an_incomplete_transcript_is_stored_flagged_and_never_titled() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "half a sent", Some("mobile_partial"))).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(o.transcript_by.as_deref(), Some("mobile_partial"));
+        assert!(flagged_at(&v.conn, &id).is_some(), "the auto-accept clock starts when the mark arrives");
+        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 0, "no title from flagged text");
+        // A title job queued before the mark is finished without a call at claim time.
+        assert!(crate::jobs::title_held_for_partial(&v.conn, &id).unwrap());
+        // A re-push of the same partial keeps the first sighting's time.
+        let first = flagged_at(&v.conn, &id);
+        upsert_object_core(&v.conn, &memo_push(&id, 101, "half a sent", Some("mobile_partial"))).unwrap();
+        assert_eq!(flagged_at(&v.conn, &id), first);
+    }
+
+    #[test]
+    fn v0_37_completing_or_keeping_clears_the_mark_and_titles_from_final_text() {
+        let v = TestVault::new();
+        // Completed: new words, no mark → flag gone, title asked for.
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "half a sent", Some("mobile_partial"))).unwrap();
+        upsert_object_core(&v.conn, &memo_push(&id, 101, "half a sentence and the rest", None)).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(o.transcript_by, None);
+        assert_eq!(flagged_at(&v.conn, &id), None);
+        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 1);
+        assert!(!crate::jobs::title_held_for_partial(&v.conn, &id).unwrap());
+
+        // Kept as it is: same words, no mark → title asked for even though nothing changed.
+        let kept = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&kept, 100, "half a sent", Some("mobile_partial"))).unwrap();
+        upsert_object_core(&v.conn, &memo_push(&kept, 101, "half a sent", None)).unwrap();
+        assert_eq!(fetch_one(&v.conn, &kept).unwrap().transcript_by, None);
+        assert_eq!(jobs_of(&v.conn, &kept, "title_summary"), 1);
+
+        // Before the mark existed: cut-short text pushed as final and titled; the complete
+        // re-run changes the words → the title is made again from them.
+        let old = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&old, 100, "half a sent", None)).unwrap();
+        v.conn.execute("DELETE FROM sync_jobs WHERE object_id = ?1", [&old]).unwrap();
+        v.conn
+            .execute("UPDATE objects SET ai_title = 'Half', ai_enriched_by = 'desktop' WHERE id = ?1", [&old])
+            .unwrap();
+        upsert_object_core(&v.conn, &memo_push(&old, 101, "half a sentence and the rest", None)).unwrap();
+        assert_eq!(jobs_of(&v.conn, &old, "title_summary"), 1, "a titled memo whose words changed is re-titled");
+        // The same words again are no refresh.
+        v.conn.execute("DELETE FROM sync_jobs WHERE object_id = ?1", [&old]).unwrap();
+        upsert_object_core(&v.conn, &memo_push(&old, 102, "half a sentence and the rest", None)).unwrap();
+        assert_eq!(jobs_of(&v.conn, &old, "title_summary"), 0);
+    }
+
+    #[test]
+    fn v0_37_a_phone_transcript_never_takes_back_a_desktop_hand_edit() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "half a sent", Some("mobile_partial"))).unwrap();
+        // The user renames the memo here, long after the capture (the desktop's clock).
+        v.conn
+            .execute("UPDATE objects SET title = 'Mine', modified_at = 50000 WHERE id = ?1", [&id])
+            .unwrap();
+        // The phone's complete re-run: its clock only moved one step past the capture.
+        upsert_object_core(&v.conn, &memo_push(&id, 101, "half a sentence and the rest", None)).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(o.title.as_deref(), Some("Mine"), "the hand-typed title stays");
+        assert_eq!(o.content.as_deref(), Some(crate::jobs::wrap_plain_text("half a sentence and the rest").as_str()));
+        assert_eq!(o.transcript_by, None, "the mark is cleared by the complete text");
+        // A late retry of the partial push changes nothing.
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "half a sent", Some("mobile_partial"))).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(o.content.as_deref(), Some(crate::jobs::wrap_plain_text("half a sentence and the rest").as_str()));
+        assert_eq!(o.transcript_by, None);
+        // The user edits the transcript here: no phone transcript replaces it, older or newer.
+        v.conn
+            .execute(
+                "UPDATE objects SET content = ?1, transcript_by = 'user', modified_at = 60000 WHERE id = ?2",
+                params![crate::jobs::wrap_plain_text("my words"), id],
+            )
+            .unwrap();
+        for (at, by) in [(102, Some("mobile_partial")), (103, None), (70000, Some("mobile_partial")), (70001, None)] {
+            upsert_object_core(&v.conn, &memo_push(&id, at, "phone words", by)).unwrap();
+            let o = fetch_one(&v.conn, &id).unwrap();
+            assert_eq!(o.content.as_deref(), Some(crate::jobs::wrap_plain_text("my words").as_str()), "push at {at}");
+            assert_eq!(o.transcript_by.as_deref(), Some("user"));
+        }
+        // And a desktop transcript is kept against a partial push.
+        let other = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&other, 100, "draft", Some("mobile_draft"))).unwrap();
+        crate::jobs::write_desktop_transcript(&v.conn, &other, "Desktop words.", now_ms()).unwrap();
+        let d = fetch_one(&v.conn, &other).unwrap();
+        upsert_object_core(&v.conn, &memo_push(&other, d.modified_at + 1, "Desk", Some("mobile_partial"))).unwrap();
+        let after = fetch_one(&v.conn, &other).unwrap();
+        assert_eq!(after.transcript_by.as_deref(), Some("desktop"));
+        assert_eq!(after.content, d.content);
+    }
+
+    fn phone_transcript_at(conn: &Connection, id: &str) -> Option<i64> {
+        conn.query_row("SELECT phone_transcript_at FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    fn words(conn: &Connection, id: &str) -> Option<String> {
+        fetch_one(conn, id).unwrap().content
+    }
+
+    /// Review of 2026-12-09, S1 (and N3): a phone hand edit made earlier than a desktop hand
+    /// edit never replaces it, even through the transcript-only update a push that loses
+    /// last-write-wins still gets. Before the fix the stale `'user'` push passed that update's
+    /// guard (it kept a stored `'user'` transcript only against a push that was not `'user'`).
+    /// Merge of `main` (2026-12-10): the push upsert now records Note versions (ADR-0055) and,
+    /// for a voice memo whose push lost last-write-wins, still applies the transcript alone
+    /// (ADR-0058). Neither rule may leak into the other: a refused Note push changes nothing and
+    /// records no version, and a memo's transcript-only update keeps the desktop's title and is
+    /// never recorded as a Note version.
+    #[test]
+    fn v0_37_a_refused_note_push_records_nothing_and_a_refused_memo_push_still_takes_its_words() {
+        let v = TestVault::new();
+        let versions = |id: &str| -> i64 {
+            v.conn
+                .query_row("SELECT COUNT(*) FROM object_versions WHERE object_id = ?1", [id], |r| r.get(0))
+                .unwrap()
+        };
+        let source = |id: &str| -> Option<String> {
+            v.conn.query_row("SELECT content_source FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+
+        // A Note the desktop edited after the phone's copy: the phone's older push is refused.
+        let note = crate::test_support::make_note(&v.conn, "n", &crate::jobs::wrap_plain_text("desktop body"));
+        let stored = fetch_one(&v.conn, &note).unwrap();
+        let (note_versions, note_source) = (versions(&note), source(&note));
+        upsert_object_core(
+            &v.conn,
+            &IncomingObject {
+                id: note.clone(),
+                r#type: "note".to_string(),
+                title: Some("n".to_string()),
+                content: Some(crate::jobs::wrap_plain_text("phone body")),
+                source: "capture_stream".to_string(),
+                created_at: stored.created_at,
+                modified_at: stored.modified_at - 1,
+                transcript_by: Some("user".to_string()),
+                transcript_version: Some(stored.modified_at + 1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(fetch_one(&v.conn, &note).unwrap().content, stored.content, "the desktop's body stays");
+        assert_eq!(versions(&note), note_versions, "a refused push records no version");
+        assert_eq!(source(&note), note_source, "nor names the phone as the body's writer");
+
+        // A memo renamed here after the capture: the phone's complete re-run loses LWW, and its
+        // words alone are applied.
+        let memo = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&memo, 100, "half a sent", Some("mobile_partial"))).unwrap();
+        v.conn
+            .execute("UPDATE objects SET title = 'Mine', modified_at = 50000 WHERE id = ?1", [&memo])
+            .unwrap();
+        upsert_object_core(&v.conn, &memo_push(&memo, 101, "half a sentence and the rest", None)).unwrap();
+        let o = fetch_one(&v.conn, &memo).unwrap();
+        assert_eq!(o.title.as_deref(), Some("Mine"));
+        assert_eq!(o.content.as_deref(), Some(crate::jobs::wrap_plain_text("half a sentence and the rest").as_str()));
+        assert_eq!(o.transcript_by, None);
+        assert_eq!(versions(&memo), 0, "a memo's words are never a Note version");
+    }
+
+    #[test]
+    fn v0_37_a_stale_phone_hand_edit_never_replaces_a_newer_desktop_hand_edit() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        // 1. The phone's final transcript; the first push stamps the transcript version (N3).
+        upsert_object_core(&v.conn, &memo_push(&id, 1000, "phone words", None)).unwrap();
+        assert_eq!(phone_transcript_at(&v.conn, &id), Some(1000), "stamped on insert");
+        // 2. The phone, offline, edits the transcript at 2000 (not pushed yet).
+        // 3. The user edits the same memo here at 3000.
+        set_memo_transcript_core(&v.conn, &id, "DESKTOP HAND EDIT", 3000).unwrap();
+        // 4. The phone comes online and pushes its older edit.
+        upsert_object_core(&v.conn, &memo_push(&id, 2000, "older phone edit", Some("user"))).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(o.content.as_deref(), Some(crate::jobs::wrap_paragraphs(&["DESKTOP HAND EDIT"]).as_str()));
+        assert_eq!(o.transcript_by.as_deref(), Some("user"));
+        assert_eq!(o.modified_at, 3000);
+        // Nor does any later phone write made before the edit: a complete re-run one step on.
+        upsert_object_core(&v.conn, &memo_push(&id, 1001, "re-run words", None)).unwrap();
+        assert_eq!(words(&v.conn, &id), o.content);
+
+        // A phone hand edit made after the desktop's still lands, even when a later rename
+        // here makes its push lose last-write-wins: the user's newest words win.
+        // v0.37.1 round 10 (review of round 10, finding 3): with their versions, as every phone
+        // edit since migration 17 carries; an unversioned edit no longer replaces stored words
+        // (`v0_37_1_round10_an_unversioned_phone_edit_never_replaces_a_stored_edit_and_is_kept`).
+        let versioned = |at: i64, words: &str| IncomingObject { transcript_version: Some(at), ..memo_push(&id, at, words, Some("user")) };
+        upsert_object_core(&v.conn, &versioned(3500, "newest phone edit")).unwrap();
+        v.conn.execute("UPDATE objects SET modified_at = 4000, title = 'Mine' WHERE id = ?1", [&id]).unwrap();
+        upsert_object_core(&v.conn, &versioned(3600, "newer still")).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(o.content.as_deref(), Some(crate::jobs::wrap_plain_text("newer still").as_str()));
+        assert_eq!(o.title.as_deref(), Some("Mine"), "the rename stays");
+    }
+
+    fn user_push(id: &str, modified_at: i64, words: &str, version: Option<i64>) -> IncomingObject {
+        IncomingObject { transcript_version: version, ..memo_push(id, modified_at, words, Some("user")) }
+    }
+
+    /// Review of 2026-12-09, N-a (the user's decision: fix it): the newest edit of the words
+    /// wins, whichever device made it, even when a later phone rename wins last-write-wins and
+    /// carries older words. The exact scenario: offline phone word edit, later desktop word
+    /// edit, phone rename, sync.
+    #[test]
+    fn v0_37_a_phone_rename_never_carries_older_words_over_a_newer_desktop_edit() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 1000, "phone words", None)).unwrap();
+        // 1. Offline, the phone edits the words at P1 = 2000 (not pushed).
+        // 2. The user edits the words here at D = 3000.
+        set_memo_transcript_core(&v.conn, &id, "DESKTOP WORDS", 3000).unwrap();
+        // 3. Still offline, the phone renames the memo at P2 = 4000.
+        // 4. Sync: one push, the rename's clock, the P1 words with their own version.
+        let mut push = user_push(&id, 4000, "older phone words", Some(2000));
+        push.title = Some("Renamed on the phone".to_string());
+        let answer = upsert_object_core(&v.conn, &push).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(o.title.as_deref(), Some("Renamed on the phone"), "the newer rename wins");
+        assert_eq!(o.modified_at, 4000);
+        let desk = crate::jobs::wrap_paragraphs(&["DESKTOP WORDS"]);
+        assert_eq!(o.content.as_deref(), Some(desk.as_str()), "the newer desktop edit of the words stays");
+        assert_eq!(o.transcript_by.as_deref(), Some("user"));
+        assert_eq!(phone_transcript_at(&v.conn, &id), Some(3000), "the words' version is still the desktop edit's");
+        // The answer and the pull carry that version, so the phone adopts the words with it.
+        assert_eq!(answer.content.as_deref(), Some(desk.as_str()));
+        assert_eq!(answer.transcript_version, Some(3000));
+        let pulled = list_since_core(&v.conn, 0, "", 50).unwrap();
+        assert_eq!(pulled.iter().find(|p| p.id == id).unwrap().transcript_version, Some(3000));
+        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 1, "no re-title for words that did not change");
+
+        // A rename that carries the desktop edit's version back is the same words: nothing moves.
+        let mut again = user_push(&id, 4500, "DESKTOP WORDS", Some(3000));
+        again.content = Some(desk.clone());
+        upsert_object_core(&v.conn, &again).unwrap();
+        assert_eq!(fetch_one(&v.conn, &id).unwrap().content.as_deref(), Some(desk.as_str()));
+
+        // A phone edit made after the desktop's wins, whatever carried it.
+        upsert_object_core(&v.conn, &user_push(&id, 6000, "newest phone words", Some(5000))).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(o.content.as_deref(), Some(crate::jobs::wrap_plain_text("newest phone words").as_str()));
+        assert_eq!(phone_transcript_at(&v.conn, &id), Some(5000));
+
+        // No version (v0.37.1 round 10, review of round 10, finding 3): once the old whole-row
+        // rule, under which this push replaced the newer desktop edit by the rename's clock. Only
+        // an edit made before the phone's migration 17 still arrives so (ADR-0059 refuses older
+        // phones); the desktop's words stay, and the phone's are kept as a Note.
+        let old = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&old, 1000, "phone words", None)).unwrap();
+        set_memo_transcript_core(&v.conn, &old, "DESKTOP WORDS", 3000).unwrap();
+        upsert_object_core(&v.conn, &user_push(&old, 4000, "older phone words", None)).unwrap();
+        assert_eq!(fetch_one(&v.conn, &old).unwrap().content.as_deref(), Some(desk.as_str()));
+        let kept: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM objects WHERE type = 'note' AND content LIKE '%older phone words%'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 1, "the phone's words are kept as a Note");
+        // And a non-user memo serves no version.
+        let plain = uuid::Uuid::now_v7().to_string();
+        let a = upsert_object_core(&v.conn, &memo_push(&plain, 1000, "final words", None)).unwrap();
+        assert_eq!(a.transcript_version, None);
+    }
+
+    /// Review of 2026-12-09, S2 (desktop half): a hand edit of a flagged memo stops the
+    /// auto-accept clock; the words are the user's.
+    #[test]
+    fn v0_37_a_desktop_hand_edit_of_an_incomplete_memo_clears_its_flag() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "half a sent", Some("mobile_partial"))).unwrap();
+        assert!(flagged_at(&v.conn, &id).is_some());
+        set_memo_transcript_core(&v.conn, &id, "half a sentence, fixed", now_ms()).unwrap();
+        assert_eq!(fetch_one(&v.conn, &id).unwrap().transcript_by.as_deref(), Some("user"));
+        assert_eq!(flagged_at(&v.conn, &id), None);
+    }
+
+    /// Review of 2026-12-09, S4 (desktop half): a desktop older than migration 0027 stored a
+    /// newer phone's mark with no clock. After the upgrade the 20 s loop starts the clock, so the
+    /// memo is accepted one threshold later instead of never.
+    #[test]
+    fn v0_37_a_mark_left_by_an_older_desktop_is_accepted_after_the_upgrade() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "finished words", None)).unwrap();
+        // What the old desktop left: the mark, no `transcript_flagged_at`.
+        v.conn
+            .execute("UPDATE objects SET transcript_by = 'mobile_partial', transcript_flagged_at = NULL WHERE id = ?1", [&id])
+            .unwrap();
+        let day = 24 * 60 * 60 * 1000;
+        let t0 = 5_000_000;
+        assert!(crate::jobs::accept_stale_partials(&v.conn, t0, Some(day)).unwrap().is_empty());
+        assert_eq!(flagged_at(&v.conn, &id), Some(t0), "the clock starts at first sight");
+        assert_eq!(crate::jobs::accept_stale_partials(&v.conn, t0 + day, Some(day)).unwrap(), vec![id.clone()]);
+        assert_eq!(fetch_one(&v.conn, &id).unwrap().transcript_by, None);
+        // Under "Never" the clock still starts, and nothing is accepted.
+        let other = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&other, 100, "x", None)).unwrap();
+        v.conn.execute("UPDATE objects SET transcript_by = 'mobile_partial' WHERE id = ?1", [&other]).unwrap();
+        assert!(crate::jobs::accept_stale_partials(&v.conn, t0, None).unwrap().is_empty());
+        assert_eq!(flagged_at(&v.conn, &other), Some(t0));
+    }
+
+    /// Review of 2026-12-09, N2: a phone that has not pulled the auto-accept yet pushes a rename
+    /// with its local mark; the memo is not flagged again. New cut-short words still are.
+    #[test]
+    fn v0_37_a_phone_that_has_not_pulled_the_acceptance_does_not_flag_the_memo_again() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "half a sent", Some("mobile_partial"))).unwrap();
+        let t0 = flagged_at(&v.conn, &id).unwrap();
+        let day = 24 * 60 * 60 * 1000;
+        assert_eq!(crate::jobs::accept_stale_partials(&v.conn, t0 + day, Some(day)).unwrap().len(), 1);
+        // The rename, stamped with the phone's wall clock, wins last-write-wins.
+        let mut rename = memo_push(&id, 9_000_000_000_000, "half a sent", Some("mobile_partial"));
+        rename.title = Some("Renamed".to_string());
+        upsert_object_core(&v.conn, &rename).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(o.title.as_deref(), Some("Renamed"));
+        assert_eq!(o.transcript_by, None, "kept as accepted");
+        assert_eq!(flagged_at(&v.conn, &id), None);
+        // A re-run that stopped early again, with other words, is flagged as usual.
+        upsert_object_core(&v.conn, &memo_push(&id, 9_000_000_000_001, "half a sentence", Some("mobile_partial"))).unwrap();
+        assert_eq!(fetch_one(&v.conn, &id).unwrap().transcript_by.as_deref(), Some("mobile_partial"));
+    }
+
+    #[test]
+    fn v0_37_the_desktops_transcribe_again_replaces_the_partial_and_titles_it() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "half a sent", Some("mobile_partial"))).unwrap();
+        assert!(crate::jobs::queue_retranscribe(&v.conn, &id).is_err(), "no recording here yet");
+        upload_audio(&v, &id);
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 0, "a partial memo is not transcribed unasked");
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) VALUES ('old', ?1, 'transcribe', 'failed', 3, 1)",
+                [&id],
+            )
+            .unwrap();
+        crate::jobs::queue_retranscribe(&v.conn, &id).unwrap();
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1);
+        let failed: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND status = 'failed'", [&id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(failed, 0, "an earlier failure must not read as 'failed for good'");
+        // The job's result: the desktop's words, the mark gone, a title asked for.
+        crate::jobs::write_desktop_transcript(&v.conn, &id, "Half a sentence and the rest.", now_ms()).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(o.transcript_by.as_deref(), Some("desktop"));
+        assert_eq!(flagged_at(&v.conn, &id), None);
+        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 1);
+    }
+
+    #[test]
+    fn v0_37_an_incomplete_transcript_nobody_acted_on_is_kept_after_the_threshold() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "half a sent", Some("mobile_partial"))).unwrap();
+        let t0 = flagged_at(&v.conn, &id).unwrap();
+        let day = 24 * 60 * 60 * 1000;
+        assert!(crate::jobs::accept_stale_partials(&v.conn, t0 + day, None).unwrap().is_empty(), "Never");
+        assert!(crate::jobs::accept_stale_partials(&v.conn, t0 + day - 1, Some(day)).unwrap().is_empty());
+        let before = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(crate::jobs::accept_stale_partials(&v.conn, t0 + day, Some(day)).unwrap(), vec![id.clone()]);
+        let after = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(after.transcript_by, None);
+        assert_eq!(after.content, before.content, "kept as it is");
+        assert_eq!(after.modified_at, before.modified_at, "not a content edit");
+        assert_eq!(flagged_at(&v.conn, &id), None);
+        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 1);
+        let watermark: i64 = v.conn.query_row(&format!("SELECT {SYNC_WATERMARK} FROM objects WHERE id = ?1"), [&id], |r| r.get(0)).unwrap();
+        assert!(watermark > before.modified_at, "the phone pulls the cleared mark");
+        // Once kept, nothing more happens.
+        assert!(crate::jobs::accept_stale_partials(&v.conn, t0 + 2 * day, Some(day)).unwrap().is_empty());
     }
 }
 

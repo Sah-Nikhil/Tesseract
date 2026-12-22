@@ -39,4 +39,7 @@ export type TranscriptResult = {
   /** v0.31.31 (ADR-0054): the kept segments, in ms, stored with the transcript so its
    *  lines can be tapped (`segmentsToStore`). */
   segments: import('@tesseract/shared').TranscriptSegment[]
+  /** v0.37: the engine stopped early and kept its text (transcribe.cpp `partial`). The pipeline
+   *  stores it as a draft the desktop replaces where the mode allows one. */
+  incomplete?: true
 }

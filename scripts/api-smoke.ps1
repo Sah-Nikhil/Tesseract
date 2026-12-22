@@ -82,7 +82,22 @@ if ($env:TESSERACT_TOKEN) {
   }
 }
 
-$authHeaders = @{ Authorization = "Bearer $env:TESSERACT_TOKEN" }
+# v0.37.1 (ADR-0059; device run F1, 2026-12-16): every data route answers 426 to a request that
+# doesn't name the sync protocol, so the script sends it like a phone does. The number and the
+# header name are read from `packages/shared/src/sync-protocol.ts`, the one place they are written
+# (`scripts/lib/sync-protocol.test.ts` keeps the desktop's copy equal), so a protocol bump never
+# needs a second edit here.
+$syncProtocolSource = Get-Content -Raw (Join-Path $PSScriptRoot "..\packages\shared\src\sync-protocol.ts")
+$protocolMatch = [regex]::Match($syncProtocolSource, "export const SYNC_PROTOCOL = (\d+);")
+$headerMatch = [regex]::Match($syncProtocolSource, "export const SYNC_PROTOCOL_HEADER = '([^']+)';")
+if (-not $protocolMatch.Success -or -not $headerMatch.Success) {
+  throw "could not read SYNC_PROTOCOL and SYNC_PROTOCOL_HEADER from packages/shared/src/sync-protocol.ts"
+}
+$authHeaders = @{
+  Authorization = "Bearer $env:TESSERACT_TOKEN"
+  $headerMatch.Groups[1].Value = $protocolMatch.Groups[1].Value
+}
+Write-Host "Sync protocol $($protocolMatch.Groups[1].Value) ($($headerMatch.Groups[1].Value))."
 
 Step "GET /health (with token)" {
   $r = Invoke-RestMethod "$base/health" -Headers $authHeaders
@@ -514,6 +529,88 @@ Step "PUT /settings/transcription-mode -> 200 with the winner, /health serves it
   $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
   if ($h.transcriptionMode -ne $script:transcriptionMode) { throw "the mode was not restored to '$($script:transcriptionMode)'" }
   Write-Host "  $($script:transcriptionMode) -> $other -> $($script:transcriptionMode)"
+}
+
+Step "PUT /settings/partial-accept-after: 401 without a token, 400 for a bad value, 200 with the winner, then restored (v0.37)" {
+  try {
+    Invoke-RestMethod "$base/settings/partial-accept-after" -Method Put -ContentType "application/json" -Body '{"value":"1h"}' -ErrorAction Stop | Out-Null
+    throw "expected 401, request succeeded"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  }
+  $h0 = Invoke-RestMethod "$base/health" -Headers $authHeaders
+  $saved = $h0.partialAcceptAfter
+  if (-not $saved) { throw "/health carries no partialAcceptAfter" }
+  foreach ($bad in @('{"value":"2h"}', '{"value":1}', '{}', 'not json')) {
+    try {
+      Invoke-RestMethod "$base/settings/partial-accept-after" -Method Put -Headers $authHeaders -ContentType "application/json" -Body $bad -ErrorAction Stop | Out-Null
+      throw "expected 400 for body $bad, request succeeded"
+    } catch {
+      $status = $_.Exception.Response.StatusCode.value__
+      if ($status -ne 400) { throw "expected 400 for body $bad, got $status" }
+    }
+  }
+  $other = if ($saved -eq "1h") { "3d" } else { "1h" }
+  try {
+    $r = Invoke-WebRequest "$base/settings/partial-accept-after" -Method Put -Headers $authHeaders -ContentType "application/json" -Body (@{ value = $other } | ConvertTo-Json) -TimeoutSec 10
+    if ($r.StatusCode -ne 200) { throw "expected 200, got $($r.StatusCode)" }
+    $won = $r.Content | ConvertFrom-Json
+    if ($won.value -ne $other) { throw "the answer says '$($won.value)' won, expected '$other'" }
+    $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
+    if ($h.partialAcceptAfter -ne $other) { throw "health still says '$($h.partialAcceptAfter)'" }
+  } finally {
+    Invoke-WebRequest "$base/settings/partial-accept-after" -Method Put -Headers $authHeaders -ContentType "application/json" -Body (@{ value = $saved } | ConvertTo-Json) -TimeoutSec 10 | Out-Null
+  }
+  Write-Host "  $saved -> $other -> $saved"
+}
+
+Step "PUT /settings/hindi-script: 401 without a token, 400 for a bad value, 200 with the winner, then restored (v0.37.1)" {
+  try {
+    Invoke-RestMethod "$base/settings/hindi-script" -Method Put -ContentType "application/json" -Body '{"value":"latin"}' -ErrorAction Stop | Out-Null
+    throw "expected 401, request succeeded"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  }
+  $h0 = Invoke-RestMethod "$base/health" -Headers $authHeaders
+  $saved = $h0.hindiScript
+  if (-not $saved) { throw "/health carries no hindiScript" }
+  foreach ($bad in @('{"value":"Latin"}', '{"value":"roman"}', '{}', 'not json')) {
+    try {
+      Invoke-RestMethod "$base/settings/hindi-script" -Method Put -Headers $authHeaders -ContentType "application/json" -Body $bad -ErrorAction Stop | Out-Null
+      throw "expected 400 for body $bad, request succeeded"
+    } catch {
+      $status = $_.Exception.Response.StatusCode.value__
+      if ($status -ne 400) { throw "expected 400 for body $bad, got $status" }
+    }
+  }
+  $other = if ($saved -eq "latin") { "devanagari" } else { "latin" }
+  try {
+    $r = Invoke-WebRequest "$base/settings/hindi-script" -Method Put -Headers $authHeaders -ContentType "application/json" -Body (@{ value = $other } | ConvertTo-Json) -TimeoutSec 10
+    if ($r.StatusCode -ne 200) { throw "expected 200, got $($r.StatusCode)" }
+    $won = $r.Content | ConvertFrom-Json
+    if ($won.value -ne $other) { throw "the answer says '$($won.value)' won, expected '$other'" }
+    $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
+    if ($h.hindiScript -ne $other) { throw "health still says '$($h.hindiScript)'" }
+  } finally {
+    Invoke-WebRequest "$base/settings/hindi-script" -Method Put -Headers $authHeaders -ContentType "application/json" -Body (@{ value = $saved } | ConvertTo-Json) -TimeoutSec 10 | Out-Null
+  }
+  Write-Host "  $saved -> $other -> $saved"
+}
+
+Step "GET/PUT /romanize-overrides: 401 without a token, the list, a merge that answers the list (v0.37.1 round 3)" {
+  try {
+    Invoke-RestMethod "$base/romanize-overrides" -ErrorAction Stop | Out-Null
+    throw "expected 401, request succeeded"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  }
+  $list = Invoke-RestMethod "$base/romanize-overrides" -Headers $authHeaders
+  if ($null -eq $list.overrides) { throw "no overrides list" }
+  # An empty merge changes nothing and answers the same list (no test spelling is left behind).
+  $body = @{ overrides = @() } | ConvertTo-Json
+  $after = Invoke-RestMethod "$base/romanize-overrides" -Method Put -Headers $authHeaders -ContentType "application/json" -Body $body
+  if (@($after.overrides).Count -ne @($list.overrides).Count) { throw "an empty merge changed the list" }
+  Write-Host "  $(@($list.overrides).Count) spelling(s)"
 }
 
 Step "DELETE /devices/me (no token) -> 401 (v0.30.3)" {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { KeyboardAvoidingView, Linking, type TextInput as RNTextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { usePreventRemove, type NavigationAction } from 'expo-router/react-navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CoreBridge, RichText, TenTapStartKit, Toolbar, useEditorBridge } from '@10play/tentap-editor';
 import { UNTITLED_LABEL, type TesseractObject } from '@tesseract/shared';
@@ -36,6 +37,15 @@ import { noteWriteGate } from '@/lib/note-session';
 import { noteDrafts } from '@/lib/note-drafts';
 import { createNoteAutosave } from '@/lib/note-autosave';
 import { showToast } from '@/lib/toast';
+import {
+  COMMENT_DISCARD,
+  COMMENT_KEEP_EDITING,
+  COMMENT_LEAVE_BODY,
+  COMMENT_LEAVE_TITLE,
+  COMMENT_SAVE,
+  commentLeaveAction,
+} from '@/lib/comment-leave';
+import { Sheet } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { MissingNote } from '@/components/missing-note';
 import { PhoneCopyStrip } from '@/components/phone-copy-strip';
@@ -96,22 +106,83 @@ function BookmarkDetail({
 }) {
   const qc = useQueryClient();
   const tokens = useTokens();
+  const navigation = useNavigation();
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? comment ?? '';
+  // v0.37.1 (device run F4): the leave that is waiting for an answer to "Save this comment?".
+  const [pendingLeave, setPendingLeave] = useState<LeaveAction | null>(null);
+  // Read by the `beforeRemove` listener and the blur, which must see the latest values.
+  const draftRef = useRef<string | null>(null);
+  const commentRef = useRef(comment);
+  /** What this screen saved last (undefined: nothing yet, so the stored comment counts). */
+  const savedHere = useRef<string | null | undefined>(undefined);
+  const [savedForRender, setSavedForRender] = useState<string | null | undefined>(undefined);
+  /** True while the question is up, and once the answer lets the screen go: a blur then
+   *  (tapping a button, the screen unmounting) must not save behind the user's answer. */
+  const holdBlur = useRef(false);
+  const allowLeave = useRef(false);
+  const saving = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
+  useEffect(() => {
+    commentRef.current = comment;
+  }, [comment]);
 
   const open = () => {
     if (url) void Linking.openURL(url).catch(() => {});
+  };
+
+  const savedComment = () => (savedHere.current !== undefined ? savedHere.current : commentRef.current);
+
+  const saveComment = async (text: string) => {
+    const db = await getDb();
+    await setBookmarkComment(db, id, text || null);
+    savedHere.current = text.trim() || null;
+    setSavedForRender(savedHere.current);
+    void qc.invalidateQueries({ queryKey: ['note', id] });
+    void qc.invalidateQueries({ queryKey: ['captureStream'] });
   };
 
   // v0.18.2: saved on blur, like the desktop Inspector's comment box — a remark is
   // written in one go, and each save bumps `modified_at` + `needs_push`, so
   // per-keystroke autosave would churn the sync cursor for nothing.
   const onCommentBlur = async () => {
-    if (draft === null || draft === (comment ?? '')) return;
-    const db = await getDb();
-    await setBookmarkComment(db, id, draft || null);
-    void qc.invalidateQueries({ queryKey: ['note', id] });
-    void qc.invalidateQueries({ queryKey: ['captureStream'] });
+    // After Discard the screen is going: the sheet's own dismiss calls `keepEditing`, so
+    // `holdBlur` alone could let the unmount's blur save the discarded words.
+    if (holdBlur.current || allowLeave.current || saving.current) return;
+    const text = draftRef.current;
+    if (text === null || commentLeaveAction(text, savedComment()) === 'leave') return;
+    saving.current = true;
+    setIsSaving(true);
+    try {
+      await saveComment(text);
+    } catch (e) {
+      showToast(`Comment not saved: ${String(e)}`);
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
+    }
+  };
+
+  // v0.37.1 (device run F4, the user's decision of 2026-12-16): Back (the header arrow, Android's
+  // Back, a gesture) while the comment holds unsaved words asks first, instead of losing them.
+  // An unchanged comment leaves at once.
+  usePreventRemove(
+    isSaving || commentLeaveAction(draft, savedForRender !== undefined ? savedForRender : comment) === 'ask',
+    ({ data }) => {
+      holdBlur.current = true;
+      setPendingLeave(data.action);
+    },
+  );
+
+  const leave = (action: LeaveAction) => {
+    allowLeave.current = true;
+    setPendingLeave(null);
+    navigation.dispatch(action);
+  };
+  const keepEditing = () => {
+    if (saving.current || allowLeave.current) return;
+    holdBlur.current = false;
+    setPendingLeave(null);
   };
 
   return (
@@ -134,7 +205,10 @@ function BookmarkDetail({
       <Text className="text-muted-foreground text-xs mt-6 mb-1">Comment</Text>
       <TextInput
         value={value}
-        onChangeText={setDraft}
+        onChangeText={(text) => {
+          draftRef.current = text;
+          setDraft(text);
+        }}
         onBlur={() => void onCommentBlur()}
         placeholder="Your notes on this link…"
         placeholderTextColor={tokens['muted-foreground']}
@@ -143,9 +217,37 @@ function BookmarkDetail({
         textAlignVertical="top"
         className="text-foreground bg-muted rounded-xl px-3 py-2 min-h-24"
       />
+      {pendingLeave !== null && (
+        <Sheet open onClose={keepEditing} dismissible={!isSaving} title={COMMENT_LEAVE_TITLE}>
+          <Text variant="body">{COMMENT_LEAVE_BODY}</Text>
+          <View className="mt-5 flex-row flex-wrap justify-end gap-2">
+            <Button label={COMMENT_KEEP_EDITING} disabled={isSaving} variant="ghost" onPress={keepEditing} />
+            <Button label={COMMENT_DISCARD} disabled={isSaving} variant="ghost" onPress={() => { if (!saving.current) leave(pendingLeave); }} />
+            <Button
+              label={COMMENT_SAVE}
+              disabled={isSaving}
+              onPress={() => {
+                if (saving.current) return;
+                saving.current = true;
+                setIsSaving(true);
+                const text = draftRef.current ?? '';
+                void saveComment(text)
+                  .then(() => leave(pendingLeave))
+                  .catch((e: unknown) => {
+                    showToast(`Comment not saved: ${String(e)}`);
+                  })
+                  .finally(() => { saving.current = false; setIsSaving(false); });
+              }}
+            />
+          </View>
+        </Sheet>
+      )}
     </ScrollView>
   );
 }
+
+/** The navigation a `beforeRemove` stopped, to run once the user has answered. */
+type LeaveAction = NavigationAction;
 
 /** Round 11: how the note screen puts the phone's kept body into the open editor and saves
  *  it (`PhoneCopyStrip`). Resolves true once the body is on disk. */

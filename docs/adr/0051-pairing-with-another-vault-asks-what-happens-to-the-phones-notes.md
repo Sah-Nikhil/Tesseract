@@ -39,9 +39,14 @@ time**.
    - Either way the old Vault's tags, Collections, relationships, Deletion Markers and sync state
      go, and the new Vault is pulled from the start.
    - A phone that never recorded its Vault asks the same question, worded as "can't tell".
-4. **Only after the desktop approved.** The phone is emptied after a successful `POST /pair` and
-   before the pairing is saved (which starts the first sync), in one transaction; files are
-   deleted after the commit. A refused or failed pairing never touches the notes.
+4. **Only after the desktop approved.** After a successful `POST /pair`, the phone suspends sync
+   and stages the new credential alongside the previous one in SecureStore. One SQLite transaction
+   commits the Vault change and the new device ID in `sync_meta` as a pairing receipt. The phone
+   removes dropped files on a best-effort basis after commit, then publishes the pairing. After an
+   interruption, the receipt picks the credential that belongs to the surviving Vault state. A refusal or local
+   failure before the commit keeps the previous notes and credential. When the scan needed no
+   choice because the phone was empty, the transaction checks again before switching. If a capture
+   appeared while the desktop was deciding, a new scan gives the user the choice.
 
 ## Consequences
 

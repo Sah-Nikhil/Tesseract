@@ -1,16 +1,34 @@
 //! Model-slot registry (v0.5 D10) — ADR-0008's swappable-slot design made concrete.
 //! Slot → default model + documented fallbacks. A fallback swap is a Settings
 //! download away, not a code change. Filenames/repos verified against HuggingFace
-//! on 2026-07-08. sha256 pins are TODO (KNOWN_ISSUES v0.5): None ⇒ verify skipped.
+//! on 2026-07-08.
+//!
+//! One-tap AI setup (2026-12-05): every URL names a fixed HuggingFace **revision**
+//! (a commit hash), never `main`, and carries the file's exact byte count and sha256
+//! as HuggingFace's LFS metadata reported them at that revision. A file served from
+//! `main` can change under the same name, and a hash pinned against a moving target
+//! would start failing every download the day upstream re-uploads. Only the URL is
+//! pinned: an install is recognised by its filename, so weights downloaded from
+//! `main` before this change still count as installed.
+//!
+//! The audio slot's single model is not written here at all. It is read from
+//! `packages/shared/ai-setup/whisper-turbo.json`, the artifact the phone's installer
+//! reads too, so the two apps name one file with one hash.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSpec {
     pub filename: &'static str,
     pub url: &'static str,
+    /// `None` ⇒ the download is not verified. Every recommended model has one.
     pub sha256: Option<&'static str>,
+    /// Exact size in bytes, when pinned. Lets a resumed download say how much is
+    /// left before it has asked the server, and catches a truncated file before the
+    /// hash is computed.
+    pub bytes: Option<u64>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -63,8 +81,9 @@ pub const TEXT_MODELS: &[ModelSpec] = &[ModelSpec {
     size_mb: 330,
     files: &[FileSpec {
         filename: "embeddinggemma-300M-Q8_0.gguf",
-        url: "https://huggingface.co/unsloth/embeddinggemma-300m-GGUF/resolve/main/embeddinggemma-300M-Q8_0.gguf",
-        sha256: None,
+        url: "https://huggingface.co/unsloth/embeddinggemma-300m-GGUF/resolve/6661a6504c30d8304af13455cb4a5d4f5bc6011f/embeddinggemma-300M-Q8_0.gguf",
+        sha256: Some("a0f7b4e13c397a6e1b32c2de75b1f65a14c92ec524d5f674d94a4290a1c4969b"),
+        bytes: Some(328_577_056),
     }],
 }];
 
@@ -74,8 +93,9 @@ pub const GENERATIVE_MODELS: &[ModelSpec] = &[ModelSpec {
     size_mb: 5030,
     files: &[FileSpec {
         filename: "Qwen3-8B-Q4_K_M.gguf",
-        url: "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
-        sha256: None,
+        url: "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf",
+        sha256: Some("d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"),
+        bytes: Some(5_027_783_488),
     }],
 }];
 
@@ -83,17 +103,19 @@ pub const CAPTIONING_MODELS: &[ModelSpec] = &[
     ModelSpec {
         id: "smolvlm2-2.2b-q4km",
         label: "SmolVLM2 2.2B (Q4_K_M) — default",
-        size_mb: 2200,
+        size_mb: 1705, // was 2200 until the files were measured (1_705_125_856 bytes)
         files: &[
             FileSpec {
                 filename: "SmolVLM2-2.2B-Instruct-Q4_K_M.gguf",
-                url: "https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/main/SmolVLM2-2.2B-Instruct-Q4_K_M.gguf",
-                sha256: None,
+                url: "https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91/SmolVLM2-2.2B-Instruct-Q4_K_M.gguf",
+                sha256: Some("0cf76814555b8665149075b74ab6b5c1d428ea1d3d01c1918c12012e8d7c9f58"),
+                bytes: Some(1_112_602_656),
             },
             FileSpec {
                 filename: "mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf",
-                url: "https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf",
-                sha256: None,
+                url: "https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91/mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf",
+                sha256: Some("ae07ea1facd07dd3230c4483b63e8cda96c6944ad2481f33d531f79e892dd024"),
+                bytes: Some(592_523_200),
             },
         ],
     },
@@ -104,13 +126,15 @@ pub const CAPTIONING_MODELS: &[ModelSpec] = &[
         files: &[
             FileSpec {
                 filename: "moondream2-text-model-f16_ct-vicuna.gguf",
-                url: "https://huggingface.co/ggml-org/moondream2-20250414-GGUF/resolve/main/moondream2-text-model-f16_ct-vicuna.gguf",
-                sha256: None,
+                url: "https://huggingface.co/ggml-org/moondream2-20250414-GGUF/resolve/97d0efa4667189aea70998d0b1ee36a7a3214fcb/moondream2-text-model-f16_ct-vicuna.gguf",
+                sha256: Some("925bcb666baf69ed747e26121af287b16ae7764483be9548b1382f29783689a5"),
+                bytes: Some(2_839_535_072),
             },
             FileSpec {
                 filename: "moondream2-mmproj-f16-20250414.gguf",
-                url: "https://huggingface.co/ggml-org/moondream2-20250414-GGUF/resolve/main/moondream2-mmproj-f16-20250414.gguf",
-                sha256: None,
+                url: "https://huggingface.co/ggml-org/moondream2-20250414-GGUF/resolve/97d0efa4667189aea70998d0b1ee36a7a3214fcb/moondream2-mmproj-f16-20250414.gguf",
+                sha256: Some("4cc1cb3660d87ff56432ebeb7884ad35d67c48c7b9f6b2856f305e39c38eed8f"),
+                bytes: Some(909_777_984),
             },
         ],
     },
@@ -128,32 +152,57 @@ pub const IMAGE_MODELS: &[ModelSpec] = &[ModelSpec {
     size_mb: 186,
     files: &[FileSpec {
         filename: "vision_model_fp16.onnx",
-        url: "https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX/resolve/main/onnx/vision_model_fp16.onnx",
-        sha256: None,
+        url: "https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX/resolve/d1114256522a37ffa257a0a58017348ab0058db2/onnx/vision_model_fp16.onnx",
+        sha256: Some("fe9ad8020a6d3d98d394c9be8f07064066135fc2f87ec11692de0b677c0ac4db"),
+        bytes: Some(186_131_676),
     }],
 }];
 
-/// v0.28 (ADR-0044). **The same file the phone already downloads** —
-/// `apps/mobile/src/ai/modelManager.ts`'s `whisperTurbo` points at this exact URL.
-/// That is deliberate and worth keeping: the two devices transcribe with identical
-/// weights, so a memo does not read differently depending on which machine got to
-/// it, and there is only one artifact to reason about when a transcript looks wrong.
+/// v0.28 (ADR-0044): the audio slot's one model, Whisper large-v3-turbo Q5_0.
 ///
-/// ADR-0008 picked large-v3-turbo and this slot does not revisit that. A smaller
-/// variant to make long backlogs cheaper is a second entry in this array whenever it
-/// is wanted — which is the flexibility the registry exists to provide — but
-/// choosing a default before anything has been measured on this machine would be
-/// guessing.
-pub const AUDIO_MODELS: &[ModelSpec] = &[ModelSpec {
-    id: "whisper-large-v3-turbo-q5_0",
-    label: "Whisper large-v3-turbo (Q5_0) — default",
-    size_mb: 574,
-    files: &[FileSpec {
-        filename: "ggml-large-v3-turbo-q5_0.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
-        sha256: None,
-    }],
-}];
+/// ADR-0008 picked large-v3-turbo and this slot does not revisit that. It stays the
+/// desktop's finalizer in every transcription mode: one-tap setup adds no audio
+/// choices on Windows, and a memo the phone drafts with a smaller model (the user's
+/// approved Both-mode split) is still finished here with these weights.
+///
+/// Read from `packages/shared/ai-setup/whisper-turbo.json` at compile time — the
+/// artifact the phone's installer reads too — so the id, file, revision-pinned URL,
+/// byte count and sha256 exist once. `v0_37_audio_slot_reads_the_shared_artifact`
+/// pins the parse, so the `expect` below cannot fire in a build that passed its tests.
+pub(crate) const WHISPER_TURBO_JSON: &str =
+    include_str!("../../../../../packages/shared/ai-setup/whisper-turbo.json");
+
+/// The shared artifact's shape: `{ id, filename, url, bytes, sha256 }`, nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SharedArtifact {
+    pub id: String,
+    pub filename: String,
+    pub url: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+static AUDIO_MODELS: LazyLock<[ModelSpec; 1]> = LazyLock::new(|| {
+    let a: SharedArtifact = serde_json::from_str(WHISPER_TURBO_JSON)
+        .expect("packages/shared/ai-setup/whisper-turbo.json must parse");
+    let files: &'static [FileSpec] = Box::leak(Box::new([FileSpec {
+        filename: leak(a.filename),
+        url: leak(a.url),
+        sha256: Some(leak(a.sha256)),
+        bytes: Some(a.bytes),
+    }]));
+    [ModelSpec {
+        id: leak(a.id),
+        label: "Whisper large-v3-turbo (Q5_0) — default",
+        size_mb: (a.bytes + 500_000) / 1_000_000,
+        files,
+    }]
+});
 
 pub fn models_for(slot: Slot) -> &'static [ModelSpec] {
     match slot {
@@ -161,7 +210,7 @@ pub fn models_for(slot: Slot) -> &'static [ModelSpec] {
         Slot::Generative => GENERATIVE_MODELS,
         Slot::Captioning => CAPTIONING_MODELS,
         Slot::Image => IMAGE_MODELS,
-        Slot::Audio => AUDIO_MODELS,
+        Slot::Audio => &AUDIO_MODELS[..],
     }
 }
 
@@ -199,6 +248,56 @@ mod tests {
                 find_model(other, "whisper-large-v3-turbo-q5_0").is_none(),
                 "the audio model id must not resolve under another slot"
             );
+        }
+    }
+
+    /// The audio slot is built from the shared artifact, field for field, so the
+    /// phone and the desktop cannot name different files or hashes for this model.
+    #[test]
+    fn v0_37_audio_slot_reads_the_shared_artifact() {
+        let a: SharedArtifact = serde_json::from_str(WHISPER_TURBO_JSON).expect("shared artifact parses");
+        let m = &models_for(Slot::Audio)[0];
+        assert_eq!(m.id, a.id);
+        assert_eq!(m.id, "whisper-large-v3-turbo-q5_0", "the id other code and the phone key on");
+        assert_eq!(m.files.len(), 1);
+        assert_eq!(m.files[0].filename, a.filename);
+        assert_eq!(m.files[0].url, a.url);
+        assert_eq!(m.files[0].sha256, Some(a.sha256.as_str()));
+        assert_eq!(m.files[0].bytes, Some(a.bytes));
+        assert_eq!(m.size_mb, 574, "the Settings label keeps reading 574 MB");
+    }
+
+    /// Every model the registry can download names a fixed revision and carries an
+    /// exact size and sha256, and the URL serves the declared filename. A URL on
+    /// `main` would let upstream change the bytes under a pinned hash; a filename that
+    /// differs from the URL's last segment lands where `installed_model` never looks.
+    #[test]
+    fn v0_37_every_registry_file_is_pinned_and_hashed() {
+        for slot in [Slot::Text, Slot::Generative, Slot::Captioning, Slot::Image, Slot::Audio] {
+            for m in models_for(slot) {
+                for f in m.files {
+                    let rev = f
+                        .url
+                        .split("/resolve/")
+                        .nth(1)
+                        .and_then(|rest| rest.split('/').next())
+                        .unwrap_or("");
+                    assert!(
+                        rev.len() == 40 && rev.chars().all(|c| c.is_ascii_hexdigit()),
+                        "{}: URL must pin a 40-hex revision, got {rev:?}",
+                        f.filename
+                    );
+                    assert!(f.url.ends_with(&format!("/{}", f.filename)), "{}", f.url);
+                    let sha = f.sha256.unwrap_or_else(|| panic!("{} has no sha256", f.filename));
+                    assert!(sha.len() == 64 && sha.chars().all(|c| c.is_ascii_hexdigit()), "{sha}");
+                    assert!(f.bytes.is_some_and(|b| b > 1_000_000), "{} has no byte count", f.filename);
+                }
+                // The approximate figure the preflight and labels use stays within 10%
+                // of the exact one.
+                let exact: u64 = m.files.iter().filter_map(|f| f.bytes).sum();
+                let approx = m.size_mb * 1_000_000;
+                assert!(approx.abs_diff(exact) * 10 <= exact, "{}: size_mb {} vs {exact} bytes", m.id, m.size_mb);
+            }
         }
     }
 

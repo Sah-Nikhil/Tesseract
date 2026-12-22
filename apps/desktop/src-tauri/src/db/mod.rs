@@ -58,6 +58,20 @@ const MIGRATION_0024: &str = include_str!("migrations/0024_auto_timing_jobs.sql"
 const MIGRATION_0025: &str = include_str!("migrations/0025_object_versions.sql");
 // v0.39 (ADR-0057): a drawing's picture and photos on `attachments`.
 const MIGRATION_0026: &str = include_str!("migrations/0026_drawing_attachments.sql");
+// v0.37 (ADR-0058, 2026-12-08): incomplete phone transcripts.
+const MIGRATION_0027: &str = include_str!("migrations/0027_partial_transcripts.sql");
+// v0.37.1 (ADR-0060, 2026-12-10): a memo keeps what the recognizer wrote; `vault_meta`.
+const MIGRATION_0028: &str = include_str!("migrations/0028_transcript_original.sql");
+// v0.37.1 round 3 (ADR-0060, 2026-12-12): personal romanizations.
+const MIGRATION_0029: &str = include_str!("migrations/0029_romanize_overrides.sql");
+// v0.37.1 round 4 (ADR-0060, 2026-12-12): the user's edit kept beside the original.
+const MIGRATION_0030: &str = include_str!("migrations/0030_transcript_user_edit.sql");
+// v0.37.1 round 6 (ADR-0060, 2026-12-13): a learned spelling can be deleted (tombstones).
+const MIGRATION_0031: &str = include_str!("migrations/0031_romanize_override_deletes.sql");
+// v0.37.1 round 8 (ADR-0060, 2026-12-13): an original is kept and marked stale, never deleted.
+const MIGRATION_0032: &str = include_str!("migrations/0032_transcript_original_stale.sql");
+const MIGRATION_0033: &str = include_str!("migrations/0033_unapplied_edit_receipts.sql");
+const MIGRATION_0034: &str = include_str!("migrations/0034_speech_languages.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -87,10 +101,18 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (24, MIGRATION_0024),
     (25, MIGRATION_0025),
     (26, MIGRATION_0026),
+    (27, MIGRATION_0027),
+    (28, MIGRATION_0028),
+    (29, MIGRATION_0029),
+    (30, MIGRATION_0030),
+    (31, MIGRATION_0031),
+    (32, MIGRATION_0032),
+    (33, MIGRATION_0033),
+    (34, MIGRATION_0034),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 26;
+pub(crate) const LATEST_VERSION: i64 = 34;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -278,15 +300,20 @@ pub(crate) fn run_migrations_to(conn: &mut Connection, upto: i64) -> Result<()> 
 /// the caller has already disabled FK enforcement (see `run_migrations_to`).
 fn apply_migration(conn: &mut Connection, n: i64, sql: &str) -> Result<()> {
     let tx = conn.transaction()?;
-    tx.execute_batch(sql)?;
-    // v0.39 fix round 1 (review P2-5): migration 26's one-time drawing pass is Rust (it needs
-    // the job queue's insert and the phone's watermark), but it commits with the migration, so
-    // it can't be left half done under a version that says it ran.
-    if n == 26 {
+    // Main used 26 for drawings. Speech test builds used it for speech_languages.
+    // Both histories share 27 through 33. At 34, apply whichever change is missing.
+    let speech_vault = n == 34 && tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('objects') WHERE name = 'speech_languages')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )?;
+    tx.execute_batch(if speech_vault { MIGRATION_0026 } else { sql })?;
+    // Commit the new columns and the one-time drawing pass together so a retry runs both.
+    if n == 26 || speech_vault {
         crate::commands::drawings::resummarise_drawings(&tx).map_err(|e| {
             rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ABORT),
-                Some(format!("migration 26's drawing pass failed: {e}")),
+                Some(format!("migration {n}'s drawing pass failed: {e}")),
             )
         })?;
     }
@@ -1549,6 +1576,241 @@ mod tests {
                 [],
             )
             .is_err());
+    }
+
+    /// v0.37 (ADR-0060): 0034 adds `objects.speech_languages`, NULL on every existing memo
+    /// (which the transcribe job reads as English, what those memos were transcribed in),
+    /// and leaves the row otherwise untouched.
+    #[test]
+    fn v0_37_migration_0034_adds_speech_languages_and_backfills_nothing() {
+        let mut v = TestVault::at_version(26);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, content)                  VALUES ('m1', 'voice_memo', 'test', 1, 1, 'words')",
+                [],
+            )
+            .unwrap();
+        v.conn.execute_batch(
+            "INSERT INTO objects (id, type, source, created_at, modified_at, ai_title, ai_source)
+             VALUES ('d1', 'canvas_drawing', 'test', 1, 1, 'A new drawing', 'words')",
+        ).unwrap();
+        let before = v.conn.prepare("SELECT speech_languages FROM objects").map(|_| ());
+        assert!(before.is_err(), "the column must not exist before 0034, or this test proves nothing");
+
+        v.migrate_to(34);
+
+        let (langs, content): (Option<String>, Option<String>) = v
+            .conn
+            .query_row("SELECT speech_languages, content FROM objects WHERE id = 'm1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(langs, None, "no backfill: an existing memo stays English");
+        assert_eq!(content.as_deref(), Some("words"));
+        let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(uv, 34);
+        let title: String = v.conn.query_row("SELECT ai_title FROM objects WHERE id = 'd1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(title, "A new drawing", "a Vault from main has already run the drawing pass");
+    }
+
+    #[test]
+    fn v0_37_1_migration_0034_upgrades_speech_vaults_without_losing_memos() {
+        for version in 26..=33 {
+            let mut v = TestVault::at_version(25);
+            // Speech test builds used 26 for the language column and shared migrations 27 to 33.
+            v.conn.execute_batch(MIGRATION_0034).unwrap();
+            v.conn.pragma_update(None, "user_version", 26).unwrap();
+            v.migrate_to(version);
+            v.conn.execute_batch(
+                r#"INSERT INTO objects (id, type, source, created_at, modified_at, speech_languages)
+                   VALUES ('memo', 'voice_memo', 'test', 1, 1, '["hi"]');
+                   INSERT INTO objects (id, type, source, created_at, modified_at, ai_title, content)
+                   VALUES ('drawing', 'canvas_drawing', 'test', 1, 1, 'json title', '[]');"#,
+            ).unwrap();
+
+            if version == 33 {
+                v.conn.execute_batch(
+                    "CREATE TEMP TRIGGER fail_pass BEFORE UPDATE OF ai_title ON objects
+                     BEGIN SELECT RAISE(ABORT, 'interrupted'); END;",
+                ).unwrap();
+                assert!(run_migrations_to(&mut v.conn, LATEST_VERSION).is_err());
+                assert!(v.conn.prepare("SELECT rendered_from FROM attachments").is_err());
+                let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+                assert_eq!(uv, 33);
+                v.conn.execute_batch("DROP TRIGGER temp.fail_pass").unwrap();
+            }
+            v.migrate_to(LATEST_VERSION);
+            let langs: String = v.conn.query_row("SELECT speech_languages FROM objects WHERE id = 'memo'", [], |r| r.get(0)).unwrap();
+            assert_eq!(langs, r#"["hi"]"#);
+            let title: Option<String> = v.conn.query_row("SELECT ai_title FROM objects WHERE id = 'drawing'", [], |r| r.get(0)).unwrap();
+            assert_eq!(title, None);
+            v.conn.prepare("SELECT rendered_from, drawing_file_id FROM attachments").unwrap();
+            v.conn.prepare("SELECT attempt_rev FROM sync_jobs").unwrap();
+            v.conn.prepare("SELECT edit_words FROM unapplied_edit_receipts").unwrap();
+        }
+    }
+
+    /// v0.37 (ADR-0058, 2026-12-08): 0027 adds the two partial-transcript columns, NULL on
+    /// every existing row, and changes nothing else.
+    #[test]
+    fn v0_37_migration_0027_adds_the_partial_transcript_columns_and_backfills_nothing() {
+        let mut v = TestVault::at_version(26);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, content, transcript_by)                  VALUES ('m1', 'voice_memo', 'test', 1, 5, 'words', 'mobile_draft')",
+                [],
+            )
+            .unwrap();
+        assert!(
+            v.conn.prepare("SELECT transcript_flagged_at FROM objects").is_err(),
+            "the column must not exist before 0027, or this test proves nothing"
+        );
+        v.migrate_to(27);
+        let (flagged, phone_at, modified, by): (Option<i64>, Option<i64>, i64, Option<String>) = v
+            .conn
+            .query_row(
+                "SELECT transcript_flagged_at, phone_transcript_at, modified_at, transcript_by FROM objects WHERE id = 'm1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((flagged, phone_at), (None, None));
+        assert_eq!((modified, by.as_deref()), (5, Some("mobile_draft")));
+        let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(uv, 27);
+    }
+
+    /// v0.37.1 (ADR-0060, 2026-12-10): 0028 adds `objects.transcript_original` (NULL on every
+    /// existing row: memos from before stay as they are) and the empty `vault_meta` table.
+    #[test]
+    fn v0_37_1_migration_0028_adds_the_original_column_and_vault_meta() {
+        let mut v = TestVault::at_version(27);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, content) \
+                 VALUES ('m1', 'voice_memo', 'test', 1, 5, 'मुझे नहीं पता')",
+                [],
+            )
+            .unwrap();
+        assert!(
+            v.conn.prepare("SELECT transcript_original FROM objects").is_err(),
+            "the column must not exist before 0028, or this test proves nothing"
+        );
+        v.migrate_to(28);
+        let (original, content): (Option<String>, Option<String>) = v
+            .conn
+            .query_row("SELECT transcript_original, content FROM objects WHERE id = 'm1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(original, None, "no backfill");
+        assert_eq!(content.as_deref(), Some("मुझे नहीं पता"));
+        let meta: i64 = v.conn.query_row("SELECT COUNT(*) FROM vault_meta", [], |r| r.get(0)).unwrap();
+        assert_eq!(meta, 0);
+        assert_eq!(crate::ai::romanize::current_script(&v.conn), crate::ai::romanize::HindiScript::Latin);
+        let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(uv, 28);
+    }
+
+    /// v0.37.1 round 3: 0029 adds the empty `romanize_overrides` table.
+    #[test]
+    fn v0_37_1_migration_0029_adds_personal_romanizations() {
+        let mut v = TestVault::at_version(28);
+        assert!(v.conn.prepare("SELECT word FROM romanize_overrides").is_err(), "absent before 0029");
+        v.migrate_to(29);
+        let n: i64 = v.conn.query_row("SELECT COUNT(*) FROM romanize_overrides", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(uv, 29);
+    }
+
+    /// v0.37.1 round 4: 0030 adds the user's kept edit and the memo's view, NULL on every row.
+    #[test]
+    fn v0_37_1_migration_0030_keeps_the_users_edit_beside_the_original() {
+        let mut v = TestVault::at_version(29);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, content, transcript_by) \
+                 VALUES ('m1', 'voice_memo', 'test', 1, 5, 'mujhe', 'user')",
+                [],
+            )
+            .unwrap();
+        assert!(v.conn.prepare("SELECT transcript_user_edit FROM objects").is_err(), "absent before 0030");
+        v.migrate_to(30);
+        let row: (Option<String>, Option<String>, i64) = v
+            .conn
+            .query_row("SELECT transcript_user_edit, transcript_view, modified_at FROM objects WHERE id = 'm1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!(row, (None, None, 5));
+        let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(uv, 30);
+    }
+
+    /// v0.37.1 round 6: 0031 marks every existing learned spelling as not deleted.
+    #[test]
+    fn v0_37_1_migration_0031_keeps_learned_spellings_and_adds_tombstones() {
+        let mut v = TestVault::at_version(30);
+        v.conn
+            .execute("INSERT INTO romanize_overrides (word, latin, updated_at) VALUES ('कूपन', 'coupon', 7)", [])
+            .unwrap();
+        assert!(v.conn.prepare("SELECT deleted FROM romanize_overrides").is_err(), "absent before 0031");
+        v.migrate_to(31);
+        let row: (String, i64, i64) = v
+            .conn
+            .query_row("SELECT latin, updated_at, deleted FROM romanize_overrides", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        assert_eq!(row, ("coupon".to_string(), 7, 0));
+        let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(uv, 31);
+    }
+
+    /// v0.37.1 round 8: 0032 adds the stale mark, 0 on every existing row.
+    #[test]
+    fn v0_37_1_migration_0032_adds_the_stale_mark_not_stale() {
+        let mut v = TestVault::at_version(31);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, content, transcript_original) \
+                 VALUES ('m1', 'voice_memo', 'test', 1, 5, 'x', '{\"text\":\"कल\",\"segments\":null}')",
+                [],
+            )
+            .unwrap();
+        assert!(v.conn.prepare("SELECT transcript_original_stale FROM objects").is_err(), "absent before 0032");
+        v.migrate_to(32);
+        let stale: i64 = v.conn.query_row("SELECT transcript_original_stale FROM objects WHERE id = 'm1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(stale, 0);
+        let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(uv, 32);
+    }
+
+    /// v0.37.1 round 11: 0033 adds the kept-edit receipts, empty, keyed by memo and words, and
+    /// touches no existing row.
+    #[test]
+    fn v0_37_1_migration_0033_adds_empty_unapplied_edit_receipts() {
+        let mut v = TestVault::at_version(32);
+        v.conn
+            .execute("INSERT INTO objects (id, type, source, created_at, modified_at, content) VALUES ('m1', 'voice_memo', 'test', 1, 5, 'x')", [])
+            .unwrap();
+        assert!(v.conn.prepare("SELECT 1 FROM unapplied_edit_receipts").is_err(), "absent before 0033");
+        v.migrate_to(33);
+        let n: i64 = v.conn.query_row("SELECT COUNT(*) FROM unapplied_edit_receipts", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        let insert = |words: &str| {
+            v.conn.execute(
+                "INSERT INTO unapplied_edit_receipts (memo_id, edit_words, note_id, created_at) VALUES ('m1', ?1, 'n1', 1)",
+                [words],
+            )
+        };
+        insert("a").unwrap();
+        assert!(insert("a").is_err(), "one receipt per memo and words");
+        insert("b").unwrap();
+        let objects: i64 = v.conn.query_row("SELECT COUNT(*) FROM objects", [], |r| r.get(0)).unwrap();
+        assert_eq!(objects, 1);
+        let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(uv, 33);
+        assert_eq!(LATEST_VERSION, 34);
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two

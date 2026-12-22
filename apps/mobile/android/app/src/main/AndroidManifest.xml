@@ -25,6 +25,7 @@
   </queries>
   <application android:name=".MainApplication" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="false" android:usesCleartextTraffic="true">
     <service android:name="expo.modules.pipelineservice.PipelineForegroundService" android:enabled="true" android:exported="false" android:foregroundServiceType="dataSync" android:stopWithTask="false"/>
+    <service android:name="expo.modules.pipelineservice.RecorderTaskWatchService" android:enabled="true" android:exported="false" android:stopWithTask="false"/>
     <service android:name="net.siteed.audiostudio.AudioRecordingService" android:enabled="true" android:exported="false" android:foregroundServiceType="microphone"/>
     <service android:name="expo.modules.audio.service.AudioControlsService" android:exported="false" android:foregroundServiceType="mediaPlayback">
       <intent-filter>

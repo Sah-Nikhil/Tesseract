@@ -4,6 +4,7 @@
 //! each. Runs only while "Phone sync" is enabled in Settings (D1, off by default).
 
 pub(crate) mod announce;
+pub(crate) mod compat;
 pub(crate) mod handlers;
 pub mod presence;
 
@@ -189,6 +190,72 @@ pub(crate) fn caller_for_request(
             Some(id)
         }
         _ => None,
+    }
+}
+
+/// v0.37.1 round 10 (ADR-0059): the sync protocol gate, after `auth_middleware`. A phone whose
+/// protocol is not this desktop's reaches only the routes about itself
+/// (`compat::open_to_any_protocol`); everything else answers 426 and changes nothing. The
+/// caller's `PeerCompat` rides the request so `handlers::sync_report` can name the device to
+/// update. The db lock is released before `next.run`, as in `auth_middleware`.
+async fn compat_middleware(State(app): State<AppHandle>, mut req: Request, next: Next) -> Response {
+    let decision = {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        let caller = req.extensions().get::<CallerDevice>().map(|c| c.0.clone());
+        compat_gate(guard.as_ref(), caller.as_deref(), &req, crate::commands::objects::now_ms())
+    };
+    match decision {
+        Ok(compat) => {
+            req.extensions_mut().insert(compat);
+            next.run(req).await
+        }
+        Err(refusal) => {
+            if let (true, Some(caller)) = (refusal.recorded, req.extensions().get::<CallerDevice>()) {
+                // So Settings → Phone sync names the phone to update at once.
+                let _ = app.emit("device-report", &caller.0);
+            }
+            refusal.into_response()
+        }
+    }
+}
+
+/// The gate's decision for one authenticated request, split out so a router test can run it
+/// (`v0_37_1_round10_an_older_phone_reaches_only_the_routes_about_itself`): `Ok` with the
+/// caller's compatibility when the request may go on, or the 426 to send (`GateRefusal`). A
+/// refusal records `compat::device_status` on the caller's row
+/// (`pairing::record_incompatible_peer`), the one place the desktop can show which device needs
+/// the update when the phone is too old to say so itself.
+pub(crate) fn compat_gate(
+    conn: Option<&rusqlite::Connection>,
+    caller: Option<&str>,
+    req: &Request,
+    now: i64,
+) -> Result<compat::PeerCompat, GateRefusal> {
+    let header = req.headers().get(compat::SYNC_PROTOCOL_HEADER).and_then(|v| v.to_str().ok());
+    let peer = compat::peer_compat(header);
+    if peer == compat::PeerCompat::Compatible || compat::open_to_any_protocol(req.method(), req.uri().path()) {
+        return Ok(peer);
+    }
+    let recorded = match (conn, caller, compat::device_status(peer)) {
+        (Some(conn), Some(id), Some(status)) => {
+            crate::pairing::record_incompatible_peer(conn, id, now, status).unwrap_or(0) > 0
+        }
+        _ => false,
+    };
+    Err(GateRefusal { body: compat::refusal_body(peer), recorded })
+}
+
+/// A request the sync protocol gate refused: the 426 body, and whether the caller's device row
+/// changed (the middleware then tells the frontend).
+pub(crate) struct GateRefusal {
+    body: serde_json::Value,
+    recorded: bool,
+}
+
+impl IntoResponse for GateRefusal {
+    fn into_response(self) -> Response {
+        (StatusCode::UPGRADE_REQUIRED, axum::Json(self.body)).into_response()
     }
 }
 
@@ -404,7 +471,33 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
             axum::routing::put(handlers::set_transcription_mode)
                 .layer(axum::extract::DefaultBodyLimit::max(4 * 1024)),
         )
+        // v0.37 (ADR-0058, 2026-12-08): the phone changes when an incomplete transcript is
+        // kept as it is. Same small body limit.
+        .route(
+            "/settings/partial-accept-after",
+            axum::routing::put(handlers::set_partial_accept_after)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024)),
+        )
+        // v0.37.1 round 3: personal romanizations, read and merged by the phone each sync
+        // (round 6: with deletes).
+        .route(
+            "/romanize-overrides",
+            axum::routing::get(handlers::list_romanize_overrides)
+                .put(handlers::put_romanize_overrides)
+                .layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
+        )
+        // v0.37.1 (ADR-0060, 2026-12-10): the phone changes the script Hindi transcripts are
+        // shown in. Same small body limit.
+        .route(
+            "/settings/hindi-script",
+            axum::routing::put(handlers::set_hindi_script)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024)),
+        )
         .layer(axum::extract::DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES as usize))
+        // v0.37.1 round 10 (ADR-0059): inside auth (the layer added last runs first), so an
+        // unknown or revoked token is a 401 whatever protocol it claims, and the gate knows the
+        // caller it records the refusal against.
+        .layer(middleware::from_fn_with_state(app.clone(), compat_middleware))
         .layer(middleware::from_fn_with_state(app, auth_middleware))
 }
 
@@ -701,6 +794,134 @@ pub async fn stop(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v0.37.1 round 10 (ADR-0059): real requests through a router whose two middlewares make
+    /// the production decisions (`caller_for_request`, then `compat_gate`) against a real
+    /// migrated Vault. Auth still comes first; an older phone (no protocol header) reaches only
+    /// the routes about itself, gets 426 elsewhere, and its row names it as the device to update;
+    /// a newer phone names this desktop; the same protocol passes.
+    #[tokio::test]
+    async fn v0_37_1_round10_an_older_phone_reaches_only_the_routes_about_itself() {
+        use crate::test_support::TestVault;
+        use axum::routing::delete;
+        use rusqlite::params;
+        use std::sync::{Arc, Mutex};
+
+        let v = TestVault::new();
+        for (id, token, revoked) in [("dev-live", "live-token", None), ("dev-gone", "gone-token", Some(5_i64))] {
+            v.conn
+                .execute(
+                    "INSERT INTO devices (id, name, platform, token_hash, token_prefix, created_at, revoked_at) \
+                     VALUES (?1, 'phone', 'android', ?2, 'abcdef', 1, ?3)",
+                    params![id, crate::pairing::hash_token(token), revoked],
+                )
+                .unwrap();
+        }
+        type Db = Arc<Mutex<rusqlite::Connection>>;
+        let db: Db = Arc::new(Mutex::new(crate::db::open(&v.vault_path().join("test.db")).unwrap()));
+        async fn auth(State(db): State<Db>, mut req: Request, next: Next) -> Response {
+            let caller = caller_for_request(&db.lock().unwrap(), req.headers(), 1_000);
+            match caller {
+                Some(id) => {
+                    req.extensions_mut().insert(CallerDevice(id));
+                    next.run(req).await
+                }
+                None => StatusCode::UNAUTHORIZED.into_response(),
+            }
+        }
+        async fn gate(State(db): State<Db>, req: Request, next: Next) -> Response {
+            let caller = req.extensions().get::<CallerDevice>().map(|c| c.0.clone());
+            let decision = compat_gate(Some(&db.lock().unwrap()), caller.as_deref(), &req, 2_000);
+            match decision {
+                Ok(_) => next.run(req).await,
+                Err(refusal) => refusal.into_response(),
+            }
+        }
+        let app = Router::new()
+            .route("/health", get(|| async { "health" }))
+            .route("/objects", get(|| async { "pulled" }).post(|| async { "stored" }))
+            .route("/devices/me/sync-report", post(|| async { "reported" }))
+            .route("/devices/me", delete(|| async { "revoked" }))
+            .layer(middleware::from_fn_with_state(db.clone(), gate))
+            .layer(middleware::from_fn_with_state(db.clone(), auth));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::new();
+        let current = compat::SYNC_PROTOCOL.to_string();
+        let newer = (compat::SYNC_PROTOCOL + 1).to_string();
+        let send = |method: reqwest::Method, path: &str, token: Option<&str>, protocol: Option<&str>| {
+            let mut r = client.request(method, format!("{base}{path}"));
+            if let Some(t) = token {
+                r = r.bearer_auth(t);
+            }
+            if let Some(p) = protocol {
+                r = r.header(compat::SYNC_PROTOCOL_HEADER, p);
+            }
+            r.send()
+        };
+        let status_of = |db: &Db| -> Option<String> {
+            db.lock()
+                .unwrap()
+                .query_row("SELECT last_sync_status FROM devices WHERE id = 'dev-live'", [], |r| r.get(0))
+                .unwrap()
+        };
+        use reqwest::Method as M;
+
+        // Authentication first, whatever protocol is claimed.
+        assert_eq!(send(M::POST, "/objects", None, Some(&current)).await.unwrap().status(), 401);
+        assert_eq!(send(M::POST, "/objects", Some("gone-token"), Some(&current)).await.unwrap().status(), 401);
+        assert_eq!(send(M::GET, "/health", Some("gone-token"), None).await.unwrap().status(), 401);
+
+        // An older phone: the routes about itself answer, the Vault's routes refuse and change nothing.
+        for (m, p) in [(M::GET, "/health"), (M::POST, "/devices/me/sync-report")] {
+            assert_eq!(send(m.clone(), p, Some("live-token"), None).await.unwrap().status(), 200, "{m} {p}");
+        }
+        assert_eq!(status_of(&db), None, "an open route records nothing");
+        for (m, p) in [(M::POST, "/objects"), (M::GET, "/objects")] {
+            let res = send(m.clone(), p, Some("live-token"), None).await.unwrap();
+            assert_eq!(res.status(), 426, "{m} {p}");
+            let body: serde_json::Value = res.json().await.unwrap();
+            assert_eq!(body["error"], compat::SYNC_PROTOCOL_REFUSED);
+            assert_eq!(body["update"], "phone");
+        }
+        let older = status_of(&db).unwrap();
+        assert!(older.contains("update Tesseract on this phone"), "{older}");
+
+        // A newer phone names this desktop.
+        let res = send(M::POST, "/objects", Some("live-token"), Some(&newer)).await.unwrap();
+        assert_eq!(res.status(), 426);
+        assert_eq!(res.json::<serde_json::Value>().await.unwrap()["update"], "desktop");
+        assert!(status_of(&db).unwrap().contains("update Tesseract on this desktop"));
+
+        // The same protocol passes.
+        let res = send(M::POST, "/objects", Some("live-token"), Some(&current)).await.unwrap();
+        assert_eq!((res.status().as_u16(), res.text().await.unwrap()), (200, "stored".to_string()));
+
+        // Disconnect stays open to an older phone, so it can always free its slot.
+        assert_eq!(send(M::DELETE, "/devices/me", Some("live-token"), None).await.unwrap().status(), 200);
+        server.abort();
+    }
+
+    /// The production router wires the gate inside auth (the layer added last runs first), and
+    /// the report handler stores the desktop's sentence for an incompatible phone.
+    #[test]
+    fn v0_37_1_round10_the_gate_sits_inside_auth_and_names_the_device_to_update() {
+        // A Windows checkout can hold CRLF; the scans below look for an LF function end.
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let start = src.find("fn authenticated(app: AppHandle)").unwrap();
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+        let gate = body.find("from_fn_with_state(app.clone(), compat_middleware)").expect("gate layered");
+        let auth = body.find("from_fn_with_state(app, auth_middleware)").expect("auth layered");
+        assert!(gate < auth, "auth must be the outer layer");
+        let handlers = include_str!("handlers.rs").replace("\r\n", "\n");
+        let report = &handlers[handlers.find("pub(crate) async fn sync_report").unwrap()..];
+        let report = &report[..report.find("\n}\n").unwrap()];
+        assert!(report.contains("super::compat::device_status(compat)"));
+        assert!(report.contains("&status,"));
+        let health = &handlers[handlers.find("pub(crate) async fn health").unwrap()..];
+        assert!(health[..health.find("\n}\n").unwrap()].contains("sync_protocol: super::compat::SYNC_PROTOCOL"));
+    }
 
     /// 2026-11-22: the user's PC lists the WSL switch (172.30.128.1) before Ethernet and
     /// Wi-Fi, and the old "first private address" put it in the pairing QR.

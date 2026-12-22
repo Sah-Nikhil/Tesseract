@@ -4674,6 +4674,241 @@ voice notes you can share from the phone.
 - [ ] **The installer still carries its resources.** The built installer still includes
       `resources/bin/README.md` (the bundle config repeats the base `resources` list).
 
+## v0.37 — One-tap AI setup
+
+Run an uninstalled TesseractTest executable with its own Vault and AI folder.
+
+- [ ] First run offers Set up AI after choosing both folders. Settings offers the same bundle.
+  The displayed download size includes the missing Windows runtimes.
+- [ ] Open the Vault during setup and return to Settings. Progress follows the same download.
+  Stop, close the app, and retry. Verified files are reused and incomplete files stay inactive.
+- [ ] Run setup with an existing AI folder. The Vault uses the same text and image encoders and
+  can still search its existing vectors after setup.
+- [ ] With the test phone in Both mode, Windows finalises a queued short draft with its current
+  Whisper model and leaves a longer final transcript from the selected phone model in place.
+
+### v0.37 — Incomplete phone transcripts (ADR-0058, 2026-12-08)
+
+Test build (`TesseractTest`) and the Tesseract Test phone in Phone mode, with a transcribe.cpp
+model active (a debug override or a production-build row) and a memo that stops early.
+
+- [ ] The memo arrives on the desktop with its text and an amber "Incomplete" label beside
+  Transcript; no AI title or summary appears while it stays marked (wait past a drain).
+- [ ] "Transcribe again" on the desktop (with the phone switched off) queues a job; when it
+  finishes, the text is the desktop's, the label is gone and a title and summary appear.
+- [ ] The phone's "Keep this text": after the next sync the label is gone on the desktop and
+  a title is made from the same words.
+- [ ] Settings → AI models → Voice memos → "Keep incomplete transcripts after" shows the five
+  values (24 hours by default). Set 1 hour: an untouched incomplete memo is titled about an hour
+  after it arrived. Set Never: it stays marked. The phone's Settings shows the same value
+  after its next contact, and a change made on the phone shows here.
+- [ ] Rename a memo here while it is incomplete, then complete it on the phone: the new text
+  arrives and the typed title stays. Edit a transcript here: no phone push replaces it.
+- [ ] A memo titled before the mark existed (an older build's cut-short text) is re-titled when
+  the phone's complete re-run changes its words.
+- [ ] (fix round 4) Edit the transcript here, then let the phone push an edit it made offline
+  *before* yours: your edit stays. An edit the phone makes after yours replaces it.
+- [ ] (fix round 4) Edit an Incomplete memo's transcript here: the label goes and the memo is
+  titled from your words; it is never auto-accepted later.
+- [ ] (fix round 4) A rescued phone recording (Desktop mode) is transcribed here.
+- [ ] (fix round 6) With the phone offline, edit a memo's transcript on the phone, then edit
+  it here, then rename it on the phone. After the phone syncs: your words here stay, and the
+  phone's new name shows.
+
+## v0.37.1 — Hindi transcripts in Latin letters, Devanagari on request
+
+Test build (`TesseractTest`) with the Tesseract Test phone paired, the phone's speech languages
+including Hindi, and a desktop Whisper model that writes Hindi (Both or Desktop mode). Plan:
+`docs/plans/v0.37.1-hindi-latin-script.md`.
+
+- [ ] Settings → AI models → Voice memos shows "Hindi transcripts in", Latin by default, its hint
+  one line, readable in light and dark.
+- [ ] A Hindi memo the desktop transcribes (Desktop mode, or Both mode's final) shows natural
+  Hinglish ("kya kar rahe ho", "mujhe nahi pata"), English words unchanged; its lines play from
+  where they are clicked once the timing pass has run.
+- [ ] Search for a Latin word of it ("pata"): the memo is found. Its AI title reads in Latin or
+  English, not Devanagari.
+- [ ] Switch to देवनागरी: the memo (open, and in Timeline/Search) shows the Devanagari words and
+  lines; switch back: the Latin words return exactly. Its modified date does not change.
+- [ ] Edit the memo's transcript, save, then switch the setting: the edited words stay, and the
+  memo says "You edited this transcript, so it stays as you wrote it…". An English memo never
+  changes and shows no such line.
+- [ ] Change the setting on the phone: after the phone's next contact this desktop's Settings
+  shows it and its Hindi memos follow. Change it here: the phone follows after its next sync.
+- [ ] A Phone-mode Hindi memo transcribed on the phone arrives here in this desktop's script.
+- [ ] `scripts/api-smoke.ps1` passes its `PUT /settings/hindi-script` step against the test build.
+
+### v0.37.1 round 3 — learned spellings, the original offered, old memos, the capital
+
+- [ ] A Hindi memo's Latin text starts with a capital letter; only the first.
+- [ ] Edit a Hindi memo's Latin transcript, changing one romanized word to its English spelling
+  ("kupan" → "coupon"; round 5 already writes "television" for टेलीविजन): other memos with that word show the new spelling at once, and so
+  does the next memo transcribed; the phone shows it after its next sync. Adding or removing a
+  word, or changing it to a different word, teaches nothing.
+- [ ] (round 4) Switch to देवनागरी: a memo edited in Latin says "You edited this in Latin. Show
+  the original Devanagari instead?"; "Show the original Devanagari" shows it at once (no
+  question) with "Back to my edit", which brings the Latin edit back exactly, paragraphs and
+  punctuation included. The choice reaches the other device after a sync. Switching the setting
+  to Latin shows the edit again; back to देवनागरी, the memo shows what was chosen.
+- [ ] (round 4) Edit the memo while its original shows: the new words become its edit.
+- [ ] A memo transcribed in Devanagari before this version (a copy of an older test Vault)
+  shows in Latin after the first launch, and back in Devanagari when switched; a hand-edited one
+  is untouched; its date does not change.
+- [ ] `scripts/api-smoke.ps1` passes its `/romanize-overrides` step.
+
+### v0.37.1 round 5 — English words inside Hindi are written in English
+
+- [ ] A Hinglish memo (Hindi with English words: "aaj client ke saath meeting hai, lawyer ne
+  requirements bheje", "ChatGPT mein daala") shows the English words in English in the Latin
+  view: "lawyer", "requirements", "setup", "ChatGPT", not "loyar", "rikwayarments", "setaap",
+  "chait jipiti". Switching to देवनागरी shows the recognizer's Devanagari unchanged.
+- [ ] Hindi words that sound like English stay Hindi: "bas", "kal", "par", "pul", "aap",
+  "sari" (not "bus", "call", "pair", "pull", "app", "sorry").
+- [ ] Correct an English word the memo got wrong (for example a name): other memos follow your
+  spelling, as in round 3, even where the loanword layer had written something else.
+- [ ] Settings → About → Third-party licences lists "CMU Pronouncing Dictionary" and "SCOWL"
+  as word lists, with their licence texts.
+
+### v0.37.1 round 6 — learned spellings only on yes; list and delete
+
+- [ ] Edit a Hindi memo's Latin transcript: change a misheard word ("aaya" → "aayi", "tha" →
+  "thi", "ladka" → "ladki") and spell another your way ("bahut" → "bohot"). After Save, only the
+  spelling is asked about: "Always write बहुत as ‘bohot’?". No → nothing kept.
+- [ ] Yes → "Spelling kept for new memos"; other memos are unchanged; the next memo with बहुत
+  shows "bohot"; the phone shows the spelling in its Settings after a sync.
+- [ ] Settings → AI models → Voice memos → Learned spellings lists it; Delete removes it, and
+  after a sync the phone's list loses it too; new memos are spelled by the rules again.
+- [ ] A memo shown in Devanagari with "Show the original Devanagari" has tappable lines.
+- [ ] A Hindi memo pushed by an older (v0.37) phone shows in Latin as soon as it arrives.
+
+### v0.37.1 round 7 — spellings stay with their memos; common Hindi words stay Hindi
+
+- [ ] Keep a spelling ("bohot" for बहुत). Memos transcribed before it keep "bahut" after a sync,
+  closing and reopening the Vault, and switching to देवनागरी and back; new memos say "bohot".
+- [ ] Delete that spelling: memos transcribed while it was kept still say "bohot"; new ones
+  "bahut".
+- [ ] A Hindi memo you edited keeps "Show the original Devanagari" after the phone renames it.
+- [ ] "मैंने कलम उठाई" shows "maine kalam uthai" (not "column"); "मटर" stays "matar".
+- [ ] If keeping a spelling fails, the question stays and Yes can be tapped again.
+- [ ] Settings → About → Third-party licences lists "FrequencyWords (Hindi)" (CC BY-SA 4.0).
+
+### v0.37.1 round 8 — a peer never deletes an original
+
+- [ ] With the test phone on an older build, rename a Hindi memo there and sync: the desktop
+  keeps the memo's Devanagari; if the phone's words differ, the memo shows them with the note
+  "These words came from an earlier version of this memo…" and no "Show the original" button.
+- [ ] That memo stays as it is when Settings → Hindi script switches to देवनागरी and back.
+- [ ] Transcribe it again on the desktop: the note goes and the memo follows the setting again.
+- [ ] A memo transcribed with a kept spelling keeps it after a phone on an older build renames it.
+- [ ] "कमीज़ का कॉलर साफ करो" shows "kamiz ka collar saaf karo"; "हॉस्टल" "hostel"; "स्क्रॉल" "scroll".
+
+### v0.37.1 round 9 — no sync path deletes an original
+
+- [ ] A Hindi memo the test phone (older build) cuts short again after it was accepted shows
+  Incomplete again on the desktop.
+- [ ] A hand-edited memo the desktop shows as "from an earlier version" offers "Show the original
+  Devanagari" again after the phone (which still has the original) renames it and syncs.
+
+### v0.37.1 round 10 — sync only on the same sync protocol (ADR-0059)
+
+The phone-side steps are in `mobile_test.md` § v0.37.1 round 10; these are what the desktop shows.
+
+- [ ] With a released 0.17.0 phone syncing against the TesseractTest desktop, Settings → Phone sync
+  names that phone with the whole sentence "Sync paused: update Tesseract on this phone. It is
+  older than this desktop…", not "API error 426" or "sync failed", within one sync of the phone.
+  The Inbox pill shows the device amber ("sync paused, update needed"), and its detail shows the
+  sentence in an amber box. Light and dark.
+- [ ] Nothing that phone captured while paused appears in the Inbox until it is updated; then all
+  of it arrives once.
+- [ ] A round-10 phone still pairs with the TesseractTest desktop (QR, Approve) and syncs at once.
+- [ ] Two round-10 builds: a hand-edited Hindi memo whose original is stale keeps that original's
+  lines and pinned spellings after a phone holding an earlier version of the same edit syncs.
+- [ ] The Note from `mobile_test.md` § v0.37.1 round 10 ("An edit that waited across the update")
+  shows in the Inbox as a Note titled "Phone edit not applied: <title>", reads sensibly, and the
+  memo keeps the desktop's words; deleting the Note and syncing again does not bring it back.
+- [ ] A Hindi memo with "चैट जीपीटी" timed by a phone keeps its timed lines in Latin and Devanagari,
+  and "ChatGPT" is never split across two lines.
+
+### v0.37.1 round 11 — the recheck of round 10 fixed (ADR-0059 Amendment 1)
+
+The phone-side steps are in `mobile_test.md` § v0.37.1 round 11. None of this has been run on the
+TesseractTest desktop yet; the fixes are covered by automated tests only.
+
+- [ ] The TesseractTest desktop opens a round-10 Vault copy and migrates it to schema 33 without
+  error (Settings → About still opens; memos, notes and devices all there).
+- [ ] **A refused old edit keeps the memo as it was.** In the round-10 "An edit that waited across
+  the update" run, with the memo showing its original Devanagari before the phone syncs, the memo
+  still shows the original afterwards ("Back to my edit" offered). A later hand edit on the phone
+  (made after the update) replaces the words normally.
+- [ ] Renaming or editing that Note, or deleting it permanently, and syncing the phone again never
+  creates another Note. Two memos with the same title each refused the same way get a Note each.
+- [ ] **The desktop's own timing pass around a loanword.** A Hindi memo with "चैट जीपीटी" that the
+  desktop times (Memo timings) plays its lines in Latin and Devanagari, and "ChatGPT" is never split
+  across two lines. Light and dark.
+- [ ] A phone that pulled a Hindi memo before the desktop timed it, then hand-edits it, leaves the
+  desktop's timed Devanagari lines: "Show the original" still shows timed lines.
+- [ ] **Release notes on a hand-published release.** `local-release.ps1` writes
+  `releases\v<ver>\release-notes.md` with the paired-update notice, and the printed
+  `gh release create` command passes it with `--notes-file`. (Read the file; nothing is published.)
+
+### v0.37.1 round 12 — the review of round 11 fixed (ADR-0059 Amendment 2)
+
+The phone-side steps are in `mobile_test.md` § v0.37.1 round 12. None of this has been run on the
+TesseractTest desktop yet; the fixes are covered by automated tests only.
+
+- [ ] **A repeated old edit keeps the words' version.** A memo hand-edited at version 100 on the
+  desktop; a phone just updated from 0.17.0 that holds the same edit and a later rename syncs; then
+  another round-12 phone pushes a newer hand edit of that memo. The newer edit is what both devices
+  show; the rename applies.
+- [ ] **A note and a memo of the same id.** A hand-edited memo turned into a note on the phone, its
+  body edited, synced: the desktop shows the note's body. Turned back into a memo with new words:
+  the desktop shows those words, the memo offers no "Show the original", and no earlier words come
+  back.
+- [ ] **The desktop's timing pass over "चैट जी पी टी".** A Hindi memo whose timing pass cuts the
+  phrase twice plays "ChatGPT" on one line, in Latin and Devanagari. Light and dark.
+- [ ] **Release notes from `bun run release --local`.** After a local build (no publishing), read
+  `releases\v<ver>\release-notes.md`: it is the paired-update notice word for word, and the printed
+  `gh release create` command passes it with `--notes-file`, not as an asset.
+
+### v0.37.1 round 13 — the device run's failures fixed (2026-12-16)
+
+The phone-side steps are in `mobile_test.md` § v0.37.1 round 13. None of this has been run on the
+TesseractTest desktop yet; the fixes are covered by automated tests only.
+
+- [ ] **A Hindi memo is never transcribed as Urdu (F2).** A phone memo with speech languages English
+  + Hindi, Transcribed by Desktop, spoken in plain Hindi: the desktop's transcript is Devanagari
+  (`transcript_original`) shown in Latin, never Arabic script. Re-transcribe it from the memo's menu:
+  the same. After "Memo timings" runs, its lines are tappable.
+- [ ] **The memo from the device run.** Re-transcribe memo `01a27ea1-c6c1-…` (the one stored in
+  Urdu script): it comes back in Hindi.
+- [ ] **English words in Hindi memos (F3).** The memo "अभी चाट GPT खोलो … क्लाइन कॉल का सेट अप … रिक्वार्मेंट्स"
+  shows "ChatGPT", "client", "setup", "requirements" in Latin on the desktop and in search; the
+  Devanagari view is unchanged. A Vault reopen re-derives older memos the same way.
+- [ ] **`scripts/api-smoke.ps1` runs past the sync gate (F1).** `pwsh scripts/api-smoke.ps1 -Code
+  <code> -HostName <tailscale ip> -Port 7415 -KeepDevice` against the TesseractTest desktop: it prints
+  "Sync protocol 1 (x-tesseract-sync-protocol)" and passes `GET /objects`, `PUT
+  /settings/hindi-script` and `/romanize-overrides`. Revoke the "api-smoke" device afterwards.
+
+### v0.37.1 — a transcript only in its languages' scripts (2026-12-16)
+
+The general script rule (`docs/plans/v0.37.1-hindi-latin-script.md` § Round 14); the phone half is
+in `mobile_test.md` under the same heading. Not run on the TesseractTest desktop yet; the Memo View
+line was checked in the mocked browser (`tests/visual/wrong-script.spec.ts`) only.
+
+- [ ] **The device run's memo comes back in Hindi.** Re-transcribe memo `01a27ea1-c6c1-…`
+  (English + Hindi, stored in Urdu script): Devanagari original, shown in Latin. The job log shows
+  one detection pass and one decode, or a second decode in Hindi.
+- [ ] **English and Latin-script memos are untouched.** Re-transcribe an English memo and (if one
+  exists) a Spanish one: same text as before, no failure line.
+- [ ] **The failure line.** If a memo still comes back in the wrong script: its `transcribe` job is
+  failed after one attempt with "Couldn't transcribe this memo in Hindi." (Insights → Background
+  work), the memo keeps no new transcript, the Memo View shows that line with "Transcribe again" in
+  place of "No transcript", and the recording still plays. "Transcribe again" queues a fresh job
+  and the line goes when it starts. Quit and reopen the app before pressing it: the job stays
+  failed and the line stays (no automatic retry). Light and dark.
+- [ ] **Memo timings.** On an English + Hindi memo with a Devanagari original, "Memo timings" times
+  it in Hindi (lines tappable); on an English memo with Hindi chosen, in English.
+
 ## v0.39 — Drawings are read from their picture, not from their coordinates
 
 Test desktop only (`TesseractTest`, a copy of the real Vault; never the real install). The

@@ -1,3 +1,6 @@
+import { DROP_SENT_CLEAR_SQL } from './bookmarkCommentSql';
+import { DELETE_PUSH_REFUSAL_SQL, pushRefusalKey } from './pushRefusalSql';
+
 // v0.31.19: clearing `needs_push` names the version it is clearing.
 //
 // A run reads every row waiting to upload (`listPendingPush`), then pushes them one at a
@@ -32,3 +35,15 @@ export const CLEAR_OBJECT_PUSH_SQL = 'UPDATE objects SET needs_push = 0 WHERE id
  */
 export const CLEAR_ATTACHMENT_PUSH_SQL =
   'UPDATE attachments SET needs_push = 0, file_path = ? WHERE id = ? AND file_path = ?';
+
+/** Clear only metadata belonging to the revision acknowledged by the desktop. */
+export async function acknowledgeObjectPush(
+  execute: (sql: string, params: (string | number)[]) => Promise<{ rowsAffected?: number }>,
+  id: string,
+  modifiedAt: number,
+): Promise<void> {
+  const result = await execute(CLEAR_OBJECT_PUSH_SQL, [id, modifiedAt]);
+  if ((result.rowsAffected ?? 0) === 0) return;
+  await execute(DROP_SENT_CLEAR_SQL, [id]);
+  await execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(id)]);
+}

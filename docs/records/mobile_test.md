@@ -3777,3 +3777,459 @@ The phone app is unchanged in this phase; these checks run against a desktop wit
       desktop. No new APK needed.
 - [ ] **A new share goes straight through** on the test phone (see `user_test.md` § v0.36.1 for
       the desktop side).
+
+## v0.37 — One-tap AI setup
+
+Use the isolated Tesseract Test APK and a test Vault. Record the APK commit, Android model and
+version, catalog version, and speech model IDs with each run.
+
+- [ ] Fresh pairing offers the slider with Balanced selected. Continue opens the Stream while the
+  check runs. Skip leaves setup in Settings. An upgrade retains downloaded models and pairing.
+- [ ] Fast, Balanced, and Accurate select the expected eligible models on the Nothing Phone (3a)
+  Pro and the lower-memory test phone. Record latency, word errors, peak memory, and timestamp
+  errors using the app's decoder and a fixed set of audio clips with reference transcripts.
+- [ ] Try cellular with Wi-Fi-only enabled, low storage, low memory, and an unknown device class.
+  Setup explains what is deferred or unavailable. Capture still works offline.
+- [ ] Interrupt a download by cancelling, losing the connection, and closing the app. Retry reuses
+  verified files. A broken replacement leaves the previous model usable.
+- [ ] A phone-owned memo queued before setup starts transcribes when the model becomes ready.
+  Phone mode keeps its final transcript. Both mode finalises a short draft on Windows and keeps
+  the longer phone transcript final. Desktop mode downloads no phone models for new memos.
+- [ ] Switch to Desktop mode mid-download: the transfer stops and the `.part` stays; switching
+  back resumes from it. Cancel in setup deletes the `.part`.
+- [ ] Launch under memory pressure with only a model downloaded before setup: it becomes usable
+  within about a minute, with no setup run.
+- [ ] Phone mode with the desktop unreachable (Tailscale off, away from home) still downloads on
+  Wi-Fi.
+
+### v0.37 — Speed learned from the phone's own memos (self-tuning)
+
+Nothing offers a switch on a real phone until `SPEECH_MEASUREMENTS` has a row for the phone's
+class; the card checks need a test build with such a row. Design and thresholds:
+docs/plans/one-tap-ai-setup.md step 6.
+
+- [ ] No-offer path today: release build, record at least 3 memos of 15 s or more; Settings →
+  Offline transcription shows no "Suggested change" card and an unchanged headline; no crash.
+- [ ] Diagnostics' timing list still renders; a memo transcribed on a trial model is recorded with
+  `trial`; ordinary memos carry `thermalStatus` and their capture languages.
+- [ ] Timing history survives relaunch: record a memo, relaunch, record another; Diagnostics shows
+  both sessions. Launching with a memo queued also keeps earlier sessions' records.
+- [ ] The card (test build with a measurement row) appears above Status in Settings → AI setup,
+  not in onboarding; text wraps; buttons have a 48 dp hit area; light and dark.
+- [ ] Switch: the download is queued under the Wi-Fi rule, verified, trialled on the next memo and
+  promoted; the card is gone meanwhile; a later Apply keeps the switched model.
+- [ ] Keep: the card goes and stays gone after relaunch; it returns only after a setup Apply or 3+
+  new memos with a materially different speed. The Settings row reads "A better model fits" while
+  an offer stands.
+- [ ] Stale card: record more memos with the card open, or change the slider/languages and Apply,
+  then tap the old Switch: nothing extra is queued, settings stay as applied, the card updates and
+  a toast asks for a fresh tap.
+- [ ] Take a suggestion, record 4+ memos, Apply, clear timings in Diagnostics, relaunch, Apply: the
+  model doesn't flip back.
+- [ ] Apply in Phone mode, then switch the desktop to Desktop mode within a second: no phone
+  download starts.
+- [ ] Queue titles, tap Switch, cancel titles while it checks: titles stay cancelled; Switch's
+  model downloads. A Switch that fails shows a toast and the card returns.
+- [ ] Upgrade over an existing install: the setup record (queue, active model, onboarding answer)
+  is intact and no offer appears.
+
+### v0.37 — The model changes only while no memo is transcribing (ADR-0058, 2026-12-10)
+
+- [ ] With an existing setup, record 3 memos of 20 s or more in Phone mode and open Settings →
+  Offline transcription at once: the slider, the language pills, Apply and (test build with an
+  offer) Switch are dimmed and ignore taps, and the line reads "3 memos still transcribing — you
+  can change this when they're done". It counts down as each finishes, reads "1 memo still
+  transcribing — you can change this when it's done", then disappears and the controls work.
+- [ ] A memo waiting to auto-retry after a failed attempt (its bubble shows the reason, the queue
+  screen the retry) keeps the gate shut through the 30 s / 2 min waits; the gate opens once it
+  succeeds or fails for good.
+- [ ] An Incomplete memo (transcribe.cpp cut short) and a memo whose transcription failed for
+  good do not hold the gate; tapping "Transcribe again" on one shuts it until that run ends.
+- [ ] A memo in a language no installed model covers (Phone mode) does not hold the gate, so
+  the language that covers it can be added.
+- [ ] Change the slider with the queue empty (languages unchanged): the Status shows "New model
+  downloading — memos recorded now use the current one" while it downloads; record a memo
+  meanwhile and check Diagnostics: it ran on the old model.
+- [ ] English Fast (Parakeet), queue empty: add Hindi and Apply. While Nemotron downloads the
+  Status reads "New model downloading — memos recorded now wait for it (the current model has no
+  Hindi)"; a memo recorded meanwhile waits ("One is downloading" on its bubble) and transcribes
+  once the new model is in place.
+- [ ] A step that times out (or a memo stopped by its deadline) does not leave the gate stuck:
+  without touching the phone, the queue starts again within about 30 s to 2 min and the count
+  moves on. When the download ends, a memo already running finishes
+  on the old model and the next one loads the new model (Diagnostics' timing lines).
+- [ ] After the swap, "Transcribe again" on an older Incomplete memo uses the new model
+  (Diagnostics), when the new model covers the memo's languages.
+- [ ] Fresh pairing with memos already queued: onboarding's Continue is never held.
+- [ ] Light and dark: the dimmed controls and the line are legible; TalkBack reads the line and
+  announces the controls as disabled.
+
+### v0.37 — The old model is deleted after the new one's first memo (ADR-0058, 2026-12-10)
+
+- [ ] Switch the model (slider or language), record a memo: the new model transcribes it; logcat
+  shows `ai-setup: <new> loaded, now active`, `… transcribed its first memo as the active model`,
+  `previous model <old> (…) deleted`; `models/` no longer holds the old file; Settings no longer
+  lists it.
+- [ ] Switch to a model that fails its trial (or kill the app during the trial): the old model
+  transcribes the memo and its file stays.
+- [ ] With Hindi memos queued, switch from Whisper to Parakeet: after Parakeet's first English
+  memo, logcat shows `previous model kept: N queued memo(s) need a language only it covers`; the
+  Hindi memos are transcribed by Whisper; after the last one the Whisper file is deleted.
+- [ ] Kill the app right after the "deleted" decision (hard to time; alternatively inspect the
+  record): on relaunch the file is gone and `speech.retiring` is null; Settings never shows the
+  model during the gap.
+- [ ] Choose the old model again before its deletion ran: it goes on trial and is not deleted.
+- [ ] Fix round (2026-12-10 review). Both mode, a new model just promoted: let the desktop
+  transcribe a memo while the phone's step on it runs (pull lands mid-step). Logcat must *not*
+  show `… transcribed its first memo as the active model` for that memo, and the old file stays
+  until the new model saves a memo of its own. (This also checks that op-sqlite returns the
+  `RETURNING applied` row of the transcript `UPDATE`: if it did not, no model would ever be
+  proven and the old file would never go — the first check above would fail.)
+- [ ] Parakeet active and proven, Whisper the previous model, a Hindi memo in `transcribe:failed`:
+  tap "Transcribe again" right after an English memo finishes. Logcat shows `previous model … kept:
+  1 queued memo(s) need a language only it covers` (or the decision's `previous model kept: …`),
+  the Hindi memo is transcribed by Whisper, and the Whisper file goes only after it.
+- [ ] Re-open AI setup and choose the old model again while `speech.retiring` names it (hard to
+  time; the record can be inspected): setup shows it as installed (no download size), Apply queues
+  no download, and it goes on trial.
+- [ ] A lab build opened with `tesseract://diagnostics?run=1&variant=i8mm` shows the "not a CPU
+  build of this app" line and starts nothing.
+
+### v0.37 — transcribe.cpp memos cut short (Phone mode)
+
+Needs a test build where a transcribe.cpp model is installed and active (a production-build row
+in `SPEECH_MEASUREMENTS`, or a debug override), and a memo that makes the decode stop early (a
+very long memo, or one that loops). Design: docs/plans/one-tap-ai-setup.md step 4,
+`INCOMPLETE_TRANSCRIPT_REASON` in `lib/memo-bubble.ts`.
+
+- [ ] Phone mode, a memo whose decode stops early: the Stream bubble shows the saved text with an
+  "Incomplete" label and the line "May be incomplete — Tap to transcribe again" with the reason
+  under it, in muted/accent colours (not the red failure bubble), light and dark; the text and
+  label wrap; the line has a usable hit area.
+- [ ] The WAV is still on the phone after that memo (`files/memos/<id>.wav`), the transcript was
+  pushed (the desktop shows the same text), and no title was drafted yet.
+- [ ] Tap the line: the memo reads "Transcribing…" with the text still shown, runs again, and on a
+  complete run the label and line go, the title is drafted and the WAV is deleted. A run that
+  stops early again shows the mark again.
+- [ ] Edit the incomplete transcript by hand, then tap re-run: the edit is kept.
+- [ ] Both mode, the same memo: stored as a "Draft" (no Incomplete label), the WAV deleted as
+  usual, and the desktop's transcript replaces it.
+- [ ] Re-run an incomplete memo and make it fail another way (for example, force
+  a short deadline in a debug build): the text keeps its "Incomplete" label and the line shows the
+  new error.
+- [ ] Sync while a re-run completes (push the partial, finish the re-run before the push returns):
+  after the next sync the desktop shows the complete text.
+- [ ] A memo the desktop transcribed while its phone step was still queued: the phone never
+  replaces the desktop text, the queue drops the step and its WAV.
+- [ ] A transcribe.cpp memo with an unreadable WAV fails at once (no retries) with the reason on
+  the bubble; an `ARGS` engine error transcribes the memo with the installed whisper.rn model and
+  Diagnostics' timing line shows "ENGINE ERROR in …, fell back".
+- [ ] "Keep this text" on an incomplete memo: the label and both actions go, the title is
+  drafted here, the WAV is deleted, and after a sync the desktop shows no "Incomplete" label.
+- [ ] The hint under the actions follows Settings → "Keep incomplete transcripts after"
+  (none for Never). Change it here with the desktop off: it shows the pending note, and the
+  desktop shows the new value after the next contact. A change made on the desktop arrives here.
+- [ ] Leave an incomplete memo untouched past the threshold with the desktop running: after a
+  sync the label is gone, the kept WAV is deleted and the desktop's title arrives.
+- [ ] Desktop "Transcribe again" while the phone is off: after the next sync the phone shows the
+  desktop's text with no label and its queued step and WAV are gone.
+
+### v0.37 — A recording cut off by the app's end (ADR-0058, 2026-12-12; fix round 1)
+
+Replaces the 2026-12-08 "becomes a memo" items: that rescue never found the recorder's files
+(2026-12-12 run). **Rule since fix round 1: in doubt, the audio is kept and the card shown**; a
+part is discarded only when the evidence names that part. Watch `adb logcat -s TesseractShare`
+for the `recorder:` lines: the files found, the exit records (pid, reason, description, and the
+`[token]` each process carried), the swipe marker, and the decision for each part. **Write down
+the exact description Android gives for each case** — the discard rule recognises "remove task"
+and "… from pid N"; any other wording keeps the recording (safe, but then the user case below
+shows a card instead of discarding, and the rule needs that wording).
+
+How to end the app for each case (not yet tried on the phone when this was written; record what
+actually worked here):
+- **User close (discard expected):** `adb shell am force-stop com.v3sper.tesseract.test`
+  (`REASON_USER_REQUESTED`, description expected "stop … due to from pid N"), or a swipe from
+  recents (the swipe watch writes `files/recorder-task-removed`; audio-studio stops the
+  recording; the process may live on).
+- **Crash (card expected):** `adb shell am crash com.v3sper.tesseract.test` (Android 11+,
+  should log `CRASH`). `run-as` and `kill -9` are refused on a release build. If `am crash` is
+  not available, restart the phone mid-recording (`adb reboot`): no record or a non-user reason,
+  so the recording is kept.
+
+- [ ] Record 10 s or more, crash the app (above), reopen: the Stream shows "Recording interrupted
+  at 0:1x" above the composer with Resume / Finish / Discard; logcat shows `CRASH` for the
+  recording's pid and `kept tesseract-rec-…-p1.wav`. Close and reopen the app (force-stop is fine
+  now): the card is still there.
+- [ ] Finish: the card goes, a memo of about the recorded length appears, dated when the
+  recording started, plays, and transcribes normally (both whisper.rn and transcribe.cpp models).
+  Once synced, the desktop plays it (uploaded as `audio/wav`) and its Transcribe again works.
+- [ ] Resume: the strip's clock starts at the interrupted length and runs on. Finish it: one memo
+  whose length is both parts together, which plays straight through from the first part into the
+  second, and transcribes both parts' words.
+- [ ] Resume, then the X: a toast says the new part was discarded and the card is back with the
+  first part's length. Discard on the card asks for a second tap, then the card goes and no memo
+  appears.
+- [ ] Resume, then crash again: the card comes back with both parts' length; Finish joins them.
+- [ ] Record, `am force-stop` the app mid-recording, reopen: no card, no memo; logcat shows
+  `USER_REQUESTED` with this part's `[token]` and "user close", and the part deleted. If it shows
+  a card instead, copy the description from logcat into this row.
+- [ ] Record, swipe the app away from recents mid-recording, reopen: no card, no memo; logcat
+  shows "task removed (swipe)". Same after a resumed part: only the new part goes, the card
+  keeps the first part.
+- [ ] Install a newer test APK over the app while it records (`adb install -r`), reopen: the
+  card is there (an update is never a user close).
+- [ ] With a recording running, reopen the Stream (rebuild the tree): no card while it records;
+  the orphan path still applies (its memo appears as before).
+- [ ] A recording cut off under a second shows no card.
+- [ ] Finish, and kill the app right after tapping it (`am crash` within a second): at the next
+  launch the memo appears once (not twice) and the card is gone; logcat shows "replaying the
+  finish of …".
+- [ ] An earlier build's leftover (`files/<uuid>.wav` from before this version, as the 2026-12-12
+  run left one): after installing this build it shows as a card (never discarded automatically:
+  it has no process id); Discard removes it. Its separate `<uuid>.m4a` stays in the files dir
+  (logged "earlier build's AAC left alone").
+- [ ] Notifications denied: Resume still asks for them first, and records either way.
+- [ ] In light and dark: the card's text, icons and buttons read clearly; Discard is red.
+- [ ] (fix round 4) A memo whose audio is its WAV plays after it is transcribed, in Phone mode
+  with the phone offline during the transcribe; after "Keep this text" on such an Incomplete memo
+  it still plays.
+- [ ] (fix round 4) Edit the text of an Incomplete memo here: the label and the
+  "Transcribe failed" line are gone, only the edited words show. Edit one on the desktop
+  instead: after the next sync the same.
+- [ ] (fix round 6) Airplane mode on: edit a memo's transcript here. Edit the same memo's
+  transcript on the desktop. Back here, still offline, rename the memo. Airplane mode off and
+  sync: the phone shows the desktop's words and your new name.
+
+### v0.37.1 — Hindi transcripts in Latin letters, Devanagari on request
+
+The Tesseract Test phone with Hindi among its speech languages and a Hindi-capable model, paired
+with the test desktop. Plan: `docs/plans/v0.37.1-hindi-latin-script.md`.
+
+- [ ] Settings → Voice memo models shows "Hindi transcripts in" (Latin / देवनागरी), Latin by
+  default; the segmented control fits on one row in light and dark.
+- [ ] Record a Hindi memo in Phone mode: the bubble and the memo screen show natural Hinglish
+  ("kya kar rahe ho"), English words unchanged; tapping a line plays from it.
+- [ ] Keyword search for a Latin word of it finds the memo.
+- [ ] Switch to देवनागरी: the memo shows Devanagari at once (bubble, memo screen, Timeline);
+  switch back: the Latin words return exactly. Nothing is re-sent (the sync dot stays settled).
+- [ ] Edit the memo's transcript, then switch: the edited words stay and the memo screen says
+  why. An English memo never changes.
+- [ ] Change the setting on the desktop: after the phone's next sync its Settings shows the new
+  value and its Hindi memos follow. Change it here offline: "pending" shows until the desktop is
+  reached, then the desktop follows.
+- [ ] A Both-mode Hindi memo: the phone's draft and the desktop's final both show in the chosen
+  script.
+- [ ] Setup's language notes say Hindi is shown in Latin letters unless Devanagari is chosen in
+  Settings.
+
+### v0.37.1 round 3 — learned spellings, the original offered, old memos, the capital
+
+- [ ] A Hindi memo's Latin text starts with a capital letter.
+- [ ] Correct one romanized word in a memo's Latin transcript here: after a sync the desktop's
+  memos with that word use the new spelling, and later memos on the phone do too.
+- [ ] (round 4) Switch to देवनागरी: a memo edited in Latin says "You edited this in Latin. Show
+  the original Devanagari instead?"; "Show the original Devanagari" shows it at once (no
+  question) with "Back to my edit", which brings the Latin edit back exactly, paragraphs and
+  punctuation included. The choice reaches the other device after a sync. Switching the setting
+  to Latin shows the edit again; back to देवनागरी, the memo shows what was chosen.
+- [ ] (round 4) Edit the memo while its original shows: the new words become its edit.
+- [ ] An old memo transcribed in Devanagari before this version shows in Latin after the first
+  sync with this build; a hand-edited one is untouched.
+
+### v0.37.1 round 5 — English words inside Hindi are written in English
+
+- [ ] Record a Hinglish memo with English words in it (a client call, a lawyer, an app, the
+  setup, requirements, ChatGPT): the Latin transcript shows those words in English, the Hindi
+  words in Hinglish, and the desktop shows the same text after a sync.
+- [ ] Hindi words like "bas", "kal", "par", "aap", "sari" stay Hindi.
+- [ ] The first sync after installing this build re-derives older Hindi memos once (the
+  romanizer's revision is 3): their English words change to English, nothing else, dates unchanged.
+- [ ] Settings → About → Licences lists "CMU Pronouncing Dictionary" and "SCOWL word lists"
+  with their licence texts.
+
+### v0.37.1 round 6 — learned spellings only on yes; list and delete
+
+- [ ] Edit a Hindi memo's transcript here: a misheard word fixed ("aaya" → "aayi") is not asked
+  about; a spelling fix ("bahut" → "bohot") shows "Always write बहुत as ‘bohot’?" with Yes / No
+  under the transcript after Save. No keeps nothing.
+- [ ] Yes → "Spelling kept for new memos"; no other memo changes; the desktop has it after a
+  sync (its Settings list).
+- [ ] Settings → Voice memo models → Learned spellings lists it with Delete; Delete removes it
+  here and, after a sync, on the desktop.
+- [ ] Switch to another Vault: the list is empty afterwards (either choice in the switch).
+
+### v0.37.1 round 7 — spellings stay with their memos; common Hindi words stay Hindi
+
+- [ ] Keep a spelling here; older memos keep their old spelling after a sync and after
+  switching Hindi to देवनागरी and back; a newly recorded memo uses it.
+- [ ] Delete a spelling on the desktop with this phone's Settings open: after a sync the list
+  here no longer shows it.
+- [ ] On a memo edited before this version, the first "Show the original Devanagari" here also
+  shows the original on the desktop after a sync.
+- [ ] Settings → About → Licences lists "FrequencyWords (Hindi)" with its CC BY-SA 4.0 text behind "Show licence".
+
+### v0.37.1 round 8 — a peer never deletes an original
+
+- [ ] A Hindi memo renamed on a phone or desktop that knows nothing of originals keeps its
+  Devanagari: if the words came back different, the memo shows them and says "These words came
+  from an earlier version of this memo…", with no "Show the original" button.
+- [ ] That memo doesn't change when Hindi is switched to देवनागरी and back.
+- [ ] Transcribe that memo again: the note goes and the memo follows the script setting again.
+- [ ] "कमीज़ का कॉलर" shows "kamiz ka collar"; "हॉस्टल" shows "hostel"; "स्क्रॉल" shows "scroll".
+
+### v0.37.1 round 9 — no sync path deletes an original
+
+- [ ] Pair a fresh install of the test app with a desktop holding a stale memo: the memo shows the
+  note "These words came from an earlier version of this memo…" from the first sync.
+- [ ] A Hindi memo timed by an older desktop (lines added, same words) still switches to देवनागरी,
+  with its lines.
+
+### v0.37.1 round 10 — sync only on the same sync protocol (ADR-0059)
+
+Needs the round-10 test APK and the round-10 TesseractTest desktop, plus one released build of
+each (0.17.0). Before each step, note the Stream header's pending count.
+
+- [ ] Round-10 phone paired with the **released 0.17.0 desktop**: capture a memo and a note, then
+  Sync now. The header reads "N pending — update needed, tap for details" with an amber dot (not
+  red); the sheet's label is "Update needed" and its box, headed "Sync paused", reads "Sync
+  paused: update Tesseract on <desktop name>. It is older than this phone…". Nothing new appears
+  on that desktop.
+- [ ] Update that desktop to the round-10 build: the next sync sends both captures and the
+  header goes back to "Synced"; the pending count reaches 0 and nothing was duplicated or lost.
+- [ ] **Released 0.17.0 phone** paired with the round-10 desktop: capture a memo, Sync now. The
+  phone shows its usual failure ("API error 426"); the memo stays pending on the phone; the
+  desktop's Settings → Phone sync names that phone with "Sync paused: update Tesseract on this
+  phone…". The phone is still paired (no pairing screen).
+- [ ] Update that phone to the round-10 APK (keep its data): the pending memo syncs, its audio
+  uploads and the desktop transcribes it.
+- [ ] Disconnect from the phone while paused: the desktop's device row shows revoked.
+- [ ] Settings changed on the phone while paused (Hindi script, transcription mode) are still
+  pending after the pause and reach the desktop once both match.
+- [ ] While paused against the released desktop, switch the phone between Tailscale and home Wi-Fi
+  (or turn Tailscale off and on) and Sync now each time: it stays paused on every route and sends
+  nothing; after the desktop is updated it syncs on whichever route answers.
+- [ ] **An edit that waited across the update.** With a memo synced to both, hand-edit its words
+  on the round-10 desktop. Then, on the released 0.17.0 phone with the desktop unreachable,
+  hand-edit the same memo's words differently and rename it. Update the phone to the round-10 APK
+  (keep its data) and sync. The memo shows the desktop's words with the phone's new title; a Note
+  "Phone edit not applied: <title>" appears on both devices with the explanation and the phone's
+  words. Sync again: no second Note.
+
+### v0.37.1 round 11 — the recheck of round 10 fixed (ADR-0059 Amendment 1)
+
+Needs the round-11 test APK and the round-11 TesseractTest desktop. None of this has been run on
+a device; the fixes are covered by automated tests only (`docs/plans/v0.37.1-hindi-latin-script.md`
+§ Round 11).
+
+- [ ] **An edit during a sync stays.** On a Hindi memo the desktop transcribes (Both mode), start
+  Sync now and, while it runs, hand-edit the memo's words and save. After the run the memo shows
+  your edit; the next sync sends it and the desktop shows it too. Repeat with the desktop
+  answering a draft push with its own transcript (a fresh memo in Both mode): your edit wins.
+- [ ] **A run stopped mid-sync.** Force-stop the app during a sync that pushes a draft the desktop
+  already finalised. Reopen and sync: the memo ends with the desktop's transcript and nothing is
+  left pending.
+- [ ] **Re-pairing while a sync is out.** With the phone paired to desktop A and A slow to answer
+  (Tailscale on A off, LAN unreachable), re-pair the phone with desktop B (keep its data). Sync now:
+  everything goes to B; Settings shows B's name; A shows no new request from this phone (its
+  Settings → Phone sync row keeps its old time) and B's settings are the ones shown.
+- [ ] **A refused old edit, timings and the Note.** Repeat `mobile_test.md` § v0.37.1 round 10 "An
+  edit that waited across the update", then on the phone rename the Note and edit its body, and
+  sync twice: no second Note appears on either device. Permanently delete the Note on the desktop
+  and sync: it does not come back.
+- [ ] **Timed lines around a loanword.** Record a Hindi memo that says "अभी चैट जीपीटी खोलो" (or any
+  sentence with "ChatGPT"): the memo's lines play in Latin and Devanagari, and "ChatGPT" is never
+  split across two lines. After the first sync on the round-11 APK, an older memo whose lines
+  split it plays as one line.
+
+### v0.37.1 round 12 — the review of round 11 fixed (ADR-0059 Amendment 2)
+
+Needs the round-12 test APK and the round-12 TesseractTest desktop. None of this has been run on
+a device; the fixes are covered by automated tests only (`docs/plans/v0.37.1-hindi-latin-script.md`
+§ Round 12). Every step ends with nothing lost on either device.
+
+- [ ] **Saves during a sync that fails.** Make the desktop slow to answer an object page (a large
+  first pull of a big Vault copy), start Sync now, and while it runs rename a note, edit another
+  note's body, add a bookmark comment and say yes to a spelling question. Turn the desktop's phone
+  sync off mid-run so the sync fails. Reopen each: every save is there, marked pending, and the next
+  sync sends them all.
+- [ ] **A pull during a note save.** Edit the same note on the desktop and on the phone at about the
+  same time, then sync. The phone never shows the desktop's body marked as its own pending edit:
+  either the phone's edit is pending (and then reaches the desktop), or the desktop's body is shown
+  with nothing pending.
+- [ ] **Start fresh while a sync is out.** Phone paired to desktop A with a slow pull running;
+  re-pair with desktop B choosing Start fresh. After the run ends: the phone holds only B's notes,
+  nothing of A appears, and B's first sync pulls B's whole history (no skipped notes). Repeat with
+  "Bring the unsent": the kept notes reach B (each once), none is shown as sent to A only.
+- [ ] **A desktop rolled back under the phone.** Phone and desktop on round 12. Replace the
+  desktop with a 0.17.0 install at the same address (a spare machine or the TesseractTest copy),
+  then make a change on the phone and sync: the phone says sync is paused and names the desktop to
+  update; the 0.17.0 desktop shows no new or changed note. Update the desktop again: the change
+  syncs.
+- [ ] **ChatGPT across three lines.** A Hindi memo whose recognizer lines cut "चैट जी पी टी" twice
+  (say "अभी चैट जी पी टी खोलो" slowly) plays with "ChatGPT" on one line, in Latin and Devanagari.
+- [ ] **A setting changed while the desktop is rolled back.** With the desktop replaced by 0.17.0
+  (as above), change the transcription mode on the phone: the desktop's Settings do not change, and
+  the phone's change is still there after the desktop is updated again, then reaches it.
+- [ ] **A memo back from a note, on the phone.** A memo hand-edited on the phone, turned into a note
+  on the desktop, then back into a memo with new words there: after a sync the phone shows the new
+  words, and a later rename on the phone does not bring the earlier hand edit back on either device.
+- [ ] **The same original with no lines.** A memo the desktop timed, pulled again from a desktop
+  that serves its original with an empty line list (a timing fill on another phone): the phone keeps
+  its timed lines ("Show the original" still plays line by line).
+
+### v0.37.1 round 13 — the device run's failures fixed (2026-12-16)
+
+Fixes for `tmp/syncgate/device-checks/REPORT.md` (F2, F3, F4, N1). Needs a round-13 test APK and
+the round-13 TesseractTest desktop. None of this has been run on a device; the fixes are covered by
+automated tests only (`docs/plans/v0.37.1-hindi-latin-script.md` § Round 13).
+
+- [ ] **Hindi is never written as Urdu (F2), desktop transcribes.** Speech languages English +
+  Hindi, Transcribed by Desktop. Record plain Hindi ("Main aaj bahut thak gaya hoon. Kal baat karte
+  hain, bas itna hi."): the memo shows in Latin letters (Hindi words, no Arabic script), and in
+  Devanagari after switching "Hindi transcripts in". Repeat with Phone (a Whisper model on the
+  phone) and with Both.
+- [ ] **Hindi is never written as Urdu, phone transcribes.** Same memo with Phone mode and a Whisper
+  model on the phone: no Arabic script. The transcribe step's timing log may show `redecodedIn: hi`.
+- [ ] **English memos are unchanged.** English + Hindi chosen; an English memo comes out in English.
+- [ ] **Loosely spelled English words (F3).** Say "Abhi ChatGPT kholo. Mujhe kal client call ka
+  setup karna hai, aur lawyer ne requirements bheje hain." In Latin it reads "…ChatGPT kholo mujhe
+  kal client call ka setup karna hai aur lawyer ne requirements…"; "kal", "bas" and other Hindi words
+  stay Hindi; Devanagari shows exactly what the recognizer wrote. Light and dark.
+- [ ] **Back with an unsaved comment asks (F4).** Open a bookmark, tap Comment, type, and tap the
+  header Back arrow without tapping elsewhere: a sheet asks "Save this comment?" with Save, Discard
+  and Keep editing.
+  - Save: the screen closes; reopen: the comment is there; it reaches the desktop.
+  - Discard: the screen closes; reopen: the old comment (or none).
+  - Keep editing (or Android Back on the sheet, or a swipe down): the sheet closes, the text is
+    still in the box; Back again asks again.
+  - The same with Android's hardware Back (keyboard hidden first if it is up).
+  - An unchanged comment (opened and left, or typed and deleted back to what was saved): Back leaves
+    at once with no question.
+- [ ] **Offline transcription in Desktop mode says why nothing downloads (N1).** With Transcribed by
+  Desktop, open Offline transcription and tap Apply: the status says the desktop transcribes so
+  nothing downloads, and to choose Phone or Both under "Transcribed by". Switch to Phone: the chosen
+  model starts downloading (on Wi-Fi) without another Apply.
+
+### v0.37.1 — a transcript only in its languages' scripts (2026-12-16)
+
+The general script rule (`docs/plans/v0.37.1-hindi-latin-script.md` § Round 14). Needs a test APK
+with it and the matching TesseractTest desktop. Not run on a device yet; covered by automated tests
+only. A wrong-script memo is hard to produce on purpose: the device run's Hindi memo
+(`01a27ea1-c6c1-…`, English + Hindi) is the known one.
+
+- [ ] **Hindi in Arabic script is decoded again (phone).** Speech languages English + Hindi,
+  Transcribed by Phone, a Whisper model on the phone. Record plain Hindi ("Main aaj bahut thak gaya
+  hoon. Kal baat karte hain, bas itna hi."): the memo shows Hindi in Latin letters, never Arabic
+  script. If Whisper heard Urdu, the memo's transcribe line in Diagnostics says "decoded again in
+  hi".
+- [ ] **English is unaffected.** English + Hindi chosen, an English memo: English text, one
+  transcription pass (no "decoded again" in Diagnostics).
+- [ ] **Spanish heard as Portuguese is kept (if Spanish is set up).** English + Spanish chosen, a
+  Spanish memo: whatever Latin text Whisper writes is kept; no second pass, no message.
+- [ ] **The failure line, if one appears.** A memo that still comes back in the wrong script shows
+  no transcript, the plain line "Couldn't transcribe this memo in Hindi." (not red) and "Transcribe
+  again"; the recording still plays. Tapping "Transcribe again" runs the step once more. Light and
+  dark.
+- [ ] **transcribe.cpp (SraVaani / Nemotron).** With a transcribe.cpp Hindi model active, a Hindi
+  memo never shows Arabic script; a model that cannot be told the language fails with the line
+  above instead of storing the wrong script.

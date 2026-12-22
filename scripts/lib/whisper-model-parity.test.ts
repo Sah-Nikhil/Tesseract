@@ -1,84 +1,126 @@
-// v0.28 (ADR-0044) — the desktop and the phone must transcribe with the same weights.
+// One-tap AI setup (2026-12-05) — the shared AI artifacts and the Windows baseline.
 //
-// `ai/slots.rs`'s AUDIO_MODELS and `apps/mobile/src/ai/modelManager.ts`'s
-// `whisperTurbo` name the same model file at the same URL, in two languages, and
-// nothing mechanical connects them. That is the shape this repo has been bitten by
-// before (`MARK_DP`/`0.4507`, and v0.26's manifest-vs-Kotlin pair), so it gets the
-// same treatment: a test that reads both files off disk and compares them.
+// Until now this file compared two source files as text: `slots.rs`'s AUDIO_MODELS URL
+// against `modelManager.ts`'s `whisperTurbo`, because the desktop and the phone had to
+// download the same weights and nothing mechanical connected them (v0.28, ADR-0044).
+// Two things changed:
 //
-// Why it matters that they agree: the two devices split one job by capability
-// (ADR-0043), so a memo can be transcribed by either. If the model files diverge,
-// the same recording reads differently depending on which machine reached it first
-// — and there is no surface anywhere that would show why.
+// * The model now lives in one place, `packages/shared/ai-setup/whisper-turbo.json`,
+//   which both installers read (Rust at compile time, `ai::slots`; the phone in its own
+//   lane). Rust's `v0_37_audio_slot_reads_the_shared_artifact` checks the desktop
+//   builds its slot from it field for field.
+// * The user approved a phone draft model distinct from the desktop's final weights in
+//   Both mode, so "both devices use one file" is no longer the rule. What must hold is
+//   that the desktop's finalizer stays this artifact.
 //
-// **This lives in `scripts/` and not `apps/desktop/`** for the same reason v0.26's
-// manifest test does: it reads files with `node:fs`, and the mobile workspace's
-// tsconfig is `"types": ["jest"]` with no node types resolvable, so the import is a
-// typecheck error there whose only fix is an install a worktree must not do.
+// So this guards the artifact's contract and the Windows bundle's baseline instead:
+// a pinned, hashed file; one audio choice; embedding slots fixed to the Vault's vector
+// space; runtimes pinned to verified release archives.
+//
+// **This lives in `scripts/`** for the reason the old test did: it reads files with
+// `node:fs`, which the mobile workspace's tsconfig cannot typecheck.
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const ROOT = join(import.meta.dir, '..', '..')
-const SLOTS_RS = join(ROOT, 'apps', 'desktop', 'src-tauri', 'src', 'ai', 'slots.rs')
-const MODEL_MANAGER_TS = join(ROOT, 'apps', 'mobile', 'src', 'ai', 'modelManager.ts')
+const AI_SETUP = join(ROOT, 'packages', 'shared', 'ai-setup')
 
-const slots = readFileSync(SLOTS_RS, 'utf8')
-const modelManager = readFileSync(MODEL_MANAGER_TS, 'utf8')
-
-/** The `AUDIO_MODELS` const body — scoped so a URL elsewhere in the file can't pass. */
-function audioModelsBlock(source: string): string {
-  const start = source.indexOf('pub const AUDIO_MODELS')
-  expect(start).toBeGreaterThan(-1)
-  const end = source.indexOf('pub fn models_for', start)
-  expect(end).toBeGreaterThan(start)
-  return source.slice(start, end)
+interface SharedArtifact {
+  id: string
+  filename: string
+  url: string
+  bytes: number
+  sha256: string
 }
 
-/** The `whisperTurbo` descriptor body on the mobile side. */
-function whisperTurboBlock(source: string): string {
-  const start = source.indexOf('whisperTurbo:')
-  expect(start).toBeGreaterThan(-1)
-  // The descriptor ends at the next top-level key in MODELS.
-  const end = source.indexOf('qwen3:', start)
-  expect(end).toBeGreaterThan(start)
-  return source.slice(start, end)
+interface DesktopCatalog {
+  version: number
+  slots: { slot: string; model: string; fixed: boolean }[]
+  runtimes: {
+    runtime: string
+    variant: string
+    requires: string | null
+    release: string
+    filename: string
+    url: string
+    bytes: number
+    sha256: string
+  }[]
 }
 
-function soleUrl(block: string): string {
-  const urls = block.match(/https:\/\/[^\s"']+/g) ?? []
-  // Exactly one live URL per block — a commented-out alternative (modelManager
-  // carries one for a Qwen variant) would otherwise make this assertion ambiguous.
-  expect(urls.length).toBe(1)
-  return urls[0]!
-}
+const readJson = <T>(name: string): T => JSON.parse(readFileSync(join(AI_SETUP, name), 'utf8')) as T
 
-describe('v0_28 whisper model parity between the desktop slot and the phone', () => {
-  test('v0_28 both devices download the same weights from the same URL', () => {
-    const desktopUrl = soleUrl(audioModelsBlock(slots))
-    const mobileUrl = soleUrl(whisperTurboBlock(modelManager))
-    expect(desktopUrl).toBe(mobileUrl)
+const whisper = readJson<SharedArtifact>('whisper-turbo.json')
+const catalog = readJson<DesktopCatalog>('desktop-windows.json')
+
+const SHA256 = /^[0-9a-f]{64}$/
+const HF_PINNED = /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/([0-9a-f]{40})\/(.+)$/
+
+describe('v0_37 shared whisper artifact', () => {
+  test('v0_37 has exactly the agreed fields', () => {
+    expect(Object.keys(whisper).sort()).toEqual(['bytes', 'filename', 'id', 'sha256', 'url'])
+    expect(whisper.id).toBe('whisper-large-v3-turbo-q5_0')
   })
 
-  test('v0_28 the desktop declares the filename that URL actually serves', () => {
-    const block = audioModelsBlock(slots)
-    const url = soleUrl(block)
-    const served = url.split('/').pop()!
-    // `audio_model_path` finds the first `.bin` in the slot dir, so a declared
-    // filename that disagrees with the served one means the download lands under a
-    // name nothing looks for — and the slot reports "model not downloaded" forever
-    // with the file sitting right there.
-    expect(block).toContain(`filename: "${served}"`)
-    expect(served.endsWith('.bin')).toBe(true)
+  test('v0_37 the URL pins a revision and serves the declared filename', () => {
+    // A URL on `main` can change bytes under the same name, and every pinned hash would
+    // then fail. The filename is what both apps look for on disk.
+    const m = HF_PINNED.exec(whisper.url)
+    expect(m).not.toBeNull()
+    expect(m![2]).toBe(whisper.filename)
+    expect(whisper.filename.endsWith('.bin')).toBe(true)
   })
 
-  test('v0_28 the declared size is in the right order of magnitude', () => {
-    const block = audioModelsBlock(slots)
-    const sizeMb = Number(/size_mb:\s*(\d+)/.exec(block)?.[1])
-    // Feeds the disk-space preflight and the Settings label. A wrong figure here
-    // approves a download that then fails part-way with no disk left.
-    expect(sizeMb).toBeGreaterThan(400)
-    expect(sizeMb).toBeLessThan(800)
+  test('v0_37 the size and hash are exact, not approximate', () => {
+    expect(whisper.sha256).toMatch(SHA256)
+    expect(Number.isInteger(whisper.bytes)).toBe(true)
+    // Verified by a full download on 2026-12-05: 574,041,195 bytes.
+    expect(whisper.bytes).toBe(574_041_195)
+  })
+})
+
+describe('v0_37 Windows desktop bundle', () => {
+  test('v0_37 every slot appears once and audio is the shared finalizer', () => {
+    const slots = catalog.slots.map((s) => s.slot)
+    expect([...slots].sort()).toEqual(['audio', 'captioning', 'generative', 'image', 'text'])
+    const audio = catalog.slots.filter((s) => s.slot === 'audio')
+    expect(audio).toHaveLength(1) // no new audio choices on Windows
+    expect(audio[0]!.model).toBe(whisper.id)
+  })
+
+  test('v0_37 only the embedding slots are fixed to the Vault vector space', () => {
+    for (const s of catalog.slots) expect(s.fixed).toBe(s.slot === 'text' || s.slot === 'image')
+    expect(catalog.slots.find((s) => s.slot === 'text')!.model).toBe('embeddinggemma-300m-q8')
+    expect(catalog.slots.find((s) => s.slot === 'image')!.model).toBe('siglip2-base-patch16-256-vision-fp16')
+  })
+
+  test('v0_37 runtimes are pinned x64 release archives with exact hashes', () => {
+    const names = new Set(catalog.runtimes.map((r) => r.runtime))
+    expect(names).toEqual(new Set(['llama-server', 'whisper-server']))
+    for (const r of catalog.runtimes) {
+      expect(r.url).toBe(
+        `https://github.com/ggml-org/${r.runtime === 'llama-server' ? 'llama.cpp' : 'whisper.cpp'}/releases/download/${r.release}/${r.filename}`,
+      )
+      expect(r.filename).toMatch(/-x64\.zip$/)
+      expect(r.sha256).toMatch(SHA256)
+      expect(Number.isInteger(r.bytes) && r.bytes > 1_000_000).toBe(true)
+    }
+    // Every runtime has a build any machine can run (the last fallback needs nothing).
+    for (const name of names) {
+      const list = catalog.runtimes.filter((r) => r.runtime === name)
+      expect(list[list.length - 1]!.requires).toBeNull()
+    }
+  })
+
+  test('v0_37 the Rust core reads these files rather than a copy', () => {
+    // Ownership, not value parity: the values are checked by Rust's own tests against
+    // the parsed JSON. This only fails if someone inlines a second copy.
+    const slotsRs = readFileSync(join(ROOT, 'apps', 'desktop', 'src-tauri', 'src', 'ai', 'slots.rs'), 'utf8')
+    const catalogRs = readFileSync(join(ROOT, 'apps', 'desktop', 'src-tauri', 'src', 'ai', 'catalog.rs'), 'utf8')
+    expect(slotsRs).toContain('packages/shared/ai-setup/whisper-turbo.json")')
+    expect(catalogRs).toContain('packages/shared/ai-setup/desktop-windows.json")')
+    expect(slotsRs).not.toContain(whisper.sha256)
   })
 })

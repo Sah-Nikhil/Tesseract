@@ -21,4 +21,10 @@ module.exports = {
   // from '../../packages/shared/src/tokens.ts'". Falling back to this app's
   // node_modules, which pins `@babel/runtime` for exactly this reason, fixes it.
   moduleDirectories: ['node_modules', '<rootDir>/node_modules'],
+  // v0.37.1 round 11: the tsconfig path aliases, for tests that load the production API client
+  // (`src/api/client-pairing.test.ts`), whose imports use them.
+  moduleNameMapper: {
+    '^@/(.*)$': '<rootDir>/src/$1',
+    '^@modules/(.*)$': '<rootDir>/modules/$1',
+  },
 };

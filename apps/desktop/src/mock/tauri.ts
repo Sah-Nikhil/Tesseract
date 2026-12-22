@@ -20,6 +20,10 @@
  */
 
 import type { NewObject, ObjectPatch } from "@tesseract/shared";
+import { normalizeDevanagari, parseOriginalColumn, spellingSuggestions } from "@tesseract/shared";
+
+/** v0.37.1 round 6: the mock Vault's learned spellings (newest first). */
+const learnedSpellings: { word: string; latin: string }[] = [];
 import * as vault from "./vault";
 import { contentHash } from "../lib/phoneEdits";
 import { drawingFingerprint as sharedFingerprint } from "../lib/drawingFingerprint";
@@ -545,6 +549,43 @@ const COMMANDS: Record<string, Handler> = {
     row.modifiedAt = vault.FIXED_NOW;
     return row;
   },
+  // v0.37.1 round 6: what `memo_spelling_suggestions` does for a memo nobody edited yet (the
+  // mock does not check that the words shown are the derived Latin).
+  memo_spelling_suggestions: (a) => {
+    // Read through `get_object`, so a spec that replaces it is seen here too.
+    const row = COMMANDS.get_object({ id: a.id }) as (Record<string, unknown> & { id: string }) | null;
+    const original = parseOriginalColumn(row?.transcriptOriginal);
+    if (!row || !original || row.transcriptBy === "user") return [];
+    return spellingSuggestions(original.text, (a.text as string).split(/\s+/).join(" "));
+  },
+  learn_spelling: (a) => {
+    const word = normalizeDevanagari(a.word as string);
+    const i = learnedSpellings.findIndex((s) => s.word === word);
+    if (i >= 0) learnedSpellings.splice(i, 1);
+    learnedSpellings.unshift({ word, latin: a.latin as string });
+    return null;
+  },
+  forget_spelling: (a) => {
+    const i = learnedSpellings.findIndex((s) => s.word === (a.word as string));
+    if (i >= 0) learnedSpellings.splice(i, 1);
+    return null;
+  },
+  list_learned_spellings: () => [...learnedSpellings],
+  // v0.37.1 round 4: what `set_transcript_view_core` does — the edit kept, the view chosen, the
+  // words shown in Devanagari (the mock does not track the script: a spec sets it).
+  set_transcript_view: (a) => {
+    const row = find(a.id as string) as (Record<string, unknown> & { id: string }) | undefined;
+    if (!row) throw new Error("this memo no longer exists");
+    row.transcriptView = a.view === "original" ? "original" : null;
+    row.modifiedAt = vault.FIXED_NOW;
+    return row;
+  },
+  // v0.37: the Rust queues a `transcribe` job; here nothing runs, the memo stays as it is.
+  transcribe_memo_again: (a) => {
+    const row = find(a.id as string);
+    if (!row || row.type !== "voice_memo") throw new Error("only a voice memo can be transcribed again");
+    return null;
+  },
   delete_object: (a) => {
     const row = find(a.id as string);
     if (row) row.deletedAt = vault.FIXED_NOW;
@@ -751,6 +792,9 @@ const COMMANDS: Record<string, Handler> = {
   download_llama_server: () => null,
   delete_model: () => null,
   cancel_download: () => null,
+  ai_setup_status: () => vault.AI_SETUP_STATUS,
+  start_ai_setup: () => ({ ...vault.AI_SETUP_STATUS, phase: "running", runTotal: vault.AI_SETUP_STATUS.remainingBytes }),
+  stop_ai_setup: () => ({ ...vault.AI_SETUP_STATUS, phase: "stopped" }),
   pending_jobs_count: () => 3,
   queue_summary: () => vault.QUEUE_ROWS,
   retry_failed_jobs: () => 1,

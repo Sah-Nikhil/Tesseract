@@ -13,6 +13,7 @@ import type { Attachment } from '@tesseract/shared';
 import { VAULT_ID_HEADER } from '@tesseract/shared';
 
 import { isTerminalAuthFailure, refusedByAnotherVault } from './pairing-payload';
+import { authHeaders } from './sync-compat';
 
 export interface TransferRequest {
   url: string;
@@ -30,8 +31,9 @@ export function attachmentUploadRequest(
   const objectId = encodeURIComponent(attachment.objectId);
   return {
     url: `${base}/attachments/${id}?objectId=${objectId}`,
+    // v0.37.1 round 10 (ADR-0059): with this phone's sync protocol, like every request.
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token),
       'Content-Type': attachment.mimeType || 'application/octet-stream',
     },
   };
@@ -41,7 +43,7 @@ export function attachmentUploadRequest(
 export function attachmentDownloadRequest(base: string, token: string, id: string): TransferRequest {
   return {
     url: `${base}/attachments/${encodeURIComponent(id)}`,
-    headers: { Authorization: `Bearer ${token}` },
+    headers: authHeaders(token),
   };
 }
 

@@ -43,6 +43,18 @@ export class DesktopUnreachableError extends Error {
   }
 }
 
+/**
+ * v0.37.1 round 11 (review of round 10, finding 2): the phone was re-paired (or unpaired) while
+ * this request was finding or using its route. Nothing more is sent under the previous pairing;
+ * the request ends like an unreachable desktop does (a sync run stops, its unsent rows keep
+ * `needs_push`), and the next request walks under the new pairing.
+ */
+export class PairingChangedError extends DesktopUnreachableError {
+  constructor(message = 'the pairing changed while this request was under way; nothing more was sent under the previous one') {
+    super(message);
+  }
+}
+
 export function isDesktopUnreachable(e: unknown): e is DesktopUnreachableError {
   return e instanceof DesktopUnreachableError;
 }

@@ -485,6 +485,70 @@ const MIGRATION_14: string[] = [`ALTER TABLE objects ADD COLUMN transcription_mo
 // desktop's timing run, by the pull).
 const MIGRATION_15: string[] = [`ALTER TABLE objects ADD COLUMN transcript_segments TEXT`];
 
+// v0.37 (ADR-0060): the languages the user had chosen when this voice memo was captured, as a
+// JSON array of codes (`["en","hi"]`, `db/speechLanguages.ts`). Fixed at capture for the same
+// reason as 14: a language change must not alter memos already waiting in the queue. Synced,
+// unlike 14: the push sends it so the desktop finalises the memo in the same languages
+// (the desktop's migration 0034). Nullable, no CHECK, no backfill: NULL reads as English,
+// which is what every older memo was transcribed in.
+const MIGRATION_16: string[] = [`ALTER TABLE objects ADD COLUMN speech_languages TEXT`];
+
+// v0.37 (review of 2026-12-09, N-a): when the words of a 'user' transcript were last edited
+// (epoch ms): set by this phone's edit (`EDIT_TRANSCRIPT_SQL`) and by a pull to the desktop's
+// `transcriptVersion` (`PULL_TRANSCRIPT_EDITED_AT_SQL`). Pushed as `transcriptVersion` with a
+// 'user' transcript, so the desktop keeps its own later edit of the words when a later rename
+// or pin here carries older words. Nullable. NULL sends nothing, which is the old whole-row rule.
+//
+// Backfill (review of 2026-12-09 round 5, N1): a memo already edited here before this column,
+// with nothing left to push, takes its `modified_at` as the words' version. For such a row that
+// value is one both devices already share (the last pull, or an acknowledged push), and any later
+// desktop edit is stamped above it, so the desktop keeps that newer edit. A row with an unpushed
+// change stays NULL (its `modified_at` may be a later rename's) and keeps the old rule.
+const MIGRATION_17: string[] = [
+  `ALTER TABLE objects ADD COLUMN transcript_edited_at INTEGER`,
+  `UPDATE objects SET transcript_edited_at = modified_at WHERE transcript_by = 'user' AND needs_push = 0`,
+];
+
+// v0.37.1 (ADR-0060, 2026-12-10): what the recognizer wrote, in its own script, for a voice memo
+// whose transcript held Devanagari — JSON `{"text", "segments"}`, the desktop's
+// `objects.transcript_original` (its migration 0028). `content` and `transcript_segments` then
+// show it in the Vault's Hindi script (`lib/hindi-script-store.ts`), and `rederiveTranscripts`
+// keeps them in line. Synced: pushed with the memo's transcript, pulled with the desktop's.
+// Nullable, no CHECK, no backfill (memos from before stay as they are).
+const MIGRATION_18: string[] = [`ALTER TABLE objects ADD COLUMN transcript_original TEXT`];
+
+// v0.37.1 round 3 (ADR-0060, 2026-12-12): personal romanizations — a Devanagari word and the
+// Latin spelling the user corrected it to, learned from a hand edit here or pulled from the
+// desktop (its migration 0029, `GET`/`PUT /romanize-overrides`). `needs_push` marks one learned
+// here and not yet sent. Applied by every derivation (`lib/hindi-transcript.ts`).
+const MIGRATION_19: string[] = [
+  `CREATE TABLE romanize_overrides (
+    word TEXT PRIMARY KEY,
+    latin TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    needs_push INTEGER NOT NULL DEFAULT 0
+  )`,
+];
+
+// v0.37.1 round 4 (ADR-0060, 2026-12-12): the user's edit kept beside the original
+// (`transcript_user_edit`, set by every hand edit) and which of the two the memo shows
+// (`transcript_view`: NULL = the edit, 'original'; a synced user choice). The desktop's migration
+// 0030. Nullable, no backfill: an older edit is copied the first time its original is shown.
+const MIGRATION_20: string[] = [
+  `ALTER TABLE objects ADD COLUMN transcript_user_edit TEXT`,
+  `ALTER TABLE objects ADD COLUMN transcript_view TEXT`,
+];
+
+// v0.37.1 round 6 (ADR-0060, 2026-12-13): a learned spelling can be deleted, and the delete
+// syncs: `deleted = 1` is a tombstone that wins newest-first per word like a spelling (the
+// desktop's migration 0031). Read only when 0.
+const MIGRATION_21: string[] = [`ALTER TABLE romanize_overrides ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`];
+
+// v0.37.1 round 8 (ADR-0060, 2026-12-13): an original that no longer matches the memo's words is
+// kept and marked stale (never deleted because of what a peer sent); nothing derives from it
+// while marked. The desktop's migration 0032. Not stale by default.
+const MIGRATION_22: string[] = [`ALTER TABLE objects ADD COLUMN transcript_original_stale INTEGER NOT NULL DEFAULT 0`];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -501,4 +565,11 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [13, MIGRATION_13],
   [14, MIGRATION_14],
   [15, MIGRATION_15],
+  [16, MIGRATION_16],
+  [17, MIGRATION_17],
+  [18, MIGRATION_18],
+  [19, MIGRATION_19],
+  [20, MIGRATION_20],
+  [21, MIGRATION_21],
+  [22, MIGRATION_22],
 ];

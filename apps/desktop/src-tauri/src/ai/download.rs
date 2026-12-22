@@ -1,12 +1,33 @@
 //! Model download manager (v0.5 D9): streamed HuggingFace downloads with `.part`
-//! resume via Range, optional sha256 verification (when pinned in the registry),
-//! atomic rename into the slot path, and progress events to the UI.
+//! resume via Range, sha256 verification, atomic rename into the slot path, and
+//! progress events to the UI.
+//!
+//! One-tap AI setup (2026-12-05) made this the single download path for both the
+//! per-row Settings buttons and the app-lifetime installer (`ai::setup`):
+//!
+//! * **Every file is verified before use.** Each recommended model and both runtime
+//!   archives carry an exact size and sha256 (`slots.rs`, `ai::catalog`). A staged
+//!   `.part` is checked for size, then hashed, and only then renamed into place or
+//!   unzipped. A short file is kept so the next attempt resumes it; a long or
+//!   mismatching one is deleted.
+//! * **Runtimes come from pinned releases**, not "the newest nightly". The release
+//!   walkers (`pick_llama_asset`, `pick_whisper_asset`, v0.28/v0.28.3) are gone with
+//!   that: a pinned URL has no listing to misread.
+//! * **One writer per file, and none during an AI-folder move** (`AiFileLocks`). Two
+//!   downloads of one model used to append to the same `.part`, and a folder move
+//!   during a download copied a half-written file and then lost the rest.
+//! * **A stalled connection gives up** after `STALL_SECS` without a byte, and Stop is
+//!   seen within a second even while nothing arrives.
 
-use crate::ai::slots::{self, Slot};
+use crate::ai::catalog;
+use crate::ai::slots::{self, FileSpec, ModelSpec, Slot};
 use futures_util::StreamExt;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::io::{Seek, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Serialize, Clone)]
@@ -25,10 +46,113 @@ fn emit(app: &AppHandle, p: DownloadProgress) {
     let _ = app.emit("model-download-progress", p);
 }
 
+/// The progress-channel key of a runtime: `slot = "server"`, `modelId` = the runtime.
+pub const SERVER_SLOT: &str = "server";
+
+/// How long a download may go without receiving a byte before it fails. The file is
+/// kept, so the retry resumes where it stopped.
+const STALL_SECS: u64 = 60;
+
+// ---------------------------------------------------------------------------
+// One writer per file
+// ---------------------------------------------------------------------------
+
+/// Who is writing under the AI folder right now (one-tap AI setup).
+///
+/// `downloads` holds `"{slot}:{model_id}"` keys (the cancel keys, so a row's Stop and
+/// its lock name the same thing) plus `SETUP_RUN_KEY` while the installer runs.
+/// `moving` is set for the whole of `vault::set_ai_data_dir`. One mutex holds both so
+/// "is anything downloading?" and "start moving" cannot interleave.
+#[derive(Default)]
+pub struct AiFileLocks {
+    downloads: HashSet<String>,
+    moving: bool,
+}
+
+/// Held by the installer for its whole run, so a folder move cannot slip in between
+/// two of its downloads.
+pub const SETUP_RUN_KEY: &str = "setup:run";
+
+impl AiFileLocks {
+    pub(crate) fn try_download(&mut self, key: &str) -> Result<(), String> {
+        if self.moving {
+            return Err("the AI folder is being moved — try again when it has finished".into());
+        }
+        if !self.downloads.insert(key.to_string()) {
+            return Err(format!("{key} is already downloading"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn try_move(&mut self) -> Result<(), String> {
+        if self.moving {
+            return Err("the AI folder is already being moved".into());
+        }
+        if !self.downloads.is_empty() {
+            return Err("a model download is running — stop it or let it finish, then move the folder".into());
+        }
+        self.moving = true;
+        Ok(())
+    }
+
+    pub(crate) fn is_downloading(&self, key: &str) -> bool {
+        self.downloads.contains(key)
+    }
+}
+
+/// Releases its download key on drop, on every exit path (the `FlagGuard` lesson).
+pub(crate) struct DownloadClaim {
+    app: AppHandle,
+    key: String,
+}
+
+impl Drop for DownloadClaim {
+    fn drop(&mut self) {
+        if let Ok(mut l) = self.app.state::<crate::vault::AppState>().ai_files.lock() {
+            l.downloads.remove(&self.key);
+        }
+    }
+}
+
+pub(crate) fn claim_download(app: &AppHandle, key: &str) -> Result<DownloadClaim, String> {
+    app.state::<crate::vault::AppState>()
+        .ai_files
+        .lock()
+        .unwrap()
+        .try_download(key)?;
+    Ok(DownloadClaim { app: app.clone(), key: key.to_string() })
+}
+
+pub(crate) fn is_downloading(app: &AppHandle, key: &str) -> bool {
+    app.state::<crate::vault::AppState>().ai_files.lock().unwrap().is_downloading(key)
+}
+
+/// Held by `vault::set_ai_data_dir` for the whole move.
+pub(crate) struct MoveClaim {
+    app: AppHandle,
+}
+
+impl Drop for MoveClaim {
+    fn drop(&mut self) {
+        if let Ok(mut l) = self.app.state::<crate::vault::AppState>().ai_files.lock() {
+            l.moving = false;
+        }
+    }
+}
+
+pub(crate) fn claim_move(app: &AppHandle) -> Result<MoveClaim, String> {
+    app.state::<crate::vault::AppState>().ai_files.lock().unwrap().try_move()?;
+    Ok(MoveClaim { app: app.clone() })
+}
+
+// ---------------------------------------------------------------------------
+// Cancel flags
+// ---------------------------------------------------------------------------
+
 /// Check-and-clear this download's abort flag. `cancel_download` sets it; the
-/// streaming loop drains it every chunk so a stale abort from an earlier run
-/// can't cancel a fresh re-download of the same model. Returns true if the user
-/// asked to abort since the last check.
+/// streaming loop drains it so a stale abort from an earlier run can't cancel a fresh
+/// re-download of the same model. Returns true if the user asked to abort since the
+/// last check.
 fn take_cancel(app: &AppHandle, key: &str) -> bool {
     app.state::<crate::vault::AppState>()
         .cancel_downloads
@@ -37,10 +161,20 @@ fn take_cancel(app: &AppHandle, key: &str) -> bool {
         .remove(key)
 }
 
-/// User pressed Abort on a downloading model (or the llama-server binary). Sets a
-/// flag the in-flight `download_model` / `download_llama_server` loop reads on its
-/// next chunk — it then discards the partial file and returns an "aborted" error.
-/// No-op if nothing is currently downloading that key.
+/// Drop a stale abort flag. The installer calls this *before* it names the item as
+/// current, so a Stop pressed after that point is never cleared by mistake.
+pub(crate) fn clear_cancel(app: &AppHandle, key: &str) {
+    take_cancel(app, key);
+}
+
+/// A download the user stopped fails with "download of <file> aborted".
+pub(crate) fn is_aborted(err: &str) -> bool {
+    err.contains(" aborted")
+}
+
+/// User pressed Abort on a downloading model (or a runtime). Sets a flag the
+/// in-flight download reads within a second — it then stops and returns an
+/// "aborted" error. No-op if nothing is currently downloading that key.
 #[tauri::command]
 pub fn cancel_download(app: AppHandle, slot: String, model_id: String) {
     app.state::<crate::vault::AppState>()
@@ -50,18 +184,269 @@ pub fn cancel_download(app: AppHandle, slot: String, model_id: String) {
         .insert(format!("{slot}:{model_id}"));
 }
 
-/// Download every file of a registry model into its slot dir. Long-running command;
-/// the frontend fires it and watches `model-download-progress` events.
-#[tauri::command]
-pub async fn download_model(app: AppHandle, slot: String, model_id: String) -> Result<(), String> {
-    let slot_e = Slot::from_str(&slot).ok_or("unknown slot")?;
-    let spec = slots::find_model(slot_e, &model_id).ok_or("unknown model id")?;
-    let dir = crate::ai::slot_dir(&app, slot_e)?;
+// ---------------------------------------------------------------------------
+// Fetch and verify
+// ---------------------------------------------------------------------------
+
+/// What a Stop does to the partial file. The per-row buttons have always discarded
+/// it; the installer keeps it, because its Resume is the point of keeping it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OnCancel {
+    Discard,
+    Keep,
+}
+
+/// Which cancel flag stops a download, and what a stop does to its partial file.
+#[derive(Clone, Copy)]
+struct StopRule<'a> {
+    key: &'a str,
+    on_cancel: OnCancel,
+}
+
+/// What the installer hears while a file downloads.
+#[derive(Clone, Copy)]
+pub(crate) enum Progress {
+    Bytes { downloaded: u64, total: u64 },
+    Verifying,
+}
+
+pub(crate) type ProgressFn<'a> = &'a (dyn Fn(Progress) + Send + Sync);
+
+pub(crate) fn no_progress(_: Progress) {}
+
+/// What a downloaded file must be.
+#[derive(Clone, Copy)]
+pub(crate) struct Expected<'a> {
+    pub bytes: Option<u64>,
+    pub sha256: Option<&'a str>,
+}
+
+impl<'a> Expected<'a> {
+    fn of(f: &'a FileSpec) -> Self {
+        Self { bytes: f.bytes, sha256: f.sha256 }
+    }
+}
+
+/// Labels for the `model-download-progress` events of one file.
+struct Channel<'a> {
+    slot: &'a str,
+    model_id: &'a str,
+    file: &'a str,
+}
+
+impl Channel<'_> {
+    fn send(&self, app: &AppHandle, downloaded: u64, total: u64, done: bool, error: Option<String>) {
+        emit(app, DownloadProgress {
+            slot: self.slot.into(),
+            model_id: self.model_id.into(),
+            file: self.file.into(),
+            downloaded,
+            total,
+            done,
+            error,
+        });
+    }
+}
+
+/// Bytes still to fetch for a file whose `.part` holds `partial` bytes.
+pub(crate) fn remaining_bytes(expected_total: u64, partial: u64) -> u64 {
+    if partial > expected_total {
+        expected_total // an oversized partial is discarded and fetched again
+    } else {
+        expected_total - partial
+    }
+}
+
+pub(crate) fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Check a staged file against what it must be.
+///
+/// Short ⇒ an error that **keeps** the file, so the next attempt resumes it (a
+/// connection that closed early is not corruption). Long, or a sha256 mismatch ⇒ the
+/// file is deleted, because resuming it would only extend a wrong file.
+pub(crate) fn verify_staged(path: &Path, expected: Expected<'_>, name: &str) -> Result<(), String> {
+    let len = file_len(path);
+    if let Some(want) = expected.bytes {
+        if len < want {
+            return Err(format!(
+                "{name}: download incomplete ({len} of {want} bytes) — retry to resume it"
+            ));
+        }
+        if len > want {
+            std::fs::remove_file(path).ok();
+            return Err(format!("{name}: download is larger than expected ({len} > {want} bytes), removed"));
+        }
+    }
+    if let Some(want) = expected.sha256 {
+        let actual = sha256_file(path)?;
+        if !actual.eq_ignore_ascii_case(want) {
+            std::fs::remove_file(path).ok();
+            return Err(format!("{name}: sha256 mismatch (corrupt download, removed)"));
+        }
+    }
+    Ok(())
+}
+
+/// Stream `url` into `part`, resuming from whatever `part` already holds.
+///
+/// Returns once the server has sent everything it is going to send; the caller then
+/// runs `verify_staged`. A partial that already has the expected size is not fetched
+/// again (it was complete when the last attempt stopped, before its hash).
+async fn fetch_to_part(
+    app: &AppHandle,
+    ch: &Channel<'_>,
+    url: &str,
+    part: &Path,
+    expected: Expected<'_>,
+    stop: StopRule<'_>,
+    progress: ProgressFn<'_>,
+) -> Result<(), String> {
+    let StopRule { key: cancel_key, on_cancel } = stop;
+    let mut existing = file_len(part);
+    if let Some(want) = expected.bytes {
+        if existing == want {
+            return Ok(());
+        }
+        if existing > want {
+            std::fs::remove_file(part).ok();
+            existing = 0;
+        }
+    }
+
+    let client = reqwest::Client::new();
+    let mut req = client.get(url).header("User-Agent", "tesseract-fetch");
+    if existing > 0 {
+        req = req.header("Range", format!("bytes={existing}-"));
+    }
+    let resp = req.send().await.map_err(|e| format!("{}: {e}", ch.file))?;
+    let status = resp.status();
+    if status.as_u16() == 416 {
+        // The server says the range starts past the end: whatever is on disk is not a
+        // prefix of this file. Start again rather than fail every retry the same way.
+        std::fs::remove_file(part).ok();
+        let msg = format!("{}: the partial download did not match the server's file and was removed — retry", ch.file);
+        ch.send(app, 0, 0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+    if !status.is_success() {
+        let msg = format!("download of {} failed: HTTP {status}", ch.file);
+        ch.send(app, 0, 0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+    // 206 ⇒ server honored the Range; 200 ⇒ restart from zero.
+    let resumed = status.as_u16() == 206;
+    let mut downloaded = if resumed { existing } else { 0 };
+    let total = expected
+        .bytes
+        .unwrap_or_else(|| resp.content_length().unwrap_or(0) + if resumed { existing } else { 0 });
+
+    // truncate(false): the resumed/not-resumed branches below handle truncation
+    // themselves (seek-to-end to append vs. explicit set_len(0)).
+    if let Some(parent) = part.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(part)
+        .map_err(|e| e.to_string())?;
+    if resumed {
+        file.seek(std::io::SeekFrom::End(0)).map_err(|e| e.to_string())?;
+    } else {
+        file.set_len(0).map_err(|e| e.to_string())?;
+    }
+
+    let mut stream = resp.bytes_stream();
+    let mut last_emit = Instant::now();
+    let mut last_byte = Instant::now();
+    loop {
+        if take_cancel(app, cancel_key) {
+            drop(file);
+            if on_cancel == OnCancel::Discard {
+                std::fs::remove_file(part).ok();
+            }
+            let msg = format!("download of {} aborted", ch.file);
+            ch.send(app, downloaded, total, false, Some(msg.clone()));
+            return Err(msg);
+        }
+        // Wait at most a second, so a Stop is seen even while nothing arrives.
+        let next = match tokio::time::timeout(Duration::from_secs(1), stream.next()).await {
+            Err(_) => {
+                if last_byte.elapsed() > Duration::from_secs(STALL_SECS) {
+                    let msg = format!(
+                        "download of {} stalled: nothing received for {STALL_SECS} s — retry to resume it",
+                        ch.file
+                    );
+                    ch.send(app, downloaded, total, false, Some(msg.clone()));
+                    return Err(msg);
+                }
+                continue;
+            }
+            Ok(None) => break,
+            Ok(Some(chunk)) => chunk,
+        };
+        let chunk = match next {
+            Ok(c) => c,
+            Err(e) => {
+                // The partial stays: a dropped connection is what Resume is for.
+                let msg = format!("download of {} was interrupted: {e}", ch.file);
+                ch.send(app, downloaded, total, false, Some(msg.clone()));
+                return Err(msg);
+            }
+        };
+        last_byte = Instant::now();
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        downloaded += chunk.len() as u64;
+        if last_emit.elapsed().as_millis() > 250 {
+            last_emit = Instant::now();
+            ch.send(app, downloaded, total, false, None);
+            progress(Progress::Bytes { downloaded, total });
+        }
+    }
+    file.flush().map_err(|e| e.to_string())?;
+    drop(file);
+    progress(Progress::Bytes { downloaded, total });
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+/// Bytes still to download for `spec` into `dir`, counting what each `.part` holds.
+pub(crate) fn model_remaining(dir: &Path, spec: &ModelSpec) -> u64 {
+    let n = spec.files.len().max(1) as u64;
+    spec.files
+        .iter()
+        .filter(|f| !dir.join(f.filename).exists())
+        .map(|f| {
+            let total = f.bytes.unwrap_or(spec.size_mb * 1_000_000 / n);
+            remaining_bytes(total, file_len(&dir.join(format!("{}.part", f.filename))))
+        })
+        .sum()
+}
+
+/// Download every missing file of a registry model into its slot dir, verified.
+/// Shared by the per-row button (`download_model`) and the installer.
+pub(crate) async fn install_model(
+    app: &AppHandle,
+    slot: Slot,
+    spec: &'static ModelSpec,
+    on_cancel: OnCancel,
+    progress: ProgressFn<'_>,
+) -> Result<(), String> {
+    let slot_name = slot.dir_name();
+    let cancel_key = format!("{slot_name}:{}", spec.id);
+    let _claim = claim_download(app, &cancel_key)?;
+    let dir = crate::ai::slot_dir(app, slot)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
-    // Disk-space preflight: need remaining bytes + 10% headroom (approximate).
+    // Disk-space preflight: what is left to fetch, plus 10% headroom.
     let free = free_space_bytes(&dir);
-    let need = (spec.size_mb * 1024 * 1024) as f64 * 1.1;
+    let need = model_remaining(&dir, spec) as f64 * 1.1;
     if (free as f64) < need {
         return Err(format!(
             "not enough disk space: need ~{} MB free, have {} MB",
@@ -71,256 +456,177 @@ pub async fn download_model(app: AppHandle, slot: String, model_id: String) -> R
     }
 
     // Clear any abort flag left over from a previous (aborted) attempt so it can't
-    // cancel this fresh download before it starts.
-    let cancel_key = format!("{slot}:{model_id}");
-    take_cancel(&app, &cancel_key);
+    // cancel this fresh download before it starts. The installer (`Keep`) clears it
+    // itself, earlier — see `clear_cancel`.
+    if on_cancel == OnCancel::Discard {
+        take_cancel(app, &cancel_key);
+    }
 
-    let client = reqwest::Client::new();
+    let mut offset = 0u64; // bytes of this model's earlier files, for cumulative progress
     for f in spec.files {
+        let file_bytes = f.bytes.unwrap_or(0);
         let final_path = dir.join(f.filename);
         if final_path.exists() {
+            offset += file_bytes;
             continue; // already downloaded (e.g. resumed session)
         }
         let part_path = dir.join(format!("{}.part", f.filename));
-        let existing = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-
-        let mut req = client.get(f.url);
-        if existing > 0 {
-            req = req.header("Range", format!("bytes={existing}-"));
-        }
-        let resp = req.send().await.map_err(|e| e.to_string())?;
-        let status = resp.status();
-        if !status.is_success() {
-            let msg = format!("download of {} failed: HTTP {status}", f.filename);
-            emit(&app, DownloadProgress {
-                slot: slot.clone(), model_id: model_id.clone(), file: f.filename.into(),
-                downloaded: 0, total: 0, done: false, error: Some(msg.clone()),
-            });
+        let ch = Channel { slot: slot_name, model_id: spec.id, file: f.filename };
+        let base = offset;
+        let cumulative = move |p: Progress| match p {
+            Progress::Bytes { downloaded, total } => progress(Progress::Bytes { downloaded: base + downloaded, total }),
+            other => progress(other),
+        };
+        let stop = StopRule { key: &cancel_key, on_cancel };
+        fetch_to_part(app, &ch, f.url, &part_path, Expected::of(f), stop, &cumulative).await?;
+        offset += file_bytes;
+        progress(Progress::Verifying);
+        if let Err(msg) = verify_staged(&part_path, Expected::of(f), f.filename) {
+            ch.send(app, 0, 0, false, Some(msg.clone()));
             return Err(msg);
         }
-        // 206 ⇒ server honored the Range; 200 ⇒ restart from zero.
-        let resumed = status.as_u16() == 206;
-        let mut downloaded = if resumed { existing } else { 0 };
-        let total = resp.content_length().unwrap_or(0) + if resumed { existing } else { 0 };
-
-        // truncate(false): the resumed/not-resumed branches below handle
-        // truncation themselves (seek-to-end to append vs. explicit set_len(0)),
-        // so opening must not truncate unconditionally.
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(&part_path)
-            .map_err(|e| e.to_string())?;
-        if resumed {
-            file.seek(std::io::SeekFrom::End(0)).map_err(|e| e.to_string())?;
-        } else {
-            file.set_len(0).map_err(|e| e.to_string())?;
-        }
-
-        let mut stream = resp.bytes_stream();
-        let mut last_emit = std::time::Instant::now();
-        while let Some(chunk) = stream.next().await {
-            if take_cancel(&app, &cancel_key) {
-                drop(file);
-                std::fs::remove_file(&part_path).ok(); // discard the partial
-                let msg = format!("download of {} aborted", f.filename);
-                emit(&app, DownloadProgress {
-                    slot: slot.clone(), model_id: model_id.clone(), file: f.filename.into(),
-                    downloaded, total, done: false, error: Some(msg.clone()),
-                });
-                return Err(msg);
-            }
-            let chunk = chunk.map_err(|e| e.to_string())?;
-            file.write_all(&chunk).map_err(|e| e.to_string())?;
-            downloaded += chunk.len() as u64;
-            if last_emit.elapsed().as_millis() > 250 {
-                last_emit = std::time::Instant::now();
-                emit(&app, DownloadProgress {
-                    slot: slot.clone(), model_id: model_id.clone(), file: f.filename.into(),
-                    downloaded, total, done: false, error: None,
-                });
-            }
-        }
-        drop(file);
-
-        if let Some(expected) = f.sha256 {
-            let actual = sha256_file(&part_path)?;
-            if !actual.eq_ignore_ascii_case(expected) {
-                std::fs::remove_file(&part_path).ok();
-                return Err(format!("{}: sha256 mismatch (corrupt download, removed)", f.filename));
-            }
-        }
         std::fs::rename(&part_path, &final_path).map_err(|e| e.to_string())?;
-        emit(&app, DownloadProgress {
-            slot: slot.clone(), model_id: model_id.clone(), file: f.filename.into(),
-            downloaded, total, done: true, error: None,
-        });
+        let size = file_len(&final_path);
+        ch.send(app, size, size, true, None);
     }
+    drop(_claim);
+    crate::jobs::wake_ready_jobs(app);
+    Ok(())
+}
+
+/// Download every file of a registry model into its slot dir. Long-running command;
+/// the frontend fires it and watches `model-download-progress` events.
+#[tauri::command]
+pub async fn download_model(app: AppHandle, slot: String, model_id: String) -> Result<(), String> {
+    let slot_e = Slot::from_str(&slot).ok_or("unknown slot")?;
+    let spec = slots::find_model(slot_e, &model_id).ok_or("unknown model id")?;
+    install_model(&app, slot_e, spec, OnCancel::Discard, &no_progress).await
+}
+
+// ---------------------------------------------------------------------------
+// Runtimes
+// ---------------------------------------------------------------------------
+
+/// Whether `runtime` (`catalog::LLAMA_RUNTIME` / `WHISPER_RUNTIME`) already resolves —
+/// bundled, previously downloaded, or a legacy flat install.
+pub(crate) fn runtime_present(app: &AppHandle, runtime: &str) -> bool {
+    match runtime {
+        catalog::LLAMA_RUNTIME => crate::models_host::llama_server_path(app).is_some(),
+        catalog::WHISPER_RUNTIME => crate::models_host::whisper_server_path(app).is_some(),
+        _ => false,
+    }
+}
+
+/// Where a runtime archive is staged: `{ai_root}/bin/.downloads/<asset>.part`. Under the
+/// AI folder rather than the temp dir so a stopped download survives a relaunch and
+/// resumes, and on the same volume as the directory it unpacks into.
+pub(crate) fn runtime_part_path(app: &AppHandle, asset: &catalog::RuntimeAsset) -> Result<PathBuf, String> {
+    Ok(crate::vault::ai_root(app)?
+        .join("bin")
+        .join(".downloads")
+        .join(format!("{}.part", asset.filename)))
+}
+
+/// The archive this machine gets for `runtime`.
+pub(crate) fn runtime_asset_for_machine(runtime: &str) -> Result<&'static catalog::RuntimeAsset, String> {
+    catalog::runtime_asset(runtime, has_nvidia_gpu()).ok_or_else(|| format!("no pinned Windows build for {runtime}"))
+}
+
+/// Fetch, verify and unpack a runtime from its pinned archive. Shared by the two
+/// per-row buttons and the installer.
+pub(crate) async fn install_runtime(
+    app: &AppHandle,
+    runtime: &'static str,
+    on_cancel: OnCancel,
+    progress: ProgressFn<'_>,
+) -> Result<(), String> {
+    let cancel_key = format!("{SERVER_SLOT}:{runtime}");
+    let _claim = claim_download(app, &cancel_key)?;
+
+    // Already present (bundled or previously downloaded) — nothing to do.
+    if runtime_present(app, runtime) {
+        Channel { slot: SERVER_SLOT, model_id: runtime, file: runtime }.send(app, 1, 1, true, None);
+        return Ok(());
+    }
+
+    let (dest, server_bin) = match runtime {
+        catalog::LLAMA_RUNTIME => (
+            crate::models_host::llama_server_runtime_dir(app),
+            crate::sync::config::LLAMA_SERVER_BIN,
+        ),
+        catalog::WHISPER_RUNTIME => (
+            crate::models_host::whisper_server_runtime_dir(app),
+            crate::sync::config::WHISPER_SERVER_BIN,
+        ),
+        other => return Err(format!("unknown runtime {other}")),
+    };
+    let dest = dest.ok_or("could not resolve app data dir")?;
+    let asset = runtime_asset_for_machine(runtime)?;
+    let ch = Channel { slot: SERVER_SLOT, model_id: runtime, file: &asset.filename };
+    let part = runtime_part_path(app, asset)?;
+    let expected = Expected { bytes: Some(asset.bytes), sha256: Some(&asset.sha256) };
+
+    // Disk: the archive, plus what it unpacks to (measured at under 3× the zip).
+    let free = free_space_bytes(part.parent().unwrap_or(&dest));
+    let need = remaining_bytes(asset.bytes, file_len(&part)) + asset.bytes * 3;
+    if free < need {
+        let msg = format!(
+            "not enough disk space: need ~{} MB free, have {} MB",
+            need / 1_048_576,
+            free / 1_048_576
+        );
+        ch.send(app, 0, 0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+
+    if on_cancel == OnCancel::Discard {
+        take_cancel(app, &cancel_key);
+    }
+    let stop = StopRule { key: &cancel_key, on_cancel };
+    fetch_to_part(app, &ch, &asset.url, &part, expected, stop, progress).await?;
+    progress(Progress::Verifying);
+    if let Err(msg) = verify_staged(&part, expected, &asset.filename) {
+        ch.send(app, 0, 0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+
+    // Every DLL, not just the obvious ones: whisper's build ships nine
+    // per-microarchitecture `ggml-cpu-*.dll` variants and picks one at runtime. Each
+    // server unpacks into its own directory (v0.28.1) through a staging swap.
+    std::fs::create_dir_all(dest.parent().unwrap_or(&dest)).map_err(|e| e.to_string())?;
+    let outcome = extract_server_zip(&part, &dest, server_bin);
+    if let Err(msg) = outcome {
+        ch.send(app, 0, 0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+    std::fs::remove_file(&part).ok();
+
+    if !runtime_present(app, runtime) {
+        let msg = format!("{runtime} was extracted but cannot be resolved afterwards");
+        ch.send(app, 0, 0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+    ch.send(app, asset.bytes, asset.bytes, true, None);
+    drop(_claim);
+    crate::jobs::wake_ready_jobs(app);
     Ok(())
 }
 
 /// Fetch the llama.cpp llama-server binary at runtime — the in-app equivalent of
-/// `scripts/fetch-llama-server.ps1`, so a fresh install can get every AI slot
-/// running from the Settings "Download all" button without touching PowerShell.
-/// Downloads the latest release's Windows Vulkan build, extracts llama-server.exe
-/// + its DLLs into {app_data}/bin. Emits progress on the same channel models use,
-/// keyed slot="server", modelId="llama-server".
+/// `scripts/fetch-llama-server.ps1`. Since one-tap AI setup it installs the pinned,
+/// hash-checked Vulkan build from `ai::catalog`. Progress is keyed
+/// slot="server", modelId="llama-server".
 #[tauri::command]
 pub async fn download_llama_server(app: AppHandle) -> Result<(), String> {
-    const SLOT: &str = "server";
-    const MODEL_ID: &str = "llama-server";
-    let emit_err = |app: &AppHandle, file: &str, msg: String| {
-        emit(app, DownloadProgress {
-            slot: SLOT.into(), model_id: MODEL_ID.into(), file: file.into(),
-            downloaded: 0, total: 0, done: false, error: Some(msg),
-        });
-    };
-
-    // Already present (bundled or previously downloaded) — nothing to do.
-    if crate::models_host::llama_server_path(&app).is_some() {
-        emit(&app, DownloadProgress {
-            slot: SLOT.into(), model_id: MODEL_ID.into(), file: "llama-server".into(),
-            downloaded: 1, total: 1, done: true, error: None,
-        });
-        return Ok(());
-    }
-
-    let dest = crate::models_host::llama_server_runtime_dir(&app)
-        .ok_or("could not resolve app data dir")?;
-    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-
-    // Clear a stale abort flag from a previous attempt (see download_model).
-    let cancel_key = format!("{SLOT}:{MODEL_ID}");
-    take_cancel(&app, &cancel_key);
-
-    let client = reqwest::Client::new();
-
-    // GitHub API requires a User-Agent. `/releases`, not `/releases/latest` — see
-    // `pick_llama_asset` (v0.28.3: latest is a semver tag carrying no Windows build).
-    let releases: serde_json::Value = client
-        .get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20")
-        .header("User-Agent", "tesseract-fetch")
-        .send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?
-        .json().await.map_err(|e| e.to_string())?;
-
-    let (_tag, asset_name, url) = pick_llama_asset(&releases, LLAMA_ASSETS).ok_or_else(|| {
-        format!(
-            "no Windows llama-server build in the 20 most recent llama.cpp releases              (looked for {})",
-            LLAMA_ASSETS.join(", ")
-        )
-    })?;
-
-    // Stream the zip to a temp file (zip extraction needs Read+Seek).
-    let zip_path = std::env::temp_dir().join(&asset_name);
-    let resp = client.get(&url).header("User-Agent", "tesseract-fetch")
-        .send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        let msg = format!("llama-server download failed: HTTP {}", resp.status());
-        emit_err(&app, &asset_name, msg.clone());
-        return Err(msg);
-    }
-    let total = resp.content_length().unwrap_or(0);
-    let mut downloaded = 0u64;
-    let mut file = std::fs::File::create(&zip_path).map_err(|e| e.to_string())?;
-    let mut stream = resp.bytes_stream();
-    let mut last_emit = std::time::Instant::now();
-    while let Some(chunk) = stream.next().await {
-        if take_cancel(&app, &cancel_key) {
-            drop(file);
-            std::fs::remove_file(&zip_path).ok(); // discard the partial
-            let msg = "llama-server download aborted".to_string();
-            emit_err(&app, &asset_name, msg.clone());
-            return Err(msg);
-        }
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        file.write_all(&chunk).map_err(|e| e.to_string())?;
-        downloaded += chunk.len() as u64;
-        if last_emit.elapsed().as_millis() > 250 {
-            last_emit = std::time::Instant::now();
-            emit(&app, DownloadProgress {
-                slot: SLOT.into(), model_id: MODEL_ID.into(), file: asset_name.clone(),
-                downloaded, total, done: false, error: None,
-            });
-        }
-    }
-    drop(file);
-
-    // Extract llama-server.exe + every DLL (flattened) into the slot's own bin dir.
-    let outcome = extract_server_zip(&zip_path, &dest, crate::sync::config::LLAMA_SERVER_BIN);
-    std::fs::remove_file(&zip_path).ok();
-    if let Err(msg) = outcome {
-        emit_err(&app, &asset_name, msg.clone());
-        return Err(msg);
-    }
-
-    if crate::models_host::llama_server_path(&app).is_none() {
-        let msg = "llama-server was extracted but cannot be resolved afterwards".to_string();
-        emit_err(&app, &asset_name, msg.clone());
-        return Err(msg);
-    }
-    emit(&app, DownloadProgress {
-        slot: SLOT.into(), model_id: MODEL_ID.into(), file: asset_name,
-        downloaded: total.max(1), total: total.max(1), done: true, error: None,
-    });
-    Ok(())
+    install_runtime(&app, catalog::LLAMA_RUNTIME, OnCancel::Discard, &no_progress).await
 }
 
-/// llama.cpp's Windows asset names, best first — matched as **substrings**, because
-/// the build number is baked into the filename (`llama-b11099-bin-win-vulkan-x64.zip`)
-/// and so no exact name is stable across releases. That is the one way this differs
-/// from `pick_whisper_asset`, whose asset names are fixed.
-///
-/// Vulkan before CPU: it works on this project's reference GPU (an RTX 4060) without
-/// the CUDA toolkit installed, which is the same default `scripts/fetch-llama-server.ps1`
-/// uses. A machine that cannot run the Vulkan build falls through to the CPU one rather
-/// than failing outright.
-///
-/// **Every entry must end in `-x64`.** `arm64` variants of each backend exist on the
-/// same release (`llama-b11099-bin-win-cpu-arm64.zip`), and a substring that stopped at
-/// `bin-win-cpu` would match whichever came first in the listing. The `cudart-` archives
-/// are the CUDA *runtime*, not a server, and match none of these.
-const LLAMA_ASSETS: &[&str] = &["bin-win-vulkan-x64", "bin-win-cpu-x64"];
-
-/// Choose a release **and** an asset for llama-server from GitHub's `/releases` listing.
-///
-/// v0.28.3. This is the bug `pick_whisper_asset`'s own doc comment predicted in v0.28:
-/// *"Asking for `/releases/latest` the way `download_llama_server` does would therefore
-/// find nothing at all, forever, with a confusing error."* It was written down, applied
-/// to whisper.cpp, and not applied here — and then llama.cpp started publishing semver
-/// releases carrying no Windows builds. `/releases/latest` returns the newest
-/// **non-prerelease**, so on 2026-09-22 it returned `v0.4.1`: one asset, nothing for
-/// Windows. The download failed on its first lookup for every user, having already
-/// created an empty `bin/llama` on the way.
-///
-/// Walking the listing newest-first finds `b11099` immediately, with 33 assets.
-///
-/// Pure over the API's JSON for the same reason the whisper one is: the selection rule
-/// is the part most likely to be quietly wrong, and it cannot be tested through a
-/// network call.
-pub(crate) fn pick_llama_asset(
-    releases: &serde_json::Value,
-    wanted: &[&str],
-) -> Option<(String, String, String)> {
-    let list = releases.as_array()?;
-    for rel in list {
-        let tag = rel["tag_name"].as_str().unwrap_or("").to_string();
-        let Some(assets) = rel["assets"].as_array() else {
-            continue; // a release with no assets is not an error, it is just not ours
-        };
-        for want in wanted {
-            if let Some(a) = assets
-                .iter()
-                .find(|a| a["name"].as_str().is_some_and(|n| n.contains(want)))
-            {
-                let name = a["name"].as_str()?.to_string();
-                let url = a["browser_download_url"].as_str()?.to_string();
-                return Some((tag, name, url));
-            }
-        }
-    }
-    None
+/// Fetch whisper.cpp's `whisper-server` (v0.28, ADR-0044): the pinned cuBLAS build on
+/// an NVIDIA machine, the CPU build elsewhere. Progress is keyed
+/// slot="server", modelId="whisper-server".
+#[tauri::command]
+pub async fn download_whisper_server(app: AppHandle) -> Result<(), String> {
+    install_runtime(&app, catalog::WHISPER_RUNTIME, OnCancel::Discard, &no_progress).await
 }
 
 /// Extract `server_bin` and every `.dll` from `zip_path` into `dest`, flattened.
@@ -400,64 +706,21 @@ pub(crate) fn extract_server_zip(zip_path: &std::path::Path, dest: &std::path::P
     Ok(extracted)
 }
 
-/// v0.28 (ADR-0044): the asset names whisper.cpp publishes for Windows, best first.
-///
-/// **Not the same shape as llama.cpp's** and the difference is the whole reason this
-/// is a separate function rather than a parameter on the llama one:
-///
-/// * There is **no Vulkan build**. Acceleration on Windows is cuBLAS or nothing, so
-///   an NVIDIA machine wants `cublas` and everything else takes the CPU build.
-/// * `arm64` variants exist and must never be picked on x64 — `contains("x64")`
-///   alone is not enough, because `whisper-bin-win-cuda-13.4-arm64.zip` contains
-///   neither "x64" nor anything else that distinguishes it from what we want.
-///
-/// CUDA 12.4 before 11.8: a 40-series card needs the newer runtime, and an older
-/// card that cannot use it falls through to the CPU build rather than failing.
-const WHISPER_ASSETS_NVIDIA: &[&str] = &[
-    "whisper-cublas-12.4.0-bin-x64.zip",
-    "whisper-cublas-11.8.0-bin-x64.zip",
-    "whisper-bin-x64.zip",
-];
-const WHISPER_ASSETS_CPU: &[&str] = &["whisper-bin-x64.zip"];
-
-/// Choose a release **and** an asset from GitHub's `/releases` listing.
-///
-/// A pure function over the API's JSON, because the selection rule is the one thing
-/// here most likely to be quietly wrong: whisper.cpp's semver tags (`v1.9.4`,
-/// `v1.9.3`) carry **zero assets** — the Windows builds live only on the nightly
-/// `b####` tags. Asking for `/releases/latest` the way `download_llama_server` does
-/// would therefore find nothing at all, forever, with a confusing error.
-///
-/// So: walk the listing newest-first and take the first release that actually has
-/// one of `wanted`, preferring earlier entries in `wanted` within a single release.
-pub(crate) fn pick_whisper_asset(
-    releases: &serde_json::Value,
-    wanted: &[&str],
-) -> Option<(String, String, String)> {
-    let list = releases.as_array()?;
-    for rel in list {
-        let tag = rel["tag_name"].as_str().unwrap_or("").to_string();
-        let assets = rel["assets"].as_array()?;
-        for want in wanted {
-            if let Some(a) = assets
-                .iter()
-                .find(|a| a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(want)))
-            {
-                let url = a["browser_download_url"].as_str()?.to_string();
-                return Some((tag, (*want).to_string(), url));
-            }
-        }
-    }
-    None
-}
-
 /// Whether this machine has an NVIDIA GPU, and so wants the cuBLAS build.
 ///
 /// Deliberately crude — `nvidia-smi` on PATH. The cost of being wrong is small in
 /// one direction (we fetch the CPU build on a CUDA machine and transcription is
 /// slower) and only slightly worse in the other (the cuBLAS build refuses to start
 /// and the job says so), which does not justify linking a GPU-enumeration crate.
-fn has_nvidia_gpu() -> bool {
+///
+/// Asked once per run: the one-tap plan and each install read it, and the GPU does
+/// not change while the app is open.
+pub(crate) fn has_nvidia_gpu() -> bool {
+    static NVIDIA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NVIDIA.get_or_init(probe_nvidia_gpu)
+}
+
+fn probe_nvidia_gpu() -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -476,120 +739,22 @@ fn has_nvidia_gpu() -> bool {
     }
 }
 
-/// Fetch whisper.cpp's `whisper-server` at runtime — the audio slot's half of what
-/// `download_llama_server` does for the other four. Same progress channel, keyed
-/// slot="server", modelId="whisper-server".
-#[tauri::command]
-pub async fn download_whisper_server(app: AppHandle) -> Result<(), String> {
-    const SLOT: &str = "server";
-    const MODEL_ID: &str = "whisper-server";
-    let emit_err = |app: &AppHandle, file: &str, msg: String| {
-        emit(app, DownloadProgress {
-            slot: SLOT.into(), model_id: MODEL_ID.into(), file: file.into(),
-            downloaded: 0, total: 0, done: false, error: Some(msg),
-        });
-    };
-
-    if crate::models_host::whisper_server_path(&app).is_some() {
-        emit(&app, DownloadProgress {
-            slot: SLOT.into(), model_id: MODEL_ID.into(), file: MODEL_ID.into(),
-            downloaded: 1, total: 1, done: true, error: None,
-        });
-        return Ok(());
-    }
-
-    // v0.28.1: whisper's own directory, never llama's. Both archives carry ggml.dll,
-    // ggml-base.dll, llama.dll and nine ggml-cpu-*.dll built from different ggml
-    // commits, and the loop below keeps every .dll, so one flat directory meant the
-    // second download silently replaced the first server's core libraries.
-    let dest = crate::models_host::whisper_server_runtime_dir(&app)
-        .ok_or("could not resolve app data dir")?;
-    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-
-    let cancel_key = format!("{SLOT}:{MODEL_ID}");
-    take_cancel(&app, &cancel_key);
-
-    let client = reqwest::Client::new();
-
-    // `/releases`, not `/releases/latest` — see `pick_whisper_asset`.
-    let releases: serde_json::Value = client
-        .get("https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=20")
-        .header("User-Agent", "tesseract-fetch")
-        .send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?
-        .json().await.map_err(|e| e.to_string())?;
-
-    let wanted = if has_nvidia_gpu() { WHISPER_ASSETS_NVIDIA } else { WHISPER_ASSETS_CPU };
-    let (tag, asset_name, url) = pick_whisper_asset(&releases, wanted).ok_or_else(|| {
-        format!(
-            "no Windows whisper-server build in the 20 most recent whisper.cpp releases \
-             (looked for {})",
-            wanted.join(", ")
-        )
-    })?;
-
-    let zip_path = std::env::temp_dir().join(format!("{tag}-{asset_name}"));
-    let resp = client.get(&url).header("User-Agent", "tesseract-fetch")
-        .send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        let msg = format!("whisper-server download failed: HTTP {}", resp.status());
-        emit_err(&app, &asset_name, msg.clone());
-        return Err(msg);
-    }
-    let total = resp.content_length().unwrap_or(0);
-    let mut downloaded = 0u64;
-    let mut file = std::fs::File::create(&zip_path).map_err(|e| e.to_string())?;
-    let mut stream = resp.bytes_stream();
-    let mut last_emit = std::time::Instant::now();
-    while let Some(chunk) = stream.next().await {
-        if take_cancel(&app, &cancel_key) {
-            drop(file);
-            std::fs::remove_file(&zip_path).ok();
-            let msg = "whisper-server download aborted".to_string();
-            emit_err(&app, &asset_name, msg.clone());
-            return Err(msg);
-        }
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        file.write_all(&chunk).map_err(|e| e.to_string())?;
-        downloaded += chunk.len() as u64;
-        if last_emit.elapsed().as_millis() > 250 {
-            last_emit = std::time::Instant::now();
-            emit(&app, DownloadProgress {
-                slot: SLOT.into(), model_id: MODEL_ID.into(), file: asset_name.clone(),
-                downloaded, total, done: false, error: None,
-            });
-        }
-    }
-    drop(file);
-
-    // Every DLL, not just the obvious ones: the build ships nine per-microarchitecture
-    // `ggml-cpu-*.dll` variants and picks one at runtime (confirmed by running it —
-    // it loaded `ggml-cpu-cascadelake.dll`). Keeping only `whisper.dll` and `ggml.dll`
-    // would produce a binary that starts and then cannot find a backend. Taking all of
-    // them is also exactly why this must land in whisper's own directory (v0.28.1).
-    let outcome = extract_server_zip(&zip_path, &dest, crate::sync::config::WHISPER_SERVER_BIN);
-    std::fs::remove_file(&zip_path).ok();
-    if let Err(msg) = outcome {
-        emit_err(&app, &asset_name, msg.clone());
-        return Err(msg);
-    }
-
-    if crate::models_host::whisper_server_path(&app).is_none() {
-        let msg = "whisper-server was extracted but cannot be resolved afterwards".to_string();
-        emit_err(&app, &asset_name, msg.clone());
-        return Err(msg);
-    }
-    emit(&app, DownloadProgress {
-        slot: SLOT.into(), model_id: MODEL_ID.into(), file: asset_name,
-        downloaded: total.max(1), total: total.max(1), done: true, error: None,
-    });
-    Ok(())
-}
-
+/// Remove a model's files. Refused while that model is downloading: the download
+/// would go on appending to a `.part` this just deleted.
 #[tauri::command]
 pub fn delete_model(app: AppHandle, slot: String, model_id: String) -> Result<(), String> {
     let slot_e = Slot::from_str(&slot).ok_or("unknown slot")?;
     let spec = slots::find_model(slot_e, &model_id).ok_or("unknown model id")?;
+    let key = format!("{slot}:{model_id}");
+    // Only a download of this model gets the "stop it first" wording; any other refusal
+    // (an AI folder move in progress) is passed through as it is.
+    let _claim = claim_download(&app, &key).map_err(|e| {
+        if is_downloading(&app, &key) {
+            "stop the download first, then delete the model".to_string()
+        } else {
+            e
+        }
+    })?;
     let dir = crate::ai::slot_dir(&app, slot_e)?;
     for f in spec.files {
         std::fs::remove_file(dir.join(f.filename)).ok();
@@ -635,8 +800,7 @@ pub(crate) fn free_space_bytes(_dir: &std::path::Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
+    
     fn scratch_dir(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("tesseract_{tag}_{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&d).unwrap();
@@ -715,166 +879,72 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
-    // ── v0.28.3: the llama picker ──────────────────────────────────────────────
-    //
-    // Pinned to what api.github.com actually returned on 2026-09-22, because the
-    // failure was not a bug in the matching — it was asking the wrong endpoint, and
-    // only the real shape shows that.
 
-    /// `/repos/ggml-org/llama.cpp/releases`, newest first, as published on
-    /// 2026-09-22: a semver tag carrying **no Windows build at all** sitting above the
-    /// nightly `b#####` tags that carry every real binary. `/releases/latest` returns
-    /// the first of these and nothing else.
-    fn llama_releases_as_published() -> serde_json::Value {
-        let asset = |n: &str| json!({
-            "name": n,
-            "browser_download_url": format!("https://example.invalid/{n}")
-        });
-        json!([
-            // The one that broke it: latest by GitHub's reckoning, useless to us.
-            { "tag_name": "v0.4.1", "assets": [asset("llama-v0.4.1-source.tar.gz")] },
-            {
-                "tag_name": "b11099",
-                "assets": [
-                    asset("cudart-llama-bin-win-cuda-12.4-x64.zip"),
-                    asset("llama-b11099-bin-win-cpu-arm64.zip"),
-                    asset("llama-b11099-bin-win-cpu-x64.zip"),
-                    asset("llama-b11099-bin-win-cuda-13.4-arm64.zip"),
-                    asset("llama-b11099-bin-win-vulkan-x64.zip"),
-                ]
-            },
-        ])
+    // ── One-tap AI setup: staging checks and the file locks ──────────────────
+
+    #[test]
+    fn v0_37_a_short_staged_file_is_kept_for_resume() {
+        let root = scratch_dir("verify_short");
+        let part = root.join("m.gguf.part");
+        std::fs::write(&part, b"abc").unwrap();
+        let err = verify_staged(&part, Expected { bytes: Some(10), sha256: None }, "m.gguf").unwrap_err();
+        assert!(err.contains("incomplete"), "{err}");
+        assert!(part.exists(), "a short file is a resume point, not corruption");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
-    fn v0_28_3_the_picker_walks_past_a_release_with_no_windows_build() {
-        let (tag, name, url) =
-            pick_llama_asset(&llama_releases_as_published(), LLAMA_ASSETS).unwrap();
-        assert_eq!(tag, "b11099", "v0.4.1 is newest and has nothing we can use");
-        assert_eq!(name, "llama-b11099-bin-win-vulkan-x64.zip");
-        assert!(url.ends_with("llama-b11099-bin-win-vulkan-x64.zip"));
+    fn v0_37_a_long_or_mismatched_staged_file_is_removed() {
+        let root = scratch_dir("verify_bad");
+        let part = root.join("m.gguf.part");
+        std::fs::write(&part, b"abcdef").unwrap();
+        let err = verify_staged(&part, Expected { bytes: Some(3), sha256: None }, "m.gguf").unwrap_err();
+        assert!(err.contains("larger"), "{err}");
+        assert!(!part.exists());
+
+        std::fs::write(&part, b"abc").unwrap();
+        let wrong = "0".repeat(64);
+        let err = verify_staged(&part, Expected { bytes: Some(3), sha256: Some(&wrong) }, "m.gguf").unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+        assert!(!part.exists(), "a file that fails its hash must not be resumed");
+        std::fs::remove_dir_all(&root).ok();
     }
 
-    /// Vulkan outranks CPU inside one release, and neither may be an arm64 build —
-    /// `llama-b11099-bin-win-cpu-arm64.zip` sorts before the x64 one in the listing.
     #[test]
-    fn v0_28_3_the_picker_prefers_vulkan_and_never_takes_arm64() {
-        let (_, name, _) =
-            pick_llama_asset(&llama_releases_as_published(), LLAMA_ASSETS).unwrap();
-        assert!(name.contains("vulkan"), "{name}");
-        assert!(!name.contains("arm64"), "{name}");
-
-        // With Vulkan absent, the CPU x64 build is the fallback — still not arm64.
-        let cpu_only = json!([{
-            "tag_name": "b11099",
-            "assets": [
-                { "name": "llama-b11099-bin-win-cpu-arm64.zip", "browser_download_url": "https://example.invalid/a" },
-                { "name": "llama-b11099-bin-win-cpu-x64.zip", "browser_download_url": "https://example.invalid/b" },
-            ]
-        }]);
-        let (_, name, _) = pick_llama_asset(&cpu_only, LLAMA_ASSETS).unwrap();
-        assert_eq!(name, "llama-b11099-bin-win-cpu-x64.zip");
+    fn v0_37_a_matching_staged_file_passes() {
+        let root = scratch_dir("verify_ok");
+        let part = root.join("m.gguf.part");
+        std::fs::write(&part, b"abc").unwrap();
+        // sha256("abc")
+        let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        verify_staged(&part, Expected { bytes: Some(3), sha256: Some(sha) }, "m.gguf").unwrap();
+        assert!(part.exists());
+        std::fs::remove_dir_all(&root).ok();
     }
 
-    /// The CUDA *runtime* archive is not a server and must never be chosen — it is the
-    /// one asset whose name could plausibly be caught by a looser substring.
     #[test]
-    fn v0_28_3_the_picker_never_takes_the_cuda_runtime() {
-        let cudart_only = json!([{
-            "tag_name": "b11099",
-            "assets": [
-                { "name": "cudart-llama-bin-win-cuda-12.4-x64.zip", "browser_download_url": "https://example.invalid/c" },
-            ]
-        }]);
-        assert!(pick_llama_asset(&cudart_only, LLAMA_ASSETS).is_none());
+    fn v0_37_remaining_bytes_counts_the_partial() {
+        assert_eq!(remaining_bytes(100, 0), 100);
+        assert_eq!(remaining_bytes(100, 40), 60);
+        assert_eq!(remaining_bytes(100, 100), 0);
+        assert_eq!(remaining_bytes(100, 150), 100, "an oversized partial is fetched again");
     }
 
-    /// A release with no `assets` key at all is skipped, not treated as the end of the
-    /// listing — the old code read one release and gave up.
+    /// Two writers on one `.part` interleave bytes; a folder move during a download
+    /// copies half a file. The lock refuses both.
     #[test]
-    fn v0_28_3_a_release_without_assets_is_skipped_not_fatal() {
-        let ragged = json!([
-            { "tag_name": "v0.4.1" },
-            { "tag_name": "b11099", "assets": [
-                { "name": "llama-b11099-bin-win-vulkan-x64.zip", "browser_download_url": "https://example.invalid/v" }
-            ]},
-        ]);
-        let (tag, _, _) = pick_llama_asset(&ragged, LLAMA_ASSETS).unwrap();
-        assert_eq!(tag, "b11099");
-    }
+    fn v0_37_one_writer_per_file_and_no_move_while_downloading() {
+        let mut l = AiFileLocks::default();
+        l.try_download("text:embeddinggemma-300m-q8").unwrap();
+        assert!(l.try_download("text:embeddinggemma-300m-q8").is_err(), "second writer refused");
+        l.try_download("audio:whisper-large-v3-turbo-q5_0").unwrap();
+        assert!(l.try_move().is_err(), "no move while anything downloads");
+        assert!(l.is_downloading("text:embeddinggemma-300m-q8"));
 
-    /// The exact shape the API returned on 2026-09-17, trimmed to the fields the
-    /// picker reads: two semver tags carrying **no assets at all**, with the real
-    /// binaries only on the nightly `b####` tags below them.
-    fn releases_as_published() -> serde_json::Value {
-        let asset = |n: &str| json!({
-            "name": n,
-            "browser_download_url": format!("https://example.invalid/{n}")
-        });
-        json!([
-            { "tag_name": "v1.9.4", "assets": [] },
-            {
-                "tag_name": "b5130",
-                "assets": [
-                    asset("whisper-bin-win-cpu-arm64.zip"),
-                    asset("whisper-bin-win-cuda-13.4-arm64.zip"),
-                    asset("whisper-bin-Win32.zip"),
-                    asset("whisper-bin-x64.zip"),
-                    asset("whisper-blas-bin-x64.zip"),
-                    asset("whisper-cublas-11.8.0-bin-x64.zip"),
-                    asset("whisper-cublas-12.4.0-bin-x64.zip"),
-                ]
-            },
-            { "tag_name": "v1.9.3", "assets": [] },
-        ])
-    }
-
-    /// The bug this function exists to prevent: the newest release has no assets, so
-    /// anything modelled on `download_llama_server`'s `/releases/latest` call finds
-    /// nothing. The picker must skip past it to the nightly that actually has one.
-    #[test]
-    fn v0_28_skips_releases_that_carry_no_assets() {
-        let (tag, name, url) =
-            pick_whisper_asset(&releases_as_published(), WHISPER_ASSETS_CPU).unwrap();
-        assert_eq!(tag, "b5130", "must skip the asset-less v1.9.4");
-        assert_eq!(name, "whisper-bin-x64.zip");
-        assert!(url.ends_with("whisper-bin-x64.zip"));
-    }
-
-    /// Preference order within one release: CUDA 12.4 beats 11.8 beats CPU. A
-    /// 40-series card needs the newer runtime.
-    #[test]
-    fn v0_28_prefers_the_newest_cuda_build_on_nvidia() {
-        let (_, name, _) =
-            pick_whisper_asset(&releases_as_published(), WHISPER_ASSETS_NVIDIA).unwrap();
-        assert_eq!(name, "whisper-cublas-12.4.0-bin-x64.zip");
-    }
-
-    /// arm64 and Win32 assets are present in every real release and must never be
-    /// selected on x64. `whisper-bin-win-cuda-13.4-arm64.zip` is the trap: a
-    /// substring match on "cuda" or "win" picks it, and it will not run.
-    #[test]
-    fn v0_28_never_picks_an_arm64_or_win32_build() {
-        for wanted in [WHISPER_ASSETS_NVIDIA, WHISPER_ASSETS_CPU] {
-            let (_, name, _) = pick_whisper_asset(&releases_as_published(), wanted).unwrap();
-            assert!(!name.contains("arm64"), "picked an arm64 build: {name}");
-            assert!(!name.contains("Win32"), "picked a 32-bit build: {name}");
-            assert!(name.contains("x64"), "expected an x64 build, got {name}");
-        }
-    }
-
-    /// No Windows build anywhere in the window ⇒ `None`, so the caller can say so
-    /// instead of downloading whatever happened to be first.
-    #[test]
-    fn v0_28_returns_none_when_no_release_has_a_windows_build() {
-        let only_source = json!([
-            { "tag_name": "v1.9.4", "assets": [] },
-            { "tag_name": "b5130", "assets": [
-                { "name": "whisper-bin-win-cpu-arm64.zip",
-                  "browser_download_url": "https://example.invalid/arm" }
-            ]},
-        ]);
-        assert!(pick_whisper_asset(&only_source, WHISPER_ASSETS_CPU).is_none());
-        assert!(pick_whisper_asset(&json!([]), WHISPER_ASSETS_CPU).is_none());
+        let mut idle = AiFileLocks::default();
+        idle.try_move().unwrap();
+        assert!(idle.try_download("text:embeddinggemma-300m-q8").is_err(), "no download during a move");
+        assert!(idle.try_download(SETUP_RUN_KEY).is_err(), "and no installer run either");
+        assert!(idle.try_move().is_err());
     }
 }

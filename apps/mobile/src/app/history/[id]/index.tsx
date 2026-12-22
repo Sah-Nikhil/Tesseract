@@ -20,7 +20,8 @@ import { showToast } from '@/lib/toast';
 
 import { View } from '@/tw';
 import { fetchNoteVersions, historyRouteGate } from '@/api/client';
-import { pushOneNoteNow } from '@/api/sync';
+import { pairingForRun, pushOneNoteNow } from '@/api/sync';
+import { getCredentialGeneration, isCredentialCurrent } from '@/lib/pairing-store';
 import { getDb } from '@/db';
 import { applyDesktopRowOverPending, getNoteSyncState, getObject } from '@/db/queries';
 import { Bloom } from '@/components/ui/bloom';
@@ -142,17 +143,23 @@ export default function NoteHistoryScreen() {
     // open note (still mounted under this screen) saves its latest body and title first,
     // and only this note is pushed; a 409 comes back as `conflict`, nothing overwritten.
     queryFn: async () => {
+      const generation = getCredentialGeneration();
+      const isCurrent = () => isCredentialCurrent(generation);
       const outcome = await loadHistoryAfterPush({
+        isCurrent,
         flush: () => noteDrafts.flushOpen(id),
-        gate: historyRouteGate,
-        localState: async () => getNoteSyncState(await getDb(), id),
-        push: () => pushOneNoteNow(id),
-        fetch: () => fetchNoteVersions(id),
+        gate: () => historyRouteGate(generation),
+        localState: async () => {
+          const db = await getDb();
+          return isCurrent() ? getNoteSyncState(db, id) : null;
+        },
+        push: () => pushOneNoteNow(id, generation),
+        fetch: () => fetchNoteVersions(id, generation),
       });
       // Round 12: the push may have recorded or ended a refusal; the note screen under
       // this one reads it again.
-      void qc.invalidateQueries({ queryKey: [...pushRefusalQueryKey(id)] });
-      return { outcome, fetchedAt: Date.now() };
+      if (isCurrent()) void qc.invalidateQueries({ queryKey: [...pushRefusalQueryKey(id)] });
+      return { outcome, generation, fetchedAt: Date.now() };
     },
     retry: false,
     staleTime: 0,
@@ -171,23 +178,26 @@ export default function NoteHistoryScreen() {
    *  again inside the hold, round 11), the phone's title and body are kept in the database
    *  for the note screen to offer, then History loads. */
   const takeDesktop = async () => {
+    const generation = history.data?.generation;
+    if (generation === undefined || !isCredentialCurrent(generation)) return;
     setTaking(true);
     try {
+      const run = await pairingForRun(generation);
       const result = await takeDesktopRow(noteWriteGate, id, {
         flushOpen: () => noteDrafts.flushOpen(id),
         whenClosed: () => noteDrafts.whenClosed(id),
-        fetchLatest: () => pushOneNoteNow(id),
-        applyOverPending: async (row) => applyDesktopRowOverPending(await getDb(), row),
-        seed: (local) => qc.setQueryData(['note', id], local),
-        forget: () => void qc.resetQueries({ queryKey: ['note', id], exact: true }),
+        fetchLatest: () => pushOneNoteNow(id, generation),
+        applyOverPending: async (row) => applyDesktopRowOverPending(run.db, row),
+        seed: (local) => { if (isCredentialCurrent(generation)) qc.setQueryData(['note', id], local); },
+        forget: () => { if (isCredentialCurrent(generation)) void qc.resetQueries({ queryKey: ['note', id], exact: true }); },
       });
+      if (!isCredentialCurrent(generation)) return;
       void qc.invalidateQueries({ queryKey: [...phoneCopiesQueryKey(id)] });
       void qc.invalidateQueries({ queryKey: [...pushRefusalQueryKey(id)] });
       showToast(takeDesktopMessage(result));
       if (takeEndsConflict(result)) void history.refetch();
     } catch (e) {
-      // Thrown only by the database write, which then committed nothing.
-      showToast(`Couldn't take the desktop's version: ${String(e)}. Nothing was changed.`);
+      if (isCredentialCurrent(generation)) showToast(`Couldn't take the desktop's version: ${String(e)}. Nothing was changed.`);
     } finally {
       setTaking(false);
     }
@@ -254,7 +264,10 @@ export default function NoteHistoryScreen() {
                 version={item}
                 now={now}
                 divider={index > 0}
-                onPress={() => router.push(`/history/${id}/${item.id}`)}
+                onPress={() => {
+                  const generation = history.data?.generation;
+                  if (generation !== undefined && isCredentialCurrent(generation)) router.push(`/history/${id}/${item.id}`);
+                }}
               />
             )}
           />

@@ -26,20 +26,23 @@ const has = (source: string, snippet: string) => source.includes(snippet);
 
 describe("v0_31_20 a memo's transcription mode is fixed when it is captured", () => {
   test("v0_31_20 the transcribe step reads the memo's mode, not the current setting", () => {
-    expect(has(pipeline, "transcriptByAfterPhone(row.modeAtCapture, audioCtx)")).toBe(true);
+    // v0.37: a third argument says whether the engine cut the transcript short.
+    expect(has(pipeline, "transcriptByAfterPhone(row.modeAtCapture, audioCtx, { incomplete: incomplete === true })")).toBe(true);
     // The live setting must not reach that decision again.
     expect(has(pipeline, "transcriptByAfterPhone(await currentTranscriptionMode()")).toBe(false);
   });
 
   test("v0_31_20 the queue read carries the captured mode to the pipeline", () => {
-    expect(has(queries, "transcription_mode_at_capture FROM objects WHERE pending_pipeline IS NOT NULL")).toBe(true);
+    // v0.37: `speech_languages` (fixed at capture too) now follows it in the same SELECT.
+    expect(has(queries, "transcription_mode_at_capture, speech_languages FROM objects WHERE pending_pipeline IS NOT NULL")).toBe(true);
     // NULL (a row from before the column) has to read as a mode, and
     // `parseTranscriptionMode` is the one place that turns anything unknown into `both`.
     expect(has(queries, "modeAtCapture: parseTranscriptionMode(row.transcription_mode_at_capture)")).toBe(true);
   });
 
   test("v0_31_20 the capture writes it", () => {
-    expect(has(queries, "transcript_by, transcription_mode_at_capture)")).toBe(true);
+    // v0.37: `speech_languages` now follows it in the same INSERT.
+    expect(has(queries, "transcript_by, transcription_mode_at_capture, speech_languages)")).toBe(true);
     expect(has(queries, "input.transcriptionModeAtCapture ?? null")).toBe(true);
   });
 

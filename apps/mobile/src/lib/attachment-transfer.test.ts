@@ -1,4 +1,4 @@
-import { VAULT_ID_HEADER } from '@tesseract/shared';
+import { SYNC_PROTOCOL, SYNC_PROTOCOL_HEADER, VAULT_ID_HEADER } from '@tesseract/shared';
 
 import {
   attachmentDownloadRequest,
@@ -23,7 +23,12 @@ describe('v0_31_12 an attachment is sent from disk, not from memory', () => {
     // OutOfMemoryError. The native upload needs only a URL and headers.
     const req = attachmentUploadRequest(BASE, 'tok', { id: 'att-1', objectId: 'obj-1', mimeType: 'video/mp4' });
     expect(req.url).toBe(`${BASE}/attachments/att-1?objectId=obj-1`);
-    expect(req.headers).toEqual({ Authorization: 'Bearer tok', 'Content-Type': 'video/mp4' });
+    // v0.37.1 round 10 (ADR-0059): and this phone's sync protocol.
+    expect(req.headers).toEqual({
+      Authorization: 'Bearer tok',
+      [SYNC_PROTOCOL_HEADER]: String(SYNC_PROTOCOL),
+      'Content-Type': 'video/mp4',
+    });
   });
 
   it('v0_31_12 a file with no MIME type is sent as plain bytes', () => {
@@ -39,10 +44,10 @@ describe('v0_31_12 an attachment is sent from disk, not from memory', () => {
     expect(attachmentDownloadRequest(BASE, 'tok', 'a?b').url).toBe(`${BASE}/attachments/a%3Fb`);
   });
 
-  it('v0_31_12 the download asks for the file with the token and nothing else', () => {
+  it('v0_31_12 the download asks for the file with the token and the sync protocol only', () => {
     const req = attachmentDownloadRequest(BASE, 'tok', 'att-1');
     expect(req.url).toBe(`${BASE}/attachments/att-1`);
-    expect(req.headers).toEqual({ Authorization: 'Bearer tok' });
+    expect(req.headers).toEqual({ Authorization: 'Bearer tok', [SYNC_PROTOCOL_HEADER]: String(SYNC_PROTOCOL) });
   });
 });
 

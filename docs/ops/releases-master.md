@@ -125,7 +125,7 @@ Two consequences worth holding onto:
   (~80s against 20-40 minutes). Note **`--local` takes no version** — it builds what the
   bump above committed, and a version argument is an error rather than being ignored
 - Run the `docs/ops/local_release.md` §6 verification checklist
-- `gh release create v<version> releases\v<version>\*.exe releases\v<version>\*.apk releases\v<version>\latest.json --generate-notes` (CI's auto-publish never ran, so this step is still manual)
+- `gh release create v<version> releases\v<version>\*.exe releases\v<version>\*.apk releases\v<version>\latest.json --notes-file releases\v<version>\release-notes.md --generate-notes` (CI's auto-publish never ran, so this step is still manual). Both local paths write `release-notes.md` (the paired-update notice from `scripts/release-sync-notice.md`, the same words as the CI release page; ADR-0059) and print this command; never list it as an asset
 - No OTA step: `expo-updates` was removed in v0.32.2, so the APK is the only way a phone update ships
 
 ## B. Switch to git-only (CI), no local build
