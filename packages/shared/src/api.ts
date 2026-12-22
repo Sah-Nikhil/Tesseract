@@ -172,7 +172,10 @@ export interface HealthResponse {
    *  here on its next probe. Absent from older desktops. */
   desktopName?: string | null;
   /** v0.31.11 (ADR-0050): who transcribes a phone memo. The phone adopts it unless it
-   *  holds a change of its own still to send. Absent from older desktops. */
+   *  holds a change of its own still to send. Absent from older desktops.
+   *  v0.37.2 (ADR-0061): a desktop older than v0.37.2 may still serve the retired `"both"`
+   *  (here and in its `PUT /settings/transcription-mode` answer), which this type no longer
+   *  names: always read it through `parseTranscriptionMode`, which makes it `phone`. */
   transcriptionMode?: TranscriptionMode;
   /** v0.31.22: when that mode was chosen, epoch ms, by whichever device chose it. The
    *  phone compares it with the time of its own pending change and the newer one wins.

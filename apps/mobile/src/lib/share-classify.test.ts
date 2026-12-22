@@ -148,11 +148,9 @@ describe('v0_31 helpers', () => {
 describe('v0_31_11 planShare, a voice note and the transcription mode', () => {
   const note = { kind: 'file', file: { name: 'PTT-1.opus', mime: 'audio/ogg', bytes: 10, path: 'PTT-1.opus' } };
 
-  it('v0_31_11 both and phone queue it for decoding, unmarked, as before', () => {
-    for (const mode of ['both', 'phone'] as const) {
-      expect(planShare(parsed(note), mode)).toMatchObject({ pendingPipeline: 'decode', transcriptBy: null });
-    }
-    // No mode given is `both`.
+  it('v0_31_11 phone queues it for decoding, unmarked, as before', () => {
+    expect(planShare(parsed(note), 'phone')).toMatchObject({ pendingPipeline: 'decode', transcriptBy: null });
+    // No mode given is the default, `phone` since v0.37.2 (was `both`, which did the same here).
     expect(planShare(parsed(note))).toMatchObject({ pendingPipeline: 'decode', transcriptBy: null });
   });
 

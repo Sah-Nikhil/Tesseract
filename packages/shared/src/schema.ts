@@ -57,9 +57,24 @@ export interface MatchTerm {
 
 /** v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Stored in the
  *  desktop's `config.json` (`transcriptionMode`), served on `/health`, mirrored on the
- *  phone. An unknown or missing value reads as `'both'`. */
-export const TRANSCRIPTION_MODES = ['both', 'phone', 'desktop'] as const;
+ *  phone.
+ *
+ *  v0.37.2 (ADR-0061): two values. The third, `'both'` (the phone drafts, the desktop
+ *  finalises, ADR-0049), is retired: a stored or received `'both'` reads as `'phone'`
+ *  (`normalizeTranscriptionMode`), which is the migration every Both user gets. */
+export const TRANSCRIPTION_MODES = ['phone', 'desktop'] as const;
 export type TranscriptionMode = (typeof TRANSCRIPTION_MODES)[number];
+
+/** v0.37.2: the retired value, still written by older builds (a phone's stored setting, its
+ *  queued memos' `transcription_mode_at_capture`, an older desktop's `config.json`). */
+export const RETIRED_TRANSCRIPTION_MODE = 'both';
+
+/** v0.37.2 (ADR-0061): a mode as read from storage or the wire. `'both'` is `'phone'`;
+ *  anything else that is not a mode is null, for the caller to default. */
+export function normalizeTranscriptionMode(raw: unknown): TranscriptionMode | null {
+  if (raw === RETIRED_TRANSCRIPTION_MODE) return 'phone';
+  return TRANSCRIPTION_MODES.find((m) => m === raw) ?? null;
+}
 
 export interface TesseractObject {
   id: string;

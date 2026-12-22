@@ -13,7 +13,7 @@
 //     the drafting step (`mold`, no speech model involved); a memo the desktop already
 //     transcribed (`transcript_by = 'desktop'`, ended on the next pass); and a memo no
 //     installed model covers (`memoSpeechAction` is not `run`: it waits for a model — the very
-//     change this gate would block — or is handed to the desktop on the next pass).
+//     change this gate would block).
 //
 // **Why every counted memo leaves in finite time** (the gate can never lock for good):
 // a counted memo is workable by the drain (`ai/pipeline.ts`), which takes rows in order and runs
@@ -28,7 +28,7 @@
 
 import { needsWhisper, parseStage } from '../pipelineStage';
 import { coverageIncludes, memoSpeechAction } from './memoCoverage';
-import { speechLanguageName, type TranscriptionMode } from '@tesseract/shared';
+import { speechLanguageName } from '@tesseract/shared';
 
 /** One queue row as the count needs it (`listSpeechQueueRows`). */
 export interface SpeechQueueRow {
@@ -36,7 +36,6 @@ export interface SpeechQueueRow {
   stage: string | null;
   transcriptBy: string | null;
   speechLanguages: readonly string[];
-  modeAtCapture: TranscriptionMode;
 }
 
 /** The resolver's answers, injected (`resolver.ts` reads files). */
@@ -61,7 +60,6 @@ export function countsTowardSpeechQueue(row: SpeechQueueRow, coverage: SpeechCov
     covered: coverage.covered(row.speechLanguages),
     anyInstalled: coverage.anyInstalled,
     coveringQueued: coverage.coveringQueued(row.speechLanguages),
-    modeAtCapture: row.modeAtCapture,
   });
   return action.kind === 'run';
 }

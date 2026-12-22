@@ -4233,3 +4233,32 @@ only. A wrong-script memo is hard to produce on purpose: the device run's Hindi 
 - [ ] **transcribe.cpp (SraVaani / Nemotron).** With a transcribe.cpp Hindi model active, a Hindi
   memo never shows Arabic script; a model that cannot be told the language fails with the line
   above instead of storing the wrong script.
+
+### v0.37.2 — Phone or Desktop: the Both transcription mode is retired
+
+The Tesseract Test phone, set to Both on a build older than v0.37.2 with one or two short memos
+queued (transcription paused or no model yet) and one short memo already transcribed as a Draft,
+then updated to the v0.37.2 test build. Plan: `docs/plans/v0.37.2-phone-or-desktop.md`.
+
+- [ ] After the update, Settings → Voice memo models → "Transcribed by" shows Phone and offers
+  only Phone and Desktop, with a one-line hint each, in light and dark; no "pending" line appears
+  (the migration sends nothing by itself).
+- [ ] The queued Both-mode memos transcribe on the phone and are final: no "Draft" label, and the
+  desktop queues no transcribe job for them.
+- [ ] The memo that was already a Draft keeps its label until the desktop's transcript syncs
+  back, then shows the desktop's words without it.
+- [ ] A memo whose language no installed model covers (e.g. Hindi with only an English model)
+  waits on the phone with "No model for Hindi on this phone." and a tappable "Add Hindi in AI
+  setup" under it, in light and dark — it is not handed to the desktop.
+- [ ] (fix round) Tap "Add Hindi in AI setup": AI setup opens with Hindi already ticked beside
+  the languages chosen before, and the caption "Hindi added for a waiting memo. Tap Apply to get a
+  model for it." Back out without applying: Settings' languages are unchanged. Open it again and
+  tap Apply: the covering model downloads, and the waiting memo then transcribes without any
+  further tap.
+- [ ] (fix round) With Hindi already chosen in setup but no model for it here, the memo's action
+  reads "Open AI setup" and opens setup with nothing added.
+- [ ] A transcribe.cpp memo cut short is saved with the Incomplete mark (Transcribe again / Keep
+  this text), never as a Draft.
+- [ ] Switch to Desktop here, offline: "pending" shows; once the desktop is reached it follows.
+  Pair with a desktop older than v0.37.2 whose setting says Both: the phone keeps Phone and sends
+  nothing.

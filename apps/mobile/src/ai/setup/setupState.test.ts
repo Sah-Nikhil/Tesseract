@@ -262,14 +262,12 @@ describe('v0_37 safe promotion and fallback', () => {
 });
 
 describe('v0_37 capability needs and ownership', () => {
-  it('Phone and Both modes need speech first, and want titles', () => {
-    for (const mode of ['phone', 'both'] as const) {
-      expect(capabilityNeeds({ mode, pendingSpeechRows: 0, pendingTitleRows: 0 })).toEqual({
-        speech: true,
-        speechFirst: true,
-        titles: true,
-      });
-    }
+  it('Phone mode needs speech first, and wants titles', () => {
+    expect(capabilityNeeds({ mode: 'phone', pendingSpeechRows: 0, pendingTitleRows: 0 })).toEqual({
+      speech: true,
+      speechFirst: true,
+      titles: true,
+    });
   });
 
   it('Desktop mode needs no phone model for new captures', () => {
@@ -325,7 +323,7 @@ describe('v0_37 titles decision', () => {
 describe('v0_37 selection artifacts follow the mode', () => {
   const sel = { speechId: SMALL, titles: true };
   it('queues speech then titles while the phone transcribes', () => {
-    expect(selectionArtifacts(sel, capabilityNeeds({ mode: 'both', pendingSpeechRows: 0, pendingTitleRows: 0 }))).toEqual([SMALL, QWEN]);
+    expect(selectionArtifacts(sel, capabilityNeeds({ mode: 'phone', pendingSpeechRows: 0, pendingTitleRows: 0 }))).toEqual([SMALL, QWEN]);
   });
   it('queues nothing for a Desktop-mode phone with no older phone-owned work', () => {
     expect(selectionArtifacts(sel, capabilityNeeds({ mode: 'desktop', pendingSpeechRows: 0, pendingTitleRows: 0 }))).toEqual([]);
@@ -352,7 +350,7 @@ describe('v0_37 manual download from Settings', () => {
 });
 
 describe('v0_37 a cancel survives relaunch and mode reconciliation', () => {
-  const both = capabilityNeeds({ mode: 'both', pendingSpeechRows: 0, pendingTitleRows: 0 });
+  const phoneNeeds = capabilityNeeds({ mode: 'phone', pendingSpeechRows: 0, pendingTitleRows: 0 });
   const desktop = capabilityNeeds({ mode: 'desktop', pendingSpeechRows: 0, pendingTitleRows: 0 });
   function applied(): SetupState {
     return applySelection(INITIAL_SETUP_STATE, {
@@ -362,7 +360,7 @@ describe('v0_37 a cancel survives relaunch and mode reconciliation', () => {
       artifactIds: [SMALL, QWEN],
       installedIds: [],
       now: 1,
-      mode: 'both',
+      mode: 'phone',
     });
   }
 
@@ -372,12 +370,12 @@ describe('v0_37 a cancel survives relaunch and mode reconciliation', () => {
     const reloaded = parseSetupState(serialiseSetupState(s));
     expect(reloaded.optOut).toEqual([SMALL]);
     expect(reloaded.jobs.map((j) => j.artifactId)).toEqual([QWEN]);
-    expect(reloaded.selection?.mode).toBe('both');
+    expect(reloaded.selection?.mode).toBe('phone');
   });
 
   it('the same mode confirmed again (first /health of a session) changes nothing', () => {
     const s = cancelJob(applied(), SMALL);
-    expect(followMode(s, { mode: 'both', needs: both, installedIds: [] })).toBe(s);
+    expect(followMode(s, { mode: 'phone', needs: phoneNeeds, installedIds: [] })).toBe(s);
   });
 
   it('a real mode change follows the selection but never re-queues a cancel', () => {
@@ -385,14 +383,15 @@ describe('v0_37 a cancel survives relaunch and mode reconciliation', () => {
     s = followMode(s, { mode: 'desktop', needs: desktop, installedIds: [] });
     expect(s.jobs).toEqual([]);
     expect(s.selection?.mode).toBe('desktop');
-    s = followMode(s, { mode: 'both', needs: both, installedIds: [] });
+    s = followMode(s, { mode: 'phone', needs: phoneNeeds, installedIds: [] });
     expect(s.jobs.map((j) => j.artifactId)).toEqual([QWEN]);
     expect(s.optOut).toEqual([SMALL]);
   });
 
   it('a mode change keeps a queued job and its progress, and skips installed files', () => {
     const s = applied();
-    const next = followMode(s, { mode: 'phone', needs: both, installedIds: [QWEN] });
+    // A mode change with the same needs (Desktop with older queued phone work).
+    const next = followMode(s, { mode: 'desktop', needs: phoneNeeds, installedIds: [QWEN] });
     expect(next.jobs).toEqual([s.jobs[0]]);
   });
 
@@ -405,22 +404,32 @@ describe('v0_37 a cancel survives relaunch and mode reconciliation', () => {
       artifactIds: [SMALL],
       installedIds: [],
       now: 2,
-      mode: 'both',
+      mode: 'phone',
     });
     expect(again.optOut).toEqual([]);
     expect(again.jobs.map((j) => j.artifactId)).toEqual([SMALL]);
   });
 
   it('drops unknown or duplicate opt-outs and an invalid mode when reading', () => {
-    const raw = serialiseSetupState({ ...applied(), optOut: [SMALL, SMALL, 'nope'] }).replace('"mode":"both"', '"mode":"cloud"');
+    const raw = serialiseSetupState({ ...applied(), optOut: [SMALL, SMALL, 'nope'] }).replace('"mode":"phone"', '"mode":"cloud"');
     const s = parseSetupState(raw);
     expect(s.optOut).toEqual([SMALL]);
     expect(s.selection?.mode).toBeNull();
   });
+
+  it('v0_37_2 a setup applied under the retired Both mode reads as Phone, so it is not re-planned', () => {
+    const s = applied();
+    const raw = serialiseSetupState(s).replace('"mode":"phone"', '"mode":"both"');
+    expect(raw).toContain('"mode":"both"');
+    const read = parseSetupState(raw);
+    expect(read.selection?.mode).toBe('phone');
+    const needs = capabilityNeeds({ mode: 'phone', pendingSpeechRows: 0, pendingTitleRows: 0 });
+    expect(followMode(read, { mode: 'phone', needs, installedIds: [] })).toBe(read);
+  });
 });
 
 describe('v0_37 a dropped download stops, and only a cancel deletes its partial', () => {
-  const both = capabilityNeeds({ mode: 'both', pendingSpeechRows: 0, pendingTitleRows: 0 });
+  const phoneNeeds = capabilityNeeds({ mode: 'phone', pendingSpeechRows: 0, pendingTitleRows: 0 });
   const desktop = capabilityNeeds({ mode: 'desktop', pendingSpeechRows: 0, pendingTitleRows: 0 });
   const queued = (): SetupState =>
     applySelection(INITIAL_SETUP_STATE, {
@@ -430,7 +439,7 @@ describe('v0_37 a dropped download stops, and only a cancel deletes its partial'
       artifactIds: [SMALL],
       installedIds: [],
       now: 1,
-      mode: 'both',
+      mode: 'phone',
     });
 
   it('v0_37 a job still queued keeps downloading', () => {
@@ -440,8 +449,8 @@ describe('v0_37 a dropped download stops, and only a cancel deletes its partial'
   it('v0_37 a switch to Desktop mode stops the transfer and keeps the partial for a switch back', () => {
     const s = followMode(queued(), { mode: 'desktop', needs: desktop, installedIds: [] });
     expect(transferAfterChange(s, SMALL, false)).toBe('stop-keep-partial');
-    // Back to Both: the same job returns, so the kept partial resumes.
-    const back = followMode(s, { mode: 'both', needs: both, installedIds: [] });
+    // Back to Phone: the same job returns, so the kept partial resumes.
+    const back = followMode(s, { mode: 'phone', needs: phoneNeeds, installedIds: [] });
     expect(transferAfterChange(back, SMALL, false)).toBe('continue');
   });
 

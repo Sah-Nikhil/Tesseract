@@ -33,13 +33,13 @@ export type TranscriptResult = {
    *  the header can't be read (v0.31.12, `audioSecondsOf`). 0 = unknown. */
   durationSeconds: number
   detectedLanguage: string
-  /** v0.31.10: the `audioCtx` Whisper ran with (0 = the full window). A shortened one
-   *  makes the transcript a draft (`isDraftWindow`, ADR-0049). */
+  /** v0.31.10: the `audioCtx` Whisper ran with (0 = the full window). Recorded for timings
+   *  and self-tuning; since v0.37.2 a shortened window no longer makes a draft (ADR-0061). */
   audioCtx: number
   /** v0.31.31 (ADR-0054): the kept segments, in ms, stored with the transcript so its
    *  lines can be tapped (`segmentsToStore`). */
   segments: import('@tesseract/shared').TranscriptSegment[]
   /** v0.37: the engine stopped early and kept its text (transcribe.cpp `partial`). The pipeline
-   *  stores it as a draft the desktop replaces where the mode allows one. */
+   *  saves it with the Incomplete mark and keeps the WAV for a re-run (v0.37.2: never a draft). */
   incomplete?: true
 }

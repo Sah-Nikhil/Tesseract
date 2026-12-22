@@ -7,6 +7,11 @@ offline ([ADR-0009](0009-laptop-only-backend-for-v1.md)); the desktop still take
 cannot do; there is still no automatic length threshold. Uses the audio slot of
 [ADR-0044](0044-the-desktop-gets-an-audio-slot.md).
 
+**Superseded 2026-12-11 by [ADR-0061](0061-phone-or-desktop-the-both-mode-is-retired.md)** for
+memos captured from then on: the phone no longer drafts (Both mode is retired; everyone on it
+moved to Phone). The desktop side below still runs for drafts already in flight and for phones
+not yet updated.
+
 **Amended 2026-12-05:** [ADR-0058](0058-the-phone-selects-its-transcription-model.md) allows the selected Android model to write both shortened-window drafts and full-window final transcripts after it passes the corresponding tests.
 
 ## Context

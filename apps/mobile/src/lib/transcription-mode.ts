@@ -1,33 +1,39 @@
 // v0.31.11 (ADR-0050) — who transcribes a memo recorded on this phone.
 //
-// One setting, three values: `both` (the phone drafts, the desktop finalises, ADR-0049),
-// `phone` (the phone's transcript is final) and `desktop` (the phone transcribes
-// nothing). The desktop's `config.json` is the source of truth and serves the value on
-// `/health`; this phone mirrors it, and a change made here is sent to the desktop.
+// One setting, two values since v0.37.2 (ADR-0061): `phone` (the phone's transcript is
+// final) and `desktop` (the phone transcribes nothing). The third, `both` (the phone
+// drafted a short memo, the desktop finalised it, ADR-0049), is retired: a stored or
+// received `both` reads as `phone`. The desktop's `config.json` is the source of truth
+// and serves the value on `/health`; this phone mirrors it, and a change made here is
+// sent to the desktop.
 //
 // **The memo carries the decision, not the setting.** The mode is read when a memo is
-// captured and when the phone's transcribe step writes its result, and the memo is
-// marked (`transcript_by`). A later mode change never rewrites a memo already marked.
+// captured and recorded on it (`transcription_mode_at_capture`). A later mode change
+// never rewrites a memo already captured — except v0.37.2's one-time migration of
+// queued Both-mode memos to Phone (phone migration 23).
 //
 // Pure, no native imports, so jest can reach it. The AsyncStorage half and the React
 // hook are `transcription-mode-store.ts`; the network half is `api/client.ts`.
 
 import {
-  TRANSCRIPTION_MODES,
+  normalizeTranscriptionMode,
+  RETIRED_TRANSCRIPTION_MODE,
   type ObjectType,
   type TranscriptBy,
   type TranscriptionMode,
   type TranscriptSegment,
 } from '@tesseract/shared';
 
-import { isDraftWindow } from '../ai/whisperWindow';
+/** v0.37.2 (ADR-0061): `phone`, which is what every Both user moved to (it was `both`). */
+export const DEFAULT_TRANSCRIPTION_MODE: TranscriptionMode = 'phone';
 
-export const DEFAULT_TRANSCRIPTION_MODE: TranscriptionMode = 'both';
-
-/** Any value that is not one of the three modes reads as `both` (the contract's rule for
- *  `config.json`, applied to everything this phone reads: storage and `/health`). */
+/** Any value that is not one of the modes reads as the default (the contract's rule for
+ *  `config.json`, applied to everything this phone reads: storage, `/health` and the
+ *  memo's `transcription_mode_at_capture`). v0.37.2: the retired `both` — from storage
+ *  written before the update, a queued memo, or a desktop that has not been updated —
+ *  reads as `phone`. */
 export function parseTranscriptionMode(raw: unknown): TranscriptionMode {
-  return TRANSCRIPTION_MODES.find((m) => m === raw) ?? DEFAULT_TRANSCRIPTION_MODE;
+  return normalizeTranscriptionMode(raw) ?? DEFAULT_TRANSCRIPTION_MODE;
 }
 
 /** What the phone knows. `pending` is a change made on this phone that the desktop has
@@ -64,6 +70,19 @@ export function parseStoredModeState(raw: string | null): ModeState {
     };
   } catch {
     return INITIAL_MODE_STATE;
+  }
+}
+
+/** v0.37.2 (ADR-0061): whether the stored state still names the retired `both`, so the store
+ *  rewrites it once as `phone` (same `pending`, same `changedAt`: a re-stamped migration would
+ *  beat a newer real choice made on the desktop meanwhile). */
+export function isLegacyStoredMode(raw: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const data: unknown = JSON.parse(raw);
+    return typeof data === 'object' && data !== null && (data as Record<string, unknown>).mode === RETIRED_TRANSCRIPTION_MODE;
+  } catch {
+    return false;
   }
 }
 
@@ -168,10 +187,9 @@ export interface CaptureTranscription {
  * a shared voice note alike.
  *
  * `desktop`: no transcribe, decode or title stage at all (there is no transcript to
- * title from), the memo is marked for the desktop, and the WAV is not kept. `both` and
- * `phone` queue the phone's pipeline as before; they differ only in what the transcribe
- * step writes afterwards (`transcriptByAfterPhone`), which v0.31.20 decides from
- * `modeAtCapture` rather than from the live setting.
+ * title from), the memo is marked for the desktop, and the WAV is not kept. `phone`
+ * queues the phone's pipeline, and its transcript is final (v0.37.2: always; until then
+ * `both` queued the same pipeline and marked a short-window transcript as a draft).
  */
 export function captureTranscription(mode: TranscriptionMode, kind: CaptureKind): CaptureTranscription {
   if (mode === 'desktop') {
@@ -186,36 +204,11 @@ export function captureTranscription(mode: TranscriptionMode, kind: CaptureKind)
 }
 
 /**
- * `transcript_by` for a transcript this phone has just made with `audioCtx`.
- *
- * `phone`: always final (NULL), short window included, so the desktop leaves it alone.
- * `both`: a short-window transcript is a draft the desktop replaces (ADR-0049).
- * `desktop` is answered like `both`: a memo captured in `desktop` mode queues no
- * transcribe step at all, so reaching here with it means the row predates v0.31.20's
- * column and `both` is this file's reading of an unknown value.
- *
- * v0.31.20: `mode` is the memo's `transcription_mode_at_capture`, **never** the live
- * setting. Read from the setting, a switch to `phone` while memos waited in the queue made
- * every one of them final phone text with no desktop correction, which ADR-0050's "a mode
- * change never rewrites memos already captured" forbids.
- */
-export function transcriptByAfterPhone(
-  mode: TranscriptionMode,
-  audioCtx: number,
-  { incomplete = false }: { incomplete?: boolean } = {},
-): 'mobile_draft' | null {
-  if (mode === 'phone') return null;
-  // v0.37: a decode that stopped early (transcribe.cpp `partial`) is not a complete transcript;
-  // in Both mode it is a draft the desktop replaces, like a short-window one. Phone mode has no
-  // replacement: the pipeline saves it with a mark instead (`keepsWavForRerun`).
-  return incomplete || isDraftWindow(audioCtx) ? 'mobile_draft' : null;
-}
-
-/**
  * v0.37 (the user's decision of 2026-12-08): whether a transcript is saved with an
  * "incomplete" mark, its WAV kept so the step can run again (`APPLY_INCOMPLETE_TRANSCRIPT_SQL`),
- * instead of being applied normally. Only a cut-short transcript in Phone mode: in Both mode the
- * desktop replaces the draft, and `desktop` mode never transcribes here.
+ * instead of being applied normally. A cut-short transcript in Phone mode — since v0.37.2 every
+ * transcript this phone makes (until then a Both-mode one was a draft the desktop replaced);
+ * `desktop` mode never transcribes here.
  */
 export function keepsWavForRerun(mode: TranscriptionMode, incomplete: boolean): boolean {
   return incomplete && mode === 'phone';
@@ -235,7 +228,8 @@ export function shouldDiscardWav(plan: CaptureTranscription, wavPath: string, au
 
 /**
  * The `transcriptBy` a push carries, as a fragment of `IncomingObject` (`api/sync.ts`'s
- * allowlist). Only the marks the desktop acts on are sent: a draft to re-transcribe, a
+ * allowlist). Only the marks the desktop acts on are sent: a draft to re-transcribe (since
+ * v0.37.2 only a draft made before the update, still in flight; the desktop finalises it), a
  * memo waiting for the desktop, and (v0.31.31) a transcript the user edited, which the
  * desktop takes over its own and re-titles. A final transcript omits the field.
  */
@@ -335,17 +329,15 @@ export function desktopKeptItsTranscript(
 
 // --- Settings ---
 
-/** Phone / Both / Desktop, in the order the control shows them. */
+/** Phone / Desktop, in the order the control shows them (v0.37.2: Both is retired). */
 export const TRANSCRIPTION_MODE_OPTIONS: { value: TranscriptionMode; label: string }[] = [
   { value: 'phone', label: 'Phone' },
-  { value: 'both', label: 'Both' },
   { value: 'desktop', label: 'Desktop' },
 ];
 
 const MODE_HINTS: Record<TranscriptionMode, string> = {
-  phone: 'This phone only. Fastest, and the desktop never corrects it.',
-  both: 'This phone shows a draft at once. The desktop replaces it.',
-  desktop: 'The desktop only. Nothing to read until it has been reached, and no model needed here.',
+  phone: 'This phone transcribes at once, offline. Its transcript is final.',
+  desktop: 'The desktop transcribes once it is reached. No model needed here.',
 };
 
 export function transcriptionModeHint(mode: TranscriptionMode): string {
@@ -420,9 +412,18 @@ export function createTranscriptionModeStore(
       .read()
       .then((raw) => {
         const stored = parseStoredModeState(raw);
+        // Both returns below mean a newer state was already written over the stored one.
         if (changedBy === 'user') return;
         if (changedBy === 'desktop' && !stored.pending) return;
-        set(stored.mode === state.mode && stored.pending === state.pending ? state : stored, false);
+        // v0.37.2: compared on every field, the stamp included. Until the default became `phone`
+        // a stored state never matched the initial one in mode and pending while differing in its
+        // stamp; now a stored `phone` with a stamp did, and the stamp was dropped (read as 0, so
+        // any desktop value would have beaten a real choice made here).
+        set(sameState(stored, state) ? state : stored, false);
+        // v0.37.2 (ADR-0061): the one-time migration. A stored `both` was read as `phone`
+        // above; writing it back means the retired value is gone after the first launch.
+        // Idempotent: the next read finds `phone`.
+        if (isLegacyStoredMode(raw)) void storage.write(serialiseModeState(state)).catch(() => {});
       })
       .catch(() => { hydration = null; });
     return hydration;

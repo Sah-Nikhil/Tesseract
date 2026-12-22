@@ -28,7 +28,8 @@ success while doing nothing. The rules below are the ones that have already caus
   with its twin (v0.28.2). Write such statements as if the index applies to the destination.
 - **Any flag guarding a background pass must clear itself on drop** (`jobs::FlagGuard`).
   Clearing it on the next line means one stuck drain blocks every later one.
-- **A phone draft transcript waits for the desktop's** (v0.31.10, ADR-0049). A push or audio
+- **A phone draft transcript waits for the desktop's** (v0.31.10, ADR-0049; kept by ADR-0061 for
+  phones older than v0.37.2 and drafts in flight — a v0.37.2 phone makes none). A push or audio
   upload for a `transcript_by = 'mobile_draft'` memo goes through `queue_desktop_transcript`,
   which enqueues `transcribe` once audio exists and says "hold": skip `enqueue_embed` /
   `enqueue_enrichment`. Only `finish_transcribe_job` releases them, on success **and**
@@ -38,6 +39,10 @@ success while doing nothing. The rules below are the ones that have already caus
   function, same hold, same guard. The desktop acts on the memo's `transcript_by`, never
   on `transcriptionMode`; that setting is only stored, served on `/health` and changed by
   `PUT /settings/transcription-mode`, which emits `settings-changed` when it writes.
+- **`transcriptionMode` is `phone` or `desktop`** (v0.37.2, ADR-0061). `"both"` is read as
+  `Phone` everywhere (`TranscriptionMode::parse`, serde alias) — an older phone's PUT included,
+  which must stay a write of `phone`, never a 400 — and is never served or written;
+  `migrate_retired_both_mode` rewrites an old `config.json` once at launch, stamp kept.
 - **An incomplete phone transcript is never titled** (v0.37, ADR-0058 2026-12-08):
   `transcript_by = 'mobile_partial'`. `KEEP_TRANSCRIPT` keeps a `'desktop'` transcript against it;
   `enqueue_enrichment` and `drain_title_summary` (`title_held_for_partial`) make no title while it

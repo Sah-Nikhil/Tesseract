@@ -18,25 +18,37 @@ import {
   serialiseModeState,
   shouldDiscardWav,
   TRANSCRIPTION_MODE_OPTIONS,
-  transcriptByAfterPhone,
+  isLegacyStoredMode,
   keepsWavForRerun,
   transcriptionModeHint,
   type ModeState,
   type ModeStorage,
 } from './transcription-mode';
 
-const MODES: TranscriptionMode[] = ['both', 'phone', 'desktop'];
-/** `audioCtx` values from `ai/whisperWindow.ts`: a shortened window, and the full one. */
-const SHORT_WINDOW = 512;
-const FULL_WINDOW = 0;
+const MODES: TranscriptionMode[] = ['phone', 'desktop'];
 
 describe('v0_31_11 the mode as stored and as read', () => {
-  test('v0_31_11 the default is both, and an unknown value reads as both', () => {
-    expect(INITIAL_MODE_STATE).toEqual({ mode: 'both', pending: false, changedAt: 0 });
+  test('v0_37_2 the default is phone, and the retired both or an unknown value reads as phone', () => {
+    expect(INITIAL_MODE_STATE).toEqual({ mode: 'phone', pending: false, changedAt: 0 });
     for (const mode of MODES) expect(parseTranscriptionMode(mode)).toBe(mode);
-    for (const bad of ['laptop', 'Desktop', '', 1, null, undefined, {}]) {
-      expect(parseTranscriptionMode(bad)).toBe('both');
+    expect(parseTranscriptionMode('both')).toBe('phone');
+    for (const bad of ['laptop', 'Desktop', 'Both', '', 1, null, undefined, {}]) {
+      expect(parseTranscriptionMode(bad)).toBe('phone');
     }
+  });
+
+  test('v0_37_2 a stored both reads as phone with its pending flag and its stamp kept', () => {
+    // The stamp is kept on purpose: a re-stamped migration would beat a newer real choice made
+    // on the desktop while this phone was away.
+    for (const pending of [true, false]) {
+      const raw = JSON.stringify({ mode: 'both', pending, changedAt: 1234 });
+      expect(parseStoredModeState(raw)).toEqual({ mode: 'phone', pending, changedAt: 1234 });
+      expect(isLegacyStoredMode(raw)).toBe(true);
+    }
+    for (const raw of [null, '', '{', 'null', '"both"', serialiseModeState({ mode: 'phone', pending: false, changedAt: 1 })]) {
+      expect(isLegacyStoredMode(raw)).toBe(false);
+    }
+    expect(isLegacyStoredMode(serialiseModeState({ mode: 'desktop', pending: true, changedAt: 1 }))).toBe(false);
   });
 
   test('v0_31_11 a stored state survives a round trip, pending change included', () => {
@@ -56,14 +68,14 @@ describe('v0_31_11 the mode as stored and as read', () => {
 
   test('v0_31_11 nothing stored, or something unreadable, is the default and never throws', () => {
     for (const raw of [null, '', '{', 'null', '"desktop"', '[]', '{"mode":"laptop","pending":"yes"}']) {
-      expect(parseStoredModeState(raw)).toEqual({ mode: 'both', pending: false, changedAt: 0 });
+      expect(parseStoredModeState(raw)).toEqual({ mode: 'phone', pending: false, changedAt: 0 });
     }
   });
 });
 
 describe('v0_31_11 reconcile', () => {
   test('v0_31_11 with nothing pending the phone adopts the desktop mode', () => {
-    expect(reconcile({ mode: 'both', pending: false, changedAt: 0 }, 'desktop')).toEqual({
+    expect(reconcile({ mode: 'phone', pending: false, changedAt: 0 }, 'desktop')).toEqual({
       state: { mode: 'desktop', pending: false, changedAt: 0 },
       send: null,
     });
@@ -95,7 +107,7 @@ describe('v0_31_11 reconcile', () => {
   });
 
   test('v0_31_22 adopting the desktop takes its time too, so the next conflict can be ordered', () => {
-    const local: ModeState = { mode: 'both', pending: false, changedAt: 0 };
+    const local: ModeState = { mode: 'desktop', pending: false, changedAt: 0 };
     expect(reconcile(local, 'phone', 5000).state).toEqual({ mode: 'phone', pending: false, changedAt: 5000 });
     // Same mode, but now the phone knows when it was chosen.
     const agreed: ModeState = { mode: 'phone', pending: false, changedAt: 0 };
@@ -111,9 +123,9 @@ describe('v0_31_11 reconcile', () => {
     expect(reconcile(waiting, undefined)).toEqual({ state: waiting, send: 'desktop' });
   });
 
-  test('v0_31_11 a mode this phone does not know is adopted as both', () => {
+  test('v0_31_11 a mode this phone does not know is adopted as the default (phone since v0.37.2)', () => {
     expect(reconcile({ mode: 'desktop', pending: false, changedAt: 0 }, 'cloud').state).toEqual({
-      mode: 'both',
+      mode: 'phone',
       pending: false,
       changedAt: 0,
     });
@@ -128,9 +140,9 @@ describe('v0_31_11 reconcile', () => {
   });
 
   test('v0_31_11 choosing a mode makes it pending, and choosing the current one does not', () => {
-    const local: ModeState = { mode: 'both', pending: false, changedAt: 0 };
+    const local: ModeState = { mode: 'phone', pending: false, changedAt: 0 };
     expect(chooseMode(local, 'desktop', 4242)).toEqual({ mode: 'desktop', pending: true, changedAt: 4242 });
-    expect(chooseMode(local, 'both', 4242)).toBe(local);
+    expect(chooseMode(local, 'phone', 4242)).toBe(local);
   });
 
   test('v0_31_11 a change stays pending until the desktop took that very mode', () => {
@@ -158,65 +170,67 @@ describe('v0_31_11 reconcile', () => {
   });
 });
 
-describe('v0_31_11 what a mode makes the phone do at capture', () => {
-  test('v0_31_11 both: the phone pipeline, as in v0.31.10', () => {
-    expect(captureTranscription('both', 'recorded')).toEqual({
-      pendingPipeline: 'transcribe',
-      transcriptBy: null,
-      keepWav: true,
-      modeAtCapture: 'both',
-    });
-    expect(captureTranscription('both', 'shared')).toEqual({
-      pendingPipeline: 'decode',
-      transcriptBy: null,
-      keepWav: true,
-      modeAtCapture: 'both',
-    });
-    expect(transcriptByAfterPhone('both', SHORT_WINDOW)).toBe('mobile_draft');
-    expect(transcriptByAfterPhone('both', FULL_WINDOW)).toBeNull();
+describe('v0_37_2 a desktop that has not been updated still serves both', () => {
+  test('v0_37_2 a Phone phone sends nothing and changes nothing when the desktop says both', () => {
+    const local: ModeState = { mode: 'phone', pending: false, changedAt: 100 };
+    expect(reconcile(local, 'both', 50)).toEqual({ state: local, send: null });
+    expect(reconcile(local, 'both', 500).state).toEqual({ mode: 'phone', pending: false, changedAt: 500 });
   });
 
-  test('v0_37 a transcript the engine cut short: a draft in Both mode, saved with a mark and its WAV in Phone mode', () => {
-    expect(transcriptByAfterPhone('both', FULL_WINDOW, { incomplete: true })).toBe('mobile_draft');
-    expect(keepsWavForRerun('both', true)).toBe(false);
+  test('v0_37_2 a newer both chosen on that desktop is adopted as phone; an older one loses to a pending change', () => {
+    expect(reconcile({ mode: 'desktop', pending: false, changedAt: 100 }, 'both', 200)).toEqual({
+      state: { mode: 'phone', pending: false, changedAt: 200 },
+      send: null,
+    });
+    const waiting: ModeState = { mode: 'desktop', pending: true, changedAt: 300 };
+    expect(reconcile(waiting, 'both', 200)).toEqual({ state: waiting, send: 'desktop' });
+  });
+
+  test("v0_37_2 that desktop's answer to a PUT naming both reads as phone", () => {
+    // `api/client.ts` reads the answer through `parseTranscriptionMode`.
+    const sentPhone: ModeState = { mode: 'phone', pending: true, changedAt: 100 };
+    const stored = { mode: parseTranscriptionMode('both'), changedAt: 100 };
+    expect(afterSend(sentPhone, 'phone', { ok: true, stored })).toEqual({ mode: 'phone', pending: false, changedAt: 100 });
+    const sentDesktop: ModeState = { mode: 'desktop', pending: true, changedAt: 100 };
+    expect(afterSend(sentDesktop, 'desktop', { ok: true, stored: { mode: parseTranscriptionMode('both'), changedAt: 900 } })).toEqual({
+      mode: 'phone',
+      pending: false,
+      changedAt: 900,
+    });
+  });
+});
+
+describe('v0_31_11 what a mode makes the phone do at capture', () => {
+  test('v0_37 a transcript the engine cut short is saved with a mark and its WAV in Phone mode', () => {
     // Phone mode: nothing replaces it, so the pipeline keeps the WAV and marks it instead.
+    // (v0.37.2: Both, where it was a draft the desktop replaced, is retired.)
     expect(keepsWavForRerun('phone', true)).toBe(true);
     expect(keepsWavForRerun('phone', false)).toBe(false);
     expect(keepsWavForRerun('desktop', true)).toBe(false);
   });
 
-  test('v0_31_11 phone: the same pipeline, and its transcript is final even on a short window', () => {
-    // v0.31.20: identical but for the mode written on the memo, which is the whole point —
-    // it is what the transcribe step reads instead of the setting.
+  test('v0_31_11 phone: the phone pipeline, nothing marked at capture, WAV kept for it', () => {
+    // v0.31.20: the mode is written on the memo; it is what the transcribe step reads instead of
+    // the setting. v0.37.2: its transcript is always final (`transcript_by` NULL).
     expect(captureTranscription('phone', 'recorded')).toEqual({
-      ...captureTranscription('both', 'recorded'),
+      pendingPipeline: 'transcribe',
+      transcriptBy: null,
+      keepWav: true,
       modeAtCapture: 'phone',
     });
     expect(captureTranscription('phone', 'shared')).toEqual({
-      ...captureTranscription('both', 'shared'),
+      pendingPipeline: 'decode',
+      transcriptBy: null,
+      keepWav: true,
       modeAtCapture: 'phone',
     });
-    expect(transcriptByAfterPhone('phone', SHORT_WINDOW)).toBeNull();
-    expect(transcriptByAfterPhone('phone', FULL_WINDOW)).toBeNull();
   });
 
-  test('v0_31_20 the memo keeps the treatment it was captured with, whatever the setting says now', () => {
-    // Captured under `both`, switched to `phone` before the queue reached it: the mark is
-    // decided from the memo's own mode, so the desktop still corrects the short window.
-    const captured = captureTranscription('both', 'recorded');
-    expect(transcriptByAfterPhone(captured.modeAtCapture, SHORT_WINDOW)).toBe('mobile_draft');
-    // And the other way: captured under `phone`, switched to `both` since — still final.
-    const final = captureTranscription('phone', 'recorded');
-    expect(transcriptByAfterPhone(final.modeAtCapture, SHORT_WINDOW)).toBeNull();
-    // A full window is final under either, as ADR-0049 has it.
-    expect(transcriptByAfterPhone(captured.modeAtCapture, FULL_WINDOW)).toBeNull();
-    expect(transcriptByAfterPhone(final.modeAtCapture, FULL_WINDOW)).toBeNull();
-  });
-
-  test('v0_31_20 a row from before the column reads as both, so the desktop still corrects it', () => {
-    // The migration backfills nothing; `parseTranscriptionMode` turns the NULL into `both`.
-    expect(parseTranscriptionMode(null)).toBe('both');
-    expect(transcriptByAfterPhone(parseTranscriptionMode(null), SHORT_WINDOW)).toBe('mobile_draft');
+  test('v0_37_2 a memo captured in Both mode, or from before the column, is a Phone-mode memo', () => {
+    // Phone migration 23 rewrites a stored 'both'; anything it missed reads the same way.
+    expect(parseTranscriptionMode('both')).toBe('phone');
+    expect(parseTranscriptionMode(null)).toBe('phone');
+    expect(keepsWavForRerun(parseTranscriptionMode('both'), true)).toBe(true);
   });
 
   test('v0_31_11 desktop: no stage at all, marked for the desktop, WAV not kept', () => {
@@ -230,16 +244,10 @@ describe('v0_31_11 what a mode makes the phone do at capture', () => {
     expect(captureTranscription('desktop', 'shared')).toEqual(expected);
   });
 
-  test('v0_31_11 a memo queued before a switch to desktop is still a draft on a short window', () => {
-    expect(transcriptByAfterPhone('desktop', SHORT_WINDOW)).toBe('mobile_draft');
-    expect(transcriptByAfterPhone('desktop', FULL_WINDOW)).toBeNull();
-  });
-
   test('v0_31_11 only desktop mode discards the WAV, and never when it is the only audio', () => {
     const wav = 'file:///memos/a.wav';
     const m4a = 'file:///memos/a.m4a';
     expect(shouldDiscardWav(captureTranscription('desktop', 'recorded'), wav, m4a)).toBe(true);
-    expect(shouldDiscardWav(captureTranscription('both', 'recorded'), wav, m4a)).toBe(false);
     expect(shouldDiscardWav(captureTranscription('phone', 'recorded'), wav, m4a)).toBe(false);
     // No compressed copy was made: the recorder hands the WAV back as the memo's audio.
     expect(shouldDiscardWav(captureTranscription('desktop', 'recorded'), wav, wav)).toBe(false);
@@ -284,11 +292,11 @@ describe('v0_31_11 the push', () => {
 });
 
 describe('v0_31_11 the Settings control', () => {
-  test('v0_31_11 offers Phone, Both, Desktop in that order, each with its own hint', () => {
-    expect(TRANSCRIPTION_MODE_OPTIONS.map((o) => o.label)).toEqual(['Phone', 'Both', 'Desktop']);
-    expect(TRANSCRIPTION_MODE_OPTIONS.map((o) => o.value)).toEqual(['phone', 'both', 'desktop']);
+  test('v0_37_2 offers Phone and Desktop in that order, each with its own hint', () => {
+    expect(TRANSCRIPTION_MODE_OPTIONS.map((o) => o.label)).toEqual(['Phone', 'Desktop']);
+    expect(TRANSCRIPTION_MODE_OPTIONS.map((o) => o.value)).toEqual(['phone', 'desktop']);
     const hints = MODES.map(transcriptionModeHint);
-    expect(new Set(hints).size).toBe(3);
+    expect(new Set(hints).size).toBe(2);
     for (const hint of hints) expect(hint.length).toBeGreaterThan(0);
   });
 });
@@ -315,9 +323,9 @@ const FIXED_NOW = 1_700_000_000_000;
 const makeStore = (storage: ModeStorage) => createTranscriptionModeStore(storage, () => FIXED_NOW);
 
 describe('v0_31_11 the mode store', () => {
-  test('v0_31_11 starts as both and reads the stored mode before a capture asks', async () => {
+  test('v0_31_11 starts as the default and reads the stored mode before a capture asks', async () => {
     const store = makeStore(fakeStorage(serialiseModeState({ mode: 'desktop', pending: false, changedAt: 0 })));
-    expect(store.get()).toEqual({ mode: 'both', pending: false, changedAt: 0 });
+    expect(store.get()).toEqual({ mode: 'phone', pending: false, changedAt: 0 });
     await store.ready();
     expect(store.get()).toEqual({ mode: 'desktop', pending: false, changedAt: 0 });
   });
@@ -330,16 +338,46 @@ describe('v0_31_11 the mode store', () => {
     const unsubscribe = store.subscribe(() => {
       calls += 1;
     });
-    store.choose('phone');
-    expect(store.get()).toEqual({ mode: 'phone', pending: true, changedAt: FIXED_NOW });
+    store.choose('desktop');
+    expect(store.get()).toEqual({ mode: 'desktop', pending: true, changedAt: FIXED_NOW });
     expect(calls).toBe(1);
-    expect(parseStoredModeState(storage.value)).toEqual({ mode: 'phone', pending: true, changedAt: FIXED_NOW });
+    expect(parseStoredModeState(storage.value)).toEqual({ mode: 'desktop', pending: true, changedAt: FIXED_NOW });
     // The mode already in force is not a change.
-    store.choose('phone');
+    store.choose('desktop');
     expect(calls).toBe(1);
     unsubscribe();
-    store.choose('both');
+    store.choose('phone');
     expect(calls).toBe(1);
+  });
+
+  test('v0_37_2 a stored both is rewritten once as phone, stamp and pending flag kept', async () => {
+    const storage = fakeStorage(JSON.stringify({ mode: 'both', pending: false, changedAt: 1234 }));
+    const store = makeStore(storage);
+    await store.ready();
+    expect(store.get()).toEqual({ mode: 'phone', pending: false, changedAt: 1234 });
+    expect(storage.writes).toBe(1);
+    expect(JSON.parse(storage.value ?? '')).toEqual({ mode: 'phone', pending: false, changedAt: 1234 });
+    // The next launch finds `phone` and writes nothing.
+    const next = makeStore(storage);
+    await next.ready();
+    expect(next.get()).toEqual({ mode: 'phone', pending: false, changedAt: 1234 });
+    expect(storage.writes).toBe(1);
+  });
+
+  test('v0_37_2 a stored phone keeps its stamp although it matches the default mode', async () => {
+    const store = makeStore(fakeStorage(serialiseModeState({ mode: 'phone', pending: false, changedAt: 4321 })));
+    await store.ready();
+    expect(store.get()).toEqual({ mode: 'phone', pending: false, changedAt: 4321 });
+  });
+
+  test('v0_37_2 a pending both is rewritten as a pending phone, which is sent unless the desktop is newer', async () => {
+    const storage = fakeStorage(JSON.stringify({ mode: 'both', pending: true, changedAt: 1234 }));
+    const store = makeStore(storage);
+    expect(await store.learn('desktop', store.epoch(), 1000)).toBe('phone');
+    expect(parseStoredModeState(storage.value)).toEqual({ mode: 'phone', pending: true, changedAt: 1234 });
+    const later = makeStore(fakeStorage(JSON.stringify({ mode: 'both', pending: true, changedAt: 1234 })));
+    expect(await later.learn('desktop', later.epoch(), 2000)).toBeNull();
+    expect(later.get()).toEqual({ mode: 'desktop', pending: false, changedAt: 2000 });
   });
 
   test('v0_31_11 a change made offline survives a restart and is sent at the next contact', async () => {
@@ -389,10 +427,10 @@ describe('v0_31_11 the mode store', () => {
   test('v0_31_11 a failed send leaves the change pending', async () => {
     const store = makeStore(fakeStorage());
     await store.ready();
-    store.choose('phone');
-    store.sent('phone', { ok: false });
-    expect(store.get()).toEqual({ mode: 'phone', pending: true, changedAt: FIXED_NOW });
-    expect(await store.learn('both', store.epoch())).toBe('phone');
+    store.choose('desktop');
+    store.sent('desktop', { ok: false });
+    expect(store.get()).toEqual({ mode: 'desktop', pending: true, changedAt: FIXED_NOW });
+    expect(await store.learn('both', store.epoch())).toBe('desktop');
   });
 
   test('v0_31_11 with nothing pending the desktop mode is adopted and kept', async () => {
@@ -413,8 +451,9 @@ describe('v0_31_11 the mode store', () => {
     expect(await store.learn('both', askedAt)).toBeNull();
     expect(store.get()).toEqual({ mode: 'desktop', pending: false, changedAt: FIXED_NOW });
     // A probe asked after the confirmation is believed.
+    // v0.37.2: a desktop that has not been updated may still say `both`, read as `phone`.
     expect(await store.learn('both', store.epoch())).toBeNull();
-    expect(store.get()).toEqual({ mode: 'both', pending: false, changedAt: 0 });
+    expect(store.get()).toEqual({ mode: 'phone', pending: false, changedAt: 0 });
   });
 
   test('v0_31_11 a storage write that fails still applies the mode', async () => {
@@ -433,7 +472,7 @@ describe('v0_31_11 the mode store', () => {
       write: () => Promise.resolve(),
     });
     await expect(store.ready()).resolves.toBeUndefined();
-    expect(store.get()).toEqual({ mode: 'both', pending: false, changedAt: 0 });
+    expect(store.get()).toEqual({ mode: 'phone', pending: false, changedAt: 0 });
   });
 
   describe('v0_31_11 a storage read that never settles', () => {
@@ -457,7 +496,7 @@ describe('v0_31_11 the mode store', () => {
       expect(ready).toBe(false);
       await jest.advanceTimersByTimeAsync(1);
       expect(ready).toBe(true);
-      expect(store.get()).toEqual({ mode: 'both', pending: false, changedAt: 0 });
+      expect(store.get()).toEqual({ mode: 'phone', pending: false, changedAt: 0 });
     });
 
     test('v0_31_11 a stored mode that arrives late does not undo a choice made meanwhile', async () => {
@@ -472,10 +511,10 @@ describe('v0_31_11 the mode store', () => {
       const waiting = store.ready();
       await jest.advanceTimersByTimeAsync(READY_TIMEOUT_MS);
       await waiting;
-      store.choose('phone');
-      deliver(serialiseModeState({ mode: 'desktop', pending: false, changedAt: 0 }));
+      store.choose('desktop');
+      deliver(serialiseModeState({ mode: 'phone', pending: false, changedAt: 0 }));
       await jest.advanceTimersByTimeAsync(0);
-      expect(store.get()).toEqual({ mode: 'phone', pending: true, changedAt: FIXED_NOW });
+      expect(store.get()).toEqual({ mode: 'desktop', pending: true, changedAt: FIXED_NOW });
     });
 
     test('v0_31_11 a stored pending change that arrives late still wins over an adopted desktop mode', async () => {

@@ -249,26 +249,29 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   option (`runWhisper(…, { noTimestamps })`); shipping calls never set it. Evidence and native tests (local scratch,
   not committed): `tmp/whisperrn-utf8/`; KNOWN_ISSUES.md § "whisper.rn dropped text after a
   stray byte".
-- **A short-window transcript is a draft** (v0.31.10, ADR-0049): the transcribe step writes
-  `transcript_by = 'mobile_draft'` when `isDraftWindow(audioCtx)`, else NULL; the push sends
-  only that value; the desktop's `'desktop'` transcript replaces it on the pull, and
-  Diagnostics logs how many words changed. The pull `COALESCE`s `transcript_by` (an older
-  desktop sends none), and the "Draft" label is the pure `isDraftTranscript` in
-  `lib/memo-bubble.ts`.
-- **Who transcribes is a setting** (v0.31.11, ADR-0050): `both` / `phone` / `desktop`, the
-  desktop's value mirrored here. The rules are the pure `lib/transcription-mode.ts`; the
+- **The phone no longer drafts** (v0.37.2, ADR-0061; was v0.31.10's ADR-0049): every transcript
+  the transcribe step writes is final (`transcript_by` NULL, short window included). A
+  `'mobile_draft'` row made before the update is still pushed as one (`pushedTranscriptBy`), the
+  desktop's `'desktop'` transcript replaces it on the pull (Diagnostics logs how many words
+  changed), and the "Draft" label (`isDraftTranscript`, `lib/memo-bubble.ts`) stays for it and for
+  drafts other phones pushed. Never write `'mobile_draft'` again. The pull `COALESCE`s
+  `transcript_by` (an older desktop sends none).
+- **Who transcribes is a setting** (v0.31.11, ADR-0050): `phone` / `desktop` since v0.37.2
+  (ADR-0061: `both` is retired; a stored or received `both` reads as `phone` —
+  `parseTranscriptionMode`, `normalizeTranscriptionMode` — the stored setting is rewritten once
+  with its stamp kept, and `MIGRATION_23` rewrites queued memos' mode), the desktop's value
+  mirrored here. The rules are the pure `lib/transcription-mode.ts`; the
   AsyncStorage half is `transcription-mode-store.ts`. **The memo carries the decision, in a
   column** (v0.31.20): `captureTranscription(mode, kind)` decides at capture and reports the
-  mode it used, which `createCapture` writes to `transcription_mode_at_capture`, and
-  `transcriptByAfterPhone` is handed **that** value by the pipeline — never
-  `currentTranscriptionMode()`. Read from the live setting, a switch to `phone` while memos
-  waited in the queue made every one of them final phone text with no desktop correction,
-  and the WAV is deleted after the step so nothing could undo it. NULL (a row from before
-  the column) reads as `both`. The column is mobile-local and must never enter
+  mode it used, which `createCapture` writes to `transcription_mode_at_capture`, and the
+  pipeline hands **that** value to `keepsWavForRerun` (the Incomplete mark) — never
+  `currentTranscriptionMode()`. (Before v0.37.2 it also decided draft vs final, through the
+  removed `transcriptByAfterPhone`; read from the live setting, a switch while memos waited in
+  the queue changed how every one of them was finalised.) The column is mobile-local and must never enter
   `api/sync.ts`'s push allowlist; `scripts/lib/mode-at-capture.test.ts` scans for all of
   that, because `ai/pipeline.ts` has native imports jest cannot load. `desktop`
   queues no stage, writes `transcript_by = 'desktop_pending'` and deletes the WAV (never
-  the m4a, and not the WAV when it is the only audio). Read the mode with
+  the m4a, and not the WAV when it is the only audio). NULL and `both` read as `phone`. Read the mode with
   `await currentTranscriptionMode()`, never the store's `get()` alone: the share drain
   runs with no screen mounted, so nothing else has loaded the stored value.
 - **The newer change wins** (v0.31.22, ADR-0050's 2026-10-03 amendment). `ModeState.changedAt`
@@ -287,7 +290,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   (never the title, `'user'`, timings cleared) is the only writer, and `APPLY_TRANSCRIPT_SQL`
   never writes over it. Segments are pushed only when there are some, never `null`.
 - **Nor does the phone's step replace the desktop's** (v0.37, `TRANSCRIPT_KEPT` =
-  `'user'` or `'desktop'`): a late Both-mode draft or partial keeps the desktop's text, lines,
+  `'user'` or `'desktop'`): a late phone run or partial keeps the desktop's text, lines,
   version and push flag; a speech step on a desktop-transcribed memo is ended each pass
   (`SUPERSEDE_DESKTOP_TRANSCRIBED_SQL`, its WAV deleted) and skipped by the queue reads.
 - **A transcript write is a new version** (v0.37): both transcript applies and "Keep this
@@ -428,9 +431,14 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **A memo only goes to a model covering its capture languages** (v0.37). The resolver narrows
   every slot, trial fallback included, to `speechIdsCovering(installed, memo languages)`; the
   queue's readiness, the transcribe step and the Stream bubble (`readiness.speechCoverage`) all
-  ask with the memo's `speech_languages`. Uncovered (`memoCoverage.ts`): Phone mode waits with
-  the reason on the bubble; a covering download or no model at all waits; Both mode is handed to
-  the desktop (`HAND_TO_DESKTOP_SQL`, `desktop_pending`, as if captured in Desktop mode).
+  ask with the memo's `speech_languages`. Uncovered (`memoCoverage.ts`): the memo waits with the
+  reason on the bubble (a covering download, or no model at all, too). v0.37's hand-off of a
+  Both-mode memo to the desktop is gone with Both (v0.37.2). **A waiting memo is never a dead
+  end** (v0.37.2 fix round): the bubble shows "No model for Hindi on this phone." and a tappable
+  "Add Hindi in AI setup" (`uncoveredMemoPrompt`), which opens `/ai-setup?addLanguages=hi`; the
+  screen derives its picked languages from the stored ones plus `parseAddLanguagesParam` each
+  render (`withLanguagesAdded`) and stores nothing until Apply. `scripts/lib/uncovered-memo-prompt.test.ts`
+  scans the wiring.
   Parakeet never writes a Hindi memo.
 - **A choice no model fits is said and kept** (`setupState.speechUnavailable`, set by
   `commitApply`, refreshed at launch for an existing setup by `availabilityAfterCheck`, shown
@@ -446,8 +454,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   the 2026-12-10 phone A/B; SraVaani `'native'` —, word-grouped lines, `audioCtx: 0`; failures by
   `transcribeCppFailureKind`; threads are the lab's `whisperRnDefaultThreads`; a load result with
   an unknown `libraryVariant` is `ERR_TRANSCRIBE_CPP_RESULT`). A `partial` decode returns
-  `incomplete`: in Both mode a draft (`transcriptByAfterPhone(…, { incomplete })`); in Phone mode
-  (`keepsWavForRerun`) the text is saved with a mark and the WAV kept
+  `incomplete`: (`keepsWavForRerun`; since v0.37.2 never a draft) the text is saved with a mark and the WAV kept
   (`APPLY_INCOMPLETE_TRANSCRIPT_SQL`: `transcript_by = 'mobile_partial'` — the mark, pushed so
   the desktop shows it, cleared by a pull that serves none — plus a terminal `transcribe:failed` with
   `INCOMPLETE_TRANSCRIPT_REASON`); the bubble labels the text "Incomplete" whatever the step's
@@ -534,7 +541,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `removeInstalledModel`.
 - **A model becoming usable bumps `modelsGeneration()`** (`ai/setup/readiness.ts`): a running
   drain re-tries rows it skipped, and a trigger arriving while a drain ends is re-run
-  (`rerunRequested`). Ownership is untouched: `transcriptByAfterPhone(modeAtCapture, audioCtx)`.
+  (`rerunRequested`). Ownership is untouched: a phone transcript is final (v0.37.2).
 - **Lab benchmark** (`ai/setup/labBenchmark.ts`, Diagnostics): only in a bundle built with
   `EXPO_PUBLIC_TESSERACT_LAB=1` *and* installed as a `.test` app id. It runs every `labCatalog.ts`
   model found in `files/lab/` on three engines (Whisper through `runWhisper`, the shipping path;

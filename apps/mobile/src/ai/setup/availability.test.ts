@@ -218,9 +218,31 @@ describe('v0_37 a Phone-mode memo waiting on an uncovered language shows why', (
       draftTags: null,
       syncedTags: [],
       transcriptBy: null,
-      speechWaitReason: 'No model on this phone transcribes Hindi.',
+      speechWaitReason: 'No model for Hindi on this phone.',
     });
-    expect(v.status).toEqual({ kind: 'needsModel', step: 'transcribe', reason: 'No model on this phone transcribes Hindi.' });
+    expect(v.status).toEqual({ kind: 'needsModel', step: 'transcribe', reason: 'No model for Hindi on this phone.' });
+  });
+
+  it('v0_37_2 the waiting line carries the one-tap action with its reason, never without one', () => {
+    const base: Parameters<typeof memoBubbleView>[0] = {
+      stage: 'transcribe',
+      aiEnrichedBy: null,
+      whisperReady: false,
+      qwenReady: true,
+      hasTranscript: false,
+      draftTags: null,
+      syncedTags: [],
+      transcriptBy: null,
+    };
+    expect(
+      memoBubbleView({ ...base, speechWaitReason: 'No model for Hindi on this phone.', speechWaitAction: 'Add Hindi in AI setup' }).status,
+    ).toEqual({ kind: 'needsModel', step: 'transcribe', reason: 'No model for Hindi on this phone.', action: 'Add Hindi in AI setup' });
+    // No reason (nothing installed at all): the old setup offer, with no action.
+    expect(memoBubbleView({ ...base, speechWaitAction: 'Add Hindi in AI setup' }).status).toEqual({ kind: 'needsModel', step: 'transcribe' });
+    // A covered memo runs: no prompt at all.
+    expect(
+      memoBubbleView({ ...base, whisperReady: true, speechWaitReason: 'x', speechWaitAction: 'Add Hindi in AI setup' }).status,
+    ).toEqual({ kind: 'working', step: 'transcribe' });
   });
 
   it('no reason when nothing is installed at all (the old setup offer)', () => {

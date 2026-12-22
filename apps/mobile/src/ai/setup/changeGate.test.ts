@@ -23,7 +23,7 @@ const COVERAGE: SpeechCoverageNow = {
 };
 
 function row(over: Partial<SpeechQueueRow> = {}): SpeechQueueRow {
-  return { stage: 'transcribe', transcriptBy: null, speechLanguages: ['en'], modeAtCapture: 'phone', ...over };
+  return { stage: 'transcribe', transcriptBy: null, speechLanguages: ['en'], ...over };
 }
 
 describe('v0_37 model-change gate: what counts as the transcription queue', () => {
@@ -32,7 +32,6 @@ describe('v0_37 model-change gate: what counts as the transcription queue', () =
     ['a shared memo waiting to decode', { stage: 'decode' }],
     ['waiting to auto-retry after one failure', { stage: 'transcribe:1' }],
     ['waiting to auto-retry after two failures', { stage: 'transcribe:2' }],
-    ['a Both-mode memo the phone model covers', { modeAtCapture: 'both' }],
     ['a draft transcript still queued (mobile_draft)', { transcriptBy: 'mobile_draft' }],
     ['an Incomplete memo the user chose to transcribe again', { stage: 'transcribe', transcriptBy: 'mobile_partial' }],
   ])('counted: %s', (_label, over) => {
@@ -47,8 +46,7 @@ describe('v0_37 model-change gate: what counts as the transcription queue', () =
     ['failed for good: retries exhausted or a permanent error', { stage: 'transcribe:failed' }],
     ['a decode that failed for good', { stage: 'decode:failed' }],
     ['already transcribed by the desktop (ended on the next pass)', { transcriptBy: 'desktop' }],
-    ['no installed model covers its languages (Phone mode: waits for a model)', { speechLanguages: ['hi'] }],
-    ['no installed model covers its languages (Both mode: handed to the desktop)', { speechLanguages: ['hi'], modeAtCapture: 'both' }],
+    ['no installed model covers its languages (waits for a model)', { speechLanguages: ['hi'] }],
   ])('not counted: %s', (_label, over) => {
     expect(countsTowardSpeechQueue(row(over), COVERAGE)).toBe(false);
   });
@@ -129,18 +127,15 @@ describe('v0_37 model-change gate: the download-period note', () => {
     const note = modelChangeNote({ ...parakeetInUse, jobs: downloadingNemotron, languages: ['en', 'hi'] });
     expect(note).toBe('New model downloading — memos recorded now wait for it (the current model has no Hindi)');
     expect(note?.startsWith(MODEL_CHANGE_WAIT_NOTE)).toBe(true);
-    // The queue agrees: a memo recorded now waits in both modes (the coverage rule is unchanged).
-    for (const modeAtCapture of ['phone', 'both'] as const) {
-      expect(
-        memoSpeechAction({
-          languages: ['en', 'hi'],
-          covered: coverageIncludes(parakeetInUse.speechCoverage, ['en', 'hi']),
-          anyInstalled: true,
-          coveringQueued: true,
-          modeAtCapture,
-        }).kind,
-      ).toBe('wait');
-    }
+    // The queue agrees: a memo recorded now waits (the coverage rule is unchanged).
+    expect(
+      memoSpeechAction({
+        languages: ['en', 'hi'],
+        covered: coverageIncludes(parakeetInUse.speechCoverage, ['en', 'hi']),
+        anyInstalled: true,
+        coveringQueued: true,
+      }).kind,
+    ).toBe('wait');
   });
 
   it('"use the current one" when another installed model (the previous one) covers them', () => {

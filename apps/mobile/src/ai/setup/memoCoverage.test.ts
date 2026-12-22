@@ -1,7 +1,14 @@
 import { PARAKEET_TDT_V3_Q8_0_WRN, WHISPER_TURBO } from '@tesseract/shared';
 
 import { speechIdsCovering } from './artifacts';
-import { coverageIncludes, memoSpeechAction, uncoveredMemoReason } from './memoCoverage';
+import {
+  coverageIncludes,
+  memoSpeechAction,
+  parseAddLanguagesParam,
+  uncoveredMemoPrompt,
+  uncoveredMemoReason,
+  withLanguagesAdded,
+} from './memoCoverage';
 import {
   INITIAL_SETUP_STATE,
   resolvableSpeechIds,
@@ -63,23 +70,64 @@ describe('v0_37 a memo no installed model covers', () => {
   const base = { languages: ['hi'], covered: false, anyInstalled: true, coveringQueued: false } as const;
 
   it('runs when covered', () => {
-    expect(memoSpeechAction({ ...base, covered: true, modeAtCapture: 'phone' })).toEqual({ kind: 'run' });
+    expect(memoSpeechAction({ ...base, covered: true })).toEqual({ kind: 'run' });
   });
 
-  it('Phone mode waits, saying why; Both mode goes to the desktop', () => {
-    const phone = memoSpeechAction({ ...base, modeAtCapture: 'phone' });
-    expect(phone).toEqual({ kind: 'wait', reason: 'No model on this phone transcribes Hindi.' });
-    const both = memoSpeechAction({ ...base, modeAtCapture: 'both' });
-    expect(both.kind).toBe('desktop');
-    expect(both.kind !== 'run' && both.reason).toContain('The desktop transcribes it.');
+  it('v0_37_2 waits, saying why, and is never handed to the desktop (Both is retired)', () => {
+    expect(memoSpeechAction(base)).toEqual({ kind: 'wait', reason: 'No model for Hindi on this phone.' });
   });
 
-  it('waits for a covering download, or for any model at all, whatever the mode', () => {
-    expect(memoSpeechAction({ ...base, coveringQueued: true, modeAtCapture: 'both' }).kind).toBe('wait');
-    expect(memoSpeechAction({ ...base, anyInstalled: false, modeAtCapture: 'both' }).kind).toBe('wait');
+  it('waits for a covering download, or for any model at all', () => {
+    expect(memoSpeechAction({ ...base, coveringQueued: true })).toEqual({
+      kind: 'wait',
+      reason: 'No model for Hindi on this phone. One is downloading.',
+    });
+    expect(memoSpeechAction({ ...base, anyInstalled: false })).toEqual({ kind: 'wait', reason: 'No transcription model on this phone yet.' });
   });
 
   it('names every uncovered language', () => {
-    expect(uncoveredMemoReason(['en', 'hi'])).toBe('No model on this phone transcribes English and Hindi.');
+    expect(uncoveredMemoReason(['en', 'hi'])).toBe('No model for English and Hindi on this phone.');
+  });
+});
+
+describe('v0_37_2 an uncovered memo is not a dead end (fix round, review S2)', () => {
+  it('v0_37_2 says why and offers to add the missing language in AI setup', () => {
+    expect(uncoveredMemoPrompt(['hi'], ['en'])).toEqual({
+      reason: 'No model for Hindi on this phone.',
+      actionLabel: 'Add Hindi in AI setup',
+      addLanguages: ['hi'],
+    });
+    // Only the languages setup lacks are added, in setup's order.
+    expect(uncoveredMemoPrompt(['en', 'hi'], ['en']).addLanguages).toEqual(['hi']);
+    expect(uncoveredMemoPrompt(['en', 'hi'], ['en']).reason).toBe('No model for English and Hindi on this phone.');
+  });
+
+  it('v0_37_2 already chosen in setup (no model fits yet): opens setup without adding anything', () => {
+    expect(uncoveredMemoPrompt(['hi'], ['en', 'hi'])).toEqual({
+      reason: 'No model for Hindi on this phone.',
+      actionLabel: 'Open AI setup',
+      addLanguages: [],
+    });
+  });
+
+  it('v0_37_2 the setup screen reads the parameter strictly and pre-selects without dropping a choice', () => {
+    expect(parseAddLanguagesParam('hi')).toEqual(['hi']);
+    expect(parseAddLanguagesParam('hi,en')).toEqual(['en', 'hi']);
+    expect(parseAddLanguagesParam(['hi', 'en,hi'])).toEqual(['en', 'hi']);
+    for (const bad of [undefined, '', 'xx', 'HI', 'hi;en']) expect(parseAddLanguagesParam(bad)).toEqual([]);
+    expect(withLanguagesAdded(['en'], ['hi'])).toEqual(['en', 'hi']);
+    expect(withLanguagesAdded(['hi'], ['hi'])).toEqual(['hi']);
+    expect(withLanguagesAdded(['en'], [])).toEqual(['en']);
+  });
+
+  it('v0_37_2 once a model covering the added language is installed, the memo runs as usual', () => {
+    const memo = ['hi'];
+    const prompt = uncoveredMemoPrompt(memo, ['en']);
+    const setupLanguages = withLanguagesAdded(['en'], prompt.addLanguages);
+    expect(setupLanguages).toEqual(['en', 'hi']);
+    // Setup then installs a model covering ['en', 'hi'] (its resolver languages list).
+    const installed: string[][] = [['en'], ['en', 'hi']];
+    expect(coverageIncludes(installed, memo)).toBe(true);
+    expect(memoSpeechAction({ languages: memo, covered: coverageIncludes(installed, memo), anyInstalled: true, coveringQueued: false })).toEqual({ kind: 'run' });
   });
 });

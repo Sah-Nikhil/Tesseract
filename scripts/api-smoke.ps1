@@ -477,10 +477,11 @@ Step "GET /devices/me/commands BLOCKS, then returns an empty list (the long-poll
 # exercise of the route itself. Watch Settings > AI models > Voice memos while this
 # runs: the Select should follow each change without a reload, then end where it began.
 
-Step "GET /health reports transcriptionMode (v0.31.11)" {
+Step "GET /health reports transcriptionMode, never the retired both (v0.31.11, v0.37.2)" {
   $r = Invoke-RestMethod "$base/health" -Headers $authHeaders
-  if ($r.transcriptionMode -notin @("both", "phone", "desktop")) {
-    throw "health.transcriptionMode was '$($r.transcriptionMode)', expected both|phone|desktop"
+  # v0.37.2 (ADR-0061): two values; a desktop on v0.37.2 or later never serves "both".
+  if ($r.transcriptionMode -notin @("phone", "desktop")) {
+    throw "health.transcriptionMode was '$($r.transcriptionMode)', expected phone|desktop"
   }
   $script:transcriptionMode = $r.transcriptionMode
   Write-Host "  transcriptionMode=$($script:transcriptionMode)"
@@ -495,7 +496,7 @@ Step "PUT /settings/transcription-mode (no token) -> 401" {
   }
 }
 
-Step "PUT /settings/transcription-mode with anything but the three modes -> 400, nothing written" {
+Step "PUT /settings/transcription-mode with anything but a known mode -> 400, nothing written" {
   foreach ($bad in @('{"mode":"laptop"}', '{"mode":"Desktop"}', '{"mode":1}', '{}', 'not json')) {
     try {
       Invoke-RestMethod "$base/settings/transcription-mode" -Method Put -Headers $authHeaders -ContentType "application/json" -Body $bad -ErrorAction Stop | Out-Null
@@ -529,6 +530,24 @@ Step "PUT /settings/transcription-mode -> 200 with the winner, /health serves it
   $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
   if ($h.transcriptionMode -ne $script:transcriptionMode) { throw "the mode was not restored to '$($script:transcriptionMode)'" }
   Write-Host "  $($script:transcriptionMode) -> $other -> $($script:transcriptionMode)"
+}
+
+Step "PUT /settings/transcription-mode {mode: both} from an older phone -> 200 phone, then restored (v0.37.2)" {
+  # ADR-0061: a phone older than v0.37.2 may still send the retired "both". It is a newest-wins
+  # write of "phone", answered with what is stored, so that phone adopts Phone; never a 400.
+  try {
+    $r = Invoke-WebRequest "$base/settings/transcription-mode" -Method Put -Headers $authHeaders -ContentType "application/json" -Body '{"mode":"both"}' -TimeoutSec 10
+    if ($r.StatusCode -ne 200) { throw "expected 200, got $($r.StatusCode)" }
+    $won = $r.Content | ConvertFrom-Json
+    if ($won.mode -ne "phone") { throw "the answer says '$($won.mode)', expected 'phone'" }
+    $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
+    if ($h.transcriptionMode -ne "phone") { throw "health says '$($h.transcriptionMode)' after a both PUT, expected 'phone'" }
+  } finally {
+    Invoke-WebRequest "$base/settings/transcription-mode" -Method Put -Headers $authHeaders -ContentType "application/json" -Body (@{ mode = $script:transcriptionMode } | ConvertTo-Json) -TimeoutSec 10 | Out-Null
+  }
+  $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
+  if ($h.transcriptionMode -ne $script:transcriptionMode) { throw "the mode was not restored to '$($script:transcriptionMode)'" }
+  Write-Host "  both -> phone, restored to $($script:transcriptionMode)"
 }
 
 Step "PUT /settings/partial-accept-after: 401 without a token, 400 for a bad value, 200 with the winner, then restored (v0.37)" {

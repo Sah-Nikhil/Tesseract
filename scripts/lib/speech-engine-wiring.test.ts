@@ -33,7 +33,9 @@ describe("v0_37 speech engine wiring", () => {
     expect(has(transcription, "resolveSpeechModel(languages)")).toBe(true);
     expect(has(transcription, "reportSpeechLoadFailed(model.candidate.id, e.message, languages)")).toBe(true);
     expect(has(pipeline, "covered: isSpeechReady(row.speechLanguages)")).toBe(true);
-    expect(has(pipeline, "handMemoToDesktop(db, row.id)")).toBe(true);
+    // v0.37.2 (ADR-0061): an uncovered memo waits; nothing hands it to the desktop any more.
+    expect(has(pipeline, "handMemoToDesktop")).toBe(false);
+    expect(has(pipeline, "transcriptByAfterPhone")).toBe(false);
   });
 
   test("v0_37 the deadline aborts the step, and nothing is written after it", () => {

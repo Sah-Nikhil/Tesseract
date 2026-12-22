@@ -24,7 +24,7 @@ import {
   parseSpeechLanguages,
   parseSpeechPreference,
   speechCandidate,
-  TRANSCRIPTION_MODES,
+  normalizeTranscriptionMode,
   type SpeechPreference,
   type TranscriptionMode,
 } from '@tesseract/shared';
@@ -228,7 +228,9 @@ export function parseSetupState(raw: string | null): SetupState {
       speechId: speechIdOrNull(data.selection.speechId),
       titles: data.selection.titles === true,
       appliedAt: num(data.selection.appliedAt) ?? 0,
-      mode: TRANSCRIPTION_MODES.find((m) => m === (data.selection as Record<string, unknown>).mode) ?? null,
+      // v0.37.2 (ADR-0061): a setup applied under the retired `both` reads as `phone` (the same
+      // needs), so the migration is not mistaken for a mode change that re-plans the setup.
+      mode: normalizeTranscriptionMode((data.selection as Record<string, unknown>).mode),
     };
   }
   const optOut = Array.isArray(data.optOut)

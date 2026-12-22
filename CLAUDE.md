@@ -144,9 +144,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 57 written (0001–0060); one-line summaries and amendments in
+- ADRs: 58 written (0001–0061); one-line summaries and amendments in
   `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
-  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0061.**
+  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0062.**
 
 ## Rules for working here
 

@@ -6697,3 +6697,32 @@ ADR-0057.
       drafts of migration 0026 aren't repaired).
 
 **Suite:** cargo 804, bun 668, jest 758; 257 Playwright specs (browser mock).
+
+## v0.37.2 — Phone or Desktop: the Both transcription mode is retired (2026-12-11, desktop and mobile)
+
+**Built on branch `v0.37.2-phone-or-desktop` (from `c0f133a2`, the head of
+`v0.37.1-hindi-latin-script`); not merged; test desktop and phone checks pending.** The user's
+decision of 2026-12-11 (ADR-0061, superseding ADR-0049 and ADR-0050's `both` for new memos):
+who transcribes a phone memo is Phone or Desktop; everyone on Both moves to Phone. Plan:
+`docs/plans/v0.37.2-phone-or-desktop.md` (its § Build report has the inventory, what stays for
+back-compat and the decisions to confirm).
+
+- [x] **Two modes on both apps**: `TRANSCRIPTION_MODES = ['phone', 'desktop']`, the desktop's
+      `TranscriptionMode` enum, both Settings controls (two options, one-line hint each).
+      Default Phone.
+- [x] **Both → Phone, once, on each side**, keeping the mode's timestamp: the desktop's
+      `config.json` (`migrate_retired_both_mode` at launch), the phone's stored setting (written
+      back on first read) and queued Both-mode memos (phone `MIGRATION_23`).
+- [x] **Back-compat**: a new desktop still finalises older phones' drafts, accepts their
+      `PUT "both"` as `phone` and never serves `both`; a new phone reads an older desktop's
+      `both` as Phone. Drafts already made stay drafts until the desktop replaces them.
+- [x] **The phone's draft writer is gone** (`transcriptByAfterPhone`, `isDraftWindow`), and with
+      it v0.37's hand-off of uncovered Both-mode memos (`HAND_TO_DESKTOP_SQL`): uncovered memos
+      wait on the phone. Every incomplete transcript takes the Incomplete mark.
+- [ ] **Work `user_test.md` / `mobile_test.md` § v0.37.2** on the test desktop and phone.
+
+- [x] **Fix round (review of 2026-12-11)**: an uncovered memo offers "Add <language> in AI
+      setup" (opens setup with it picked); stale comments, the API smoke step for `both`,
+      ADR-0058's note and the wire-type comment.
+
+**Suite:** cargo 796, bun 839, jest 1123 (2758); desktop visual 223 passed, 1 skipped.

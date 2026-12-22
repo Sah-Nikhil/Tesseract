@@ -801,7 +801,7 @@ function ModelsSection() {
         )}
       </SettingsGroup>
 
-      {/* v0.31.11 (ADR-0050): one setting, three values, mirrored on the phone. It
+      {/* v0.31.11 (ADR-0050): one setting, two values since v0.37.2 (ADR-0061), mirrored on the phone. It
           decides what the phone does at capture; the desktop acts on the mark each
           memo carries, so a change applies to memos recorded from then on. */}
       <SettingsGroup title="Voice memos">

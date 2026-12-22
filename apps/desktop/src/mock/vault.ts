@@ -791,7 +791,7 @@ export const SETTINGS: VaultConfig = {
   allowLanFallback: false,
   canvasOpenMode: "readable",
   canvasReadableZoom: 0.75,
-  transcriptionMode: "both",
+  transcriptionMode: "phone",
   partialAcceptAfter: "24h",
   hindiScript: "latin",
   versionHistoryDays: 30,

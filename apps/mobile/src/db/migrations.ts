@@ -476,6 +476,8 @@ const MIGRATION_13: string[] = [
 // (`parseTranscriptionMode`), the safe direction: an unnecessary desktop re-transcribe
 // costs the laptop some work, where reading it as `phone` would permanently accept
 // degraded text.
+// v0.37.2 (ADR-0061): Both is retired. NULL and `'both'` now read as `phone`, and MIGRATION_23
+// rewrites the stored `'both'`.
 const MIGRATION_14: string[] = [`ALTER TABLE objects ADD COLUMN transcription_mode_at_capture TEXT`];
 
 // v0.31.31 (ADR-0054): a voice memo's Whisper segments, `[{startMs, endMs, text}]` as JSON —
@@ -521,14 +523,13 @@ const MIGRATION_18: string[] = [`ALTER TABLE objects ADD COLUMN transcript_origi
 // Latin spelling the user corrected it to, learned from a hand edit here or pulled from the
 // desktop (its migration 0029, `GET`/`PUT /romanize-overrides`). `needs_push` marks one learned
 // here and not yet sent. Applied by every derivation (`lib/hindi-transcript.ts`).
-const MIGRATION_19: string[] = [
-  `CREATE TABLE romanize_overrides (
+const ROMANIZE_OVERRIDES_COLUMNS = `romanize_overrides (
     word TEXT PRIMARY KEY,
     latin TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
     needs_push INTEGER NOT NULL DEFAULT 0
-  )`,
-];
+  )`;
+const MIGRATION_19: string[] = [`CREATE TABLE ${ROMANIZE_OVERRIDES_COLUMNS}`];
 
 // v0.37.1 round 4 (ADR-0060, 2026-12-12): the user's edit kept beside the original
 // (`transcript_user_edit`, set by every hand edit) and which of the two the memo shows
@@ -542,12 +543,28 @@ const MIGRATION_20: string[] = [
 // v0.37.1 round 6 (ADR-0060, 2026-12-13): a learned spelling can be deleted, and the delete
 // syncs: `deleted = 1` is a tombstone that wins newest-first per word like a spelling (the
 // desktop's migration 0031). Read only when 0.
-const MIGRATION_21: string[] = [`ALTER TABLE romanize_overrides ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`];
+// v0.37.2 merge (2026-12-20): the table is created first if it is missing. A test APK built from
+// v0.37.2 before it took in v0.37.1 numbered its Both-mode rewrite 19, so a phone that ran it sits
+// at version 19 with no `romanize_overrides`; without this, 21 fails there (and stops at 20).
+const MIGRATION_21: string[] = [
+  `CREATE TABLE IF NOT EXISTS ${ROMANIZE_OVERRIDES_COLUMNS}`,
+  `ALTER TABLE romanize_overrides ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`,
+];
 
 // v0.37.1 round 8 (ADR-0060, 2026-12-13): an original that no longer matches the memo's words is
 // kept and marked stale (never deleted because of what a peer sent); nothing derives from it
 // while marked. The desktop's migration 0032. Not stale by default.
 const MIGRATION_22: string[] = [`ALTER TABLE objects ADD COLUMN transcript_original_stale INTEGER NOT NULL DEFAULT 0`];
+
+// v0.37.2 (ADR-0061, the user's decision of 2026-12-11): the "Both" transcription mode is retired
+// and everyone on it moves to Phone (numbered 23 at the merge with v0.37.1, which took 19–22). A
+// memo captured in Both mode that still waits in the queue becomes a Phone-mode memo: its transcript will be final, as `transcription_mode_at_capture`
+// now says. Only `'both'` changes (`'phone'`, `'desktop'` and NULL, which reads as `phone`, stay
+// as they are); running it again changes nothing. A memo already transcribed as a draft keeps
+// `transcript_by = 'mobile_draft'` and is finalised by the desktop as before. No rebuild.
+const MIGRATION_23: string[] = [
+  `UPDATE objects SET transcription_mode_at_capture = 'phone' WHERE transcription_mode_at_capture = 'both'`,
+];
 
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
@@ -572,4 +589,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [20, MIGRATION_20],
   [21, MIGRATION_21],
   [22, MIGRATION_22],
+  [23, MIGRATION_23],
 ];

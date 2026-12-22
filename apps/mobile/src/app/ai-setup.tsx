@@ -32,6 +32,8 @@ import { askForNotificationsIfNeeded } from '@/lib/notifications';
 import { showToast } from '@/lib/toast';
 import { acceptToast } from '@/ai/setup/offerActions';
 import { modelChangeNote } from '@/ai/setup/changeGate';
+import { ADD_LANGUAGES_PARAM, parseAddLanguagesParam, withLanguagesAdded } from '@/ai/setup/memoCoverage';
+import { speechLanguageName } from '@tesseract/shared';
 
 /**
  * One-tap AI setup (docs/plans/one-tap-ai-setup.md): the Fast / Balanced / Accurate slider.
@@ -50,7 +52,12 @@ import { modelChangeNote } from '@/ai/setup/changeGate';
  */
 export default function AiSetupScreen() {
   const router = useRouter();
-  const { onboarding } = useLocalSearchParams<{ onboarding?: string }>();
+  const params = useLocalSearchParams<{ onboarding?: string; [ADD_LANGUAGES_PARAM]?: string }>();
+  const onboarding = params.onboarding;
+  // v0.37.2 fix round (review S2): a waiting memo's "Add Hindi in AI setup" opens this screen with
+  // its missing languages picked. Derived on every render from the stored choice (not copied
+  // into state), so it is right once the record is read; nothing is stored until Apply.
+  const addLanguages = parseAddLanguagesParam(params[ADD_LANGUAGES_PARAM]);
   const isOnboarding = onboarding === '1';
   const { state, status, readiness, wifiOnly, retry, cancel, allowCellular, acceptSpeedOffer, declineSpeedOffer } =
     useAiSetup();
@@ -58,7 +65,9 @@ export default function AiSetupScreen() {
   const preference = choice ?? (state.selection ? state.preference : DEFAULT_SPEECH_PREFERENCE);
   // The stored record already reads as English for a phone that never chose.
   const [languageChoice, setLanguageChoice] = useState<string[] | null>(null);
-  const languages = languageChoice ?? state.languages;
+  const languages =
+    languageChoice ?? (addLanguages.length > 0 ? withLanguagesAdded(state.languages, addLanguages) : state.languages);
+  const addedHere = addLanguages.filter((code) => languages.includes(code) && !state.languages.includes(code));
   const tokens = useTokens();
   // Plan step 6: the suggestion this render shows; its buttons are bound to it.
   const shownOffer = status.offer;
@@ -162,6 +171,12 @@ export default function AiSetupScreen() {
             <Text variant="caption" className="mt-2.5">
               Tesseract only offers models that understand every language you pick.
             </Text>
+            {addedHere.length > 0 ? (
+              <Text variant="caption" className="mt-1.5" accessibilityLiveRegion="polite">
+                {addedHere.map(speechLanguageName).join(' and ')} added for a waiting memo.{' '}
+                {state.selection ? 'Tap Apply' : 'Tap Set up'} to get a model for it.
+              </Text>
+            ) : null}
             {[...languageRuntimeNotes(languages, phoneRuntimeBuildsHere()), ...languageNotes(languages)].map((note) => (
               <Text key={note} variant="caption" className="mt-1.5">
                 {note}

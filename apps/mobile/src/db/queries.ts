@@ -36,7 +36,6 @@ import {
   DESKTOP_TRANSCRIBED_WAVS_SQL,
   DRAFT_SUPERSEDED,
   EDIT_USER_TRANSCRIPT_SQL,
-  HAND_TO_DESKTOP_SQL,
   KEEP_PARTIAL_TRANSCRIPT_SQL,
   PULL_TRANSCRIPT_EDITED_AT_SQL,
   pullTranscriptBySql,
@@ -1152,7 +1151,7 @@ export async function listPendingPipeline(
     // v0.31.1: sizes the step's deadline (`stepDeadlineMs`).
     durationMs: (row.duration_ms as number) ?? null,
     // v0.31.20 (ADR-0050): the mode when the memo was captured, not the mode now. NULL
-    // (a row from before the column) reads as `both`, the safe direction.
+    // (a row from before the column) and the retired `both` read as `phone` (v0.37.2, ADR-0061).
     modeAtCapture: parseTranscriptionMode(row.transcription_mode_at_capture),
     // v0.37 (ADR-0060): the languages chosen when the memo was captured, not the setting
     // now. NULL (a memo from before the column) reads as English, as it was transcribed then.
@@ -1226,13 +1225,12 @@ export async function listPipelineQueue(db: DB, limit = 200): Promise<PipelineQu
  * read only skips deleted memos and the drafting rows no queue read ever shows. */
 export async function listSpeechQueueRows(db: DB): Promise<SpeechQueueRow[]> {
   const r = await db.execute(
-    'SELECT pending_pipeline, transcript_by, transcription_mode_at_capture, speech_languages FROM objects ' +
+    'SELECT pending_pipeline, transcript_by, speech_languages FROM objects ' +
       `WHERE pending_pipeline IS NOT NULL AND deleted_at IS NULL AND NOT ${DRAFT_SUPERSEDED}`,
   );
   return r.rows.map((row) => ({
     stage: (row.pending_pipeline as string) ?? null,
     transcriptBy: (row.transcript_by as string) ?? null,
-    modeAtCapture: parseTranscriptionMode(row.transcription_mode_at_capture),
     speechLanguages: memoSpeechLanguages(row.speech_languages),
   }));
 }
@@ -1331,22 +1329,14 @@ export async function setPipelineStage(db: DB, id: string, stage: string | null)
  * caller, matching v0.11's plain-text capture shim), clear the transient
  * `wav_path` (the file itself is deleted by the pipeline runner), advance to 'mold'.
  *
- * v0.31.10 (ADR-0049): and who wrote it — `'mobile_draft'` for a short-window
- * transcript the desktop will replace, NULL for a final one. v0.31.11: the caller
- * decides with `transcriptByAfterPhone`, which also asks the transcription mode.
+ * v0.31.10 (ADR-0049): and who wrote it. v0.37.2 (ADR-0061): always NULL, a final phone
+ * transcript (it was `'mobile_draft'` for a Both-mode short-window draft; Both is retired).
  * v0.31.31: never over a transcript the user edited (`APPLY_TRANSCRIPT_SQL`). */
-/** v0.37: hand a Both-mode memo no phone model can transcribe to the desktop
- *  (`HAND_TO_DESKTOP_SQL`). Returns whether the row changed. */
-export async function handMemoToDesktop(db: DB, id: string): Promise<boolean> {
-  const res = await db.execute(HAND_TO_DESKTOP_SQL, [nowMs(), id]);
-  return (res.rowsAffected ?? 0) > 0;
-}
-
 export async function applyTranscript(
   db: DB,
   id: string,
   contentJson: string,
-  transcriptBy: 'mobile_draft' | null,
+  transcriptBy: null,
   segments: readonly TranscriptSegment[] = [],
   original: string | null = null,
 ): Promise<boolean> {
