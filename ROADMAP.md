@@ -6756,3 +6756,8 @@ back-compat and the decisions to confirm).
 - [x] **Round 6** (fourth review, code approved): two setting-send tests, a debuggable test-APK
       step for the page-hold check, walk and body-read nits.
 **Suite (after round 6):** cargo 950, bun 1163, jest 1274 (3387).
+- [x] **A crash ends the recording at once** (device run 2026-12-21, "Prolonged microphone capture"):
+      `RecorderCrashStop.kt` closes the recorder before Android's crash handler, whose dialog kept
+      the process and the microphone alive for up to five minutes (ADR-0058, 2026-12-22).
+- [ ] **Work the crash rows** in `mobile_test.md` § v0.37.2 on a new test APK.
+**Suite (after the crash fix, 2026-12-22):** cargo 950, bun 1170, jest 1274 (3394).

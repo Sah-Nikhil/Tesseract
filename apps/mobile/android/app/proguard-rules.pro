@@ -12,3 +12,6 @@
 -keep class com.facebook.react.turbomodule.** { *; }
 
 # Add any project specific keep options here:
+
+# v0.37.2: RecorderCrashStop.kt (pipeline-service) finds the recorder by name.
+-keep class net.siteed.audiostudio.AudioRecorderManager** { *; }

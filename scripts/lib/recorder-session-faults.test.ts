@@ -327,6 +327,27 @@ describe("v0_37 fix round 1: only unambiguous evidence discards (B1, B2, B3)", (
     expect((await S.settleRecorder(closed)).cards.some((c) => c.id === again.session.id)).toBe(true);
   });
 
+  // Device run 2026-12-21: Android keeps a crashed process alive behind its dialog and writes a
+  // second record, without the token, when the dialog ends. The crash handler has closed the
+  // recorder by then: the header is complete, but for a last chunk written after it.
+  test("v0_37_2 a crash whose recorder was closed keeps the card at the file's full length", async () => {
+    const begun = await recordAndDie();
+    const path = `${FILES}/${begun.stem}.wav`;
+    const closedAt = 47_360;
+    const bytes = store.get(path)!;
+    new DataView(bytes.buffer).setUint32(4, 36 + closedAt, true);
+    new DataView(bytes.buffer).setUint32(40, closedAt, true);
+    const at = Date.now() + 1_000;
+    native.exits = [
+      // However the dialog ends: "Close app", its timeout, or a force-stop from App info.
+      exitRec({ timestamp: at + 300_000, reason: EXIT_REASON.USER_REQUESTED, description: `stop ${PKG} due to from pid 22010` }),
+      exitRec({ timestamp: at, reason: EXIT_REASON.CRASH, description: "crash", summary: begun.stem }),
+    ];
+    const { cards } = await S.settleRecorder(closed);
+    expect(cards).toEqual([{ id: begun.session.id, durationMs: 1500, canResume: true }]);
+    expect(dataSizeOf(path)).toBe(48_000);
+  });
+
   test("v0_37 an earlier build's WAV is kept as a card even next to a user exit (B3)", async () => {
     const legacy = "0d1f2e3a-1b2c-4d5e-8f90-a1b2c3d4e5f6.wav";
     const now = Date.now();

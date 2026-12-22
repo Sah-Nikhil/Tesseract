@@ -3218,3 +3218,23 @@ fixed in general in v0.37.2, at the user's decision (rounds 3 and 4, below).
   the reminted `X-Vault-Id` is read as "another Vault answered" (route dropped, no unpair) rather
   than as a revocation — the same as for any phone that has not yet seen a remint (v0.30.2). The
   next current check, or the next walk, adopts the remint and then reads a real revocation as one.
+
+## 2026-12-22 — The microphone stayed on behind Android's crash dialog (v0.37.2; fixed in code, not yet checked on a phone)
+
+- **What happened.** On the 2026-12-21 device run a resumed recording was ended with
+  `adb shell am crash`, 30 s after a first crash. The part kept growing to 304,660 ms: the
+  microphone went on for five minutes, until Android's crash dialog timed out.
+- **Why.** Android's uncaught-exception handler (`RuntimeInit.KillApplicationHandler`) reports the
+  crash with a call that returns only when the crash dialog is gone, and kills the process after
+  that. The dialog times out after five minutes and shows only when an app crashes again within
+  about two minutes (or with a developer option), which is why the first crash of that run ended
+  at once. audio-studio records on its own thread in the same process, and nothing stops it.
+  An ordinary uncaught exception takes the same path as `am crash`, so this was never limited to
+  the simulated crash.
+- **Status:** fixed in v0.37.2 (`RecorderCrashStop.kt`; the rules are in ADR-0058, 2026-12-22, and
+  `apps/mobile/CLAUDE.md`). The handler was compiled and run on a desktop JVM with a fake recorder,
+  never on a phone: `mobile_test.md` § v0.37.2, the crash rows.
+- **Not covered.** A crash in C++ code never reaches the handler; Android ends the process for it,
+  so the microphone should stop with it (not checked). While Android's "isn't responding" dialog
+  is up the app is hung, not crashed, and a recording goes on until the user picks Close or the
+  app recovers.
