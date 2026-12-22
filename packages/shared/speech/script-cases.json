@@ -1,0 +1,45 @@
+{
+  "_about": "v0.37.1 — the script rule's cases, run by both packages/shared/src/language-scripts.test.ts and ai::scripts's Rust tests, so the phone and the desktop decide alike. languages: the memo's capture languages ([] is a memo with none, decoded in English). used: the language the first decode ran in. detected: what the engine said it heard (null for none). redecode: the language to decode again in, or null. fits: whether the first transcript is in one of the memo's scripts. failure: the language the failure message names when the transcript is still in the wrong script after that.",
+  "dominant": [
+    { "text": "Remember to buy oat milk.", "script": "Latn" },
+    { "text": "मैं आज बहुत थक गया हूँ", "script": "Deva" },
+    { "text": "میں آج بہت تھگیا ہوں کل بات کرتے ہیں بس اتنا ہی", "script": "Arab" },
+    { "text": "I am tired, بس", "script": "Latn" },
+    { "text": "kya kar rahe ho यार", "script": "Latn" },
+    { "text": "मुझे meeting के लिए जाना है", "script": "Deva" },
+    { "text": "Olá, como você está? Ça va, grüß dich.", "script": "Latn" },
+    { "text": "こんにちは、世界", "script": "Jpan" },
+    { "text": "Привет, как дела?", "script": "Cyrl" },
+    { "text": "안녕하세요", "script": "Hang" },
+    { "text": "ꯃꯤꯇꯩ", "script": "Zzzz" },
+    { "text": "ab कख", "script": "Latn" },
+    { "text": "कख ab", "script": "Latn" },
+    { "text": "कख مر", "script": "Deva" },
+    { "text": "ꯃꯤ ab", "script": "Latn" },
+    { "text": "", "script": null },
+    { "text": "123 — !!", "script": null }
+  ],
+  "standIns": [
+    { "detected": "ur", "languages": ["en", "hi"], "chosen": "hi" },
+    { "detected": "ur", "languages": ["en", "es"], "chosen": null },
+    { "detected": "hi", "languages": ["en", "hi"], "chosen": "hi" },
+    { "detected": "pt", "languages": ["en", "es"], "chosen": null },
+    { "detected": "en", "languages": [], "chosen": "en" }
+  ],
+  "check": [
+    { "name": "Hindi memo written in Arabic script by an auto decode", "languages": ["en", "hi"], "used": "auto", "detected": null, "transcript": "میں آج بہت تھگیا ہوں کل بات کرتے ہیں بس اتنا ہی", "redecode": "hi", "fits": false, "failure": "hi" },
+    { "name": "Hindi memo detected as Urdu", "languages": ["en", "hi"], "used": "auto", "detected": "ur", "transcript": "میں آج بہت تھگیا ہوں", "redecode": "hi", "fits": false, "failure": "hi" },
+    { "name": "Hindi already forced and still Arabic: nothing new to try", "languages": ["en", "hi"], "used": "hi", "detected": null, "transcript": "میں آج بہت تھگیا ہوں", "redecode": null, "fits": false, "failure": "hi" },
+    { "name": "Hindi only, forced, still Arabic", "languages": ["hi"], "used": "hi", "detected": null, "transcript": "یہ اردو زبان ہے", "redecode": null, "fits": false, "failure": "hi" },
+    { "name": "Hindi memo in Devanagari", "languages": ["en", "hi"], "used": "auto", "detected": "ur", "transcript": "मैं आज बहुत थक गया हूँ", "redecode": null, "fits": true, "failure": "hi" },
+    { "name": "English memo with Hindi chosen", "languages": ["en", "hi"], "used": "auto", "detected": "en", "transcript": "Remember to buy oat milk.", "redecode": null, "fits": true, "failure": "hi" },
+    { "name": "Mixed Hindi and English, mostly Latin", "languages": ["en", "hi"], "used": "auto", "detected": "hi", "transcript": "kya kar rahe ho यार", "redecode": null, "fits": true, "failure": "hi" },
+    { "name": "Spanish memo heard as Portuguese: same script, no fallback", "languages": ["en", "es"], "used": "auto", "detected": "pt", "transcript": "Olá, como você está?", "redecode": null, "fits": true, "failure": "es" },
+    { "name": "Spanish memo in Arabic script, detected as Arabic: no other script to try", "languages": ["en", "es"], "used": "auto", "detected": "ar", "transcript": "مرحبا كيف حالك", "redecode": null, "fits": false, "failure": "es" },
+    { "name": "Spanish memo in Arabic script, detected as Spanish", "languages": ["en", "es"], "used": "auto", "detected": "es", "transcript": "مرحبا كيف حالك", "redecode": "es", "fits": false, "failure": "es" },
+    { "name": "Japanese memo written in Cyrillic", "languages": ["en", "ja"], "used": "auto", "detected": null, "transcript": "Привет мир", "redecode": "ja", "fits": false, "failure": "ja" },
+    { "name": "English memo, no languages stored", "languages": [], "used": "en", "detected": null, "transcript": "Remember to buy oat milk.", "redecode": null, "fits": true, "failure": "en" },
+    { "name": "English only, forced, in Devanagari", "languages": ["en"], "used": "en", "detected": null, "transcript": "मैं आज बहुत थक गया हूँ", "redecode": null, "fits": false, "failure": "en" },
+    { "name": "No letters at all", "languages": ["en", "hi"], "used": "auto", "detected": null, "transcript": "123", "redecode": null, "fits": true, "failure": "hi" }
+  ]
+}
