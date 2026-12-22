@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -24,7 +24,7 @@ import {
 } from '@tesseract/shared';
 
 import { ensureAttachmentDownloaded } from '@/api/attachments';
-import { runSync } from '@/api/sync';
+import { isSyncing, runSync, subscribeSyncActivity } from '@/api/sync';
 import { AudioPlayer } from '@/components/ui/audio-player';
 import { Bloom } from '@/components/ui/bloom';
 import { Button } from '@/components/ui/button';
@@ -36,7 +36,8 @@ import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
 import { getObject, learnSpelling, memoSpellingSuggestions, setMemoTranscript, setTranscriptView } from '@/db/queries';
 import { useTokens } from '@/hooks/use-tokens';
-import { isDraftTranscript, missingTranscriptLabel } from '@/lib/memo-bubble';
+import { desktopFailureFor, isDraftTranscript, missingTranscriptLabel } from '@/lib/memo-bubble';
+import { onRunEnd } from '@/lib/local-refresh';
 import { TYPE_META } from '@/lib/object-display';
 import { textSelectionColors } from '@/lib/text-selection';
 import { showToast } from '@/lib/toast';
@@ -85,6 +86,13 @@ export default function MemoViewScreen() {
       return getObject(db, id);
     },
   });
+  // v0.37.2 review round 2 (S7): read the memo again when a sync run ends, so a screen left open
+  // while the memo waits on the desktop shows the failure (or its clear, or the transcript) the
+  // pull just stored. The note screen's pattern (`app/note/[id].tsx`).
+  useEffect(
+    () => subscribeSyncActivity(onRunEnd(isSyncing, () => void qc.invalidateQueries({ queryKey: ['note', id] }))),
+    [qc, id],
+  );
 
   // The kept AAC copy, via the same lazy-download path the Capture Stream uses. Null
   // while a memo pulled from the desktop is still fetching — `AudioPlayer` renders
@@ -290,9 +298,17 @@ export default function MemoViewScreen() {
           <Text variant="body" className="leading-[23px]" selectable>
             {transcript ||
               // v0.31.11 (ADR-0050): a memo left for the desktop says so.
+              // v0.37.2: and one the desktop gave up on says why, and where to try again.
               missingTranscriptLabel(
                 memo?.transcriptBy,
                 'No transcript yet — it appears once the memo has been transcribed.',
+                // v0.37.2 review round 2 (S8): the bubble's rule, so both say the same.
+                desktopFailureFor({
+                  transcriptBy: memo?.transcriptBy,
+                  hasTranscript: false,
+                  stage: memo?.pendingPipeline,
+                  desktopTranscribeError: memo?.desktopTranscribeError,
+                }),
               )}
           </Text>
         )}

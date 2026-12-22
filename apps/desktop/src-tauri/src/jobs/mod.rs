@@ -314,6 +314,19 @@ pub fn embed_input_for(conn: &Connection, object_id: &str) -> rusqlite::Result<O
 }
 
 pub(crate) fn insert_job(conn: &Connection, object_id: &str, job_type: &str) -> rusqlite::Result<()> {
+    // v0.37.2 (review S2): a new `transcribe` job and what it tells the phone commit together.
+    if job_type == "transcribe" {
+        return crate::db::in_savepoint(conn, || {
+            insert_job_row(conn, object_id, job_type)?;
+            // The memo is no longer "failed for good", whoever queued it (Transcribe again, the
+            // backlog, a phone's push).
+            refresh_desktop_transcribe_error(conn, object_id).map(|_| ())
+        });
+    }
+    insert_job_row(conn, object_id, job_type)
+}
+
+fn insert_job_row(conn: &Connection, object_id: &str, job_type: &str) -> rusqlite::Result<()> {
     // UNIQUE(object_id, job_type) WHERE pending ⇒ OR IGNORE dedupes storms.
     conn.execute(
         "INSERT OR IGNORE INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) \
@@ -321,6 +334,126 @@ pub(crate) fn insert_job(conn: &Connection, object_id: &str, job_type: &str) -> 
         params![Uuid::now_v7().to_string(), object_id, job_type, now_ms()],
     )?;
     Ok(())
+}
+
+/// v0.37.2: the one rule for `objects.desktop_transcribe_error`, shared word for word by
+/// migration 0035's backfill (a test holds them equal) and `refresh_desktop_transcribe_error`.
+/// `{o}` is the `objects` alias.
+///
+/// Review round 2 (S1, S8): the reason is served only for a memo the phone left to the desktop
+/// (`transcript_by = 'desktop_pending'`), only while **no** `transcribe` job of it is pending
+/// (whatever its age: a model install or Retry failed can re-queue an older row), and then it is
+/// the reason of the most recently failed job (`last_failed_at`, then id — the order
+/// `retry_failed_where` keeps duplicates by). A success ends it however the job rows look:
+/// `write_desktop_transcript` makes the memo `'desktop'`, and an edit makes it `'user'`.
+/// `failed` is exactly "failed for good": `try_mark` leaves a job `pending` until its attempts are
+/// spent, and a wrong-script transcript fails at once (`finish_transcribe_job`). Both subqueries
+/// are served by `idx_sync_jobs_transcribe` (migration 0035, review S4).
+pub(crate) const DESKTOP_TRANSCRIBE_ERROR_RULE: &str = "CASE WHEN {o}.type = 'voice_memo' \
+       AND {o}.transcript_by IS 'desktop_pending' \
+       AND NOT EXISTS (SELECT 1 FROM sync_jobs p WHERE p.job_type = 'transcribe' \
+                       AND p.object_id = {o}.id AND p.status = 'pending') \
+     THEN (SELECT COALESCE(f.last_error, 'the reason was not recorded') FROM sync_jobs f \
+           WHERE f.job_type = 'transcribe' AND f.object_id = {o}.id AND f.status = 'failed' \
+           ORDER BY f.last_failed_at DESC, f.id DESC LIMIT 1) END";
+
+/// v0.37.2: a phone that left a memo to the desktop (`transcript_by = 'desktop_pending'`)
+/// learns when the desktop gives up on it, instead of waiting for ever.
+///
+/// `objects.desktop_transcribe_error` (migration 0035) is derived, never set by hand:
+/// `DESKTOP_TRANSCRIBE_ERROR_RULE` over the memo and its `transcribe` jobs. Called after every
+/// change to either: `finish_transcribe_job` (success or failure), `insert_job` (any new
+/// transcribe job), `queue_desktop_transcript` (every phone push and audio upload, which can
+/// change `transcript_by`), `set_memo_transcript_core` (a desktop edit), and the bulk moves
+/// back to `pending` (`retry_failed_where`, `wake_waiting_jobs`, through
+/// `refresh_all_transcribe_errors`). Callers that change job rows run it in the same savepoint
+/// or transaction (review S2).
+///
+/// It writes only when the value changes, and then moves `synced_at`, never `modified_at` (the
+/// memo's content did not change), to a value strictly above any `serverTime` a pull has handed
+/// out (`next_watermark_after`, review B1), so the phone's next pull carries it.
+/// Returns whether it wrote.
+pub(crate) fn refresh_desktop_transcribe_error(conn: &Connection, object_id: &str) -> rusqlite::Result<bool> {
+    refresh_desktop_transcribe_error_at(conn, object_id, now_ms())
+}
+
+/// `refresh_desktop_transcribe_error` with the wall clock given, for the same-millisecond test.
+pub(crate) fn refresh_desktop_transcribe_error_at(conn: &Connection, object_id: &str, now: i64) -> rusqlite::Result<bool> {
+    let row: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            &format!(
+                "SELECT {}, o.desktop_transcribe_error FROM objects o WHERE o.id = ?1",
+                DESKTOP_TRANSCRIBE_ERROR_RULE.replace("{o}", "o")
+            ),
+            [object_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    match row {
+        Some((wanted, stored)) if wanted != stored => {
+            let watermark = crate::commands::objects::next_watermark_after(conn, now)?;
+            conn.execute(
+                "UPDATE objects SET desktop_transcribe_error = ?1, synced_at = ?2 WHERE id = ?3",
+                params![wanted, watermark, object_id],
+            )?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// v0.37.2 (the user's decision of 2026-12-21, review round 2 Q2): once per launch, after
+/// `retry_failed_on_launch`, every live memo the phone left to the desktop that the desktop still
+/// gave up on gets a fresh `synced_at` (`next_watermark_after`: strictly above now, one value
+/// each; never `modified_at`), so a phone that pulled the reason while on a build that dropped the
+/// field (or before this desktop had it) is sent it again after the desktop's next launch. The
+/// field is brought in line with the rule first. Churn is bounded to those memos: the launch retry
+/// re-queues every ordinary failure, so in practice wrong-script failures waiting on the desktop.
+/// Returns how many it re-stamped.
+pub fn restamp_failed_waiting_memos(conn: &Connection) -> usize {
+    let run = crate::db::in_savepoint(conn, || -> rusqlite::Result<usize> {
+        refresh_all_transcribe_errors(conn)?;
+        let ids: Vec<String> = conn
+            .prepare(
+                "SELECT id FROM objects WHERE type = 'voice_memo' AND deleted_at IS NULL \
+                 AND transcript_by IS 'desktop_pending' AND desktop_transcribe_error IS NOT NULL ORDER BY id",
+            )?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in &ids {
+            let watermark = crate::commands::objects::next_watermark_after(conn, now_ms())?;
+            conn.execute("UPDATE objects SET synced_at = ?1 WHERE id = ?2", params![watermark, id])?;
+        }
+        Ok(ids.len())
+    });
+    match run {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("[tesseract] could not re-send failed transcriptions to the phone at launch: {e}");
+            0
+        }
+    }
+}
+
+/// v0.37.2 (review S1): `refresh_desktop_transcribe_error` for every memo whose value a bulk job
+/// change can move: every memo the phone left to the desktop, and every memo that has a reason
+/// now. Not only the flagged ones: a dedupe in `retry_failed_where` can drop a pending twin and
+/// leave a failed row standing, which uncovers a failure on a memo that had none.
+pub(crate) fn refresh_all_transcribe_errors(conn: &Connection) -> rusqlite::Result<usize> {
+    let ids: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM objects WHERE type = 'voice_memo' \
+             AND (transcript_by IS 'desktop_pending' OR desktop_transcribe_error IS NOT NULL)",
+        )?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut changed = 0;
+    for id in ids {
+        if refresh_desktop_transcribe_error(conn, &id)? {
+            changed += 1;
+        }
+    }
+    Ok(changed)
 }
 
 /// Enqueue an `embed_text` job if the object's embed input changed (D9 hash guard).
@@ -579,14 +712,16 @@ pub(crate) fn queue_retranscribe(conn: &Connection, object_id: &str) -> Result<(
     match row {
         None | Some((false, _)) => Err("only a voice memo can be transcribed again".to_string()),
         Some((true, false)) => Err("this memo's recording has not reached the desktop yet".to_string()),
-        Some((true, true)) => {
+        // v0.37.2 (review S2): the failed job's removal, its replacement and the phone's
+        // cleared reason commit together, so no reason is left without the job it came from.
+        Some((true, true)) => crate::db::in_savepoint(conn, || -> rusqlite::Result<()> {
             conn.execute(
                 "DELETE FROM sync_jobs WHERE object_id = ?1 AND job_type = 'transcribe' AND status = 'failed'",
                 [object_id],
-            )
-            .map_err(|e| e.to_string())?;
-            insert_job(conn, object_id, "transcribe").map_err(|e| e.to_string())
-        }
+            )?;
+            insert_job(conn, object_id, "transcribe")
+        })
+        .map_err(|e| e.to_string()),
     }
 }
 
@@ -1135,6 +1270,9 @@ pub fn enqueue_transcriptions(conn: &Connection, now: i64) -> rusqlite::Result<u
 /// job. The mark on the memo decides, never the current `transcriptionMode`: a memo
 /// captured before a mode change keeps the treatment it was captured with.
 pub(crate) fn queue_desktop_transcript(conn: &Connection, object_id: &str) -> rusqlite::Result<bool> {
+    // v0.37.2 (review S1): every push and audio upload passes here, and a push can change the
+    // memo's `transcript_by`, which the phone's reason depends on.
+    refresh_desktop_transcribe_error(conn, object_id)?;
     let row: Option<(bool, bool)> = conn
         .query_row(
             // COALESCE, not a bare `IN`: `NULL IN (…)` is NULL, which is not a bool.
@@ -1188,6 +1326,15 @@ pub(crate) fn write_desktop_transcript(
     text: &str,
     now: i64,
 ) -> Result<(), String> {
+    // v0.37.2 (review round 2, should-fix 1): the desktop's words and the phone's cleared reason
+    // (the memo is `'desktop'` now) commit together, before the job is settled.
+    crate::db::in_savepoint(conn, || {
+        write_desktop_transcript_inner(conn, obj_id, text, now)?;
+        refresh_desktop_transcribe_error(conn, obj_id).map(|_| ()).map_err(|e| e.to_string())
+    })
+}
+
+fn write_desktop_transcript_inner(conn: &Connection, obj_id: &str, text: &str, now: i64) -> Result<(), String> {
     let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
         .query_row(
             "SELECT content, transcript_by, transcript_original FROM objects WHERE id = ?1",
@@ -1306,19 +1453,33 @@ pub(crate) fn fill_missing_duration(conn: &Connection, obj_id: &str, decoded_sec
 /// (`ai::scripts::wrong_script_message`) fails the job at once: the same model on the same audio
 /// writes the same text, so the retries would only spend minutes of Whisper. The Memo View shows
 /// the message with "Transcribe again" (`queue_retranscribe`), which replaces this failed job.
-pub(crate) fn finish_transcribe_job(conn: &Connection, job_id: &str, obj_id: &str, outcome: Result<(), String>) {
+///
+/// v0.37.2 (review round 2, should-fix 1): returns whether the job's end was recorded. When it
+/// was not (the settlement and the phone's reason roll back together), the job is still pending,
+/// and the drain stops rather than claim it again at once (`drain_transcriptions`): the next
+/// drain tries again.
+pub(crate) fn finish_transcribe_job(conn: &Connection, job_id: &str, obj_id: &str, outcome: Result<(), String>) -> bool {
     let succeeded = outcome.is_ok();
-    match &outcome {
-        // One statement, so an exit between two writes can never leave it pending.
-        Err(e) if crate::ai::scripts::is_wrong_script_message(e) => {
-            let msg: String = e.chars().take(ERROR_MAX_CHARS).collect();
-            let _ = conn.execute(
-                "UPDATE sync_jobs SET attempts = attempts + 1, status = 'failed', last_error = ?2, \
-                 last_failed_at = ?3 WHERE id = ?1",
-                params![job_id, msg, now_ms()],
-            );
+    // v0.37.2 (review S2): the job's end and what it tells the phone commit together. A failed
+    // write leaves the job as it was (still pending, claimed again), as `try_mark` documents.
+    let settled = crate::db::in_savepoint(conn, || -> rusqlite::Result<()> {
+        match &outcome {
+            Err(e) if crate::ai::scripts::is_wrong_script_message(e) => {
+                let msg: String = e.chars().take(ERROR_MAX_CHARS).collect();
+                conn.execute(
+                    "UPDATE sync_jobs SET attempts = attempts + 1, status = 'failed', last_error = ?2, \
+                     last_failed_at = ?3 WHERE id = ?1",
+                    params![job_id, msg, now_ms()],
+                )?;
+            }
+            _ => try_mark(conn, job_id, outcome.clone())?,
         }
-        _ => mark(conn, job_id, outcome),
+        // v0.37.2: a failure for good reaches the phone; a success (or a retry still to come)
+        // clears what an earlier failure told it.
+        refresh_desktop_transcribe_error(conn, obj_id).map(|_| ())
+    });
+    if let Err(e) = &settled {
+        eprintln!("[tesseract] could not record the end of job {job_id} ({obj_id}): {e}");
     }
     // v0.28: the transcript is the thing `enqueue_enrichment`'s `has_content` gate
     // was waiting for. ADR-0041 was explicit that the gate must not be loosened;
@@ -1330,6 +1491,7 @@ pub(crate) fn finish_transcribe_job(conn: &Connection, job_id: &str, obj_id: &st
             eprintln!("[memo timings] {obj_id}: could not queue the timing job: {e}");
         }
     }
+    settled.is_ok()
 }
 
 /// First-launch (v0.5) backlog: enqueue enrichment for the whole corpus (§5.7).
@@ -1675,6 +1837,8 @@ fn retry_failed_where(conn: &Connection, keep_wrong_script: bool) -> rusqlite::R
             [],
         )?
     };
+    // v0.37.2: a transcription tried again is no longer failed for good; in the same commit.
+    refresh_all_transcribe_errors(&tx)?;
     tx.commit()?;
     Ok(n)
 }
@@ -1762,6 +1926,8 @@ pub(crate) fn wake_waiting_jobs(conn: &Connection, ready: ReadyResources) -> rus
             params![job, reason],
         )?;
     }
+    // v0.37.2: as in `retry_failed_where`.
+    refresh_all_transcribe_errors(&tx)?;
     tx.commit()?;
     Ok(woken)
 }
@@ -2546,24 +2712,37 @@ async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
     }
     make_room_for(app, "transcription").await;
 
-    loop {
-        // One at a time, not a batch: whisper is the heaviest slot in the app and a
-        // 28-minute memo is a single job that runs for minutes. Claiming four would
-        // only make the failure blast radius bigger.
-        let batch = {
-            let guard = state.db.lock().unwrap();
-            let conn = guard.as_ref().ok_or("vault not initialized")?;
-            claim(conn, "transcribe", 1)?
-        };
-        let Some((job_id, obj_id)) = batch.into_iter().next() else {
-            break;
-        };
+    // One at a time, not a batch: whisper is the heaviest slot in the app and a
+    // 28-minute memo is a single job that runs for minutes. Claiming four would
+    // only make the failure blast radius bigger.
+    let mut next = {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        claim(conn, "transcribe", 1)?.into_iter().next()
+    };
+    while let Some((job_id, obj_id)) = next {
         let outcome = transcribe_one(app, &obj_id).await;
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        finish_transcribe_job(conn, &job_id, &obj_id, outcome);
+        next = settle_then_claim_next(conn, &job_id, &obj_id, outcome)?;
     }
     Ok(())
+}
+
+/// v0.37.2 (review rounds 2–3): the transcription drain's step between two jobs — record this
+/// job's end, then claim the next. A job whose end could not be recorded (`finish_transcribe_job`
+/// rolled it back) is still pending, and the pass stops (`None`) instead of claiming it again at
+/// once, which would repeat its inference in a tight loop; the next drain tries again.
+pub(crate) fn settle_then_claim_next(
+    conn: &Connection,
+    job_id: &str,
+    obj_id: &str,
+    outcome: Result<(), String>,
+) -> Result<Option<(String, String)>, String> {
+    if !finish_transcribe_job(conn, job_id, obj_id, outcome) {
+        return Ok(None);
+    }
+    Ok(claim(conn, "transcribe", 1)?.into_iter().next())
 }
 
 /// v0.31.31 (ADR-0054): run memo-timing jobs one at a time, read fresh each time (so a
@@ -2710,6 +2889,44 @@ pub(crate) fn memo_languages(conn: &Connection, obj_id: &str) -> Result<Vec<&'st
     Ok(crate::ai::transcribe::known_languages(stored.as_deref()))
 }
 
+/// v0.37.2 (the user's decision of 2026-12-21): one wrong-script memo, appended as a JSON line to
+/// `script-checks.jsonl` in the app's data folder and logged. The count decides whether the script
+/// converter (`ai::scripts::convert_script`) is worth building. Never fails the job.
+fn record_script_check(app: &AppHandle, obj_id: &str, languages: &[&str], check: &crate::ai::scripts::ScriptCheck) {
+    use std::io::Write;
+    let line = script_check_line(obj_id, languages, check, now_ms());
+    // `writeln!` on stderr, never `eprintln!`: that panics when stderr is gone, and this runs
+    // before the transcript is written.
+    let _ = writeln!(std::io::stderr().lock(), "[script] {line}");
+    if let Ok(dir) = app.path().app_data_dir() {
+        if let Err(e) = append_script_check(&dir.join("script-checks.jsonl"), &line) {
+            let _ = writeln!(std::io::stderr().lock(), "[script] could not record the check: {e}");
+        }
+    }
+}
+
+/// One `script-checks.jsonl` line: the phone's `ScriptCheckEntry` fields (`scriptChecks.ts`).
+pub(crate) fn script_check_line(obj_id: &str, languages: &[&str], check: &crate::ai::scripts::ScriptCheck, at: i64) -> String {
+    serde_json::json!({
+        "at": at,
+        "memoId": obj_id,
+        "outcome": check.outcome,
+        "firstScript": check.first_script,
+        "language": check.language,
+        "languages": languages,
+    })
+    .to_string()
+}
+
+pub(crate) fn append_script_check(path: &std::path::Path, line: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(f, "{line}")
+}
+
 /// The rest of `transcribe_one`, once the audio is decoded.
 async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio::Pcm) -> Result<(), String> {
     let state = app.state::<AppState>();
@@ -2722,11 +2939,17 @@ async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio
     // v0.31.33: the plain transcript, timestamps off (`Transcriber::transcribe`). v0.37.1 (device
     // run F2): with several languages, decoded in the most probable of the memo's own languages,
     // never one it wasn't captured in (`Transcriber::transcribe_memo`).
-    let transcript = {
+    let (settled, check) = {
         let guard = state.transcriber.lock().await;
         let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
-        t.transcribe_memo(&pcm, &languages).await?.0
+        t.transcribe_memo(&pcm, &languages).await
     };
+    // v0.37.2 (the user's decision of 2026-12-21): a memo first decoded in the wrong script is
+    // counted, rescued or failed, before the result is used.
+    if let Some(check) = &check {
+        record_script_check(app, obj_id, &languages, check);
+    }
+    let transcript = settled?.0;
 
     if transcript.trim().is_empty() {
         // Not an error the user can act on, but not a success either: writing `""`
@@ -3038,6 +3261,27 @@ async fn caption_target(app: &AppHandle, obj_id: &str, bound: Option<&str>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v0.37.2 (the user's decision of 2026-12-21): a wrong-script memo becomes one JSON line in
+    /// `script-checks.jsonl`, in the phone's field names, appended, never replacing earlier ones.
+    #[test]
+    fn v0_37_2_script_checks_are_appended_one_json_line_each() {
+        let dir = std::env::temp_dir().join(format!("tesseract-script-checks-{}", Uuid::now_v7()));
+        let path = dir.join("script-checks.jsonl");
+        let failed = crate::ai::scripts::ScriptCheck { outcome: "failed", first_script: Some("Arab"), language: "hi".into() };
+        let rescued = crate::ai::scripts::ScriptCheck { outcome: "redecoded", first_script: Some("Arab"), language: "hi".into() };
+        append_script_check(&path, &script_check_line("m1", &["en", "hi"], &rescued, 10)).unwrap();
+        append_script_check(&path, &script_check_line("m2", &["en", "hi"], &failed, 20)).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            lines[1],
+            serde_json::json!({"at": 20, "memoId": "m2", "outcome": "failed", "firstScript": "Arab", "language": "hi", "languages": ["en", "hi"]})
+        );
+        assert_eq!(lines[0]["outcome"], "redecoded");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use crate::test_support::{embedding_vec, make_note, make_object, TestVault};
 
     // ── v0.28.2: retry, against the partial dedup index ──────────────────────────
@@ -4436,6 +4680,426 @@ mod tests {
         let other = one_job_id(&v.conn, &id);
         finish_transcribe_job(&v.conn, &other, &id, Err("whisper-server /inference failed".to_string()));
         assert_eq!(job_state(&v.conn, &other).0, "pending");
+    }
+
+    // ── v0.37.2: the phone learns that the desktop gave up on a memo ────────────────
+
+    /// The memo's `desktop_transcribe_error` and `synced_at`.
+    fn desktop_error(conn: &Connection, id: &str) -> (Option<String>, i64) {
+        conn.query_row(
+            "SELECT desktop_transcribe_error, COALESCE(synced_at, 0) FROM objects WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    }
+
+    /// An ordinary failure is told to the phone only once the job has failed for good: the
+    /// attempts that will be retried leave the memo as it was, the last one sets the reason and
+    /// moves `synced_at` above every watermark (so the next pull carries it), and `modified_at`
+    /// stays. The pull serves it as `desktopTranscribeError`.
+    #[test]
+    fn v0_37_2_a_desktop_pending_memo_learns_of_a_failure_for_good_only() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        let job_id = one_job_id(&v.conn, &id);
+        let modified = clocks(&v.conn, &id).0;
+
+        for attempt in 1..config::MAX_ATTEMPTS {
+            finish_transcribe_job(&v.conn, &job_id, &id, Err("invalid audio".to_string()));
+            assert_eq!(job_state(&v.conn, &job_id).0, "pending", "attempt {attempt} will be retried");
+            assert_eq!(desktop_error(&v.conn, &id).0, None, "attempt {attempt}: not failed for good yet");
+        }
+        let before = crate::commands::objects::next_watermark(&v.conn).unwrap();
+        finish_transcribe_job(&v.conn, &job_id, &id, Err("invalid audio".to_string()));
+
+        assert_eq!(job_state(&v.conn, &job_id).0, "failed");
+        let (error, synced) = desktop_error(&v.conn, &id);
+        assert_eq!(error.as_deref(), Some("invalid audio"));
+        assert!(synced >= before, "the pull must carry it: synced_at moved past every watermark");
+        assert_eq!(clocks(&v.conn, &id).0, modified, "not a content edit");
+        let pulled = crate::commands::objects::list_since_core(&v.conn, before - 1, "", 50).unwrap();
+        let row = pulled.iter().find(|o| o.id == id).expect("the memo rides the next pull");
+        assert_eq!(row.desktop_transcribe_error.as_deref(), Some("invalid audio"));
+        let json = serde_json::to_value(row).unwrap();
+        assert_eq!(json["desktopTranscribeError"], "invalid audio");
+        assert_eq!(json["transcriptBy"], "desktop_pending", "the memo still waits on the desktop");
+
+        // Nothing changed, nothing written: a second refresh moves no clock.
+        let synced_now = desktop_error(&v.conn, &id).1;
+        assert!(!refresh_desktop_transcribe_error(&v.conn, &id).unwrap());
+        assert_eq!(desktop_error(&v.conn, &id).1, synced_now);
+    }
+
+    /// A wrong-script transcript fails the job at once, so the phone hears at once, with the
+    /// exact message the desktop's Memo View shows. The launch retry leaves it failed and the
+    /// reason in place; "Transcribe again" clears it.
+    #[test]
+    fn v0_37_2_a_wrong_script_failure_reaches_the_phone_at_once_and_stays_through_launch() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        let job_id = one_job_id(&v.conn, &id);
+        let message = crate::ai::scripts::wrong_script_message("hi");
+
+        finish_transcribe_job(&v.conn, &job_id, &id, Err(message.clone()));
+        assert_eq!(desktop_error(&v.conn, &id).0.as_deref(), Some("Couldn't transcribe this memo in Hindi."));
+
+        assert_eq!(retry_failed_on_launch(&v.conn), 0);
+        v.conn.execute("UPDATE objects SET modified_at = 0 WHERE id = ?1", [&id]).unwrap();
+        enqueue_transcriptions(&v.conn, now_ms()).unwrap();
+        assert_eq!(desktop_error(&v.conn, &id).0.as_deref(), Some(message.as_str()), "still failed for good");
+
+        let before = desktop_error(&v.conn, &id).1;
+        queue_retranscribe(&v.conn, &id).unwrap();
+        let (error, synced) = desktop_error(&v.conn, &id);
+        assert_eq!(error, None, "Transcribe again: the desktop is trying again");
+        assert!(synced > before, "and the phone is told");
+    }
+
+    /// Every way a failed transcription is tried again clears the reason (the user's Retry
+    /// failed, the launch retry for anything but a wrong script, a model install, the backlog
+    /// queuing a fresh job beside the failed one), and a success after it leaves none.
+    #[test]
+    fn v0_37_2_a_retried_or_successful_transcription_clears_the_reason() {
+        let v = TestVault::new();
+        let fail_for_good = |id: &str, reason: &str| {
+            let job_id = one_job_id(&v.conn, id);
+            for _ in 0..config::MAX_ATTEMPTS {
+                finish_transcribe_job(&v.conn, &job_id, id, Err(reason.to_string()));
+            }
+            assert_eq!(desktop_error(&v.conn, id).0.as_deref(), Some(reason));
+            job_id
+        };
+
+        // "Retry failed" and the launch retry.
+        for at_launch in [false, true] {
+            let id = pending_memo(&v.conn);
+            queue_desktop_transcript(&v.conn, &id).unwrap();
+            let job_id = fail_for_good(&id, "whisper-server /inference failed");
+            if at_launch {
+                assert_eq!(retry_failed_on_launch(&v.conn), 1);
+            } else {
+                assert_eq!(retry_failed(&v.conn).unwrap(), 1);
+            }
+            assert_eq!(desktop_error(&v.conn, &id).0, None, "at_launch={at_launch}");
+            // Then it succeeds.
+            let outcome = write_desktop_transcript(&v.conn, &id, "Water the fern.", now_ms());
+            finish_transcribe_job(&v.conn, &job_id, &id, outcome);
+            assert_eq!(desktop_error(&v.conn, &id).0, None);
+            assert_eq!(clocks(&v.conn, &id).3.as_deref(), Some("desktop"));
+        }
+
+        // A model install wakes a job that failed for want of the model.
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        fail_for_good(&id, crate::models_host::AUDIO_MODEL_MISSING);
+        assert!(wake_waiting_jobs(&v.conn, ReadyResources { audio: true, generative: false }).unwrap() >= 1);
+        assert_eq!(desktop_error(&v.conn, &id).0, None, "woken by the install");
+
+        // The backlog queues a fresh job beside the failed one: the newest job decides.
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        fail_for_good(&id, "invalid audio");
+        v.conn.execute("UPDATE objects SET modified_at = 0 WHERE id = ?1", [&id]).unwrap();
+        enqueue_transcriptions(&v.conn, now_ms()).unwrap();
+        assert_eq!(pending_of(&v.conn, &id, "transcribe"), 1);
+        assert_eq!(desktop_error(&v.conn, &id).0, None, "a pending job is newer than the failed one");
+    }
+
+    /// Review round 2 (should-fix 1): a desktop edit and a desktop transcript commit with the
+    /// phone's cleared reason or not at all, and a job whose end cannot be recorded stops the
+    /// drain instead of being claimed again at once. A trigger that fails the reason's write
+    /// stands in for any failure there.
+    #[test]
+    fn v0_37_2_an_edit_or_transcript_commits_with_the_phones_reason() {
+        let v = TestVault::new();
+        let block = "CREATE TEMP TRIGGER block_reason BEFORE UPDATE OF desktop_transcribe_error ON objects \
+                     BEGIN SELECT RAISE(ABORT, 'interrupted'); END;";
+        let failed_memo = || -> String {
+            let id = pending_memo(&v.conn);
+            queue_desktop_transcript(&v.conn, &id).unwrap();
+            let job = one_job_id(&v.conn, &id);
+            finish_transcribe_job(&v.conn, &job, &id, Err(crate::ai::scripts::wrong_script_message("hi")));
+            assert!(desktop_error(&v.conn, &id).0.is_some());
+            id
+        };
+
+        // The desktop edit: refused whole, then saved whole with the same text.
+        let id = failed_memo();
+        v.conn.execute_batch(block).unwrap();
+        assert!(crate::commands::objects::set_memo_transcript_core(&v.conn, &id, "Typed by hand.", now_ms()).is_err());
+        let (_, _, content, by) = clocks(&v.conn, &id);
+        assert_eq!((content, by.as_deref()), (None, Some("desktop_pending")), "the edit rolled back with the reason");
+        v.conn.execute_batch("DROP TRIGGER temp.block_reason").unwrap();
+        crate::commands::objects::set_memo_transcript_core(&v.conn, &id, "Typed by hand.", now_ms()).unwrap();
+        assert_eq!(clocks(&v.conn, &id).3.as_deref(), Some("user"));
+        assert_eq!(desktop_error(&v.conn, &id).0, None);
+
+        // The desktop's own transcript (Transcribe again succeeded): its words and the cleared
+        // reason together.
+        let id = failed_memo();
+        queue_retranscribe(&v.conn, &id).unwrap();
+        // Make the reason stale on purpose so the success has one to clear.
+        v.conn.execute("UPDATE objects SET desktop_transcribe_error = 'stale' WHERE id = ?1", [&id]).unwrap();
+        v.conn.execute_batch(block).unwrap();
+        assert!(write_desktop_transcript(&v.conn, &id, "Water the fern.", now_ms()).is_err());
+        assert_eq!(clocks(&v.conn, &id).2, None, "no words without the cleared reason");
+        let job = one_job_id(&v.conn, &id);
+        assert!(!finish_transcribe_job(&v.conn, &job, &id, Err("whisper-server /inference failed".to_string())));
+        assert_eq!(job_state(&v.conn, &job), ("pending".to_string(), 0, None), "not recorded: the drain stops");
+        v.conn.execute_batch("DROP TRIGGER temp.block_reason").unwrap();
+        write_desktop_transcript(&v.conn, &id, "Water the fern.", now_ms()).unwrap();
+        assert_eq!(desktop_error(&v.conn, &id).0, None);
+        assert!(finish_transcribe_job(&v.conn, &job, &id, Ok(())));
+
+        // The drain's step: an unrecorded end stops the pass, although the job is still claimable.
+        clear_jobs(&v.conn);
+        v.conn
+            .execute(
+                "UPDATE objects SET transcript_by = 'desktop_pending', desktop_transcribe_error = 'stale' WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+        insert_job_row(&v.conn, &id, "transcribe").unwrap();
+        let pending_job = one_job_id(&v.conn, &id);
+        v.conn.execute_batch(block).unwrap();
+        let again = settle_then_claim_next(&v.conn, &pending_job, &id, Err("whisper-server /inference failed".to_string())).unwrap();
+        assert_eq!(again, None, "the pass stops instead of claiming the same job again");
+        assert_eq!(claim(&v.conn, "transcribe", 1).unwrap().len(), 1, "the job is still there for the next drain");
+        v.conn.execute_batch("DROP TRIGGER temp.block_reason").unwrap();
+    }
+
+    /// Review round 2 Q2 → (c): the launch re-stamp moves `synced_at` (strictly above now, distinct)
+    /// only for live `desktop_pending` memos the desktop still gave up on, never `modified_at`, and
+    /// does the same again on the next launch for those memos only.
+    #[test]
+    fn v0_37_2_the_launch_restamp_resends_only_failed_waiting_memos() {
+        let v = TestVault::new();
+        let wrong = crate::ai::scripts::wrong_script_message("hi");
+        let memo = |reason: Option<&str>, by: Option<&str>, trashed: bool| -> String {
+            let id = make_stranded_memo(&v.conn, "Voice memo (0:03)", 1000);
+            v.conn
+                .execute(
+                    "UPDATE objects SET transcript_by = ?1, synced_at = 5, deleted_at = ?2 WHERE id = ?3",
+                    params![by, trashed.then_some(50_i64), id],
+                )
+                .unwrap();
+            v.conn.execute("DELETE FROM sync_jobs WHERE object_id = ?1", [&id]).unwrap();
+            if let Some(reason) = reason {
+                v.conn
+                    .execute(
+                        "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, last_error, last_failed_at) \
+                         VALUES (?1, ?2, 'transcribe', 'failed', 3, 1, ?3, 2)",
+                        params![uuid::Uuid::now_v7().to_string(), id, reason],
+                    )
+                    .unwrap();
+            }
+            refresh_desktop_transcribe_error(&v.conn, &id).unwrap();
+            v.conn.execute("UPDATE objects SET synced_at = 5 WHERE id = ?1", [&id]).unwrap();
+            id
+        };
+        let waiting = memo(Some(wrong.as_str()), Some("desktop_pending"), false);
+        let retried = memo(Some("invalid audio"), Some("desktop_pending"), false);
+        let transcribed = memo(None, Some("desktop"), false);
+        let phone_memo = memo(Some(wrong.as_str()), None, false);
+        let trashed = memo(Some(wrong.as_str()), Some("desktop_pending"), true);
+        let modified = clocks(&v.conn, &waiting).0;
+
+        // As at Vault open: the launch retry, then the re-stamp.
+        retry_failed_on_launch(&v.conn);
+        let before = crate::commands::objects::now_ms();
+        assert_eq!(restamp_failed_waiting_memos(&v.conn), 1);
+        let (reason, first) = desktop_error(&v.conn, &waiting);
+        assert_eq!(reason.as_deref(), Some(wrong.as_str()));
+        assert!(first > before, "strictly above now, so the next pull carries it");
+        assert_eq!(clocks(&v.conn, &waiting).0, modified, "never re-dated");
+        assert_eq!(desktop_error(&v.conn, &retried).0, None, "re-queued by the launch retry: trying again");
+        for id in [&transcribed, &phone_memo, &trashed] {
+            assert_eq!(desktop_error(&v.conn, id).1, 5, "{id}: not re-stamped");
+        }
+
+        // The next launch: the same memo again, and only it.
+        let retried_clock = desktop_error(&v.conn, &retried).1;
+        assert_eq!(restamp_failed_waiting_memos(&v.conn), 1);
+        assert!(desktop_error(&v.conn, &waiting).1 > first);
+        assert_eq!(desktop_error(&v.conn, &retried).1, retried_clock);
+    }
+
+    /// Review B1: a pull answered at T (its `serverTime`), then the failure written in that same
+    /// millisecond, then the next pull from T: the memo must be in it. Same for the clear. With
+    /// `next_watermark`'s `max(now, max + 1)` the write lands on T and the exclusive pull skips it.
+    #[test]
+    fn v0_37_2_a_reason_written_in_the_pulls_millisecond_reaches_the_next_pull() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        let job_id = one_job_id(&v.conn, &id);
+        // Every stored watermark is below the fixed clock.
+        let t = crate::commands::objects::next_watermark(&v.conn).unwrap() + 10_000;
+        let page = crate::server::handlers::list_objects_page(&v.conn, 0, "", 500, t).unwrap();
+        let server_time = serde_json::to_value(&page).unwrap()["serverTime"].as_i64().unwrap();
+        assert_eq!(server_time, t);
+
+        // The job fails for good, and the phone is told in the same millisecond.
+        v.conn
+            .execute(
+                "UPDATE sync_jobs SET status = 'failed', attempts = 3, last_error = 'invalid audio', last_failed_at = 1 WHERE id = ?1",
+                [&job_id],
+            )
+            .unwrap();
+        assert!(refresh_desktop_transcribe_error_at(&v.conn, &id, t).unwrap());
+        let next = crate::server::handlers::list_objects_page(&v.conn, server_time, "", 500, t + 1).unwrap();
+        let next = serde_json::to_value(&next).unwrap();
+        let row = next["objects"].as_array().unwrap().iter().find(|o| o["id"] == id.as_str()).cloned();
+        assert_eq!(row.expect("the failure must ride the next pull")["desktopTranscribeError"], "invalid audio");
+
+        // And the clear, written in the next pull's millisecond.
+        let t2 = next["serverTime"].as_i64().unwrap();
+        v.conn.execute("UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE id = ?1", [&job_id]).unwrap();
+        assert!(refresh_desktop_transcribe_error_at(&v.conn, &id, t2).unwrap());
+        let after = crate::server::handlers::list_objects_page(&v.conn, t2, "", 500, t2 + 1).unwrap();
+        let after = serde_json::to_value(&after).unwrap();
+        let row = after["objects"].as_array().unwrap().iter().find(|o| o["id"] == id.as_str()).cloned();
+        assert!(row.expect("the clear must ride the next pull")["desktopTranscribeError"].is_null());
+    }
+
+    /// Review S1: one effective state. A pending job means the desktop is trying, whatever its
+    /// age (a model install re-queues an older row beside a newer wrong-script failure); else the
+    /// most recently failed job's reason; a later success ends it whatever failed rows remain.
+    /// A launch-retry dedupe that drops a pending twin uncovers the failure beside it, on a memo
+    /// that had no reason before.
+    #[test]
+    fn v0_37_2_one_effective_state_whatever_the_job_ages() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        let wrong = crate::ai::scripts::wrong_script_message("hi");
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, last_error, last_failed_at) VALUES \
+                 ('old', ?1, 'transcribe', 'failed', 3, 5, ?2, 100), ('new', ?1, 'transcribe', 'failed', 1, 9, ?3, 200)",
+                params![id, crate::models_host::AUDIO_MODEL_MISSING, wrong],
+            )
+            .unwrap();
+        refresh_desktop_transcribe_error(&v.conn, &id).unwrap();
+        assert_eq!(desktop_error(&v.conn, &id).0.as_deref(), Some(wrong.as_str()), "the latest failure");
+
+        // The model lands: the OLDER job is pending again, so the desktop is trying.
+        assert_eq!(wake_waiting_jobs(&v.conn, ReadyResources { audio: true, generative: false }).unwrap(), 1);
+        assert_eq!(job_state(&v.conn, "old").0, "pending");
+        assert_eq!(desktop_error(&v.conn, &id).0, None, "an older pending job still means trying");
+
+        // It fails for good again: now the latest failure is its own.
+        for _ in 0..config::MAX_ATTEMPTS {
+            finish_transcribe_job(&v.conn, "old", &id, Err("invalid audio".to_string()));
+        }
+        assert_eq!(desktop_error(&v.conn, &id).0.as_deref(), Some("invalid audio"));
+
+        // Re-queued once more and it succeeds: the memo is the desktop's now, whatever job rows
+        // remain.
+        retry_failed(&v.conn).unwrap();
+        let outcome = write_desktop_transcript(&v.conn, &id, "Water the fern.", now_ms());
+        finish_transcribe_job(&v.conn, "old", &id, outcome);
+        assert_eq!(desktop_error(&v.conn, &id).0, None, "a later success is kept");
+
+        // A dedupe that uncovers a failure: a wrong-script failed row with a pending twin.
+        let other = pending_memo(&v.conn);
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, last_error, last_failed_at) \
+                 VALUES ('w', ?1, 'transcribe', 'failed', 1, 5, ?2, 100)",
+                params![other, wrong],
+            )
+            .unwrap();
+        insert_job(&v.conn, &other, "transcribe").unwrap();
+        assert_eq!(desktop_error(&v.conn, &other).0, None, "the twin is pending");
+        retry_failed_on_launch(&v.conn);
+        assert_eq!(pending_of(&v.conn, &other, "transcribe"), 0, "the twin is dropped, the failure stays");
+        assert_eq!(desktop_error(&v.conn, &other).0.as_deref(), Some(wrong.as_str()), "and the phone is told");
+    }
+
+    /// Review S2: a job's end and the phone's reason commit together, and so do Transcribe
+    /// again's delete, insert and clear. A trigger that fails the memo's write stands in for a
+    /// failure between the statements.
+    #[test]
+    fn v0_37_2_settlement_and_the_reason_commit_together() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        let job_id = one_job_id(&v.conn, &id);
+        let block = "CREATE TEMP TRIGGER block_reason BEFORE UPDATE OF desktop_transcribe_error ON objects \
+                     BEGIN SELECT RAISE(ABORT, 'interrupted'); END;";
+
+        v.conn.execute_batch(block).unwrap();
+        finish_transcribe_job(&v.conn, &job_id, &id, Err(crate::ai::scripts::wrong_script_message("hi")));
+        assert_eq!(job_state(&v.conn, &job_id), ("pending".to_string(), 0, None), "the job's end rolled back too");
+        v.conn.execute_batch("DROP TRIGGER temp.block_reason").unwrap();
+
+        finish_transcribe_job(&v.conn, &job_id, &id, Err(crate::ai::scripts::wrong_script_message("hi")));
+        assert_eq!(job_state(&v.conn, &job_id).0, "failed");
+        assert!(desktop_error(&v.conn, &id).0.is_some());
+
+        v.conn.execute_batch(block).unwrap();
+        assert!(queue_retranscribe(&v.conn, &id).is_err());
+        assert_eq!(job_state(&v.conn, &job_id).0, "failed", "the failed job was not deleted alone");
+        assert_eq!(pending_of(&v.conn, &id, "transcribe"), 0, "nor replaced alone");
+        assert!(desktop_error(&v.conn, &id).0.is_some(), "and its reason still stands");
+        v.conn.execute_batch("DROP TRIGGER temp.block_reason").unwrap();
+        queue_retranscribe(&v.conn, &id).unwrap();
+        assert_eq!(desktop_error(&v.conn, &id).0, None);
+    }
+
+    /// Review S1/S8: the reason is only for a memo the phone left to the desktop. A desktop edit
+    /// (the memo becomes `'user'`) ends it.
+    #[test]
+    fn v0_37_2_only_a_memo_left_to_the_desktop_has_a_reason() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        finish_transcribe_job(&v.conn, &one_job_id(&v.conn, &id), &id, Err(crate::ai::scripts::wrong_script_message("hi")));
+        assert!(desktop_error(&v.conn, &id).0.is_some());
+        crate::commands::objects::set_memo_transcript_core(&v.conn, &id, "Typed by hand.", now_ms()).unwrap();
+        assert_eq!(desktop_error(&v.conn, &id).0, None, "the user's transcript now");
+
+        let phone = make_stranded_memo(&v.conn, "Voice memo (0:02)", 1000);
+        clear_jobs(&v.conn);
+        insert_job(&v.conn, &phone, "transcribe").unwrap();
+        finish_transcribe_job(&v.conn, &one_job_id(&v.conn, &phone), &phone, Err(crate::ai::scripts::wrong_script_message("hi")));
+        assert_eq!(desktop_error(&v.conn, &phone).0, None, "not left to the desktop: the phone shows its own state");
+    }
+
+    /// The field is the desktop's: a phone's push (which never sends it, and an older or
+    /// hand-made push that does) leaves it as it is.
+    #[test]
+    fn v0_37_2_a_phone_push_never_writes_the_desktops_reason() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        finish_transcribe_job(&v.conn, &one_job_id(&v.conn, &id), &id, Err(crate::ai::scripts::wrong_script_message("hi")));
+        let modified = clocks(&v.conn, &id).0;
+
+        let push: crate::models::IncomingObject = serde_json::from_value(serde_json::json!({
+            "id": id,
+            "type": "voice_memo",
+            "title": "Renamed on the phone",
+            "content": null,
+            "source": "capture_stream",
+            "createdAt": 1,
+            "modifiedAt": modified + 10,
+            "transcriptBy": "desktop_pending",
+            "desktopTranscribeError": null,
+        }))
+        .unwrap();
+        let answer = crate::commands::objects::upsert_object_core(&v.conn, &push).unwrap();
+
+        assert_eq!(answer.title.as_deref(), Some("Renamed on the phone"), "the push itself landed");
+        assert_eq!(desktop_error(&v.conn, &id).0.as_deref(), Some("Couldn't transcribe this memo in Hindi."));
+        assert_eq!(
+            answer.desktop_transcribe_error.as_deref(),
+            Some("Couldn't transcribe this memo in Hindi."),
+            "the push answer tells the phone too"
+        );
     }
 
     // ── v0.31.12: a memo with no length gets the one the desktop decoded ────────────

@@ -202,10 +202,29 @@ export class WrongScriptError extends Error {
 }
 
 /**
+ * How a memo whose first decode came out in the wrong script ended (the user's decision of
+ * 2026-12-21: count each one, to decide whether the script converter is worth building):
+ * `redecoded` — the second decode, in the memo's language, fitted; `converted` — `convertScript`
+ * rewrote it; `failed` — "Couldn't transcribe this memo in …", nothing stored.
+ */
+export type ScriptCheckOutcome = 'redecoded' | 'converted' | 'failed';
+
+/** One wrong-script memo, as `settleScript` reports it. Never sent for a first decode that fits. */
+export interface ScriptCheck {
+  outcome: ScriptCheckOutcome;
+  /** The first decode's dominant script (`Arab` for Hindi heard as Urdu); null with no letters. */
+  firstScript: string | null;
+  /** The language the memo ended in, or was reported as failing in. */
+  language: string;
+}
+
+/**
  * The rule end to end for one memo: keep `first` when it fits; else decode again with `run` in
  * `redecodeLanguage` (only when `canRedecode(target)`: an engine that takes no language would run
  * the same decode again); else try `convertScript`; else throw `WrongScriptError`. Returns the
  * decode to keep, its (possibly converted) transcript, and the language it was re-decoded in.
+ * `onCheck` hears how a wrong-script memo ended, before the return or the throw; a listener that
+ * throws is ignored, since counting must never change a transcript.
  */
 export async function settleScript<T extends ScriptDecode>(
   languages: readonly string[],
@@ -213,8 +232,17 @@ export async function settleScript<T extends ScriptDecode>(
   first: T,
   canRedecode: (language: string) => boolean,
   run: (language: string) => Promise<T>,
+  onCheck?: (check: ScriptCheck) => void,
 ): Promise<{ result: T; transcript: string; redecodedIn: string | null; runs: T[] }> {
   if (scriptFits(first.transcript, languages)) return { result: first, transcript: first.transcript, redecodedIn: null, runs: [first] };
+  const firstScript = dominantScript(first.transcript);
+  const report = (outcome: ScriptCheckOutcome, language: string) => {
+    try {
+      onCheck?.({ outcome, firstScript, language });
+    } catch {
+      // Counting is diagnostics only.
+    }
+  };
   const target = redecodeLanguage(languages, used, first.detectedLanguage, first.transcript);
   let last = first;
   const runs = [first];
@@ -224,6 +252,7 @@ export async function settleScript<T extends ScriptDecode>(
     // Kept on fit alone, like the first decode: an engine that rejected the hint (transcribe.cpp)
     // and still wrote the memo's script wrote what the rule asks for.
     if (scriptFits(retry.transcript, languages)) {
+      report('redecoded', target);
       return { result: retry, transcript: retry.transcript, redecodedIn: target, runs };
     }
     last = retry;
@@ -232,7 +261,9 @@ export async function settleScript<T extends ScriptDecode>(
   const from = dominantScript(last.transcript);
   const converted = from ? convertScript(last.transcript, from, language) : null;
   if (converted !== null && scriptFits(converted, languages)) {
+    report('converted', language);
     return { result: last, transcript: converted, redecodedIn: last === first ? null : target, runs };
   }
+  report('failed', language);
   throw new WrongScriptError(language);
 }

@@ -74,6 +74,9 @@ export async function pushPendingRows<Row extends PendingPushRow>(
           out.pushed += 1;
           out.delivered.push({ row, answer: sent.answer });
         } catch (e) {
+          // v0.37.2 (review round 2): a pairing change or a superseded run (both "unreachable")
+          // ends the loop: nothing more of this run is sent. The flag is still set either way.
+          if (deps.isUnreachable(e)) throw e;
           // The flag is still set, so the next run sends the row again.
           out.errors.push(`push ${row.id}: ${String(e)}`);
         }
@@ -83,6 +86,7 @@ export async function pushPendingRows<Row extends PendingPushRow>(
           out.keptPending.push(row);
           // The edit is kept by the flag; the record is only what the note screen reads.
           await deps.keepRefused(row, sent.current).catch((e: unknown) => {
+            if (deps.isUnreachable(e)) throw e; // v0.37.2 (review round 2)
             out.errors.push(`push ${row.id}: ${String(e)}`);
           });
         } else {

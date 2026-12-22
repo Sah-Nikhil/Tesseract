@@ -146,7 +146,9 @@ const OBJECT_COLS =
   // v0.37.1 (ADR-0060, 2026-12-10): the recognizer's own text (JSON), synced with it.
   'transcript_original, transcript_original_stale, ' +
   // v0.37.1 round 4: the user's kept edit and the memo's view, synced.
-  'transcript_user_edit, transcript_view';
+  'transcript_user_edit, transcript_view, ' +
+  // v0.37.2: why the desktop could not transcribe the memo (desktop-owned, pulled, never pushed).
+  'desktop_transcribe_error';
 
 // v0.18.2: a link's comment lives in its own table, so it rides along as a
 // correlated subselect on the queries that render or push one. Deliberately NOT
@@ -200,6 +202,8 @@ function rowToObject(row: Record<string, Scalar>): TesseractObject & {
     // v0.37.1 round 4: the kept edit and the view (null = the edit).
     transcriptUserEdit: (row.transcript_user_edit as string | null | undefined) ?? null,
     transcriptView: row.transcript_view === 'original' ? 'original' : null,
+    // v0.37.2: the desktop's reason for a failed transcription, or null.
+    desktopTranscribeError: (row.desktop_transcribe_error as string | null | undefined) ?? null,
     // v0.18.2: present only on the queries that select BOOKMARK_COMMENT_COL. Left
     // `undefined` (not null) elsewhere, matching the desktop's `skip_serializing_if`
     // semantics — "this payload says nothing about the comment", never "there is none".
@@ -323,7 +327,9 @@ export async function countPendingBreakdown(
   };
 }
 
-export async function getObject(db: DB, id: string): Promise<TesseractObject | null> {
+/** v0.37.2: with the mobile-local bolt-ons (`pendingPipeline` for the memo screen's
+ *  `desktopFailureFor`). */
+export async function getObject(db: DB, id: string): Promise<ReturnType<typeof rowToObject> | null> {
   const r = await db.execute(
     `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL} FROM objects WHERE id = ?`,
     [id],
@@ -928,8 +934,8 @@ async function upsertFromServerInTx(
         primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at,
         ai_enriched_by, needs_push, content_text, content_format, duration_ms, transcript_by,
         transcript_segments, transcript_edited_at, transcript_original, transcript_user_edit, transcript_view,
-        transcript_original_stale
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
+        transcript_original_stale, desktop_transcribe_error
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
       'ON CONFLICT(id) DO UPDATE SET ' +
       'type=excluded.type, title=excluded.title, ai_title=excluded.ai_title, ai_summary=excluded.ai_summary, ' +
       'content=excluded.content, source=excluded.source, created_at=excluded.created_at, ' +
@@ -967,7 +973,11 @@ async function upsertFromServerInTx(
       `transcript_original=${KEEP_UNLESS_MEMO('transcript_original')}, ` +
       `transcript_original_stale=${KEEP_UNLESS_MEMO('transcript_original_stale')}, ` +
       // v0.37.1 round 4: the kept edit and view (`pulledUserEditAndView`).
-      `transcript_user_edit=${KEEP_UNLESS_MEMO('transcript_user_edit')}, transcript_view=${KEEP_UNLESS_MEMO('transcript_view')} ` +
+      `transcript_user_edit=${KEEP_UNLESS_MEMO('transcript_user_edit')}, transcript_view=${KEEP_UNLESS_MEMO('transcript_view')}, ` +
+      // v0.37.2: the desktop's reason for a failed transcription (desktop-owned; this phone never
+      // writes or pushes it). Taken when the desktop sent the field, null included (it cleared
+      // it: a retry or a transcript); an older desktop sends none, and the local value stays.
+      'desktop_transcribe_error=CASE WHEN ? THEN excluded.desktop_transcribe_error ELSE objects.desktop_transcribe_error END ' +
       // v0.37.1 round 11: the guard (`UpsertGuard`). A fresh row (the INSERT) is always written.
       "WHERE CASE ? WHEN 'pull' THEN objects.needs_push = 0 WHEN 'revision' THEN objects.modified_at = ? ELSE 1 END",
     [
@@ -999,7 +1009,9 @@ async function upsertFromServerInTx(
       pulled.edit,
       pulled.view,
       pulledOriginalState.stale,
+      obj.desktopTranscribeError ?? null,
       obj.transcriptSegments !== undefined ? 1 : 0,
+      obj.desktopTranscribeError !== undefined ? 1 : 0,
       guard.kind,
       guard.kind === 'revision' ? guard.modifiedAt : null,
     ],
@@ -1733,9 +1745,15 @@ export async function getContentText(db: DB, id: string): Promise<string> {
 /** v0.31.19: `modifiedAt` is the version that was pushed, not the row's version now. An
  *  edit made while the push was out leaves the flag set, so the next run sends it
  *  (`db/pushSql.ts`). */
-export async function clearNeedsPush(db: DB, id: string, modifiedAt: number): Promise<void> {
+export async function clearNeedsPush(
+  db: DB,
+  id: string,
+  modifiedAt: number,
+  answer?: { desktopTranscribeError?: string | null },
+): Promise<void> {
   await db.transaction(async (tx) => {
-    await acknowledgeObjectPush((sql, params) => tx.execute(sql, params), id, modifiedAt);
+    // v0.37.2 review round 2 (B2): with the answer's desktop-owned reason, same guard.
+    await acknowledgeObjectPush((sql, params) => tx.execute(sql, params), id, modifiedAt, answer);
   });
 }
 

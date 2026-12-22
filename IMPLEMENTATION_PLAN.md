@@ -100,6 +100,7 @@ CREATE TABLE objects (
   transcript_original_stale INTEGER NOT NULL DEFAULT 0, -- v0.37.1 round 8 (migration 0032, ADR-0060 2026-12-13 amendment): 1 = the stored `transcript_original` no longer matches the memo's words — a peer sent other words (or the same words with other timings) and no original, or sent its own stale mark. The original, its lines and its spellings are kept; nothing derives from it while marked: the script setting, a new revision, "Show the original", the spelling questions and the timing pass leave the memo's words as they came, and the memo says why ("These words came from an earlier version of this memo…"). Cleared only by an original a peer explicitly carries or by this device's own new transcript (`write_desktop_transcript`; the phone's `APPLY_TRANSCRIPT_ORIGINAL_SQL`). Served and pushed as `transcriptOriginalStale: true` with `transcriptOriginal: null` (round 9: the phone keeps a served mark even with no original of its own, and pushes it). Round 9: every peer write of a memo's words follows one rule (`original_for_words`: the push upsert, the transcript-only fallback, a peer `PATCH`); lines added to words that had none (a timing pass) keep it current and an untimed original takes them (`time_original_by_lines` / `timeOriginalByLines`), while other times on lines already there mark it stale; a row arriving as another type leaves every transcript column as it is. On both apps (mobile `MIGRATION_22`)
   transcript_user_edit  TEXT,               -- v0.37.1 round 4 (migration 0030, ADR-0060 2026-12-12): the user's hand edit of a Voice Memo's transcript, kept (paragraphs joined by "\n"); set by every hand edit on either device, and copied from the shown words the first time the original is shown on a memo edited before round 4. Synced (`transcriptUserEdit`: a string is stored; null/absent keep the stored edit while the incoming words are that edit or the original, clear it for new words). On both apps (mobile `MIGRATION_20`)
   transcript_view       TEXT,               -- v0.37.1 round 4: NULL (the edit) or 'original' — which of the kept edit and the original an edited memo shows while the Hindi script is Devanagari (Latin always shows the edit). A user choice ("Show the original Devanagari" / "Back to my edit", Tauri `set_transcript_view`, the phone's `setTranscriptView`): moves `modified_at`, synced under last-write-wins (`transcriptView`; absent from an older peer keeps it on the same words). `content` is re-derived from (original, edit, view, script) with no clock moved
+  desktop_transcribe_error TEXT,          -- v0.37.2 (migration 0035): why the desktop could not transcribe a Voice Memo the phone left to it. One rule, `jobs::DESKTOP_TRANSCRIBE_ERROR_RULE` (migration 0035 spells it the same, a test holds them equal): for a memo with `transcript_by = 'desktop_pending'` and no `transcribe` job pending (of any age), the reason of its most recently failed `transcribe` job (`last_failed_at`, then id; failed = failed for good: attempts spent, or a wrong-script transcript, which fails at once); else NULL. A success ends it because it makes the memo `'desktop'` (or `'user'`). Derived, never set by hand: `jobs::refresh_desktop_transcribe_error` runs, inside the same savepoint or transaction as the job change, after `finish_transcribe_job`, after `insert_job` of a `transcribe` job, in `queue_desktop_transcript` (every push and audio upload), in `set_memo_transcript_core`, and inside `retry_failed_where` / `wake_waiting_jobs` (`refresh_all_transcribe_errors`: every `desktop_pending` memo and every memo with a reason). It writes only on a change and then moves `synced_at` strictly above now and every watermark (`next_watermark_after`), never `modified_at`. Served by `idx_sync_jobs_transcribe` (`sync_jobs(object_id, status, last_failed_at, id) WHERE job_type = 'transcribe'`, migration 0035; a rebuild of `sync_jobs` must recreate it). In `COLS`: served on every read path as `TesseractObject.desktopTranscribeError` (null when unset). Desktop-owned: `IncomingObject` has no such field, so a push never writes it. 0035 backfills by the rule, trashed memos included (their clock unmoved; a restore publishes them). The phone shows it instead of "Waiting for the desktop to transcribe" (mobile `MIGRATION_24`)
   ai_tags_seen_hash     TEXT                -- v0.31.26 (migration 0021, ADR-0052): the `embedded_hash` the tag pass last asked the model about. Written by `sync::apply_tag_picks` whenever the model answered for the Object (any picks, none included; the hash the candidate query read), never on a model error. Sync's tag pass takes an Object only while this is NULL or differs from `embedded_hash` (`TAG_SKIP_SEEN`; a phone draft always qualifies), so an Object is asked once per version of its text and again after an edit re-embeds it; re-tag jobs ignore it and write it. Nullable, no backfill: after the upgrade every sparse Object is asked once more. Desktop-only: not in `commands::objects::COLS`, the HTTP API or the phone's schema
 );
 
@@ -528,6 +529,7 @@ export interface TesseractObject {
   transcriptUserEdit?: string | null;      // v0.37.1 round 4 (ADR-0060 2026-12-12): `objects.transcript_user_edit`, the user's kept hand edit (paragraphs joined by "\n"); every voice memo, null included, from a v0.37.1 desktop
   transcriptView?: 'original' | null;      // v0.37.1 round 4: `objects.transcript_view` — which of edit and original the memo shows while Devanagari is chosen (null = the edit)
   transcriptOriginal?: { text: string; segments: TranscriptSegment[] | null } | null; // v0.37.1 (ADR-0060 amendment 2026-12-10): `objects.transcript_original` — the recognizer's own text and lines for a Voice Memo whose transcript held Devanagari; `content` / `transcriptSegments` show it in the Vault's `hindiScript`. Served by the pull and `get_object` for every voice memo — the original, or an explicit `null` for none (fix round 1, B1); absent from other types and from older desktops. The phone reads `null` and absent alike (fix round 2, NEW-1) and never deletes its own original for them (round 8): it stays current while the served words are words the phone has or one of its shown forms (with the same timings), and is marked stale otherwise. A served original replaces the phone's (keeping the phone's `spellings` when it has none and the same text)
+  desktopTranscribeError?: string | null;  // v0.37.2 (desktop migration 0035, mobile MIGRATION_24): `objects.desktop_transcribe_error` — the desktop's reason for a transcription it gave up on (for a `desktop_pending` memo with no transcribe job pending: its most recently failed job's reason), else null. Delivered by the pull and by an ordinary push answer. Served on every read path by a v0.37.2 desktop (absent from older ones, which the phone reads as "keep what I have"); never sent by the phone and ignored by the desktop if a push carries it. Not on IncomingObject
   transcriptOriginalStale?: boolean;  // v0.37.1 round 8 (ADR-0060 amendment 2026-12-13): `objects.transcript_original_stale` — `true` (with `transcriptOriginal: null`) when the desktop's original no longer matches the memo's words; absent otherwise and from older desktops. The phone then keeps its own original, marked stale. Also on IncomingObject (the phone's stale original is pushed the same way)
   transcriptVersion?: number;  // v0.37 (review N-a, fix round 6): `objects.phone_transcript_at`, the version of a 'user' transcript's words; served on the pull and the push answer only for a voice memo whose transcript is 'user' (absent otherwise and from older desktops). The phone stores it in `transcript_edited_at` and sends it back as `IncomingObject.transcriptVersion`. 'mobile_partial' in `transcriptBy` (v0.37, ADR-0058 2026-12-08) is a Phone-mode transcript the engine cut short, flagged Incomplete
   transcriptSegments?: TranscriptSegment[] | null;  // v0.31.31 (ADR-0054): `objects.transcript_segments` parsed (`{ startMs, endMs, text }`); null when none; optional so an older desktop's row parses. Also on IncomingObject (below)
@@ -2003,3 +2005,67 @@ Plan: `docs/plans/v0.37.1-hindi-latin-script.md`.
 - **Removed (phone):** `transcriptByAfterPhone`, `isDraftWindow`, `HAND_TO_DESKTOP_SQL` /
   `handMemoToDesktop` and the `desktop` action of `memoSpeechAction`. The transcribe step writes
   `transcript_by` NULL (which also clears an earlier `'mobile_partial'`).
+
+**v0.37.2 addition — the phone learns that the desktop gave up on a memo (device run
+2026-12-21, "Server failure").** A Desktop-mode memo (`transcript_by = 'desktop_pending'`) whose
+`transcribe` job failed for good on the desktop kept saying "Waiting for the desktop to
+transcribe" on the phone. No new route, no `SYNC_PROTOCOL` bump (ADR-0059): the change is one
+optional, desktop-owned object field, ignored by older peers both ways and never pushed.
+
+- **Desktop schema:** migration **0035** adds `objects.desktop_transcribe_error TEXT` and
+  `idx_sync_jobs_transcribe` (see the schema above), then backfills by the rule, trashed memos
+  included; a live memo's `synced_at` moves like 0022's (one value per row) but strictly above now
+  (review round 2, B1). The launch retry then clears all but the wrong-script ones (it re-queues
+  them).
+- **Rule** (review round 2, S1/S8): only a `desktop_pending` memo; NULL while any `transcribe`
+  job of it is pending, whatever its age; else the reason of its most recently failed job. Set on
+  a failure for good (retry exhaustion, or a wrong-script transcript at once); never on an attempt
+  that will be retried; cleared by a success (the memo becomes `'desktop'`), a desktop edit
+  (`'user'`), Transcribe again (`queue_retranscribe`), Retry failed, the launch retry (not a
+  wrong-script failure, which stays failed), a model install (`wake_waiting_jobs`) and the
+  backlog queuing a fresh job. Job settlement and the field commit together (savepoints, review
+  S2).
+- **API:** `TesseractObject.desktopTranscribeError?: string | null` on the pull and the push
+  answer. Not on `IncomingObject`; the desktop ignores the key in a push.
+- **Phone schema:** `MIGRATION_24` adds `objects.desktop_transcribe_error TEXT`, nothing else (no
+  backfill, no pull rewind; round 3 removed the repair point it set before).
+- **Re-send at launch** (the user's decision of 2026-12-21, review round 2 Q2 (c)): at Vault open,
+  after `retry_failed_on_launch`, `jobs::restamp_failed_waiting_memos` brings the field in line with
+  the rule and gives every live `desktop_pending` memo that still has a reason a fresh `synced_at`
+  (`next_watermark_after`: strictly above now, one value each; never `modified_at`). A phone that
+  pulled such a memo on a build that dropped the field gets it after the desktop's next launch.
+  Churn is bounded to memos still failed and waiting.
+- **Phone pull and push answer:** `upsertFromServerInTx` takes the field when served (null
+  clears), keeps the local value when an older desktop sends none, and never writes it otherwise.
+  An ordinary push answer is applied too (review round 2, B2): `acknowledgeObjectPush` runs
+  `APPLY_ACK_DESKTOP_ERROR_SQL` (only on the pending revision that was sent) before the ack, in
+  one transaction. The push allowlist (`incomingFor`) never carries it
+  (`scripts/lib/desktop-transcribe-error.test.ts`). The open memo screen re-reads its memo when a
+  sync run ends (S7).
+- **Phone UI:** the Stream bubble (`memoBubbleView` body `desktopFailed`) and the memo screen
+  (`missingTranscriptLabel`) decide by one rule, `desktopFailureFor` (`desktop_pending`, no
+  transcript, no speech step of the phone's own on the memo), and show `desktopFailureText` — a
+  wrong-script failure in the desktop's exact words ("Couldn't transcribe this memo in Hindi."),
+  any other as "The desktop couldn't transcribe this memo." plus the reason when it reads as a
+  sentence (`readableDesktopReason`) — then `desktopRetryHint`: "Transcribe it again on the
+  desktop." for a wrong script (the Memo View has the button), "Retry it on the desktop: Insights →
+  Background work → Retry failed jobs." for anything else (review round 2, S6). No retry on the
+  phone: it has no way to ask the desktop to run a memo again (no route, and a re-push of a memo
+  whose job failed for good is not re-queued, `queue_desktop_transcript`).
+- **A superseded sync run writes nothing** (review B3, fixed in round 3, general): a run's pairing
+  binding (`bindToPairing`, ADR-0059 amendment 2) also carries `isRunCurrent`
+  (`pairingForRun(generation, () => isCurrentRun(gen))`), checked inside every serialized write
+  after any gate wait (`assertBound`, `SyncRunSupersededError`, a `PairingChangedError`). A run the
+  stall watch gave up on, or one a newer run replaced, stores no page, acknowledgement, repair
+  point or cursor, and sends no more pushes or uploads. Every pulled column, not only this one.
+  Round 4: the run's own requests and uploads are checked at dispatch (`apiForPairing(generation,
+  owner)`), its `/health` probes adopt settings and identity only while it is current, its
+  Last-error writes are checked inside their queued transaction (`db/syncStatusSql.ts`), and on
+  the desktop a transcript edit or a desktop transcript commits with the phone's cleared reason,
+  and a transcription drain stops when a job's end cannot be recorded. Round 5: late answers of a
+  superseded run have no side effects (no unpair, no route drop, no 426, no setting send or
+  acknowledgement); a shared walk installs the route with the stored Vault id and leaves a remint
+  to the next current check; the Incomplete-mark capability is kept per route. The test app can
+  hold a fetched page before it is stored (`lib/pull-hold.ts`, flag files in its files dir).
+- **Known gap (open):** the same-millisecond pull-clock gap for every other writer is general
+  (`docs/records/KNOWN_ISSUES.md`, 2026-12-21); only this field's writes are floored.

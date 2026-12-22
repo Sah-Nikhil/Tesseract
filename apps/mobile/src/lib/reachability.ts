@@ -55,6 +55,32 @@ export class PairingChangedError extends DesktopUnreachableError {
   }
 }
 
+/**
+ * v0.37.2 (review B3): the sync run this work belongs to is no longer the current one. The watch
+ * gave up on it (`watchForStall`), and a newer run may already have stored or sent newer state, so
+ * nothing more of it is written or sent. A `PairingChangedError`, so every existing handler ends
+ * the run quietly and lets it say nothing about itself.
+ */
+export class SyncRunSupersededError extends PairingChangedError {
+  constructor() {
+    super('a newer sync run replaced this one; it writes nothing more');
+  }
+}
+
+/** v0.37.2 (review round 2): a sync run's ownership of work it starts — `() => isCurrentRun(gen)`.
+ *  Absent for work that belongs to no run (the user's own setting change, pairing, History). */
+export type RunOwner = () => boolean;
+
+/** Whether `owner` (if any) still owns its work. */
+export function ownerAllows(owner: RunOwner | undefined): boolean {
+  return owner === undefined || owner();
+}
+
+/** Throws `SyncRunSupersededError` once `owner`'s run is no longer current. */
+export function assertOwner(owner: RunOwner | undefined): void {
+  if (!ownerAllows(owner)) throw new SyncRunSupersededError();
+}
+
 export function isDesktopUnreachable(e: unknown): e is DesktopUnreachableError {
   return e instanceof DesktopUnreachableError;
 }

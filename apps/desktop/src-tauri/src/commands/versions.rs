@@ -2548,9 +2548,13 @@ mod tests {
         // `drain_inner`) and an image's caption (`store_caption` since v0.39, which writes
         // `content` only for an `image` Object; a drawing's reading goes to its picture).
         // Only voice memos change when the user switches the Hindi script.
-        const NOT_NOTES: [&str; 6] = [
+        // v0.37.2: the two memo transcript writers' bodies moved into `_inner` functions, which
+        // their savepoint wrappers call (review round 2).
+        const NOT_NOTES: [&str; 8] = [
             "fn set_memo_transcript_core(",
+            "fn set_memo_transcript_inner(",
             "fn write_desktop_transcript(",
+            "fn write_desktop_transcript_inner(",
             "fn drain_inner(",
             "fn caption_one(",
             "fn rederive_one(",

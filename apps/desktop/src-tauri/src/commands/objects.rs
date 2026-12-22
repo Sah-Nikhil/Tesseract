@@ -11,7 +11,7 @@ use uuid::Uuid;
 pub(crate) const COLS: &str = "id, type, title, ai_title, ai_summary, content, source, \
     created_at, modified_at, primary_collection_id, pinned, list_pinned, \
     canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format, duration_ms, \
-    box_placed, filed_by_user, transcript_by, transcript_segments";
+    box_placed, filed_by_user, transcript_by, transcript_segments, desktop_transcribe_error";
 
 /// v0.20.2 (ADR-0028, migration 0012): **the mobile pull cursor, and it is not
 /// `modified_at`.**
@@ -57,6 +57,22 @@ pub(crate) fn watermark_of(conn: &Connection, id: &str) -> Result<i64, String> {
 
 pub(crate) fn next_watermark(conn: &Connection) -> Result<i64, String> {
     next_watermark_sql(conn).map_err(|e| e.to_string())
+}
+
+/// v0.37.2 (review B1): a `synced_at` strictly above any `serverTime` a pull has already
+/// handed out. A pull answers with the wall clock T read under the database lock
+/// (`server::handlers::list_objects_page`), and the phone's next pull asks for rows strictly
+/// above T. `next_watermark` can return T itself to a write landing in that same millisecond
+/// after the lock is released (when every stored watermark is below T), and that write is then
+/// never pulled. Flooring at `now + 1` closes it. Used by `jobs::refresh_desktop_transcribe_error`
+/// only; the older writers keep `next_watermark` (`docs/records/KNOWN_ISSUES.md`, v0.37.2).
+pub(crate) fn next_watermark_after(conn: &Connection, now: i64) -> rusqlite::Result<i64> {
+    let current: i64 = conn.query_row(
+        &format!("SELECT IFNULL(MAX({SYNC_WATERMARK}), 0) FROM objects"),
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(std::cmp::max(now + 1, current + 1))
 }
 
 /// `next_watermark` for callers that return `rusqlite::Result` (the tag-link writers).
@@ -194,6 +210,8 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         transcript_segments: row
             .get::<_, Option<String>>(22)?
             .and_then(|s| serde_json::from_str(&s).ok()),
+        // v0.37.2 (migration 0035): the desktop's reason for a failed transcription, or NULL.
+        desktop_transcribe_error: row.get(23)?,
         // v0.37 (N-a): only the pull and the push answer attach it.
         transcript_version: None,
         // v0.37.1: only `fetch_one` and the pull attach it (`transcript_originals_for_objects`).
@@ -784,6 +802,12 @@ pub(crate) fn set_memo_transcript_core(
     text: &str,
     now: i64,
 ) -> Result<TesseractObject, String> {
+    // v0.37.2 (review round 2, should-fix 1): the edit, the job changes it makes and the phone's
+    // cleared reason commit together, or none of them does (and the same text can be saved again).
+    crate::db::in_savepoint(conn, || set_memo_transcript_inner(conn, id, text, now))
+}
+
+fn set_memo_transcript_inner(conn: &Connection, id: &str, text: &str, now: i64) -> Result<TesseractObject, String> {
     let row: Option<(String, Option<String>, Option<i64>)> = conn
         .query_row(
             "SELECT type, content, deleted_at FROM objects WHERE id = ?1",
@@ -807,6 +831,8 @@ pub(crate) fn set_memo_transcript_core(
     }
     let unchanged = stored.as_deref().map(crate::jobs::doc_paragraphs).unwrap_or_default() == paragraphs;
     if unchanged {
+        // v0.37.2: repairs the phone's reason if an earlier save left it behind.
+        crate::jobs::refresh_desktop_transcribe_error(conn, id).map_err(|e| e.to_string())?;
         return fetch_one(conn, id);
     }
     // v0.37.1 round 6 (B-1): an edit teaches nothing by itself. The memo screen asks first
@@ -841,6 +867,9 @@ pub(crate) fn set_memo_transcript_core(
     // the edited words, even when the desktop already wrote them (`enqueue_enrichment`
     // alone wouldn't). `title` is never touched (`apply_title_summary` writes `ai_*`).
     crate::jobs::insert_job(conn, id, "title_summary").map_err(|e| e.to_string())?;
+    // v0.37.2 (review S1): the memo is the user's now (`'user'`), so the phone is no longer told
+    // that the desktop gave up on it.
+    crate::jobs::refresh_desktop_transcribe_error(conn, id).map_err(|e| e.to_string())?;
     fetch_one(conn, id)
 }
 

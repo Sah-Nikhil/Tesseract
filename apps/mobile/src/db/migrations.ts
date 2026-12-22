@@ -566,6 +566,15 @@ const MIGRATION_23: string[] = [
   `UPDATE objects SET transcription_mode_at_capture = 'phone' WHERE transcription_mode_at_capture = 'both'`,
 ];
 
+// v0.37.2: why the desktop could not transcribe a memo this phone left to it — the desktop's
+// `objects.desktop_transcribe_error` (its migration 0035), served as `desktopTranscribeError` on
+// the pull and the push answer, never pushed from here. Nullable, no CHECK, no backfill, and no
+// repair here: a phone that pulled a memo's failure on an older build (and dropped the field) gets
+// it again after the desktop's next launch, which re-stamps every memo it still gave up on
+// (`jobs::restamp_failed_waiting_memos`; the user's decision of 2026-12-21, review round 2 Q2 (c),
+// which replaced a pull-cursor rewind here).
+const MIGRATION_24: string[] = [`ALTER TABLE objects ADD COLUMN desktop_transcribe_error TEXT`];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -590,4 +599,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [21, MIGRATION_21],
   [22, MIGRATION_22],
   [23, MIGRATION_23],
+  [24, MIGRATION_24],
 ];

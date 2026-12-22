@@ -4262,3 +4262,46 @@ then updated to the v0.37.2 test build. Plan: `docs/plans/v0.37.2-phone-or-deskt
 - [ ] Switch to Desktop here, offline: "pending" shows; once the desktop is reached it follows.
   Pair with a desktop older than v0.37.2 whose setting says Both: the phone keeps Phone and sends
   nothing.
+
+**Desktop failure reaches the phone (v0.37.2 addition, device run 2026-12-21 "Server failure").**
+The Tesseract Test phone in Desktop mode, paired with the v0.37.2 test desktop. A memo the desktop
+cannot transcribe: a recording with invalid audio (the run's `desktop_pending` fixture), or a
+Hindi memo the desktop transcribes in the wrong script.
+
+- [ ] Record (or replay) the failing memo in Desktop mode. While the desktop is still trying (its
+  first two attempts) the bubble says "Waiting for the desktop to transcribe".
+- [ ] Once the desktop's job has failed for good (Insights → Background work shows it failed),
+  sync: the bubble says "The desktop couldn't transcribe this memo." (with the reason when it is a
+  short sentence) and "Retry it on the desktop: Insights → Background work → Retry failed jobs."
+  under it, in light and dark — muted text, no red, nothing tappable. The memo screen says the
+  same in place of the transcript, also when it was already open during the sync.
+- [ ] The wrong-script memo says "Couldn't transcribe this memo in Hindi." and "Transcribe it
+  again on the desktop."
+- [ ] On the desktop, press the wrong-script memo's "Transcribe again" (Memo View), and Insights →
+  Background work → "Retry failed jobs" for the other: after the next sync the phone says
+  "Waiting for the desktop to transcribe" again; when the desktop's transcript lands, the phone
+  shows it.
+- [ ] Rename the failing memo on the phone while offline, then sync once: the failure line shows
+  after that one sync (it arrives with the push's answer).
+- [ ] Upgrade path: with the failing memo already failed on a v0.37.2 desktop and this phone still
+  on an older build that synced since, install the v0.37.2 phone build, then restart the desktop:
+  the first sync after the desktop's launch shows the failure (its launch re-stamp), with nothing
+  else changed on the desktop. Before that restart the phone may still say "Waiting…".
+- [ ] (rounds 3–6, B3) An old page held past the stall watch, in the **test app only** (its page
+  hold, `lib/pull-hold.ts`; a proxy delay does not work: the page request's own 30 s limit fires
+  before the watch's 90 s). **Needs a debuggable test APK** (`run-as` refuses otherwise:
+  "package not debuggable"): build it with `debuggable true` on `buildTypes.release` in the
+  scratch clone (`docs/ops/paired-test-runs.md` § Phone). Pre-check:
+  `adb shell run-as com.v3sper.tesseract.test ls files` lists the folder. Before each attempt clear
+  any leftover flags: `adb shell run-as com.v3sper.tesseract.test rm -f files/debug-hold-next-page
+  files/debug-release-page` (a leftover release flag ends the hold at once). Rename memo M on the
+  desktop to "Old". Then
+  `adb shell run-as com.v3sper.tesseract.test touch files/debug-hold-next-page` and sync: run A
+  fetches its page (with "Old") and logcat (`adb logcat -s TesseractShare`) shows
+  "sync: run A: test hold: a fetched page waits before it is stored". Wait for the Stream header to
+  report the stall (about 90 s). Rename M on the desktop to "New" and sync again: run B is not held
+  (the flag was removed) and the phone shows "New". Now release A:
+  `adb shell run-as com.v3sper.tesseract.test touch files/debug-release-page`. Pass: logcat shows
+  "sync: run A: test hold: released…" and then "sync: run A: superseded, wrote nothing more (a newer
+  sync run replaced this one; …)", and M still reads "New" after that, after the next sync and after
+  a relaunch.

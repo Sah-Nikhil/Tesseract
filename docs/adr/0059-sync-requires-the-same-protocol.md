@@ -171,3 +171,48 @@ before this ADR.
 
 The desktop half of the round (a repeated unversioned edit keeps the words' version; transcript
 ownership only from memo to memo) is ADR-0060's amendment of the same date.
+
+## Amendment 3 (2026-12-21, v0.37.2 review round 3)
+
+A sync run's writes are bound to **the run** as well as to its pairing. The stall watch
+(`watchForStall`) abandons a run that stops making progress and lets the next trigger start
+another, but the abandoned run's awaits still finish, and its row writes were guarded only by
+`needs_push = 0`. A page it had already fetched could land after a newer run stored newer rows,
+for every pulled column, and nothing re-pulled them. `PairingBinding` gains `isRunCurrent`, and
+`pairingForRun(generation, () => isCurrentRun(gen))` passes it. `assertBound` checks it inside
+every serialized write, after any note-gate wait, and refuses with `SyncRunSupersededError` (a
+`PairingChangedError`, so the run ends quietly and says nothing about itself). The run also stops
+before its next push or upload. History's one-note push belongs to no run and is unchanged.
+
+Round 4 (the re-review, same day): the run also owns what it starts outside the database. Its
+requests and native uploads are checked at dispatch, after the route walk, the protocol re-read
+and the gate (`request` / `uploadAttachment`'s `owner`, from `apiForPairing(generation, owner)`),
+and before a restart resend. Its `/health` probes adopt the desktop's settings, name, Vault id and
+LAN address only while the run is current (checked again after each store's hydration and in the
+pairing store's turn); a walk it started still installs the route for other callers. Its
+Last-error writes are checked inside their queued transaction, and the watch's own status write is
+skipped once a later run starts. The user's setting changes, pairing and History belong to no run
+and are unchanged.
+
+Round 5 (the third review, same day): late answers of a superseded run have no side effects. An
+answer to a run's request, upload or download that arrives after the run was replaced is not acted
+on: no unpairing on a 401 (checked again inside the pairing store's turn before the credential is
+deleted, `clearPairing`'s predicate), no route dropped, no restart resend, no 426 recorded (checked again after the response body is read, the last wait before one is recorded; round 6); its
+`refreshCompat` neither drops the route nor publishes protocol or write-window evidence. A shared
+walk's effects belong to the caller that started it: when that run was replaced, its 401 is not
+acted on and a current caller that joined gets a walk of its own; the walk still installs the route
+for everyone, but with the Vault id this phone has stored, so a remint the walk saw is adopted by
+the next current check (`adoptIdentity` → `commitVaultIdChange`), never left half-settled. A
+setting send started by a probe (mode, threshold, Hindi script) runs only while one of the callers
+sharing that credential's send loop is current, checked before the protocol re-read, before
+dispatch and before the reply is adopted; a user who joined such a loop sends their own pending
+change when it stops. The route's Incomplete-mark capability is kept with the route it was read
+for. Requests already on the wire are not recalled; the user's own requests and setting changes,
+pairing and History belong to no run.
+Round 6 (the fourth review, same day): a run replaced while the pairing is read starts no walk, and
+a current caller keeps walking afresh for as long as the walks it joins were started by replaced
+runs. A known limitation, older than this work and widened slightly by round 5: until the next
+current check adopts a remint that only a replaced run's walk saw (at most about one run
+interval), a 401 carrying the reminted `X-Vault-Id` reads as "another Vault answered" rather than
+as a revocation, as it already did for a phone that never saw the remint (`updateVaultId`'s v0.30.2
+note). `KNOWN_ISSUES.md` 2026-12-21 records it.

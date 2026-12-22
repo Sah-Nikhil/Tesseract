@@ -246,9 +246,16 @@ export function savePairing(
  * `revoked` (the default) for everything the phone did not choose, `disconnected` for
  * its own Disconnect (v0.30.3). A bound clear still has to match when its turn comes.
  */
-export function clearPairing(reason: UnpairReason = 'revoked', generation?: number): Promise<void> {
+export function clearPairing(
+  reason: UnpairReason = 'revoked',
+  generation?: number,
+  /** v0.37.2 (review round 3, B1): whether the work that saw the revocation still owns it (a
+   *  sync run's `RunOwner`), checked in turn, after any wait there. Absent: always. */
+  stillWanted: () => boolean = () => true,
+): Promise<void> {
   return inTurn(async () => {
     if (generation !== undefined && !isCredentialCurrent(generation)) return;
+    if (!stillWanted()) return;
     await SecureStore.deleteItemAsync(KEY);
     credentialWrites += 1;
     noteCredential(null);
@@ -261,10 +268,14 @@ export function clearPairing(reason: UnpairReason = 'revoked', generation?: numb
 function updateStored(
   forToken: string | undefined,
   change: (current: PairingInfo) => PairingInfo | null,
+  /** v0.37.2 (review round 2): whether the work asking for the change still owns it (a sync
+   *  run's `RunOwner`), checked in turn, after the wait. */
+  stillWanted: () => boolean = () => true,
 ): Promise<boolean> {
   return inTurn(async () => {
+    if (!stillWanted()) return false;
     const current = await readStoredPairing(true);
-    if (!current) return false;
+    if (!current || !stillWanted()) return false;
     // v0.37.1 round 11: an answer to a previous pairing's token says nothing about this one.
     if (forToken !== undefined && current.token !== forToken) return false;
     const next = change(current);
@@ -275,9 +286,9 @@ function updateStored(
 }
 
 /** D5: update just the LAN address after a successful mDNS rediscovery. */
-export async function updateLanAddr(lanAddr: string, forToken?: string): Promise<void> {
+export async function updateLanAddr(lanAddr: string, forToken?: string, stillWanted?: () => boolean): Promise<void> {
   // v0.37.1 round 11: only into the pairing the walk that found the address belongs to.
-  await updateStored(forToken, (current) => ({ ...current, lanAddr }));
+  await updateStored(forToken, (current) => ({ ...current, lanAddr }), stillWanted);
 }
 
 /**
@@ -287,9 +298,16 @@ export async function updateLanAddr(lanAddr: string, forToken?: string): Promise
  * Adopting the new id keeps `refusedByAnotherVault` meaningful: a later genuine
  * revocation must not be mistaken for "another Vault answered".
  */
-export function updateVaultId(oldId: string, newId: string, forToken: string): Promise<void> {
+export function updateVaultId(
+  oldId: string,
+  newId: string,
+  forToken: string,
+  stillWanted: () => boolean = () => true,
+): Promise<void> {
   return inTurn(async () => {
+    if (!stillWanted()) return;
     const current = await readStoredPairing(true);
+    if (!stillWanted()) return;
     if (current?.token !== forToken || current.vaultId !== oldId || oldId === newId) return;
     const receipt = uuidv7();
     vaultTransitions += 1;
@@ -308,6 +326,6 @@ export function updateVaultId(oldId: string, newId: string, forToken: string): P
  * v0.30.3: remember what the desktop calls itself, from an authenticated `/health`.
  * Only a real change is written, so a probe per resolve costs no SecureStore write.
  */
-export async function updateDesktopName(desktopName: string, forToken?: string): Promise<void> {
-  await updateStored(forToken, (current) => (current.desktopName === desktopName ? null : { ...current, desktopName }));
+export async function updateDesktopName(desktopName: string, forToken?: string, stillWanted?: () => boolean): Promise<void> {
+  await updateStored(forToken, (current) => (current.desktopName === desktopName ? null : { ...current, desktopName }), stillWanted);
 }

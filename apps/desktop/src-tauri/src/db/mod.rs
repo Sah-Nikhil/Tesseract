@@ -72,6 +72,8 @@ const MIGRATION_0031: &str = include_str!("migrations/0031_romanize_override_del
 const MIGRATION_0032: &str = include_str!("migrations/0032_transcript_original_stale.sql");
 const MIGRATION_0033: &str = include_str!("migrations/0033_unapplied_edit_receipts.sql");
 const MIGRATION_0034: &str = include_str!("migrations/0034_speech_languages.sql");
+// v0.37.2: why the desktop could not transcribe a memo, served to the phone.
+const MIGRATION_0035: &str = include_str!("migrations/0035_desktop_transcribe_error.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -109,10 +111,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (32, MIGRATION_0032),
     (33, MIGRATION_0033),
     (34, MIGRATION_0034),
+    (35, MIGRATION_0035),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 34;
+pub(crate) const LATEST_VERSION: i64 = 35;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -1613,6 +1616,116 @@ mod tests {
         assert_eq!(title, "A new drawing", "a Vault from main has already run the drawing pass");
     }
 
+    /// v0.37.2: 0035 adds `objects.desktop_transcribe_error` and fills it by the live rule
+    /// (`jobs::DESKTOP_TRANSCRIBE_ERROR_RULE`): only for `desktop_pending` memos with no pending
+    /// transcribe job (of any age, review S1), the most recently failed job's reason; trashed
+    /// memos too, without moving their clock (review S3). Live ones move `synced_at` strictly above
+    /// now and every watermark, one value per row (review B1). `modified_at` never moves.
+    #[test]
+    fn v0_37_2_migration_0035_backfills_failed_transcriptions_for_the_pull() {
+        let mut v = TestVault::at_version(34);
+        v.conn
+            .execute_batch(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, synced_at, deleted_at, transcript_by) VALUES
+                   ('failed', 'voice_memo', 'test', 1, 10, 900, NULL, 'desktop_pending'),
+                   ('wrong', 'voice_memo', 'test', 1, 11, 0, NULL, 'desktop_pending'),
+                   ('retrying', 'voice_memo', 'test', 1, 12, 0, NULL, 'desktop_pending'),
+                   ('latest', 'voice_memo', 'test', 1, 13, 0, NULL, 'desktop_pending'),
+                   ('trashed', 'voice_memo', 'test', 1, 14, 0, 50, 'desktop_pending'),
+                   ('phone', 'voice_memo', 'test', 1, 15, 0, NULL, NULL),
+                   ('note', 'note', 'test', 1, 16, 0, NULL, NULL);
+                 INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, last_error, last_failed_at) VALUES
+                   ('j1', 'failed', 'transcribe', 'failed', 3, 5, 'no speech found in the recording', 6),
+                   ('j2', 'wrong', 'transcribe', 'failed', 1, 5, 'Couldn''t transcribe this memo in Hindi.', 6),
+                   ('j3', 'retrying', 'transcribe', 'pending', 0, 5, 'the audio model is missing', 6),
+                   ('j4', 'retrying', 'transcribe', 'failed', 1, 9, 'Couldn''t transcribe this memo in Hindi.', 10),
+                   ('j5', 'latest', 'transcribe', 'failed', 3, 9, 'older failure', 6),
+                   ('j6', 'latest', 'transcribe', 'failed', 3, 5, 'newest failure', 20),
+                   ('j7', 'trashed', 'transcribe', 'failed', 1, 5, 'Couldn''t transcribe this memo in Hindi.', 6),
+                   ('j8', 'phone', 'transcribe', 'failed', 3, 5, 'not left to the desktop', 6),
+                   ('j9', 'note', 'embed_text', 'failed', 3, 5, 'not a memo', 6);",
+            )
+            .unwrap();
+        assert!(
+            v.conn.prepare("SELECT desktop_transcribe_error FROM objects").is_err(),
+            "the column must not exist before 0035, or this test proves nothing"
+        );
+        let before = crate::commands::objects::next_watermark(&v.conn).unwrap();
+        let now_before = crate::commands::objects::now_ms();
+
+        v.migrate_to(35);
+
+        let row = |id: &str| -> (Option<String>, i64, i64) {
+            v.conn
+                .query_row(
+                    "SELECT desktop_transcribe_error, synced_at, modified_at FROM objects WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap()
+        };
+        let (failed, failed_at, failed_modified) = row("failed");
+        let (wrong, wrong_at, _) = row("wrong");
+        assert_eq!(failed.as_deref(), Some("no speech found in the recording"));
+        assert_eq!(wrong.as_deref(), Some("Couldn't transcribe this memo in Hindi."));
+        assert!(failed_at >= before && wrong_at >= before, "above every watermark, so the phone pulls them");
+        assert!(failed_at > now_before && wrong_at > now_before, "strictly above a serverTime of now");
+        assert_ne!(failed_at, wrong_at, "one value per row: no tie for the pull to page through");
+        assert_eq!(failed_modified, 10, "not re-dated");
+        assert_eq!(row("retrying"), (None, 0, 12), "an older pending job still means the desktop is trying");
+        assert_eq!(row("latest").0.as_deref(), Some("newest failure"), "the most recently failed job, not the newest row");
+        assert_eq!(
+            row("trashed"),
+            (Some("Couldn't transcribe this memo in Hindi.".to_string()), 0, 14),
+            "kept for the restore, clock unmoved"
+        );
+        assert_eq!(row("phone"), (None, 0, 15), "only a memo the phone left to the desktop");
+        assert_eq!(row("note"), (None, 0, 16));
+        let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(uv, 35);
+
+        // One rule: the live refresh agrees with the backfill on every row.
+        for id in ["failed", "wrong", "retrying", "latest", "trashed", "phone"] {
+            assert!(!crate::jobs::refresh_desktop_transcribe_error(&v.conn, id).unwrap(), "{id}: refresh disagrees");
+        }
+        let normalize = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            normalize(MIGRATION_0035).contains(&normalize(&crate::jobs::DESKTOP_TRANSCRIBE_ERROR_RULE.replace("{o}", "o"))),
+            "migration 0035 must spell the rule exactly as jobs::DESKTOP_TRANSCRIBE_ERROR_RULE"
+        );
+
+        // Review S3: restoring the memo publishes its reason.
+        // A phone's cursor is a `serverTime` (the wall clock at its last pull).
+        let restore_from = crate::commands::objects::now_ms() - 1;
+        crate::trash::restore_object_core(&v.conn, "trashed").unwrap();
+        let pulled = crate::commands::objects::list_since_core(&v.conn, restore_from, "", 50).unwrap();
+        let restored = pulled.iter().find(|o| o.id == "trashed").expect("the restore rides the next pull");
+        assert_eq!(restored.desktop_transcribe_error.as_deref(), Some("Couldn't transcribe this memo in Hindi."));
+    }
+
+    /// v0.37.2 (review S4): the live lookup and the backfill read a memo's transcribe jobs through
+    /// indexes (`idx_sync_jobs_transcribe` for the latest failure), with no scan or sort.
+    #[test]
+    fn v0_37_2_the_transcribe_error_rule_uses_its_index() {
+        let v = TestVault::new();
+        let sql = format!(
+            "EXPLAIN QUERY PLAN SELECT {} FROM objects o WHERE o.id = 'x'",
+            crate::jobs::DESKTOP_TRANSCRIBE_ERROR_RULE.replace("{o}", "o")
+        );
+        let plan: Vec<String> = v
+            .conn
+            .prepare(&sql)
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        // The latest failed job: the new index. The pending check: the pending-only dedup index.
+        assert!(plan.iter().any(|l| l.starts_with("SEARCH f USING INDEX idx_sync_jobs_transcribe")), "{plan:?}");
+        assert!(plan.iter().any(|l| l.starts_with("SEARCH p USING")), "{plan:?}");
+        assert!(!plan.iter().any(|l| l.contains("SCAN") || l.contains("TEMP B-TREE")), "no scan, no sort: {plan:?}");
+    }
+
     #[test]
     fn v0_37_1_migration_0034_upgrades_speech_vaults_without_losing_memos() {
         for version in 26..=33 {
@@ -1810,7 +1923,7 @@ mod tests {
         assert_eq!(objects, 1);
         let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(uv, 33);
-        assert_eq!(LATEST_VERSION, 34);
+        assert_eq!(LATEST_VERSION, 35);
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two

@@ -67,8 +67,9 @@ describe('v0_37_1 round 10 sync protocol parity', () => {
   test('v0_37_1 a sync run checks the protocol before it pushes anything', () => {
     const sync = readFileSync(join(mobileSrc, 'api', 'sync.ts'), 'utf8');
     const inner = sync.slice(sync.indexOf('async function runSyncInner'));
-    // Round 12: bound to the run's pairing (`syncCompatibilityNow(run.generation)`).
-    const check = inner.indexOf('await syncCompatibilityNow(run.generation)');
+    // Round 12: bound to the run's pairing (`syncCompatibilityNow(run.generation)`); v0.37.2 round 4:
+    // and to the run itself.
+    const check = inner.indexOf('await syncCompatibilityNow(run.generation, run.owner)');
     expect(check).toBeGreaterThan(0);
     expect(check).toBeLessThan(inner.indexOf('listPendingPush(db)'));
     const client = readFileSync(join(mobileSrc, 'api', 'client.ts'), 'utf8');
@@ -76,11 +77,11 @@ describe('v0_37_1 round 10 sync protocol parity', () => {
     expect(request.indexOf('await gateOrThrow(method, path, route)')).toBeGreaterThan(0);
     expect(request.indexOf('await gateOrThrow(method, path, route)')).toBeLessThan(request.indexOf('await fetch('));
     // Round 12 (review of round 11, finding 6): a write reads the route's protocol again first.
-    expect(request.indexOf('await refreshCompat(route)')).toBeGreaterThan(0);
-    expect(request.indexOf('await refreshCompat(route)')).toBeLessThan(request.indexOf('await gateOrThrow(method, path, route)'));
+    expect(request.indexOf('await refreshCompat(route, owner)')).toBeGreaterThan(0);
+    expect(request.indexOf('await refreshCompat(route, owner)')).toBeLessThan(request.indexOf('await gateOrThrow(method, path, route)'));
     const upload = client.slice(client.indexOf('async function uploadAttachment('));
-    expect(upload.indexOf('await refreshCompat(route)')).toBeGreaterThan(0);
-    expect(upload.indexOf('await refreshCompat(route)')).toBeLessThan(upload.indexOf('await file.upload('));
+    expect(upload.indexOf('await refreshCompat(route, owner)')).toBeGreaterThan(0);
+    expect(upload.indexOf('await refreshCompat(route, owner)')).toBeLessThan(upload.indexOf('await file.upload('));
   });
 
   // Review of round 10, finding 1: a late `/health` answer reopened the gate. The pure rule is
@@ -124,6 +125,6 @@ describe('v0_37_1 round 10 sync protocol parity', () => {
     // Round 11: and while the pairing that found it is still the stored one.
     const guard = 'if (cached !== route || !isCurrentPairing(route.generation)) return;';
     expect(check.indexOf(guard)).toBeGreaterThan(-1);
-    expect(check.indexOf(guard)).toBeLessThan(check.indexOf('adoptProbe(next, probe)'));
+    expect(check.indexOf(guard)).toBeLessThan(check.indexOf('adoptProbe(next, probe, owner)'));
   });
 });

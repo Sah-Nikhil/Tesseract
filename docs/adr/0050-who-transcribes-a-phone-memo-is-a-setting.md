@@ -99,3 +99,17 @@ and the setting costs one tap to re-pick, so the skew is accepted rather than en
 **What did not change.** The memo still carries the decision, not the setting (the rule above, and
 `v0.31.20-mode-at-capture.md`, which makes the code match it for `both` and `phone` as well as
 `desktop`). The desktop is still the source of truth. Built as v0.31.22.
+
+## Amendment (2026-12-21, v0.37.2): a memo the desktop gave up on says so on the phone
+
+A Desktop-mode memo waits "for the desktop to transcribe" — until now for ever when the desktop's
+`transcribe` job failed for good (device run 2026-12-21). For a `desktop_pending` memo with no
+transcribe job pending, the desktop now keeps the reason of its most recently failed transcribe job
+in `objects.desktop_transcribe_error` (migration 0035, `jobs::DESKTOP_TRANSCRIBE_ERROR_RULE`; any
+re-queue or a success clears it, and the desktop re-sends it at each launch while it stands), serves it as `desktopTranscribeError`, and the phone shows it in place of the
+waiting line, with where to retry on the desktop: "Transcribe it again on the desktop." for a
+wrong-script failure (the Memo View's button), Insights → Background work → "Retry failed jobs"
+for any other. The field is the desktop's: the phone stores it from the pull and the push answer
+(mobile migration 24) and never pushes it. The phone gets no retry of its own: it has no way to ask the
+desktop to run a memo again, and none was added. No protocol bump (purely additive). Plan:
+`docs/plans/v0.37.2-phone-or-desktop.md` § Addition (2026-12-21).

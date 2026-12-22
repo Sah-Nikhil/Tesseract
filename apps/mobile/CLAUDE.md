@@ -89,6 +89,17 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **A pull must always be able to move its cursor forward.** `INSERT OR IGNORE` does *not*
   ignore foreign-key errors, so one bad tag once wedged sync forever. Anything the pull
   writes must cope with tags or Collections it doesn't have yet.
+- **A sync run writes only through its bound db** (`pairingForRun`, ADR-0059 amendments 2 and 3):
+  every write checks, inside its own transaction, that the run's pairing and Vault are still the
+  phone's and that the run is still the current one (`isRunCurrent`). A run the stall watch gave up
+  on throws `SyncRunSupersededError` at its next write and stops before its next push or upload.
+  A new write in a run must use that `db`, never `getDb()`, or an abandoned run can write older
+  rows over a newer run's (`scripts/lib/superseded-sync-run.test.ts`).
+  The run's client carries the same check (`apiForPairing(generation, owner)`): a late answer to a
+  replaced run unpairs nothing, drops no route and records no 426, and a probe it sent adopts and
+  sends no setting. Anything new in `api/client.ts` that a response triggers takes the `owner`
+  (`api/client-bound.test.ts` § round 5). The test app can hold a fetched page before it is stored
+  (`lib/pull-hold.ts`, flag files over ADB) for the device check; never widen it beyond the test app.
 - The pull cursor is `(watermark, id)`. Only `serverTime` is saved; `sinceId` resets each
   run.
 - **Tab screens stay mounted and read the database once**, and React Query's focus refetch
@@ -274,6 +285,15 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   the m4a, and not the WAV when it is the only audio). NULL and `both` read as `phone`. Read the mode with
   `await currentTranscriptionMode()`, never the store's `get()` alone: the share drain
   runs with no screen mounted, so nothing else has loaded the stored value.
+- **The desktop's failure is the desktop's** (v0.37.2, `MIGRATION_24`):
+  `desktop_transcribe_error` arrives two ways only: on the pull (`desktopTranscribeError`; null
+  clears, an absent key keeps it) and with an ordinary push answer (`acknowledgeObjectPush`, on the sent
+  pending revision only: a pull skips a pending row), and is never pushed — keep it out of
+  `incomingFor` (`scripts/lib/desktop-transcribe-error.test.ts` scans it). Both surfaces decide by
+  `desktopFailureFor` (`desktop_pending`, no transcript, no speech step of the phone's own) and
+  word the way out with `desktopRetryHint`. The phone has no way to ask the desktop to run a memo
+  again, so the line points to the desktop; don't add a phone "Transcribe again" for it without a
+  route.
 - **The newer change wins** (v0.31.22, ADR-0050's 2026-10-03 amendment). `ModeState.changedAt`
   is when this phone's value was chosen (or when the desktop chose the value it adopted), it is
   persisted, and `reconcile` compares it with `/health`'s `transcriptionModeChangedAt`. A pending

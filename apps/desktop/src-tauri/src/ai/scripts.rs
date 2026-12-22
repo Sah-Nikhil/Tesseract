@@ -223,10 +223,25 @@ pub fn convert_script(_text: &str, _from_script: &str, _to_language: &str) -> Op
     None
 }
 
+/// v0.37.2 (the user's decision of 2026-12-21): how a memo whose first decode came out in the
+/// wrong script ended, counted to decide whether the script converter is worth building
+/// (`jobs::record_script_check`). The phone's `ScriptCheck` (`language-scripts.ts`), same words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptCheck {
+    /// `redecoded` (the second decode fitted), `converted` ([`convert_script`]) or `failed`.
+    pub outcome: &'static str,
+    /// The first decode's dominant script (`Arab` for Hindi heard as Urdu).
+    pub first_script: Option<&'static str>,
+    /// The language the memo ended in, or was reported as failing in.
+    pub language: String,
+}
+
 /// The rule end to end for one memo: keep `first` when it fits; else decode again with `run` in
 /// [`redecode_language`]; else try [`convert_script`]; else the [`wrong_script_message`] error.
 /// Returns the transcript to keep and the language that wrote it. `run` is whisper-server in
-/// production (`Transcriber::transcribe_memo`) and a stand-in in the tests.
+/// production (`Transcriber::transcribe_memo`, through [`settle_script_checked`]) and a stand-in in
+/// the tests. v0.37.2: test-only; production reads the check too.
+#[cfg(test)]
 pub async fn settle_script<F, Fut>(
     allowed: &[&str],
     used: &str,
@@ -238,25 +253,46 @@ where
     F: FnOnce(&'static str) -> Fut,
     Fut: std::future::Future<Output = Result<String, String>>,
 {
+    settle_script_checked(allowed, used, first, detected, run).await.0
+}
+
+/// [`settle_script`], plus how a wrong-script memo ended ([`ScriptCheck`]); `None` for a first
+/// decode that fits, or a second decode that errored (no script was judged).
+pub async fn settle_script_checked<F, Fut>(
+    allowed: &[&str],
+    used: &str,
+    first: String,
+    detected: Option<&str>,
+    run: F,
+) -> (Result<(String, String), String>, Option<ScriptCheck>)
+where
+    F: FnOnce(&'static str) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
     if script_fits(&first, allowed) {
-        return Ok((first, used.to_string()));
+        return (Ok((first, used.to_string())), None);
     }
+    let first_script = dominant_script(&first);
+    let check = |outcome: &'static str, language: &str| Some(ScriptCheck { outcome, first_script, language: language.to_string() });
     let target = redecode_language(allowed, used, detected, &first);
     let mut last = (first, used.to_string());
     if let Some(t) = target {
-        let retry = run(t).await?;
+        let retry = match run(t).await {
+            Ok(text) => text,
+            Err(e) => return (Err(e), None),
+        };
         if script_fits(&retry, allowed) {
-            return Ok((retry, t.to_string()));
+            return (Ok((retry, t.to_string())), check("redecoded", t));
         }
         last = (retry, t.to_string());
     }
     let language = failure_language(allowed, used, target);
     if let Some(converted) = dominant_script(&last.0).and_then(|from| convert_script(&last.0, from, &language)) {
         if script_fits(&converted, allowed) {
-            return Ok((converted, last.1));
+            return (Ok((converted, last.1)), check("converted", &language));
         }
     }
-    Err(wrong_script_message(&language))
+    (Err(wrong_script_message(&language)), check("failed", &language))
 }
 
 #[cfg(test)]
@@ -371,5 +407,27 @@ mod tests {
         let out = settle_script(&["en", "hi"], "hi", URDU.into(), None, run).await;
         assert_eq!(out, Err("Couldn't transcribe this memo in Hindi.".to_string()));
         assert!(asked.lock().unwrap().is_empty());
+    }
+
+    /// v0.37.2 (the user's decision of 2026-12-21): each wrong-script memo reports how it ended,
+    /// the phone's words; a first decode that fits reports nothing.
+    #[tokio::test]
+    async fn v0_37_2_a_wrong_script_memo_reports_how_it_ended() {
+        let (_, run) = runner(DEVANAGARI);
+        let (out, check) = settle_script_checked(&["en", "hi"], "en", "Buy oat milk.".into(), None, run).await;
+        assert!(out.is_ok());
+        assert_eq!(check, None);
+        let (_, run) = runner(DEVANAGARI);
+        let (out, check) = settle_script_checked(&["en", "hi"], "auto", URDU.into(), None, run).await;
+        assert_eq!(out.unwrap().0, DEVANAGARI);
+        assert_eq!(check, Some(ScriptCheck { outcome: "redecoded", first_script: Some("Arab"), language: "hi".into() }));
+        let (_, run) = runner(URDU);
+        let (out, check) = settle_script_checked(&["en", "hi"], "auto", URDU.into(), None, run).await;
+        assert!(out.is_err());
+        assert_eq!(check, Some(ScriptCheck { outcome: "failed", first_script: Some("Arab"), language: "hi".into() }));
+        // A second decode that errors: its error, and no check (no script was judged).
+        let (out, check) = settle_script_checked(&["en", "hi"], "auto", URDU.into(), None, |_| async { Err("whisper-server died".to_string()) }).await;
+        assert_eq!(out, Err("whisper-server died".to_string()));
+        assert_eq!(check, None);
     }
 }

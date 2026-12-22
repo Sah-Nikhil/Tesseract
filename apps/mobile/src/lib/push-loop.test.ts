@@ -388,6 +388,24 @@ describe('v0_35 round 12: the push step otherwise behaves as before', () => {
     expect(step).toMatchObject({ pushed: 0, delivered: [], errors: ['push n1: Error: disk full'] });
   });
 
+  it('v0_37_2 a superseded run (an unreachable-kind refusal of its ack) ends the loop: nothing more is sent', async () => {
+    const phone = new Phone([PHONE_NOTE, { ...PHONE_NOTE, id: 'n2' }]);
+    const desktop = new Desktop([]);
+    const deps = { ...syncDeps(phone, desktop), delivered: () => Promise.reject(new Unreachable('superseded')) };
+    await expect(pushPendingRows(phone.pending(), deps)).rejects.toBeInstanceOf(Unreachable);
+    expect(desktop.posts).toBe(1);
+    expect(phone.row('n1').needsPush).toBe(true);
+    expect(phone.row('n2').needsPush).toBe(true);
+  });
+
+  it('v0_37_2 and so does one from its refusal record', async () => {
+    const phone = new Phone([PHONE_NOTE, { ...PHONE_NOTE, id: 'n2' }]);
+    const desktop = new Desktop([DESKTOP_NOTE, { ...DESKTOP_NOTE, id: 'n2' }]);
+    const deps = { ...syncDeps(phone, desktop), keepRefused: () => Promise.reject(new Unreachable('superseded')) };
+    await expect(pushPendingRows(phone.pending(), deps)).rejects.toBeInstanceOf(Unreachable);
+    expect(desktop.posts).toBe(1);
+  });
+
   it('a refusal record that fails to write leaves the edit pending all the same', async () => {
     const phone = new Phone([PHONE_NOTE]);
     const deps = { ...syncDeps(phone, new Desktop([DESKTOP_NOTE])), keepRefused: () => Promise.reject(new Error('locked')) };

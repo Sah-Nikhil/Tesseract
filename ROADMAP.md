@@ -6720,9 +6720,39 @@ back-compat and the decisions to confirm).
       it v0.37's hand-off of uncovered Both-mode memos (`HAND_TO_DESKTOP_SQL`): uncovered memos
       wait on the phone. Every incomplete transcript takes the Incomplete mark.
 - [ ] **Work `user_test.md` / `mobile_test.md` § v0.37.2** on the test desktop and phone.
+- [x] **The phone learns that the desktop gave up on a memo** (device run 2026-12-21, "Server
+      failure"): desktop migration 0035 adds `objects.desktop_transcribe_error` (the newest
+      `transcribe` job's reason while it has failed for good, refreshed with the job queue, served
+      as `desktopTranscribeError`); phone `MIGRATION_24` stores it; the bubble and the memo screen say "The desktop couldn't
+      transcribe this memo." (or the wrong-script message) and where to retry it on the desktop
+      instead of waiting for ever. No phone retry (no route for one), no protocol bump.
+- [x] **Review round 2** (`tmp/review/desktop-failure-REVIEW.md`): one rule for the field
+      (`desktop_pending` only, any pending job wins, latest failure), job settlement and the field
+      in one savepoint, a pull-clock floor strictly above now, an index for the lookup, trashed
+      memos backfilled, the push answer applied on the phone, retry hints by failure kind, the open
+      memo screen re-read after sync. Open: two general sync gaps (KNOWN_ISSUES 2026-12-21) and
+      migration 24's replay cost.
+- [ ] **Work the "Desktop failure reaches the phone" rows** in `user_test.md` / `mobile_test.md`
+      § v0.37.2.
 
 - [x] **Fix round (review of 2026-12-11)**: an uncovered memo offers "Add <language> in AI
       setup" (opens setup with it picked); stale comments, the API smoke step for `both`,
       ADR-0058's note and the wire-type comment.
 
 **Suite:** cargo 796, bun 839, jest 1123 (2758); desktop visual 223 passed, 1 skipped.
+**Suite (after the desktop-failure addition, 2026-12-21):** cargo 943, bun 1147, jest 1248 (3338).
+**Suite (after its review round 2):** cargo 948, bun 1153, jest 1252 (3353).
+- [x] **Round 3** (the user's decisions of 2026-12-21): the desktop re-sends memos it still gave up
+      on at each launch (`restamp_failed_waiting_memos`), replacing migration 24's pull rewind; and
+      a sync run the stall watch abandoned writes nothing more, for every pulled field (ADR-0059
+      amendment 3, `SyncRunSupersededError`).
+**Suite (after round 3):** cargo 949, bun 1158, jest 1252 (3359).
+- [x] **Round 4** (re-review): a superseded run's requests, uploads, probe adoptions and status
+      writes stop too; desktop edit / transcript / settlement atomic with the phone's reason.
+**Suite (after round 4):** cargo 950, bun 1163, jest 1261 (3374).
+- [x] **Round 5** (third review): a superseded run's late 401, errors and probe-started setting
+      sends have no effect; shared-walk remints converge; test-app page hold for the device check.
+**Suite (after round 5):** cargo 950, bun 1163, jest 1271 (3384).
+- [x] **Round 6** (fourth review, code approved): two setting-send tests, a debuggable test-APK
+      step for the page-hold check, walk and body-read nits.
+**Suite (after round 6):** cargo 950, bun 1163, jest 1274 (3387).
