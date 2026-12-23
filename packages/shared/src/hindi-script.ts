@@ -10,14 +10,17 @@
  * (`packages/shared/romanize/hi-latin.json`); `romanize-parity.json` pins the output both must
  * produce (`bun run romanize:parity`).
  *
- * Deterministic and word-local: a word's romanization never depends on its neighbours, so
- * romanizing segments one by one and joining them gives the romanized whole — the invariant the
- * transcript's tappable lines rely on (`transcriptLines`). Nothing is capitalised for that reason.
+ * Deterministic. A word's romanization depends on its neighbours only in a phrase spelled as one
+ * ("चैट जीपीटी") and in a number (v0.40); `joinSplitPhrases` joins the lines such a run crosses, so
+ * romanizing the lines one by one still gives the romanized whole — the invariant the transcript's
+ * tappable lines rely on (`transcriptLines`).
  */
 import rules from '../romanize/hi-latin.json';
 import common from '../romanize/hi-common.json';
+import places from '../romanize/hi-places.json';
 import { CONSONANTS, NUKTA, type Unit, VIRAMA, deleteSchwas, normalizeDevanagari, parse } from './devanagari';
 import { latinPhraseAt, loanwordFor, phraseAt } from './romanize-loanwords';
+import { numberAt } from './romanize-numbers';
 import type { TranscriptOriginal, TranscriptSegment } from './schema';
 
 export { normalizeDevanagari } from './devanagari';
@@ -32,7 +35,7 @@ export { normalizeDevanagari } from './devanagari';
  * fails until it is bumped. (Known limit: an older phone that echoes words romanized by an
  * earlier revision no longer "represents" the original and drops it on the desktop.)
  */
-export const ROMANIZER_REVISION = 8;
+export const ROMANIZER_REVISION = 9;
 // 2 (round 3, 2026-12-12): a memo's Latin text starts with a capital, and personal overrides
 // (learned Latin corrections) are applied. Phones re-derive (and back-fill old memos) once.
 // 3 (round 5, 2026-12-12): English loanwords spelled in Devanagari are written in English
@@ -101,6 +104,11 @@ const CLUSTERS: Record<string, string> = rules.clusters;
 const LABIALS = new Set(rules.labials);
 const WORDS: Map<string, string> = new Map(
   Object.entries(rules.words as Record<string, string>).map(([k, v]) => [normalizeDevanagari(k), v]),
+);
+
+/** v0.40: cities, states and countries in their usual English spelling. */
+const PLACES: Map<string, string> = new Map(
+  Object.entries(places.places as Record<string, string>).map(([k, v]) => [normalizeDevanagari(k), v]),
 );
 
 function consonantLatin(units: Unit[], i: number): string {
@@ -208,6 +216,8 @@ function romanizeWord(word: string, overrides: RomanizeOverrides = NO_OVERRIDES,
     if (stem !== undefined) return stem + 's';
   }
   if (loanwords) {
+    const place = PLACES.get(w);
+    if (place !== undefined) return place;
     const english = loanwordFor(w);
     if (english !== null) return english;
   }
@@ -285,8 +295,18 @@ export function romanizeHindi(
   separators.push(text.slice(last));
   const norms = loanwords ? words.map(normalizeDevanagari) : [];
   let out = '';
+  let afterNumber = false;
   for (let k = 0; k < words.length; k++) {
-    out += convertOther(separators[k]);
+    // v0.40: number words, one or several ("दो हज़ार छब्बीस" → "2026").
+    const number = loanwords ? numberAt(norms, separators, k, (w) => overrides.has(w)) : null;
+    // Two numbers in a row are a list ("12, 13 ko"), which nobody says a comma in.
+    out += number && afterNumber && SPACES_ONLY.test(separators[k]) ? ', ' : convertOther(separators[k]);
+    afterNumber = number !== null;
+    if (number) {
+      out += number.output;
+      k += number.length - 1;
+      continue;
+    }
     // Round 5: several words that are one English name ("चैट जीपीटी" → "ChatGPT").
     const phrase = loanwords ? phraseAt(norms, k) : null;
     if (phrase && phraseFits(norms, separators, k, phrase.length, overrides)) {

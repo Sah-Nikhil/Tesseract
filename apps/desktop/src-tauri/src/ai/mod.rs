@@ -6,6 +6,7 @@ pub mod chat;
 pub mod download;
 pub mod prompts;
 pub mod loanwords;
+pub mod numbers;
 pub mod romanize;
 pub mod heard_language;
 pub mod scripts;

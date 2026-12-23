@@ -364,7 +364,7 @@
    "script": "latin",
    "overrides": [],
    "output": {
-    "text": "Call pe dilli ki baat",
+    "text": "Call pe Delhi ki baat",
     "segments": null
    }
   },
@@ -1289,7 +1289,12 @@
    "original": "थैंक्यू दिल्ली",
    "edited": "thank you Dilli",
    "overrides": [],
-   "output": []
+   "output": [
+    {
+     "word": "दिल्ली",
+     "latin": "Dilli"
+    }
+   ]
   },
   {
    "original": "थैंक्यू दिल्ली",
@@ -1327,12 +1332,7 @@
    "original": "मैं दिल्ली गया",
    "edited": "Main Delhi gaya",
    "overrides": [],
-   "output": [
-    {
-     "word": "दिल्ली",
-     "latin": "Delhi"
-    }
-   ]
+   "output": []
   },
   {
    "original": "मैं दिल्ली गया",
@@ -2081,12 +2081,6 @@
    "output": "ask"
   },
   {
-   "word": "दिल्ली",
-   "before": "dilli",
-   "latin": "delhi",
-   "output": "ask"
-  },
-  {
    "word": "धन्यवाद",
    "before": "dhanyawad",
    "latin": "dhanyavaad",
@@ -2156,18 +2150,6 @@
    "word": "गाड़ी",
    "before": "gadi",
    "latin": "gaadi",
-   "output": "ask"
-  },
-  {
-   "word": "गुड़गांव",
-   "before": "gudganv",
-   "latin": "gurgaon",
-   "output": "different-word"
-  },
-  {
-   "word": "बेंगलुरु",
-   "before": "bengluru",
-   "latin": "bengaluru",
    "output": "ask"
   },
   {

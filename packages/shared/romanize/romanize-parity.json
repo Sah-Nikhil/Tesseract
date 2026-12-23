@@ -173,7 +173,7 @@
  },
  {
   "input": "हम परसों दिल्ली जा रहे हैं",
-  "output": "hum parson dilli ja rahe hain"
+  "output": "hum parson Delhi ja rahe hain"
  },
  {
   "input": "उसने बताया कि ट्रेन लेट है",
@@ -297,7 +297,7 @@
  },
  {
   "input": "हमारी फ्लाइट सुबह छह बजे है",
-  "output": "hamari flight subah chhah baje hai"
+  "output": "hamari flight subah 6 baje hai"
  },
  {
   "input": "ये कितने का है",
@@ -377,7 +377,7 @@
  },
  {
   "input": "उसकी शादी दिसंबर में है",
-  "output": "uski shadi december mein hai"
+  "output": "uski shadi December mein hai"
  },
  {
   "input": "घर की चाबी कहाँ है",
@@ -529,7 +529,7 @@
  },
  {
   "input": "राज्यपाल के कार्यालय ने बताया कि घायलों में से उन्नीस पुलिस अधिकारी थे",
-  "output": "rajyapal ke karyalay ne bataya ki ghaylon mein se unnis police adhikari the"
+  "output": "rajyapal ke karyalay ne bataya ki ghaylon mein se 19 police adhikari the"
  },
  {
   "input": "सत्ताधारी दल साउथ वेस्ट अफ्रीका पीपल आर्गेनाइजेशन स्वापो ने संसदीय चुनाव में बहुमत पाया",
@@ -669,7 +669,7 @@
  },
  {
   "input": "प्रोजेक्ट की डेडलाइन अगले मंडे है",
-  "output": "project ki deadline agle monday hai"
+  "output": "project ki deadline agle Monday hai"
  },
  {
   "input": "मुझे लैपटॉप का चार्जर नहीं मिल रहा",
@@ -705,7 +705,7 @@
  },
  {
   "input": "कल फ्लाइट सुबह छह बजे की है",
-  "output": "kal flight subah chhah baje ki hai"
+  "output": "kal flight subah 6 baje ki hai"
  },
  {
   "input": "होटल का रूम बहुत छोटा था पर व्यू अच्छा था",
@@ -785,7 +785,7 @@
  },
  {
   "input": "ट्रैफिक में फँसा हूँ, दस मिनट में पहुँचता हूँ",
-  "output": "traffic mein phansa hoon, das minute mein pahunchta hoon"
+  "output": "traffic mein phansa hoon, 10 minute mein pahunchta hoon"
  },
  {
   "input": "पेट्रोल पंप पर बहुत लंबी लाइन है",
@@ -997,7 +997,7 @@
  },
  {
   "input": "पीपीटी में दस स्लाइड्स चाहिए",
-  "output": "PPT mein das slides chahiye"
+  "output": "PPT mein 10 slides chahiye"
  },
  {
   "input": "एक्सेल शीट में डेटा डाल दिया",
@@ -1065,7 +1065,7 @@
  },
  {
   "input": "अलार्म सात बजे का लगा दिया",
-  "output": "alarm saat baje ka laga diya"
+  "output": "alarm 7 baje ka laga diya"
  },
  {
   "input": "वीकेंड पर ट्रिप का प्लान है",
@@ -1481,7 +1481,7 @@
  },
  {
   "input": "करीब दस लोग आए थे",
-  "output": "karib das log aaye the"
+  "output": "karib 10 log aaye the"
  },
  {
   "input": "सबके साथ समान व्यवहार करो",
@@ -2046,6 +2046,54 @@
  {
   "input": "जीपीटी",
   "output": "GPT"
+ },
+ {
+  "input": "बारह तेरह को, बाईस उन्तीस उन्नीस एकतीस और दो मार्च",
+  "output": "12, 13 ko, 22, 29, 19, 31 aur 2 March"
+ },
+ {
+  "input": "एक से सात तारीख, दो या तीन बजे, दो से पांच दिन, एक बात",
+  "output": "1 se 7 tarikh, 2 ya 3 baje, do se paanch din, ek baat"
+ },
+ {
+  "input": "दो हज़ार छब्बीस में उन्नीस सौ सैंतालीस के पाँच सौ बीस",
+  "output": "2026 mein 1947 ke 520"
+ },
+ {
+  "input": "पाँच लाख, एक करोड़ बीस लाख, बारह लाख पचास हज़ार, दो सौ करोड़, एक लाख एक सौ एक",
+  "output": "5 lakh, 1,20,00,000, 12,50,000, 200 crore, 1,00,101"
+ },
+ {
+  "input": "पाँच हज़ार दस हज़ार, पच्चीस हज़ार पाँच सौ, दो हज़ार दो सौ, एक सौ बीस हज़ार",
+  "output": "5000, 10,000, 25,500, 2200, 1,20,000"
+ },
+ {
+  "input": "मुझे पाँच सौ दो, पाँच सौ दो रुपये दो, पाँच हज़ार दो",
+  "output": "mujhe 500 do, 502 rupye do, 5000 do"
+ },
+ {
+  "input": "साढ़े पाँच बजे, पौने एक बजे, सवा दस बजे, ढाई बजे, ढाई घंटे, साढ़े पाँच हज़ार, डेढ़ सौ",
+  "output": "5:30 baje, 12:45 baje, 10:15 baje, 2:30 baje, dhai ghante, sadhe paanch hazar, dedh sau"
+ },
+ {
+  "input": "नौ आठ सात छह पाँच चार तीन दो एक शून्य, एक दो तीन",
+  "output": "9876543210, ek do teen"
+ },
+ {
+  "input": "सौ प्रतिशत, सौ लोग, हज़ार लोग, शून्य, दस।",
+  "output": "100 pratishat, sau log, hazar log, shunya, 10."
+ },
+ {
+  "input": "एक january को, पाँच % बढ़ा, पाँच  %, दो\nबजे, दो  बजे, पाँच",
+  "output": "1 january ko, 5 % badha, 5  %, do\nbaje, 2  baje, paanch"
+ },
+ {
+  "input": "ग्यारह पैंतालीस बजे, दस ग्यारह बजे, दो हज़ार दो में, ग्यारह वीं सदी, दो वीं, अठारह सौ उन्नासी",
+  "output": "11:45 baje, 10, 11 baje, 2002 mein, 11vi sadi, do vin, 1879"
+ },
+ {
+  "input": "कोलकाता से मैसूर गया, सूरत अच्छी है",
+  "output": "Kolkata se Mysore gaya, surat acchi hai"
  },
  {
   "input": "अभी चाट GPT खोलो मुझे कल क्लाइन कॉल का सेट अप करना है और लॉयर ने रिक्वार्मेंट्स भेजी हैं",

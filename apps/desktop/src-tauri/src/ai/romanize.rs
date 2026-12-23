@@ -15,7 +15,7 @@
 //! without moving `modified_at` or `synced_at`: the phone runs the same rules on its own copy, so
 //! a setting change never sends a rewritten memo through last-write-wins.
 
-use super::loanwords;
+use super::{loanwords, numbers};
 use crate::models::TranscriptSegment;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -335,6 +335,20 @@ fn render(units: &[Unit]) -> String {
 /// spelling (`romanize_overrides`, learned from hand edits). `RomanizeOverrides` in TypeScript.
 pub type Overrides = HashMap<String, String>;
 
+/// v0.40: cities, states and countries in their usual English spelling.
+fn places() -> &'static HashMap<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Places {
+        places: HashMap<String, String>,
+    }
+    static PLACES: OnceLock<HashMap<String, String>> = OnceLock::new();
+    PLACES.get_or_init(|| {
+        let raw: Places = serde_json::from_str(include_str!("../../../../../packages/shared/romanize/hi-places.json"))
+            .expect("packages/shared/romanize/hi-places.json must parse");
+        raw.places.into_iter().map(|(k, v)| (normalize_devanagari(&k), v)).collect()
+    })
+}
+
 fn no_overrides() -> &'static Overrides {
     static EMPTY: OnceLock<Overrides> = OnceLock::new();
     EMPTY.get_or_init(HashMap::new)
@@ -360,6 +374,9 @@ fn romanize_word(word: &str, overrides: &Overrides, with_loanwords: bool) -> Str
         }
     }
     if with_loanwords {
+        if let Some(place) = places().get(&w) {
+            return place.clone();
+        }
         if let Some(english) = loanwords::loanword_for(&w) {
             return english;
         }
@@ -441,11 +458,30 @@ pub fn romanize_hindi_opts(text: &str, overrides: &Overrides, with_loanwords: bo
     separators.push(gap);
     let norms: Vec<String> = words.iter().map(|w| normalize_devanagari(w)).collect();
     let mut out = String::with_capacity(text.len());
+    let mut after_number = false;
     let mut k = 0;
     while k < words.len() {
-        out.push_str(&convert_other(&separators[k]));
-        // Round 5: several words that are one English name ("चैट जीपीटी" → "ChatGPT").
+        // v0.40: number words, one or several ("दो हज़ार छब्बीस" → "2026").
+        let number = if with_loanwords {
+            numbers::number_at(&norms, &separators, k, &|w| overrides.contains_key(w))
+        } else {
+            None
+        };
+        // Two numbers in a row are a list ("12, 13 ko"), which nobody says a comma in.
+        let spaces = !separators[k].is_empty() && separators[k].chars().all(|c| c == ' ');
+        if number.is_some() && after_number && spaces {
+            out.push_str(", ");
+        } else {
+            out.push_str(&convert_other(&separators[k]));
+        }
+        after_number = number.is_some();
         if with_loanwords {
+            if let Some((length, output)) = number {
+                out.push_str(&output);
+                k += length;
+                continue;
+            }
+            // Round 5: several words that are one English name ("चैट जीपीटी" → "ChatGPT").
             if let Some((length, output)) = loanwords::phrase_at(&norms, k) {
                 if phrase_fits(&norms, &separators, k, length, overrides) {
                     out.push_str(&output);
