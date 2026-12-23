@@ -5023,3 +5023,25 @@ in the test build's app data folder; a memo Whisper is sure of has none.
 - [ ] The Memo View's line times still work on the re-transcribed Hindi memo (the timing pass uses
   the same language).
   (2026-12-22: the Hindi memo got four timed lines; tapping a line was not tried.)
+
+## v0.40 — Hindi memos by SraVaani, and three levels of clean-up
+
+Needs a test build with `TESSERACT_HINDI_SPEECH_SERVER` and `TESSERACT_HINDI_SPEECH_MODEL` set, until
+the engine ships with the app (step D).
+
+- [ ] First run: after the Vault, "How tidy should Hindi memos be?" offers Fast, Balanced (selected)
+  and Accurate; Back returns to the Vault step; the choice is what Settings shows afterwards.
+- [ ] Settings → "Clean up Hindi memos": each level saves, survives a restart, and changes only memos
+  transcribed afterwards.
+- [ ] The same Hindi memo at each level: Fast has every word and no added full stops; Balanced adds
+  full stops and capitals; Accurate also drops "umm" and repeats and applies a spoken correction.
+- [ ] "As heard" on the memo shows every word as spoken, "Cleaned up" goes back, and Copy copies what
+  is shown.
+- [ ] Accurate with the AI model missing: the memo has the Balanced text, nothing is said on it, and
+  the log has one `[clean-up] fell back:` line.
+- [ ] Close the app while Accurate is working on a memo: it goes on after the next launch.
+- [ ] Edit a memo while Accurate is working on it: the edit stays.
+- [ ] Numbers, places and months: a memo with dates, a price and a city shows digits, commas between
+  numbers said in a row, and the usual English spelling.
+- [ ] An English memo is still written by Whisper.
+- [ ] A memo of 25 minutes or more finishes, and its line times are right to the end.

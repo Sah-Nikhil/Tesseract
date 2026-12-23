@@ -4346,3 +4346,19 @@ with `0` afterwards). Leave the dialog alone until each row says otherwise. Watc
   Both work as before and no `recorder: crash` line appears.
 - [ ] A fatal JS error while recording stops the mic too. Nothing in the app causes one on demand,
   so this needs a throwaway build that throws from a timer.
+
+## v0.40 — Hindi clean-up on the phone, and SraVaani 1.5 tried in the app
+
+- [ ] A Hindi memo the desktop cleaned up shows the clean text here after a sync, and "As heard" shows
+  the words as spoken.
+- [ ] Switching "Hindi transcripts in" keeps the clean-up.
+
+**SraVaani 1.5 in place of Nemotron** (a throwaway test APK, 2026-12-23, Nothing Phone (3a) Pro; the
+recordings were put in as files). Figures: `docs/plans/v0.40-hindi-model-on-the-desktop.md`.
+
+- [x] A short Hindi, a Hinglish and an English memo are transcribed in Phone mode.
+- [x] A 10-minute memo finishes (109 s, 678 MB of memory left).
+- [x] A 5-minute memo finishes with the app in the background.
+- [ ] A memo recorded with the microphone.
+- [ ] The screen locked during a transcription.
+- [ ] A memo of 20 minutes or more (not before long memos are split on the phone).
