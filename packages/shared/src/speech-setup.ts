@@ -15,6 +15,7 @@
 // files it was read from. A phone with no applicable row keeps the conservative rules (step 3
 // and 4 of `rankSpeechModels`) instead of ranking on invented figures.
 
+import sravaani15Json from '../ai-setup/sravaani-1.5.json';
 import whisperTurboJson from '../ai-setup/whisper-turbo.json';
 
 /** A downloadable file, as the installers see it. `sha256` is lowercase hex. */
@@ -325,6 +326,10 @@ export interface SpeechCandidate {
     default: TranscribeCppLanguageHint;
     byLanguage?: Readonly<Partial<Record<string, TranscribeCppLanguageHint>>>;
   };
+  /** Ids of older releases of this same model. An older release stays in the catalog, so a phone
+   *  that has it keeps resolving and running it, but the ranker does not pick it where this one
+   *  qualifies too (`withoutSuperseded`). */
+  supersedes?: readonly string[];
 }
 
 /** The hint mode a transcribe.cpp candidate runs `language` with in production. */
@@ -486,6 +491,36 @@ export const SRAVAANI_10_Q8_0_TC: SpeechCandidate = {
   languageHint: { default: 'native' },
 };
 
+/**
+ * SraVaani 1.5 Q8_0 on transcribe.cpp (v0.40): the publisher's fine-tune of 1.0 (MIT), and the
+ * phone's model whenever Hindi is one of the user's languages (user decision, 2026-12-23). It
+ * writes English words inside Hindi in Latin letters.
+ *
+ * The file is `ai-setup/sravaani-1.5.json`, the one the desktop downloads, so a single edit there
+ * moves both apps to another copy. Its weights must stay the ones the rows below were measured on.
+ *
+ * Languages are the card's (Hindi, English and other Indian languages), of those setup offers.
+ * Plain English is over the error cap, so English alone never picks it; Indian-accented English,
+ * which counts when Hindi is chosen too (`speechErrorKeys`), is not.
+ *
+ * `languageHint: 'none'`: the network has no language token, so a hint changes nothing. Sending
+ * none makes one Hindi memo the same call as an English + Hindi one, which never has a hint, so
+ * the measured rows stand for both.
+ *
+ * Model notice: `SRAVAANI_15_NOTICE` (`model-notices.ts`).
+ */
+export const SRAVAANI_15_Q8_0_TC: SpeechCandidate = {
+  id: 'tc-sravaani-1.5-q8_0',
+  label: 'SraVaani 1.5',
+  artifact: parseModelArtifact({ ...sravaani15Json, id: 'tc-sravaani-1.5-q8_0' }),
+  runtime: 'transcribe.cpp',
+  kind: 'parakeet-tdt',
+  languages: SRAVAANI_10_Q8_0_TC.languages,
+  perLineTimings: true,
+  languageHint: { default: 'none' },
+  supersedes: [SRAVAANI_10_Q8_0_TC.id],
+};
+
 export const SPEECH_CANDIDATES: readonly SpeechCandidate[] = [
   WHISPER_TURBO,
   WHISPER_SMALL_Q5_1,
@@ -493,6 +528,7 @@ export const SPEECH_CANDIDATES: readonly SpeechCandidate[] = [
   PARAKEET_TDT_V3_Q8_0_WRN,
   NEMOTRON_35_STREAMING_Q8_0_TC,
   SRAVAANI_10_Q8_0_TC,
+  SRAVAANI_15_Q8_0_TC,
 ];
 
 /** The model setup falls back to when nothing has been measured: today's choice. */
@@ -577,7 +613,10 @@ export interface SpeechMeasurement {
   /** Peak resident memory of the app process during the run (VmHWM), bytes. */
   peakRssBytes: number;
   /** Word error rate per language over that language's clips, percent, keyed by Whisper code
-   *  (`{ en: 7.9, hi: 14.2 }`). A language missing here is unmeasured for this run. */
+   *  (`{ en: 7.9, hi: 14.2 }`), or by code and region for one accent (`en-IN`: English as Indian
+   *  speakers say it; `speechErrorKeys` says when it counts). A language missing here is
+   *  unmeasured for this run. Hindi is scored in Latin letters, as the app shows it, so an English
+   *  word is right in either script. */
   werPctByLanguage: Readonly<Record<string, number>>;
   /** Whether the model wrote words on the silence clips. A model that invents speech where there
    *  is none is never eligible, however accurate it is on speech. */
@@ -637,7 +676,9 @@ const WRN_WHISPER_DECODE =
  *
  * - **Word error** per language: speech WER for the FLEURS `en` and `hi` groups only (the
  *   Hinglish `hi-mixed` group is scored against Devanagari references, which is not what
- *   `mixedHiEnWerPct` means, so that stays null).
+ *   `mixedHiEnWerPct` means, so that stays null). Hindi is counted in Latin letters, as the app
+ *   shows it, since v0.40: in Devanagari a model that writes an English word in Latin letters is
+ *   marked wrong for it. No pick changed with it.
  * - **Silence**: any word invented on the seven non-speech clips (after the app's own `isSpeech`
  *   filter) sets `inventsWordsOnSilence`. Whisper large-v3-turbo wrote "Thank you." on both
  *   digital silences.
@@ -664,7 +705,7 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
     computeRtfFull: 3.011,
     computeRtfFullByLanguage: { en: 2.383, hi: 4.005 },
     peakRssBytes: 1_528_934_400,
-    werPctByLanguage: { en: 11.1, hi: 35.5 },
+    werPctByLanguage: { en: 11.1, hi: 30.7 },
     inventsWordsOnSilence: true,
     mixedHiEnWerPct: null,
     passes: { draft: true, final: true },
@@ -684,7 +725,7 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
     computeRtfFull: 1.078,
     computeRtfFullByLanguage: { en: 0.496, hi: 1.722 },
     peakRssBytes: 1_100_816_384,
-    werPctByLanguage: { en: 13.1, hi: 61.8 },
+    werPctByLanguage: { en: 13.1, hi: 60.8 },
     inventsWordsOnSilence: false,
     mixedHiEnWerPct: null,
     passes: { draft: true, final: true },
@@ -702,7 +743,7 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
     computeRtfFull: 0.198,
     computeRtfFullByLanguage: { en: 0.146, hi: 0.255 },
     peakRssBytes: 785_104_896,
-    werPctByLanguage: { en: 18.4, hi: 104.7 },
+    werPctByLanguage: { en: 18.4, hi: 86.8 },
     inventsWordsOnSilence: false,
     mixedHiEnWerPct: null,
     passes: { draft: true, final: true },
@@ -740,7 +781,7 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
     computeRtfFull: 0.298,
     computeRtfFullByLanguage: { en: 0.29, hi: 0.294 },
     peakRssBytes: 1_853_841_408,
-    werPctByLanguage: { en: 19.2, hi: 8.8 },
+    werPctByLanguage: { en: 19.2, hi: 8.4 },
     inventsWordsOnSilence: false,
     mixedHiEnWerPct: null,
     passes: { draft: true, final: true },
@@ -767,7 +808,7 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
     computeRtfFull: 0.237,
     computeRtfFullByLanguage: { en: 0.228, hi: 0.252 },
     peakRssBytes: 1_761_472_512,
-    werPctByLanguage: { en: 19.2, hi: 8.8 },
+    werPctByLanguage: { en: 19.2, hi: 8.4 },
     inventsWordsOnSilence: false,
     mixedHiEnWerPct: null,
     passes: { draft: true, final: true },
@@ -788,7 +829,7 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
     computeRtfFull: 0.295,
     computeRtfFullByLanguage: { en: 0.292, hi: 0.297 },
     peakRssBytes: 1_847_275_520,
-    werPctByLanguage: { en: 19.2, hi: 8.8 },
+    werPctByLanguage: { en: 19.2, hi: 8.4 },
     inventsWordsOnSilence: false,
     mixedHiEnWerPct: null,
     passes: { draft: true, final: true },
@@ -813,7 +854,7 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
     computeRtfFull: 0.133,
     computeRtfFullByLanguage: { en: 0.137, hi: 0.122 },
     peakRssBytes: 1_695_711_232,
-    werPctByLanguage: { en: 29.7, hi: 7.8 },
+    werPctByLanguage: { en: 29.7, hi: 7.4 },
     inventsWordsOnSilence: false,
     mixedHiEnWerPct: null,
     passes: { draft: true, final: true },
@@ -834,7 +875,7 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
     computeRtfFull: 0.184,
     computeRtfFullByLanguage: { en: 0.189, hi: 0.185 },
     peakRssBytes: 1_695_838_208,
-    werPctByLanguage: { en: 29.4, hi: 7.8 },
+    werPctByLanguage: { en: 29.4, hi: 7.4 },
     inventsWordsOnSilence: false,
     mixedHiEnWerPct: null,
     passes: { draft: true, final: true },
@@ -899,6 +940,52 @@ export const SPEECH_POLICY: SpeechPolicy = {
   memoryHeadroomBytes: 1.5 * 2 ** 30,
   storageReserveBytes: 500 * 2 ** 20,
 };
+
+// --- Which error counts for a language --------------------------------------------------------
+
+/**
+ * Accents that stand for a language when another language is chosen beside it:
+ * `{ language: { other chosen language: key in werPctByLanguage } }`. Someone who speaks Hindi
+ * speaks English with an Indian accent, and a model's error on American readers says little about
+ * them: SraVaani 1.5 and Nemotron change places between the two.
+ */
+const ACCENT_WITH_LANGUAGE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  en: { hi: 'en-IN' },
+};
+
+/** The `werPctByLanguage` keys that can stand for `lang` when `chosen` are the user's languages,
+ *  best first: the accent the other languages imply, then the plain language. */
+export function speechErrorKeys(lang: string, chosen: readonly string[]): string[] {
+  const accents = ACCENT_WITH_LANGUAGE[lang] ?? {};
+  return [...chosen.flatMap((other) => accents[other] ?? []), lang];
+}
+
+/**
+ * A model's word error in `lang` for someone who speaks `chosen`, from its counted runs, or null
+ * when unmeasured. The first key any run measured is used (`speechErrorKeys`), so a model never
+ * measured on the accent is judged on the plain language. Error is a property of the weights, not
+ * the phone: the worst recorded run counts.
+ */
+export function languageErrorPct(
+  runs: readonly Pick<SpeechMeasurement, 'werPctByLanguage'>[],
+  lang: string,
+  chosen: readonly string[],
+): number | null {
+  for (const key of speechErrorKeys(lang, chosen)) {
+    const errors = runs.flatMap((m) => {
+      const e = m.werPctByLanguage[key];
+      return typeof e === 'number' && Number.isFinite(e) ? [e] : [];
+    });
+    if (errors.length > 0) return Math.max(...errors);
+  }
+  return null;
+}
+
+/** `xs` without the older releases of a model that is itself in `xs` (`supersedes`). */
+function withoutSuperseded<T extends { c: SpeechCandidate }>(xs: readonly T[]): T[] {
+  const older = new Set(xs.flatMap((x) => x.c.supersedes ?? []));
+  return xs.filter((x) => !older.has(x.c.id));
+}
 
 // --- The ranker ----------------------------------------------------------------------------
 
@@ -997,7 +1084,8 @@ function passesAllRoles(m: SpeechMeasurement): boolean {
  */
 export function rowForLanguageHints(m: SpeechMeasurement, c: SpeechCandidate | undefined): SpeechMeasurement | null {
   if (m.languageHint === undefined || !c || c.runtime !== 'transcribe.cpp') return m;
-  const keep = (lang: string) => transcribeCppLanguageHintFor(c, lang) === m.languageHint;
+  // An accent key (`en-IN`) was decoded as its language.
+  const keep = (key: string) => transcribeCppLanguageHintFor(c, key.split('-')[0] ?? key) === m.languageHint;
   const wer = Object.entries(m.werPctByLanguage).filter(([lang]) => keep(lang));
   if (wer.length === 0) return null;
   if (wer.length === Object.keys(m.werPctByLanguage).length) return m;
@@ -1099,11 +1187,8 @@ export function speechLanguageGaps(input: {
     );
     if (!c.languages.includes(lang) || runs.length === 0 || runs.some((m) => m.inventsWordsOnSilence)) return false;
     if (!runs.some(passesAllRoles)) return false;
-    const errors = runs.flatMap((m) => {
-      const e = m.werPctByLanguage[lang];
-      return typeof e === 'number' && Number.isFinite(e) ? [e] : [];
-    });
-    return errors.length > 0 && Math.max(...errors) <= policy.maxLanguageErrorPct;
+    const error = languageErrorPct(runs, lang, languages);
+    return error !== null && error <= policy.maxLanguageErrorPct;
   };
   const gaps = new Map<string, SpeechLanguageGap>();
   const add = (runtime: SpeechRuntime, reason: SpeechLanguageGap['reason'], lang: string) => {
@@ -1237,10 +1322,11 @@ function assignRoles(ranked: readonly Ranked[], policy: SpeechPolicy): RoleAssig
  *    served only by such candidates, a note naming the runtime it needs); the model
  *    covers every chosen language (an English-only file drops out once another language is
  *    chosen); room on disk for what is left to download plus the reserve; no recorded run
- *    shows it writing words on silence or above `maxLanguageErrorPct` in a chosen language.
+ *    shows it writing words on silence or above `maxLanguageErrorPct` in a chosen language
+ *    (`languageErrorPct`: with Hindi chosen, English means Indian-accented English).
  * 2. Models measured on this hardware class, passing every role, fitting total RAM with
- *    headroom (from the measured peak) and measured in every chosen language, are given T3
- *    Code's roles (`assignRoles`). The slider takes its role's model; an empty Fast or Accurate
+ *    headroom (from the measured peak) and measured in every chosen language, less the older
+ *    releases of a model that is among them, are given T3 Code's roles (`assignRoles`). The slider takes its role's model; an empty Fast or Accurate
  *    falls back to Balanced's model and says why.
  * 3. An unmeasured class gets one conservative choice, ignoring the slider: the baseline if its
  *    worst measured peak fits, else the measured model with the smallest peak that fits.
@@ -1278,14 +1364,7 @@ function rankDetailed(input: RankInput): { pick: SpeechPick; rankedIds: readonly
 
   const runs = countedRuns(measurements, candidates, profile.runtimes);
   const runsOf = (id: string): SpeechMeasurement[] => runs.filter((m) => m.candidateId === id);
-  /** A language's error is a property of the weights, not the phone: the worst recorded run. */
-  const languageError = (id: string, lang: string): number | null => {
-    const errors = runsOf(id).flatMap((m) => {
-      const e = m.werPctByLanguage[lang];
-      return typeof e === 'number' && Number.isFinite(e) ? [e] : [];
-    });
-    return errors.length > 0 ? Math.max(...errors) : null;
-  };
+  const languageError = (id: string, lang: string): number | null => languageErrorPct(runsOf(id), lang, languages);
   /** Geometric-mean error across the chosen languages; null while any of them is unmeasured. */
   const meanError = (id: string): number | null => {
     const errors = languages.map((lang) => languageError(id, lang));
@@ -1370,7 +1449,7 @@ function rankDetailed(input: RankInput): { pick: SpeechPick; rankedIds: readonly
   });
 
   // 2. Measured on this class.
-  const here = usable.flatMap((c): Ranked[] => {
+  const qualified = usable.flatMap((c): Ranked[] => {
     // The row whose speed applies (`speedRowFor`, shared with the memo correction).
     const m = speedRowFor(
       valid.filter((x) => x.candidateId === c.id && onThisClass(x)),
@@ -1389,6 +1468,7 @@ function rankDetailed(input: RankInput): { pick: SpeechPick; rankedIds: readonly
       },
     ];
   });
+  const here = withoutSuperseded(qualified);
   const roles = assignRoles(here, policy);
   const hereIds = here.map((r) => r.c.id);
   if (roles) {
@@ -1423,12 +1503,13 @@ function rankDetailed(input: RankInput): { pick: SpeechPick; rankedIds: readonly
   }
 
   // 3. Unmeasured class, memory fit measured elsewhere.
-  const elsewhere = usable.flatMap((c) => {
+  const fitsElsewhere = usable.flatMap((c) => {
     const passing = valid.filter((m) => m.candidateId === c.id);
     if (passing.length === 0 || meanError(c.id) === null) return [];
     const worstPeak = Math.max(...passing.map((m) => m.peakRssBytes));
     return fits(worstPeak) ? [{ c, worstPeak }] : [];
   });
+  const elsewhere = withoutSuperseded(fitsElsewhere);
   if (elsewhere.length > 0) {
     const pick =
       elsewhere.find((x) => x.c.id === baselineId) ?? best(elsewhere, (a, b) => a.worstPeak - b.worstPeak) ?? elsewhere[0];

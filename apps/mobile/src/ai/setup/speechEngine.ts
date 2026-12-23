@@ -44,6 +44,9 @@ export interface SpeechEngineRun {
   /** The engine stopped early (transcribe.cpp: length cap or repetition) and kept its text. The
    *  transcript is not complete; the pipeline saves it with the Incomplete mark (never a draft). */
   partial?: boolean;
+  /** v0.40: how many pieces a long memo was decoded in, one after another on one loaded model
+   *  (transcribe.cpp). Absent: one pass. */
+  pieces?: number;
   /** transcribe.cpp rejected the language hint and ran again without it (two passes timed). */
   languageIgnored?: boolean;
   /** v0.37.1: the language the engine says it heard (whisper.rn's `result.language`); absent

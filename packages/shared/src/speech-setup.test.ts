@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
+import sravaani15Json from '../ai-setup/sravaani-1.5.json';
 import {
   chipKey,
   correctForObservedSpeed,
@@ -17,7 +18,10 @@ import {
   SPEECH_MEASUREMENTS,
   SPEECH_POLICY,
   SRAVAANI_10_Q8_0_TC,
+  SRAVAANI_15_Q8_0_TC,
   computeRtfFor,
+  languageErrorPct,
+  speechErrorKeys,
   speechDecodeLanguage,
   speechLanguageGapNotes,
   TRANSCRIBE_CPP_LAB_BUILD,
@@ -606,8 +610,34 @@ const PARAKEET = PARAKEET_TDT_V3_Q8_0_WRN.id;
 const NEMOTRON = NEMOTRON_35_STREAMING_Q8_0_TC.id;
 const HINDI_RUNTIME_NOTE = 'Hindi needs the transcribe.cpp runtime, not in this build.';
 
+/**
+ * The rows as setup ranked them before v0.40, for the picks of that time and the before/after
+ * comparison: no SraVaani 1.5, no Indian-accented English, and Hindi counted in Devanagari.
+ */
+const HINDI_BEFORE_V040: Readonly<Record<string, number>> = {
+  [WHISPER_TURBO_ID]: 35.5,
+  [SMALL]: 61.8,
+  [BASE]: 104.7,
+  [NEMOTRON]: 8.8,
+  [SRAVAANI_10_Q8_0_TC.id]: 7.8,
+};
+/** The production transcribe.cpp rows of that time (lab-10, 2026-12-09), when a clip ran whole. */
+const LAB10: Readonly<Record<string, Partial<SpeechMeasurement> & { en: number }>> = {
+  [`${NEMOTRON} dotprod`]: { en: 19.2, coldLoadMs: 334, computeRtfFull: 0.237, computeRtfFullByLanguage: { en: 0.228, hi: 0.252 }, peakRssBytes: 1_761_472_512 },
+  [`${NEMOTRON} armv8`]: { en: 19.2, coldLoadMs: 328, computeRtfFull: 0.295, computeRtfFullByLanguage: { en: 0.292, hi: 0.297 }, peakRssBytes: 1_847_275_520 },
+  [`${SRAVAANI_10_Q8_0_TC.id} dotprod`]: { en: 29.7, coldLoadMs: 213, computeRtfFull: 0.133, computeRtfFullByLanguage: { en: 0.137, hi: 0.122 }, peakRssBytes: 1_695_711_232 },
+  [`${SRAVAANI_10_Q8_0_TC.id} armv8`]: { en: 29.4, coldLoadMs: 217, computeRtfFull: 0.184, computeRtfFullByLanguage: { en: 0.189, hi: 0.185 }, peakRssBytes: 1_695_838_208 },
+};
+const BEFORE_V040: readonly SpeechMeasurement[] = SPEECH_MEASUREMENTS.filter((m) => m.candidateId !== SRAVAANI_15_Q8_0_TC.id).map((m) => {
+  const variant = (['dotprod', 'armv8'] as const).find((v) => transcribeCppProductionBuild(v) === m.runtimeBuild);
+  const { en: enThen, ...lab10 } = LAB10[`${m.candidateId} ${variant ?? ''}`] ?? { en: undefined };
+  const en = enThen ?? m.werPctByLanguage.en;
+  const hi = HINDI_BEFORE_V040[m.candidateId];
+  return { ...m, ...lab10, werPctByLanguage: { ...(en === undefined ? {} : { en }), ...(hi === undefined ? {} : { hi }) } };
+});
+
 function real(preference: 'fast' | 'balanced' | 'accurate', languages: string[], profile = PHONE_3A_PRO) {
-  return rankSpeechModels({ preference, profile, languages });
+  return rankSpeechModels({ preference, profile, languages, measurements: BEFORE_V040 });
 }
 
 describe('v0_37 speech candidates are (runtime, model) pairs', () => {
@@ -769,10 +799,10 @@ describe('v0_37 the production transcribe.cpp build must be measured before Nemo
   const UNMEASURED_NOTE = 'Hindi needs transcribe.cpp, whose build in this app has not been measured yet.';
   /** The rows with no production transcribe.cpp build: the "unmeasured" cases say so explicitly,
    *  so they keep testing that state after production rows are added (review finding 5). */
-  const LAB_ONLY = SPEECH_MEASUREMENTS.filter((m) => !isTranscribeCppProductionBuild(m.runtimeBuild));
+  const LAB_ONLY = BEFORE_V040.filter((m) => !isTranscribeCppProductionBuild(m.runtimeBuild));
   const ranked = (preference: 'fast' | 'balanced' | 'accurate', languages: string[], profile: SpeechDeviceProfile, measurements = LAB_ONLY) =>
     rankSpeechModels({ preference, profile, languages, measurements });
-  const labRow = SPEECH_MEASUREMENTS.find((m) => m.candidateId === NEMOTRON);
+  const labRow = BEFORE_V040.find((m) => m.candidateId === NEMOTRON);
   if (!labRow) throw new Error('the Nemotron lab row is missing');
   /** The lab row as if re-measured on a production build (same figures, new build). */
   const onBuild = (variant: TranscribeCppCpuVariant): SpeechMeasurement => ({
@@ -836,11 +866,11 @@ describe('v0_37 lab-10 rows: the production transcribe.cpp build measured on thi
     runtimes: [...PHONE_3A_PRO.runtimes, { runtime: 'transcribe.cpp', build: transcribeCppProductionBuild(variant) }],
   });
   const PREFS = ['fast', 'balanced', 'accurate'] as const;
-  /** The real rows only (no `measurements` override): what setup ranks on a shipped phone. */
+  /** The rows of that time (`BEFORE_V040`): what setup ranked on a shipped phone until v0.40. */
   const shipped = (preference: (typeof PREFS)[number], languages: string[], variant: TranscribeCppCpuVariant = 'dotprod') =>
-    rankSpeechModels({ preference, profile: PROD(variant), languages });
+    rankSpeechModels({ preference, profile: PROD(variant), languages, measurements: BEFORE_V040 });
   /** The real rows without SraVaani's (catalogued 2026-12-09): Nemotron's Hindi picks on its own. */
-  const NO_SRAVAANI = SPEECH_MEASUREMENTS.filter((m) => m.candidateId !== SRAVAANI_10_Q8_0_TC.id);
+  const NO_SRAVAANI = BEFORE_V040.filter((m) => m.candidateId !== SRAVAANI_10_Q8_0_TC.id);
   const withoutSraVaani = (preference: (typeof PREFS)[number], languages: string[], variant: TranscribeCppCpuVariant = 'dotprod') =>
     rankSpeechModels({ preference, profile: PROD(variant), languages, measurements: NO_SRAVAANI });
   const selected = (p: ReturnType<typeof rankSpeechModels>) => {
@@ -932,7 +962,7 @@ describe('v0_37 SraVaani 1.0 on the production transcribe.cpp build (hosted 2026
   const PREFS = ['fast', 'balanced', 'accurate'] as const;
   const SRAVAANI = SRAVAANI_10_Q8_0_TC.id;
   const shipped = (preference: (typeof PREFS)[number], languages: string[], variant: TranscribeCppCpuVariant = 'dotprod') =>
-    rankSpeechModels({ preference, profile: PROD(variant), languages });
+    rankSpeechModels({ preference, profile: PROD(variant), languages, measurements: BEFORE_V040 });
   const selected = (p: ReturnType<typeof rankSpeechModels>) => {
     if (p.kind !== 'selected') throw new Error(`expected a pick, got ${JSON.stringify(p)}`);
     return p;
@@ -953,7 +983,7 @@ describe('v0_37 SraVaani 1.0 on the production transcribe.cpp build (hosted 2026
   });
 
   it('one row per production variant, no lab-module row; 7.8 % Hindi, English over the cap on every build', () => {
-    const rows = SPEECH_MEASUREMENTS.filter((m) => m.candidateId === SRAVAANI);
+    const rows = BEFORE_V040.filter((m) => m.candidateId === SRAVAANI);
     expect(rows.map((m) => m.runtimeBuild)).toEqual(
       (['dotprod', 'armv8'] as const).map(transcribeCppProductionBuild),
     );
@@ -991,12 +1021,12 @@ describe('v0_37 SraVaani 1.0 on the production transcribe.cpp build (hosted 2026
     expect(id(shipped('balanced', ['en']))).toBe(SMALL);
     expect(selected(shipped('balanced', ['en', 'hi'])).expectedWaitMs).toBe(14_734);
     // Ranked on its own, the reason is the error cap.
-    const alone = rankSpeechModels({ preference: 'balanced', profile: PROD('dotprod'), languages: ['en', 'hi'], candidates: [SRAVAANI_10_Q8_0_TC] });
+    const alone = rankSpeechModels({ preference: 'balanced', profile: PROD('dotprod'), languages: ['en', 'hi'], candidates: [SRAVAANI_10_Q8_0_TC], measurements: BEFORE_V040 });
     expect(alone.kind).toBe('unavailable');
     expect(notes(alone)).toContain('SraVaani 1.0 misses too many words in English.');
     // The same rows with English under the cap would compete for English+Hindi on the geomean
     // (√(19.9 × 7.8) = 12.5 < Nemotron's 13.0): only the measured error keeps it out.
-    const underCap = SPEECH_MEASUREMENTS.map((m) =>
+    const underCap = BEFORE_V040.map((m) =>
       m.candidateId === SRAVAANI ? { ...m, werPctByLanguage: { ...m.werPctByLanguage, en: 19.9 } } : m,
     );
     expect(id(rankSpeechModels({ preference: 'balanced', profile: PROD('dotprod'), languages: ['en', 'hi'], measurements: underCap }))).toBe(SRAVAANI);
@@ -1035,7 +1065,7 @@ describe('v0_37 transcribe.cpp language hint: a row counts only for the mode it 
     return p;
   };
   const nemotronRow = (variant: TranscribeCppCpuVariant) => {
-    const m = SPEECH_MEASUREMENTS.find(
+    const m = BEFORE_V040.find(
       (x) => x.candidateId === NEMOTRON && x.runtimeBuild === transcribeCppProductionBuild(variant),
     );
     if (!m) throw new Error('no Nemotron row');
@@ -1049,16 +1079,15 @@ describe('v0_37 transcribe.cpp language hint: a row counts only for the mode it 
     computeRtfFullByLanguage: { en: 0.3, hi: 0.4 },
   };
   const ONLY_NEMOTRON = (extra: SpeechMeasurement[] = []) => [
-    ...SPEECH_MEASUREMENTS.filter((m) => m.candidateId === NEMOTRON),
+    ...BEFORE_V040.filter((m) => m.candidateId === NEMOTRON),
     ...extra,
   ];
 
-  it('the lab-10 rows are labelled with what they ran, figures unchanged', () => {
+  it('the production rows are labelled with the hint mode they ran', () => {
     for (const v of ['dotprod', 'armv8'] as const) {
       const n = nemotronRow(v);
       expect(n.languageHint).toBe('none');
       expect(n.decode).toContain('languageHint=none');
-      expect(n.decode).toContain('languageIgnored');
       expect(n.werPctByLanguage).toEqual({ en: 19.2, hi: 8.8 });
       const s = SPEECH_MEASUREMENTS.find(
         (x) => x.candidateId === SRAVAANI_10_Q8_0_TC.id && x.runtimeBuild === transcribeCppProductionBuild(v),
@@ -1164,5 +1193,137 @@ describe('v0_37 self-tuning reads the same speed row as the ranker (review 2026-
     expect(c?.estimatedWaitSec).toBeCloseTo(50, 6);
     expect(c?.factor).toBeCloseTo(1, 9);
     expect(id(c?.pick ?? shown)).toBe('b');
+  });
+});
+
+describe('v0_40 with Hindi chosen, English is judged on Indian-accented English', () => {
+  it('v0_40 the accent counts only beside Hindi, and plain English is what is left without it', () => {
+    expect(speechErrorKeys('en', ['en'])).toEqual(['en']);
+    expect(speechErrorKeys('en', ['en', 'es'])).toEqual(['en']);
+    expect(speechErrorKeys('en', ['en', 'hi'])).toEqual(['en-IN', 'en']);
+    expect(speechErrorKeys('hi', ['en', 'hi'])).toEqual(['hi']);
+  });
+
+  it('v0_40 the worst run on the accent counts; a model never measured on it keeps its plain figure', () => {
+    const runs = [run('a', 10, { en: 24, 'en-IN': 6 }), run('a', 10, { en: 25, 'en-IN': 7 }), run('a', 10, { en: 26 })];
+    expect(languageErrorPct(runs, 'en', ['en', 'hi'])).toBe(7);
+    expect(languageErrorPct(runs, 'en', ['en'])).toBe(26);
+    expect(languageErrorPct([run('a', 10, { en: 24 })], 'en', ['en', 'hi'])).toBe(24);
+    expect(languageErrorPct([run('a', 10, { hi: 9 })], 'en', ['en', 'hi'])).toBeNull();
+  });
+
+  // x: poor on American readers, good on Indian ones. y: the reverse.
+  const X = candidate('x');
+  const Y = candidate('y');
+  const runs = [run('x', 10, { en: 24, 'en-IN': 6, hi: 9 }), run('y', 10, { en: 11, 'en-IN': 16, hi: 9 })];
+  const choose = (languages: string[], measurements = runs) =>
+    pick({ languages, candidates: [X, Y], measurements, baselineId: 'y' });
+
+  it('v0_40 it decides both the 20 % limit and the ranking', () => {
+    expect(id(choose(['en']))).toBe('y');
+    const both = choose(['en', 'hi']);
+    expect(id(both)).toBe('x');
+    expect(both.kind === 'selected' && both.errorPct).toBeCloseTo(Math.sqrt(6 * 9), 6);
+    // The limit holds on the accent too: 21 % there drops a model whose plain English is 4 %.
+    const poor = [run('x', 10, { en: 4, 'en-IN': 21, hi: 3 }), run('y', 10, { en: 11, 'en-IN': 16, hi: 9 })];
+    expect(id(choose(['en', 'hi'], poor))).toBe('y');
+  });
+
+  it('v0_40 the note about a missing language uses the same figure', () => {
+    const only = [run('x', 10, { en: 24, 'en-IN': 6, hi: 9 }, { runtimeBuild: 'whisper.rn@other' })];
+    const gaps = (languages: string[]) =>
+      speechLanguageGapNotes({ languages, runtimes: PROFILE.runtimes, candidates: [X], measurements: only });
+    // Measured on another build: the note says so for each language the model would serve.
+    expect(gaps(['en', 'hi'])[0]).toContain('English and Hindi need');
+    expect(gaps(['en'])).toEqual([]);
+  });
+
+  it('v0_40 an accent figure follows its language’s hint mode', () => {
+    const c = candidate('t', { runtime: 'transcribe.cpp', languageHint: { default: 'none', byLanguage: { en: 'native' } } });
+    const m = run('t', 10, { en: 5, 'en-IN': 6, hi: 7 }, { runtime: 'transcribe.cpp', languageHint: 'native' });
+    expect(rowForLanguageHints(m, c)?.werPctByLanguage).toEqual({ en: 5, 'en-IN': 6 });
+    expect(rowForLanguageHints({ ...m, languageHint: 'none' }, c)?.werPctByLanguage).toEqual({ hi: 7 });
+  });
+});
+
+describe('v0_40 SraVaani 1.5 in the catalog', () => {
+  it('v0_40 is the file the desktop downloads, on transcribe.cpp, with no language hint', () => {
+    expect(SRAVAANI_15_Q8_0_TC.artifact).toEqual({ ...sravaani15Json, id: SRAVAANI_15_Q8_0_TC.id });
+    expect(SRAVAANI_15_Q8_0_TC).toMatchObject({ runtime: 'transcribe.cpp', kind: 'parakeet-tdt', perLineTimings: true });
+    expect(SRAVAANI_15_Q8_0_TC.languages).toEqual(['en', 'hi']);
+    expect(['en', 'hi'].map((l) => transcribeCppLanguageHintFor(SRAVAANI_15_Q8_0_TC, l))).toEqual(['none', 'none']);
+    expect(SPEECH_CANDIDATES).toContain(SRAVAANI_10_Q8_0_TC);
+  });
+});
+
+describe('v0_40 an older release gives way to the newer one', () => {
+  const OLD = candidate('old');
+  const NEW = candidate('new', { supersedes: ['old'] });
+  // The old release scores better on this small set and is quicker: it would take Balanced or Fast.
+  const runs = [run('old', 8, { hi: 7 }), run('new', 10, { hi: 9 })];
+  const choose = (over: Partial<Parameters<typeof rankSpeechModels>[0]> = {}) =>
+    pick({ languages: ['hi'], candidates: [OLD, NEW], measurements: runs, baselineId: 'none', ...over });
+
+  it('v0_40 it takes no role, installed or not', () => {
+    for (const preference of ['fast', 'balanced', 'accurate'] as const) {
+      expect(id(choose({ preference }))).toBe('new');
+      expect(id(choose({ preference, profile: { ...PROFILE, installedIds: ['old'] } }))).toBe('new');
+    }
+    expect(id(choose({ profile: { ...PROFILE, chip: 'other:chip' } }))).toBe('new');
+  });
+
+  it('v0_40 it is still picked where the newer one cannot be: no room, no memory, over the limit', () => {
+    const full = { ...PROFILE, freeBytes: 1_000_000, installedIds: ['old'] };
+    expect(id(choose({ profile: full }))).toBe('old');
+    const heavy = [runs[0], run('new', 10, { hi: 9 }, { peakRssBytes: 11 * GiB })] as SpeechMeasurement[];
+    expect(id(choose({ measurements: heavy }))).toBe('old');
+    expect(id(choose({ measurements: heavy, profile: { ...PROFILE, chip: 'other:chip' } }))).toBe('old');
+    expect(id(choose({ measurements: [runs[0], run('new', 10, { hi: 21 })] as SpeechMeasurement[] }))).toBe('old');
+  });
+});
+
+describe('v0_40 someone who chose only English keeps the model they had', () => {
+  const PREFS = ['fast', 'balanced', 'accurate'] as const;
+  const wrn = { runtime: 'whisper.rn' as const, build: WHISPER_RN_BUILD };
+  const RUNTIMES = [
+    [wrn],
+    ...(['armv8', 'dotprod'] as const).map((v) => [wrn, { runtime: 'transcribe.cpp' as const, build: transcribeCppProductionBuild(v) }]),
+  ];
+  const INSTALLED = [[], [NEMOTRON], [SRAVAANI_10_Q8_0_TC.id], [SRAVAANI_15_Q8_0_TC.id], [SMALL]];
+  const WITHOUT_15 = SPEECH_CANDIDATES.filter((c) => c.id !== SRAVAANI_15_Q8_0_TC.id);
+
+  it('v0_40 on every slider position, phone class, CPU build and installed set', () => {
+    let picks = 0;
+    for (const chip of ['qti:sm7635', 'mediatek:mt6789', null]) {
+      for (const ramGb of [2, 3, 4, 6, 8, 12, 16]) {
+        for (const runtimes of RUNTIMES) {
+          for (const installedIds of INSTALLED) {
+            for (const preference of PREFS) {
+              const profile = { ...PHONE_3A_PRO, chip, totalRamBytes: ramGb * 0.93 * GiB, runtimes, installedIds };
+              const now = rankSpeechModels({ preference, profile, languages: ['en'] });
+              const before = rankSpeechModels({ preference, profile, languages: ['en'], candidates: WITHOUT_15, measurements: BEFORE_V040 });
+              // The whole answer: model, wait, error, notes. Only the list of refused models may name 1.5.
+              if (before.kind === 'selected') expect(now).toEqual(before);
+              else expect(now.kind).toBe('unavailable');
+              picks += Number(before.kind === 'selected');
+            }
+          }
+        }
+      }
+    }
+    expect(picks).toBeGreaterThan(500);
+  });
+
+  it('v0_40 a language beside English that is not Hindi changes nothing either', () => {
+    const profile = { ...PHONE_3A_PRO, runtimes: RUNTIMES[2] ?? [] };
+    for (const languages of [['en', 'es'], ['es'], ['en', 'fr', 'de']]) {
+      for (const preference of PREFS) {
+        const now = rankSpeechModels({ preference, profile, languages });
+        const before = rankSpeechModels({ preference, profile, languages, candidates: WITHOUT_15, measurements: BEFORE_V040 });
+        // A refusal lists every model it refused, so only that list gains a line about 1.5.
+        const reasons = now.kind === 'unavailable' ? now.reasons.filter((x) => !x.startsWith(SRAVAANI_15_Q8_0_TC.label)) : [];
+        expect(now.kind === 'unavailable' ? { ...now, reasons } : now).toEqual(before);
+      }
+    }
   });
 });

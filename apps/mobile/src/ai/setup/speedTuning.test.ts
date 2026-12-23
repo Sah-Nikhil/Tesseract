@@ -90,6 +90,7 @@ function memo(
     memoId?: string;
     finishedAt?: number;
     partial?: boolean;
+    pieces?: number;
     redecodedIn?: string;
   } = {},
 ): PipelineTiming {
@@ -110,6 +111,7 @@ function memo(
       ...(modelId ? { modelId } : {}),
       ...(over.trial ? { trial: true } : {}),
       ...(over.partial ? { partial: true } : {}),
+      ...(over.pieces ? { pieces: over.pieces } : {}),
       ...(over.redecodedIn ? { redecodedIn: over.redecodedIn } : {}),
       ...(over.thermalStatus !== undefined ? { thermalStatus: over.thermalStatus } : {}),
     },
@@ -163,6 +165,13 @@ describe('v0_37 memo speed samples', () => {
   it('v0_37 skips a decode the engine stopped early (partial)', () => {
     const kept = memo(SMALL, 60);
     expect(memoSpeedSamples([kept, memo(SMALL, 60, { partial: true })], SMALL).map((s) => s.memoId)).toEqual([kept.memoId]);
+  });
+
+  it('v0_40 counts a memo decoded in pieces, one load and all of its audio', () => {
+    const long = memo(SMALL, 10, { audioSeconds: 1200, loadMs: 1200, pieces: 13 });
+    expect(memoSpeedSamples([long], SMALL)).toEqual([expect.objectContaining({ audioSeconds: 1200, loadMs: 1200, computeMs: 176_000 })]);
+    // Its speed is that of a one-minute memo of the same phone.
+    expect(observedSpeed([long, memo(SMALL, 10, { loadMs: 1200 }), long].flatMap((t) => memoSpeedSamples([t], SMALL)), SMALL)?.computeRtfFull).toBeCloseTo(8.8 / 60);
   });
 
   it('v0_37_1 skips a memo decoded twice (a wrong-script decode and its re-decode)', () => {
