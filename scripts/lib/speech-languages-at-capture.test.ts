@@ -140,7 +140,7 @@ describe("v0_37_1 a memo with several languages is decoded in one of them", () =
       has(transcribeRs, "crate::ai::scripts::settle_script_checked(&judged, &language, transcript, None, |again| self.transcribe(pcm, again)).await"),
     ).toBe(true);
     // v0.40: `judged` is the memo's own languages, plus English only when the Hindi engine wrote it.
-    expect(has(transcribeRs, "let judged = scripts_judged(allowed, by_hindi_engine);")).toBe(true);
+    expect(has(transcribeRs, "let judged = scripts_judged(allowed, lines.is_some());")).toBe(true);
     expect(has(transcribeRs, 'if by_hindi_engine && !judged.contains(&"en") {')).toBe(true);
     expect(has(jobsRs, "crate::ai::scripts::is_wrong_script_message(e)")).toBe(true);
   });

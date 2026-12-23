@@ -372,6 +372,57 @@ export function originalSpellings(original: TranscriptOriginal): RomanizeOverrid
   return original.spellings ? new Map(Object.entries(original.spellings)) : NO_OVERRIDES;
 }
 
+/** v0.40: a capital on the first letter after ".", "?" or "!" and a space. `start` says whether this
+ *  text begins a sentence, and comes back saying whether the next will, so lines can be done one by
+ *  one. The desktop's `capitalize_sentences` is the same rule. */
+export function capitalizeSentences(text: string, start: boolean): { text: string; start: boolean } {
+  let out = '';
+  let mark = false;
+  for (const ch of text) {
+    if (/\s/.test(ch)) {
+      start ||= mark;
+      mark = false;
+    } else if (/[\p{Alphabetic}\p{N}]/u.test(ch)) {
+      out += start && ch >= 'a' && ch <= 'z' ? ch.toUpperCase() : ch;
+      start = false;
+      mark = false;
+      continue;
+    } else mark = ch === '.' || ch === '?' || ch === '!';
+    out += ch;
+  }
+  return { text: out, start: start || mark };
+}
+
+/** v0.40: this original with its clean words in place of the heard ones, its lines keeping their
+ *  times; null when it has none that fit its words. The desktop's `clean_version` is the same. */
+export function cleanVersion(original: TranscriptOriginal): TranscriptOriginal | null {
+  const count = (t: string) => t.split(/\s+/).filter(Boolean).length;
+  const words = original.clean?.words;
+  if (!words || words.length !== count(original.text)) return null;
+  const join = (w: readonly string[]) => w.filter(Boolean).join(' ');
+  const text = join(words);
+  if (text === '') return null;
+  let segments: TranscriptSegment[] | null = null;
+  if (original.segments) {
+    let at = 0;
+    const lines = original.segments.map((s) => {
+      const from = at;
+      at += count(s.text);
+      return { ...s, text: join(words.slice(from, at)) };
+    });
+    if (at === words.length) segments = lines.filter((l) => l.text !== '');
+  }
+  return { text, segments, spellings: original.spellings ?? null };
+}
+
+function parseClean(raw: unknown): TranscriptOriginal['clean'] {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const c = raw as { words?: unknown; pending?: unknown };
+  if (!Array.isArray(c.words) || !c.words.every((w) => typeof w === 'string')) return null;
+  const words = c.words;
+  return typeof c.pending === 'number' ? { words, pending: c.pending } : { words };
+}
+
 /** The transcript a memo shows: its original's text and lines, in the chosen script. In
  *  Latin the memo's first letter is a capital (round 3) — on the text, and on the line that
  *  holds that letter, so the lines still join to the text exactly. Round 7 (review B2): spelled
@@ -382,6 +433,19 @@ export function shownTranscript(
   script: HindiScript,
   overrides: RomanizeOverrides = originalSpellings(original),
 ): { text: string; segments: TranscriptSegment[] | null } {
+  // v0.40: the clean version when there is one, with a capital after each full stop too.
+  const clean = cleanVersion(original);
+  if (clean) {
+    const shown = shownTranscript(clean, script, overrides);
+    if (script !== 'latin') return shown;
+    let start = false;
+    const segments = shown.segments?.map((s) => {
+      const c = capitalizeSentences(s.text, start);
+      start = c.start;
+      return { ...s, text: c.text };
+    });
+    return { text: capitalizeSentences(shown.text, false).text, segments: segments ?? null };
+  }
   const word = (t: string) => shownText(t, script, overrides);
   // Round 11 (review of round 10, finding 7): lines that split a phrase spelled as one are joined
   // first, in both scripts, so the lines stay the same lines whichever script shows them.
@@ -478,7 +542,10 @@ export function originalRepresents(
   if (echo.length === 0) return false;
   const orig = split(original.text);
   if (orig.length === echo.length && orig.every((o, k) => forms(o).includes(echo[k]))) return true;
-  return forms(original.text).includes(echo.join(' '));
+  if (forms(original.text).includes(echo.join(' '))) return true;
+  // v0.40: or its clean version, as an app that knows nothing of it echoes it.
+  const clean = cleanVersion(original);
+  return clean !== null && originalRepresents(clean, words, overrides);
 }
 
 // --- Learning the user's Latin corrections (round 3) ---------------------------------
@@ -799,16 +866,22 @@ export function originalColumn(
   text: string,
   segments: readonly TranscriptSegment[] | null | undefined,
   spellings: Record<string, string> | null | undefined = null,
+  clean: TranscriptOriginal['clean'] = null,
 ): string | null {
   if (!hasDevanagari(text)) return null;
   const segs = segments && segments.length > 0 ? segments.map((s) => ({ startMs: s.startMs, endMs: s.endMs, text: s.text })) : null;
   // Round 7: the pinned spellings only when there are any (the column is unchanged otherwise).
-  return JSON.stringify(spellings && Object.keys(spellings).length > 0 ? { text, segments: segs, spellings } : { text, segments: segs });
+  return JSON.stringify({
+    text,
+    segments: segs,
+    ...(spellings && Object.keys(spellings).length > 0 ? { spellings } : {}),
+    ...(clean ? { clean } : {}),
+  });
 }
 
 /** Round 7: an original as its column, pinned spellings included. */
 export function originalToColumn(original: TranscriptOriginal): string | null {
-  return originalColumn(original.text, original.segments, original.spellings);
+  return originalColumn(original.text, original.segments, original.spellings, original.clean);
 }
 
 /** The column read back; anything malformed reads as no original (the memo then shows its
@@ -824,7 +897,7 @@ export function parseOriginalColumn(raw: unknown): TranscriptOriginal | null {
     }
   }
   if (typeof v !== 'object' || v === null) return null;
-  const o = v as { text?: unknown; segments?: unknown; spellings?: unknown };
+  const o = v as { text?: unknown; segments?: unknown; spellings?: unknown; clean?: unknown };
   if (typeof o.text !== 'string' || !hasDevanagari(o.text)) return null;
   let segments: TranscriptSegment[] | null = null;
   if (Array.isArray(o.segments) && o.segments.length > 0) {
@@ -844,7 +917,8 @@ export function parseOriginalColumn(raw: unknown): TranscriptOriginal | null {
     const entries = Object.entries(o.spellings as Record<string, unknown>);
     if (entries.length > 0 && entries.every(([, l]) => typeof l === 'string')) spellings = Object.fromEntries(entries) as Record<string, string>;
   }
-  return spellings ? { text: o.text, segments, spellings } : { text: o.text, segments };
+  const clean = parseClean(o.clean);
+  return { text: o.text, segments, ...(spellings ? { spellings } : {}), ...(clean ? { clean } : {}) };
 }
 
 /** Whether a memo's transcript follows the script setting: it has an original and nobody

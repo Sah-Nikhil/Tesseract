@@ -33,6 +33,9 @@ pub struct MemoDecode {
     /// v0.37.2: how a memo Whisper was not sure is English was settled; `None` when it was sure,
     /// heard another language, or a decode failed.
     pub language_check: Option<LanguageCheck>,
+    /// v0.40: the timed lines of the transcript, when the Hindi engine wrote it (Whisper is asked for
+    /// none, see `transcribe`).
+    pub lines: Option<Vec<crate::models::TranscriptSegment>>,
 }
 
 /// One transcription slot.
@@ -177,13 +180,17 @@ impl Transcriber {
         Ok(self.transcribe_by(pcm, language).await?.0)
     }
 
-    /// [`Transcriber::transcribe`], and whether the Hindi engine wrote it.
-    async fn transcribe_by(&self, pcm: &crate::ai::audio::Pcm, language: &str) -> Result<(String, bool), String> {
+    /// [`Transcriber::transcribe`], with its timed lines when the Hindi engine wrote it.
+    async fn transcribe_by(
+        &self,
+        pcm: &crate::ai::audio::Pcm,
+        language: &str,
+    ) -> Result<(String, Option<Vec<crate::models::TranscriptSegment>>), String> {
         if let Some(body) = self.hindi_reply(pcm, language, false).await {
-            return Ok((parse_transcript(&body)?, true));
+            return Ok((parse_transcript(&body)?, Some(parse_segments(&body))));
         }
         let body = self.infer(pcm, inference_fields(false, language)).await?;
-        Ok((parse_transcript(&body)?, false))
+        Ok((parse_transcript(&body)?, None))
     }
 
     /// v0.37.1 (device run F2): the language a memo is decoded in, from the codes it was captured
@@ -239,14 +246,16 @@ impl Transcriber {
     /// memo's language and a wrong script were settled, for the record (`jobs`).
     pub async fn transcribe_memo(&self, pcm: &crate::ai::audio::Pcm, allowed: &[&'static str]) -> MemoDecode {
         let (language, language_check) = self.memo_language(pcm, allowed).await;
-        let (transcript, by_hindi_engine) = match self.transcribe_by(pcm, &language).await {
+        let (transcript, lines) = match self.transcribe_by(pcm, &language).await {
             Ok(t) => t,
-            Err(e) => return MemoDecode { settled: Err(e), script_check: None, language_check },
+            Err(e) => return MemoDecode { settled: Err(e), script_check: None, language_check, lines: None },
         };
-        let judged = scripts_judged(allowed, by_hindi_engine);
+        let judged = scripts_judged(allowed, lines.is_some());
         let (settled, script_check) =
             crate::ai::scripts::settle_script_checked(&judged, &language, transcript, None, |again| self.transcribe(pcm, again)).await;
-        MemoDecode { settled, script_check, language_check }
+        // A transcript decoded again is not the one these lines time.
+        let lines = lines.filter(|_| script_check.is_none());
+        MemoDecode { settled, script_check, language_check, lines }
     }
 
     /// v0.31.31 (ADR-0054): the timing pass only (`memo_timings`). Asks for

@@ -330,6 +330,11 @@ pub struct VaultConfig {
     /// v0.37.1: when `hindi_script` was last chosen, epoch ms (`0`: never).
     #[serde(default)]
     pub hindi_script_changed_at: u64,
+    /// v0.40: how much a Hindi memo is cleaned up when it is transcribed here: `"fast"` (not at
+    /// all), `"balanced"` (rules, the default) or `"accurate"` (the generative model too). See
+    /// `ai::cleanup`. Read leniently (anything else is Balanced).
+    #[serde(default, deserialize_with = "lenient_memo_cleanup")]
+    pub memo_cleanup: crate::ai::cleanup::CleanupLevel,
     /// v0.31.23: how long the last re-tag run took per Object, in seconds, for the
     /// estimate Rebuild AI tags shows before it starts. Written by the drain
     /// (`jobs::drain_retags`) from `RETAG_TIMING_MIN_SAMPLE` Objects or more; `None`
@@ -654,6 +659,14 @@ fn default_hindi_script() -> String {
 /// Strict: `None` for anything but the two spellings (writers refuse; the file reads leniently).
 pub fn parse_hindi_script(s: &str) -> Option<&'static str> {
     HINDI_SCRIPT_VALUES.iter().copied().find(|v| *v == s)
+}
+
+fn lenient_memo_cleanup<'de, D>(d: D) -> Result<crate::ai::cleanup::CleanupLevel, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(raw).unwrap_or_default())
 }
 
 fn lenient_hindi_script<'de, D>(d: D) -> Result<String, D::Error>
@@ -1172,6 +1185,8 @@ pub struct SettingsPatch {
     /// v0.30.7: `"readable"` or `"all"`. See `VaultConfig::canvas_open_mode`.
     #[serde(default)]
     pub canvas_open_mode: Option<String>,
+    /// v0.40: see `VaultConfig::memo_cleanup`. An unknown level is refused by serde.
+    pub memo_cleanup: Option<crate::ai::cleanup::CleanupLevel>,
     /// v0.30.7: the readable floor, clamped on write.
     #[serde(default)]
     pub canvas_readable_zoom: Option<f64>,
@@ -1277,6 +1292,9 @@ fn apply_settings_patch(
     }
     if let Some(v) = patch.notify_job_failures {
         cfg.notify_job_failures = v;
+    }
+    if let Some(v) = patch.memo_cleanup {
+        cfg.memo_cleanup = v;
     }
     if let Some(v) = patch.canvas_open_mode {
         // Refused rather than stored: an unknown mode would read as "readable" in
@@ -1544,6 +1562,7 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         close_to_tray_prompt_shown: false,
         notify_job_failures: default_notify_job_failures(),
         canvas_open_mode: default_canvas_open_mode(),
+        memo_cleanup: Default::default(),
         canvas_readable_zoom: default_canvas_readable_zoom(),
         transcription_mode: TranscriptionMode::default(),
         transcription_mode_changed_at: 0,

@@ -15,6 +15,7 @@
 //! without moving `modified_at` or `synced_at`: the phone runs the same rules on its own copy, so
 //! a setting change never sends a rewritten memo through last-write-wins.
 
+use super::cleanup::Clean;
 use super::{loanwords, numbers};
 use crate::models::TranscriptSegment;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -539,6 +540,28 @@ pub fn capitalize_first_letter(text: &str) -> String {
 /// `LEARN_MAX_DISTANCE`: how far a correction may be from the romanizer's spelling.
 pub const LEARN_MAX_DISTANCE: f64 = 0.5;
 
+/// v0.40 (`capitalizeSentences`): a capital on the first letter after ".", "?" or "!" and a space.
+/// `start` says whether this text begins a sentence, and then whether the next one will, so lines
+/// can be done one by one.
+pub fn capitalize_sentences(text: &str, start: &mut bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut mark = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            *start |= std::mem::take(&mut mark);
+        } else if ch.is_alphanumeric() {
+            out.push(if *start { ch.to_ascii_uppercase() } else { ch });
+            (*start, mark) = (false, false);
+            continue;
+        } else {
+            mark = matches!(ch, '.' | '?' | '!');
+        }
+        out.push(ch);
+    }
+    *start |= mark;
+    out
+}
+
 fn core(token: &str) -> &str {
     token.trim_matches(|c: char| !loanwords::is_word_character(c))
 }
@@ -838,6 +861,11 @@ fn lenient_spellings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<BT
     Ok(Some(out).filter(|m| !m.is_empty()))
 }
 
+fn lenient_clean<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Clean>, D::Error> {
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok()))
+}
+
 /// What the recognizer wrote (`objects.transcript_original`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -850,6 +878,10 @@ pub struct TranscriptOriginal {
     /// the current table, so learning or deleting a spelling changes no memo already written.
     #[serde(default, deserialize_with = "lenient_spellings", skip_serializing_if = "Option::is_none")]
     pub spellings: Option<BTreeMap<String, String>>,
+    /// v0.40: the clean version (`ai::cleanup`), one entry per word of `text`; the memo shows it,
+    /// and `text` stays what was heard. Read leniently: anything malformed is none.
+    #[serde(default, deserialize_with = "lenient_clean", skip_serializing_if = "Option::is_none")]
+    pub clean: Option<Clean>,
 }
 
 /// `sameTimings`: the same lines at the same times, whatever script their text is in.
@@ -895,7 +927,7 @@ pub fn time_original_by_lines(
     }
     impl Align<'_> {
         fn fits(&self, a: usize, b: usize, j: usize) -> bool {
-            let part = TranscriptOriginal { text: self.words[a..b].join(" "), segments: None, spellings: self.spellings.clone() };
+            let part = TranscriptOriginal { text: self.words[a..b].join(" "), segments: None, spellings: self.spellings.clone(), clean: None };
             part.represents(&self.timed[j].text, self.overrides)
         }
         // `ends[j]`: where line j's run of words ends. A failed (line, start) pair is never tried again.
@@ -981,7 +1013,7 @@ impl TranscriptOriginal {
         if !has_devanagari(text) {
             return None;
         }
-        Some(TranscriptOriginal { text: text.to_string(), segments: segments.filter(|s| !s.is_empty()), spellings: None })
+        Some(TranscriptOriginal { text: text.to_string(), segments: segments.filter(|s| !s.is_empty()), spellings: None, clean: None })
     }
 
     /// Round 7: the same, keeping the learned spellings that apply to its words now.
@@ -1039,6 +1071,8 @@ impl TranscriptOriginal {
             return true;
         }
         forms(&self.text).contains(&echo.join(" "))
+            // v0.40: or its clean version, as an app that knows nothing of it echoes it.
+            || self.clean_version().is_some_and(|c| c.represents(words, overrides))
     }
 
     /// The shown text and lines in the chosen script, with no personal overrides (tests).
@@ -1047,9 +1081,49 @@ impl TranscriptOriginal {
         self.shown_with(script, no_overrides())
     }
 
+    /// v0.40 (`cleanVersion`): this original with its clean words in place of the heard ones, its
+    /// lines keeping their times; `None` when it has none that fit its words.
+    fn clean_version(&self) -> Option<TranscriptOriginal> {
+        let words = &self.clean.as_ref()?.words;
+        if words.len() != self.text.split_whitespace().count() {
+            return None;
+        }
+        let join = |w: &[String]| w.iter().filter(|w| !w.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" ");
+        let text = join(words);
+        if text.is_empty() {
+            return None;
+        }
+        let segments = self.segments.as_ref().and_then(|segs| {
+            let mut at = 0;
+            let mut out = Vec::with_capacity(segs.len());
+            for s in segs {
+                let end = at + s.text.split_whitespace().count();
+                let line = join(words.get(at..end)?);
+                at = end;
+                if !line.is_empty() {
+                    out.push(TranscriptSegment { start_ms: s.start_ms, end_ms: s.end_ms, text: line });
+                }
+            }
+            (at == words.len()).then_some(out)
+        });
+        Some(TranscriptOriginal { text, segments, spellings: self.spellings.clone(), clean: None })
+    }
+
     /// `shownTranscript`: in Latin, the memo's first letter is a capital (round 3) — on the text
     /// and on the line holding that letter, so the lines still join to the text.
     pub fn shown_with(&self, script: HindiScript, overrides: &Overrides) -> (String, Option<Vec<TranscriptSegment>>) {
+        // v0.40: the clean version when there is one, with a capital after each full stop too.
+        if let Some(clean) = self.clean_version() {
+            let (text, segments) = clean.shown_with(script, overrides);
+            if script == HindiScript::Devanagari {
+                return (text, segments);
+            }
+            let mut start = false;
+            let segments = segments.map(|segs| {
+                segs.into_iter().map(|s| TranscriptSegment { text: capitalize_sentences(&s.text, &mut start), ..s }).collect()
+            });
+            return (capitalize_sentences(&text, &mut false), segments);
+        }
         // Round 11 (review of round 10, finding 7): lines that split a phrase spelled as one are
         // joined first, in both scripts (`join_split_phrases`).
         let lines = self.segments.as_ref().map(|segs| join_split_phrases(segs, overrides));
@@ -1323,7 +1397,8 @@ pub fn memo_spelling_suggestions(conn: &Connection, id: &str, edited: &str) -> R
     if by.as_deref() == Some("user") || squash(&shown) != squash(&latin) {
         return Ok(Vec::new());
     }
-    Ok(spelling_suggestions(&original.text, edited, &overrides))
+    let read = original.clean_version().map_or(original.text, |c| c.text);
+    Ok(spelling_suggestions(&read, edited, &overrides))
 }
 
 // --- Memos from before v0.37.1 (round 3) ------------------------------------------------
@@ -1623,6 +1698,7 @@ mod tests {
                 text: HINDI.to_string(),
                 segments: Some(vec![seg(0, 900, "मुझे नहीं पता"), seg(900, 2000, "कल मिलते हैं")]),
                 spellings: None,
+                clean: None,
             })),
             ..Default::default()
         };
@@ -1663,7 +1739,7 @@ mod tests {
             created_at: 100,
             modified_at: 5_000,
             transcript_by: Some("mobile_draft".to_string()),
-            transcript_original: Some(Some(TranscriptOriginal { text: "कुछ और".to_string(), segments: None, spellings: None })),
+            transcript_original: Some(Some(TranscriptOriginal { text: "कुछ और".to_string(), segments: None, spellings: None, clean: None })),
             ..Default::default()
         };
         upsert_object_core(&v.conn, &late_draft).unwrap();
@@ -1700,7 +1776,7 @@ mod tests {
     }
 
     fn hindi(text: &str) -> Option<Option<TranscriptOriginal>> {
-        Some(Some(TranscriptOriginal { text: text.to_string(), segments: None, spellings: None }))
+        Some(Some(TranscriptOriginal { text: text.to_string(), segments: None, spellings: None, clean: None }))
     }
 
     fn original_text(v: &TestVault, id: &str) -> Option<String> {
@@ -1809,6 +1885,7 @@ mod tests {
             text: HINDI.to_string(),
             segments: Some(vec![seg(0, 900, "मुझे नहीं पता"), seg(900, 2000, "कल मिलते हैं")]),
             spellings: None,
+            clean: None,
         };
         let draft = IncomingObject {
             transcript_segments: Some(Some(vec![seg(0, 900, "Mujhe nahi pata"), seg(900, 2000, "kal milte hain")])),
@@ -1823,7 +1900,7 @@ mod tests {
 
         let other = IncomingObject {
             transcript_segments: Some(Some(vec![seg(0, 900, "पिता")])),
-            ..push("m2", 200, "पिता", Some("mobile_draft"), Some(Some(TranscriptOriginal { text: "पिता".into(), segments: Some(vec![seg(0, 900, "पिता")]), spellings: None })))
+            ..push("m2", 200, "पिता", Some("mobile_draft"), Some(Some(TranscriptOriginal { text: "पिता".into(), segments: Some(vec![seg(0, 900, "पिता")]), spellings: None, clean: None })))
         };
         upsert_object_core(&v.conn, &other).unwrap();
         apply_script(&v.conn, HindiScript::Latin).unwrap();
@@ -2031,7 +2108,7 @@ mod tests {
         let v = TestVault::new();
         let seg = |a, b, t: &str| TranscriptSegment { start_ms: a, end_ms: b, text: t.to_string() };
         let segs = vec![seg(0, 900, "मुझे नहीं पता"), seg(900, 2000, "कल मिलते हैं")];
-        let original = TranscriptOriginal { text: HINDI.to_string(), segments: Some(segs.clone()), spellings: None };
+        let original = TranscriptOriginal { text: HINDI.to_string(), segments: Some(segs.clone()), spellings: None, clean: None };
         upsert_object_core(&v.conn, &push("m", 200, LATIN, None, Some(Some(original)))).unwrap();
         set_memo_transcript_core(&v.conn, "m", "Mujhe nahi pata!", 1_000).unwrap();
         apply_script(&v.conn, HindiScript::Devanagari).unwrap();
@@ -2159,7 +2236,7 @@ mod tests {
     fn v0_37_1_round8_an_older_phones_rename_with_round_6_words_keeps_the_original() {
         let v = TestVault::new();
         let seg = |a, b, t: &str| TranscriptSegment { start_ms: a, end_ms: b, text: t.to_string() };
-        let original = TranscriptOriginal { text: "कलम उठाओ".into(), segments: Some(vec![seg(0, 900, "कलम उठाओ")]), spellings: None };
+        let original = TranscriptOriginal { text: "कलम उठाओ".into(), segments: Some(vec![seg(0, 900, "कलम उठाओ")]), spellings: None, clean: None };
         upsert_object_core(&v.conn, &push("m", 200, "x", None, Some(Some(original.clone())))).unwrap();
         v.conn.execute("UPDATE objects SET content = ?1 WHERE id = 'm'", [wrap_plain_text("Column uthao")]).unwrap();
         rederive_all(&v.conn, HindiScript::Latin).unwrap();
@@ -2184,6 +2261,7 @@ mod tests {
             text: "कूपन देखो".into(),
             segments: None,
             spellings: Some([("कूपन".to_string(), "coupon".to_string())].into_iter().collect()),
+            clean: None,
         };
         upsert_object_core(&v.conn, &push("m", 200, "Coupon dekho", None, Some(Some(pinned.clone())))).unwrap();
         assert_eq!(row(&v, "m").0, "Coupon dekho");
@@ -2199,7 +2277,7 @@ mod tests {
     fn v0_37_1_round8_the_same_words_with_new_timings_are_new_words() {
         let v = TestVault::new();
         let seg = |a, b, t: &str| TranscriptSegment { start_ms: a, end_ms: b, text: t.to_string() };
-        let original = TranscriptOriginal { text: "कलम उठाओ".into(), segments: Some(vec![seg(0, 900, "कलम उठाओ")]), spellings: None };
+        let original = TranscriptOriginal { text: "कलम उठाओ".into(), segments: Some(vec![seg(0, 900, "कलम उठाओ")]), spellings: None, clean: None };
         upsert_object_core(&v.conn, &push("m", 200, "x", None, Some(Some(original)))).unwrap();
         let shown = row(&v, "m").0;
         let newer = IncomingObject {
@@ -2246,6 +2324,7 @@ mod tests {
             text: "कूपन देखो".into(),
             segments: Some(vec![seg(0, 900, "कूपन देखो")]),
             spellings: Some([("कूपन".to_string(), "coupon".to_string())].into_iter().collect()),
+            clean: None,
         };
         upsert_object_core(&v.conn, &push("m", 200, "Coupon dekho", None, Some(Some(original.clone())))).unwrap();
         let before = (column_of(&v, "m", "transcript_original"), column_of(&v, "m", "transcript_segments"));
@@ -2346,7 +2425,7 @@ mod tests {
 
     #[test]
     fn v0_37_1_round9_lines_spread_over_an_untimed_original_in_order() {
-        let o = TranscriptOriginal { text: "चैट जीपीटी खोलो अभी".into(), segments: None, spellings: None };
+        let o = TranscriptOriginal { text: "चैट जीपीटी खोलो अभी".into(), segments: None, spellings: None, clean: None };
         // "ChatGPT kholo abhi": one word fewer on the lines than in the original.
         let timed = time_original_by_lines(&o, &[seg(0, 500, "ChatGPT kholo"), seg(500, 900, "abhi")], no_overrides()).unwrap();
         assert_eq!(timed.segments, Some(vec![seg(0, 500, "चैट जीपीटी खोलो"), seg(500, 900, "अभी")]));
@@ -2358,7 +2437,7 @@ mod tests {
     /// under the words "Abhi ChatGPT kholo" and no line matched the words.
     #[test]
     fn v0_37_1_round10_a_loanword_phrase_is_never_cut_in_two() {
-        let o = TranscriptOriginal { text: "अभी चैट जीपीटी खोलो".into(), segments: None, spellings: None };
+        let o = TranscriptOriginal { text: "अभी चैट जीपीटी खोलो".into(), segments: None, spellings: None, clean: None };
         assert_eq!(o.shown_own(HindiScript::Latin).0, "Abhi ChatGPT kholo");
         let timed = time_original_by_lines(&o, &[seg(0, 500, "Abhi"), seg(500, 1_000, "ChatGPT kholo")], no_overrides()).unwrap();
         assert_eq!(timed.segments, Some(vec![seg(0, 500, "अभी"), seg(500, 1_000, "चैट जीपीटी खोलो")]));
@@ -2510,6 +2589,7 @@ mod tests {
             text: "कूपन देखो".into(),
             segments: Some(vec![seg(300, 2_000, "कूपन देखो")]),
             spellings: Some([("कूपन".to_string(), "coupon".to_string())].into_iter().collect()),
+            clean: None,
         };
         upsert_object_core(&v.conn, &push("m", 200, "Coupon dekho", None, Some(Some(pinned.clone())))).unwrap();
         let words = "Mujhe nahi pata, kal milenge";
@@ -2835,12 +2915,12 @@ mod tests {
         assert_eq!(lines(&v), ["अभी चैट जीपीटी खोलो"]);
         // Rendering an original whose stored lines split the phrase (a phone's recognizer lines,
         // or a store from before this round) joins them the same way.
-        let o = TranscriptOriginal { text: "अभी चैट जीपीटी खोलो".into(), segments: Some(split), spellings: None };
+        let o = TranscriptOriginal { text: "अभी चैट जीपीटी खोलो".into(), segments: Some(split), spellings: None, clean: None };
         let (text, shown) = o.shown(HindiScript::Latin);
         assert_eq!(text, words);
         assert_eq!(shown.unwrap().iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), [words]);
         // Lines that split nothing stay as they are.
-        let ok = TranscriptOriginal { text: "अभी चैट जीपीटी खोलो".into(), segments: Some(vec![seg(0, 500, "अभी"), seg(500, 1_000, "चैट जीपीटी खोलो")]), spellings: None };
+        let ok = TranscriptOriginal { text: "अभी चैट जीपीटी खोलो".into(), segments: Some(vec![seg(0, 500, "अभी"), seg(500, 1_000, "चैट जीपीटी खोलो")]), spellings: None, clean: None };
         assert_eq!(ok.shown(HindiScript::Latin).1.unwrap().len(), 2);
     }
 
@@ -2913,7 +2993,7 @@ mod tests {
         const ORIGINAL: &str = "अभी चैट जी पी टी खोलो";
         let lines_of = |segs: &[TranscriptSegment]| segs.iter().map(|s| s.text.clone()).collect::<Vec<_>>();
         let three = vec![seg(0, 300, "अभी चैट"), seg(300, 600, "जी पी"), seg(600, 1_000, "टी खोलो"), seg(1_000, 1_500, "अभी")];
-        let o = TranscriptOriginal { text: format!("{ORIGINAL} अभी"), segments: Some(three.clone()), spellings: None };
+        let o = TranscriptOriginal { text: format!("{ORIGINAL} अभी"), segments: Some(three.clone()), spellings: None, clean: None };
         let (text, shown) = o.shown(HindiScript::Latin);
         assert_eq!(text, "Abhi ChatGPT kholo abhi");
         assert_eq!(shown.unwrap(), vec![seg(0, 1_000, "Abhi ChatGPT kholo"), seg(1_000, 1_500, "abhi")]);
@@ -2945,6 +3025,7 @@ mod tests {
             text: ORIGINAL.into(),
             segments: Some(vec![seg(0, 300, "अभी"), seg(300, 600, "चैट जी पी टी"), seg(600, 1_000, "खोलो")]),
             spellings: None,
+            clean: None,
         };
         assert_eq!(lines_of(&apart.shown(HindiScript::Devanagari).1.unwrap()), ["अभी", "चैट जी पी टी", "खोलो"]);
     }
@@ -2960,7 +3041,7 @@ mod tests {
         let timed = vec![seg(0, 900, "मुझे नहीं पता"), seg(900, 2_000, "कल मिलते हैं")];
         assert!(crate::memo_timings::apply(&v.conn, "m", &content, Some(HINDI), &timed).unwrap());
         let segments_of = |v: &TestVault| TranscriptOriginal::parse(row(v, "m").1.as_deref().unwrap()).unwrap().segments;
-        let with_empty_lines = |text: &str| Some(Some(TranscriptOriginal { text: text.to_string(), segments: Some(vec![]), spellings: None }));
+        let with_empty_lines = |text: &str| Some(Some(TranscriptOriginal { text: text.to_string(), segments: Some(vec![]), spellings: None, clean: None }));
         let edit = IncomingObject {
             transcript_version: Some(500),
             transcript_user_edit: Some(Some("Mujhe nahi pata!".to_string())),

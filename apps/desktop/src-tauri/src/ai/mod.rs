@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod catalog;
 pub mod chat;
+pub mod cleanup;
 pub mod download;
 pub mod prompts;
 pub mod loanwords;

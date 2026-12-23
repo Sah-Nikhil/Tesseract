@@ -15,6 +15,7 @@ mod drawing;
 mod insights;
 mod jobs;
 mod link_preview;
+mod memo_cleanup;
 mod memo_timings;
 mod models;
 mod models_host;

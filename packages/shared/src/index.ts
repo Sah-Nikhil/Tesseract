@@ -14,5 +14,6 @@ export * from './partial-transcript';
 export * from './speech-language-hint';
 export * from './licences';
 export * from './hindi-script';
+export * from './memo-cleanup';
 export * from './sync-protocol';
 export * from './language-scripts';
