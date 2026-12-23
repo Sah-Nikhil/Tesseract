@@ -77,7 +77,7 @@ describe("v0_37 the desktop finalises a memo in its speech languages", () => {
   test("v0_37 the transcript and the timing pass both send the memo's language", () => {
     // v0.37.1 (F2): the memo's known languages, from which `Transcriber::memo_language` picks.
     expect(has(jobsRs, "memo_languages(conn, obj_id)?")).toBe(true);
-    expect(has(transcribeRs, "let transcript = match self.transcribe(pcm, &language).await {")).toBe(true);
+    expect(has(transcribeRs, "= match self.transcribe_by(pcm, &language).await {")).toBe(true);
     expect(has(timingsRs, "t.transcribe_timed(&pcm, &language).await?")).toBe(true);
     expect(has(transcribeRs, 'fields.push(("language", language.to_string()));')).toBe(true);
   });
@@ -137,8 +137,11 @@ describe("v0_37_1 a memo with several languages is decoded in one of them", () =
 
   test("v0_37_1 the desktop checks the transcript's script and fails a wrong one at once", () => {
     expect(
-      has(transcribeRs, "crate::ai::scripts::settle_script_checked(allowed, &language, transcript, None, |again| self.transcribe(pcm, again)).await"),
+      has(transcribeRs, "crate::ai::scripts::settle_script_checked(&judged, &language, transcript, None, |again| self.transcribe(pcm, again)).await"),
     ).toBe(true);
+    // v0.40: `judged` is the memo's own languages, plus English only when the Hindi engine wrote it.
+    expect(has(transcribeRs, "let judged = scripts_judged(allowed, by_hindi_engine);")).toBe(true);
+    expect(has(transcribeRs, 'if by_hindi_engine && !judged.contains(&"en") {')).toBe(true);
     expect(has(jobsRs, "crate::ai::scripts::is_wrong_script_message(e)")).toBe(true);
   });
 });

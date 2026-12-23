@@ -162,6 +162,18 @@ pub fn script_fits(transcript: &str, allowed: &[&str]) -> bool {
     }
 }
 
+/// The share of the transcript's letters that are in none of the languages' scripts, 0 for text with
+/// no letters.
+pub fn other_script_share(transcript: &str, languages: &[&str]) -> f32 {
+    let scripts = allowed_scripts(languages);
+    let (mut letters, mut other) = (0u32, 0u32);
+    for c in transcript.chars().filter(|c| c.is_alphabetic()) {
+        letters += 1;
+        other += u32::from(!scripts.contains(&script_of(c)));
+    }
+    other as f32 / letters.max(1) as f32
+}
+
 /// `code` when the memo was captured in it, else the chosen language it stands in for.
 pub fn allowed_or_stand_in(code: &str, allowed: &[&str]) -> Option<&'static str> {
     let chosen = memo_languages(allowed);

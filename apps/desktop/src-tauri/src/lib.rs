@@ -165,6 +165,8 @@ pub fn run() {
                         eprintln!("[tesseract] reaped {killed} orphaned llama-server process(es)");
                     }
                 }
+                // v0.40: the Hindi trial's speech-server, when it is switched on.
+                ai::hindi_engine::sweep_leftovers();
                 // v0.19.7 D12: same "off the startup path" reasoning as the sweep —
                 // a stale Run key fails silently at boot, where nobody is watching,
                 // so it is repaired on every launch. No-op in a dev build (D11).

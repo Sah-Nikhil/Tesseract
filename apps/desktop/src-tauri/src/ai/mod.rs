@@ -9,6 +9,7 @@ pub mod loanwords;
 pub mod numbers;
 pub mod romanize;
 pub mod heard_language;
+pub mod hindi_engine;
 pub mod scripts;
 pub mod setup;
 pub mod slots;
@@ -62,7 +63,7 @@ pub fn make_generative(app: &AppHandle) -> Option<LlamaChat> {
 pub fn make_transcriber(app: &AppHandle) -> Option<transcribe::Transcriber> {
     let bin = crate::models_host::whisper_server_path(app)?;
     let model = crate::models_host::audio_model_path(app)?;
-    Some(transcribe::Transcriber::new(bin, model))
+    Some(transcribe::Transcriber::new(bin, model).with_hindi_engine(hindi_engine::HindiEngine::from_env()))
 }
 
 /// Build the captioning-slot host (model + mmproj), if installed.
