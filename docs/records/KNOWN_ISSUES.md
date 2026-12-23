@@ -3255,3 +3255,17 @@ fixed in general in v0.37.2, at the user's decision (rounds 3 and 4, below).
   shows its memo was deleted; one nothing refers to and no marker explains is kept, because it may
   be a recording that never became a memo. Pairing with another Vault clears the markers, so
   audio left from before a switch stays.
+
+## v0.40 (2026-12-23) — Whisper could not load its model from a folder named in another script (fixed 2026-12-24)
+
+- **What happened.** When the AI folder's path has letters outside Windows' own code page, for example a
+  Windows user name written in Devanagari on an English Windows, `whisper-server.exe` did not find its
+  model. The desktop then transcribed nothing, in any language, and only the job's error said so.
+  Found with a copy of the shipped server in a folder of that kind; no user has reported it.
+- **Why.** The program reads its arguments in the code page, which turns such letters into "?".
+  `llama-server.exe` is fine, and our own `speech-server` was fixed in v0.40 (a manifest that sets UTF-8,
+  Windows 10 1903 and later).
+- **Fix.** `whisper-server` is started in the model's folder and is given only the file name
+  (`LlamaServer::started_in`). Checked with the shipped server and model in a folder named in Devanagari:
+  the full path failed, the file name alone transcribed an English clip.
+- **Left:** a model file whose own name is in another script. The app's downloads never have such a name.

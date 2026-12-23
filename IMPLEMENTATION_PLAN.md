@@ -1101,6 +1101,7 @@ interface VaultConfig {
   hindiScript: "latin" | "devanagari";             // v0.37.1 (ADR-0060 amendment 2026-12-10): the script a Hindi transcript is shown in. Default "latin" ("kya kar rahe ho", natural Hinglish); unknown values read as "latin", writes of unknown values are refused. Served on /health; changed by update_settings or PUT /settings/hindi-script; a change mirrors into `vault_meta` and re-derives every Voice Memo that has a `transcript_original` and is not the user's (no clock moves), then emits settings-changed
   hindiScriptChangedAt: number;                    // v0.37.1: epoch ms, when `hindiScript` was last chosen (the mode's conflict rule). 0 = never
   memoCleanup: "fast" | "balanced" | "accurate";   // v0.40: how much a Hindi memo is cleaned up when the desktop transcribes it: not at all, by rules, or by the generative model too. Default "balanced"; a missing or unknown value reads as "balanced", writes of unknown values are refused. Chosen at first run or in Settings (update_settings); not on /health
+  speechLanguages: string[] | null;                // v0.40: the languages the user speaks, as codes in `SPEECH_LANGUAGES` order. Asked at first run (English preselected), changed in Settings (update_settings); not on /health. null = never answered: the desktop then takes English plus the languages in `objects.speech_languages` of the memos not in the Trash. Any other value is read by `parseSpeechLanguages`' rules (known codes, never empty, else ["en"]); a write with an unknown code or no code is refused. Decides which speech models are offered (`ai::speech_models`), never which languages a memo may be in
   transcriptionMode: "phone" | "desktop";          // v0.37.2 (ADR-0061): two values; "both" (the phone drafted, the desktop finalised) is retired. A stored "both" READS as "phone" and `vault::migrate_retired_both_mode` rewrites it once at launch (idempotent, `transcriptionModeChangedAt` kept, through `mutate_config`); the default is "phone". Before v0.37.2: "both" | "phone" | "desktop". v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Default "both" (ADR-0049: the phone drafts, the desktop finalises). A missing or unknown value READS as "both" (a strict read would fail the whole file and open FirstRun); a WRITE of an unknown value is refused, by update_settings and by PUT /settings/transcription-mode alike. Served on /health. It decides what the phone writes at capture; the desktop acts on each memo's `transcript_by`, never on this field, so a change applies to memos captured from then on
   versionHistoryDays: 7 | 30 | 90 | 365 | null; // v0.35 (ADR-0055): days of Note version history kept; null = forever. Default 30 — a MISSING field reads as 30, not forever, and any other unreadable value reads as 30 too (a strict read would fail the whole file). update_settings refuses any number but the four. The prune (startup, then daily) drops versions older than this, then thins what is left: all from the last 24 h, one per clock hour for 7 days, one per UTC day before that; never a Note's newest. A plain number so a plan gate can cap it later
 }
@@ -1231,6 +1232,16 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
   and remaining download and staging bytes. The `ai-setup-status` event carries the same
   payload while the app installs. Partial files let a later run resume, and installed files
   are reused. The text and image encoders keep their existing vector spaces.
+- v0.40: speech models follow the user's languages (`speechLanguages`, `ai::speech_models`). Whisper is
+  always in the plan; Hindi adds SraVaani 1.5 (key `hindi-speech:<id>`, about 540 MB,
+  `packages/shared/ai-setup/sravaani-1.5.json`) when the build has its engine
+  (`speech-server-avx2.exe` or `speech-server-x64.exe`). An existing install whose memos include Hindi
+  shows it as the one missing item; nothing downloads by itself. It goes to
+  `{ai_root}/models/hindi-speech/`, apart from Whisper's `models/audio/`, through the same
+  `download_model` / `cancel_download` / `delete_model` commands. Once installed it writes every memo
+  heard as Hindi, whatever `speechLanguages` says; until then Whisper does. New Tauri command
+  `speech_models_status → {languages, models: [{language, name, needed, slot, model}]}` feeds Settings;
+  `list_slots` leaves the model out. No HTTP route and no database change.
 - Android saves its profile, queued artifacts, verified files, and active and candidate model
   IDs in the device-local `tesseract-ai-setup` AsyncStorage record. It learns the desktop's
   transcription mode through the existing `/health` response. The Vault schema and HTTP

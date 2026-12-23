@@ -6773,3 +6773,29 @@ back-compat and the decisions to confirm).
 - [ ] **Work the "Hindi heard as English" rows** in `user_test.md` § v0.37.2.
 **Suite (after Hindi heard as English and the audio clean-up, 2026-12-22):** cargo 964, bun 1184, jest 1274 (3422).
 **Suite (after the crash fix, 2026-12-22):** cargo 950, bun 1170, jest 1274 (3394).
+
+## v0.40 — Hindi memos by a model made for Hindi (2026-12-22 → 24, desktop and phone)
+
+SraVaani 1.5 writes Hindi and mixed memos; Whisper keeps every other language on the desktop and
+still decides which one a memo is in. People choose the languages they speak and an AI level, and the
+app picks the models. Plan: `docs/plans/v0.40-hindi-model-on-the-desktop.md`; ADR-0062.
+
+- [x] **The engine ships with the desktop app** (`speech-server`, two builds: AVX2 and any 64-bit PC),
+      built by `scripts/build-speech-server.ts` and `release.yml`. A 30 s memo takes 0.85 s, or 1.47 s
+      without AVX2.
+- [x] **Languages choose the models** (first run and Settings, `ai/speech_models.rs`); the Hindi model is
+      a normal download (540 MB). Every failure of the engine falls back to Whisper.
+- [x] **Long memos are cut into pieces** at quiet places, on both apps: 30 s or less stays whole, anything
+      longer becomes pieces of at most 20 s.
+- [x] **AI level** Fast, Balanced (default) or Accurate: numbers as digits, names and months spelled
+      properly, full stops, and at Accurate a clean-up by the local model. The words as heard are kept.
+- [x] **Stream shows a few lines of a memo** with "Read more" (phone).
+- [x] **Whisper works from a folder named in another script** (`KNOWN_ISSUES.md` § v0.40).
+- [x] Two independent reviews of the desktop; every finding fixed but one, accepted: the engine can stay
+      after quitting during a long memo.
+- [ ] **The phone's switch to SraVaani 1.5 for Hindi**: built, waits for its measurements on the phone.
+- [ ] The phone says a better model is available (`WHATS_LEFT.md`).
+- [ ] Work `user_test.md` and `mobile_test.md` § v0.40. Not checked yet: a clean install, the GitHub
+      build of the engine, a real PC without AVX2, first run in the real app.
+
+**Suite (2026-12-24):** cargo 1012, bun 1236, jest 1303 (3551).
