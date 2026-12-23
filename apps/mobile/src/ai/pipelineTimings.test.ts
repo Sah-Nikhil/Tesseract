@@ -130,6 +130,11 @@ describe('v0_37 formatTimingLine shows an engine fallback and a cut-short decode
     expect(formatTimingLine(transcribe())).not.toContain('ENGINE ERROR')
   })
 
+  test('v0_40 the line says when a long memo was decoded in pieces', () => {
+    expect(formatTimingLine(transcribe({ detail: { audioSeconds: 1200, transcriptChars: 100, pieces: 13 } }))).toContain(' · 13 pieces')
+    expect(formatTimingLine(transcribe())).not.toContain('pieces')
+  })
+
   test('v0_37_1 the line says when a memo was decoded again in its language', () => {
     const line = formatTimingLine(
       transcribe({ detail: { audioSeconds: 20, transcriptChars: 100, redecodedIn: 'hi', languageIgnored: true } }),

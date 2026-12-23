@@ -2,6 +2,7 @@ import type { NativeTranscribeCppModule } from '../../modules/transcribe-cpp';
 import { EngineCallError, ModelLoadError, UnusableAudioError } from './speechErrors';
 import { createModelGate, createStepAbort, NEVER_ABORTED, StepAbortedError } from './stepAbort';
 import { createTranscribeCpp, TranscribeCppBusyError, TranscribeCppError, type TranscribeCppDeps } from './transcribeCppCore';
+import type { MemoPieceFiles } from './memoPieceFiles';
 import { whisperRnDefaultThreads } from './setup/labCatalog';
 import {
   checkedLibraryVariant,
@@ -79,12 +80,15 @@ const okRaw = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** No memo here is long enough to cut, unless a test says so. */
+const WHOLE: MemoPieceFiles = { open: () => null, pause: () => Promise.resolve() };
+
 const flush = () => new Promise<void>((r) => setImmediate(() => r()));
 
 function setup(over: Partial<NativeTranscribeCppModule> = {}, extra: Partial<TranscribeCppSpeechDeps> = {}) {
   const fake = fakeNative(over);
   const engine = createTranscribeCpp(fake.native, deps());
-  const d: TranscribeCppSpeechDeps = { engine, wavSeconds: () => 9.36, threads: 4, ...extra };
+  const d: TranscribeCppSpeechDeps = { engine, wavSeconds: () => 9.36, threads: 4, pieces: WHOLE, ...extra };
   return { ...fake, engine, d };
 }
 
@@ -132,7 +136,7 @@ describe('v0_37 transcribe.cpp engine in the transcribe step', () => {
 
   test('a build without the module is a ModelLoadError', async () => {
     const engine = createTranscribeCpp(null, deps());
-    await expect(runTranscribeCpp(req(), { engine, wavSeconds: () => 1 })).rejects.toBeInstanceOf(ModelLoadError);
+    await expect(runTranscribeCpp(req(), { engine, wavSeconds: () => 1, pieces: WHOLE })).rejects.toBeInstanceOf(ModelLoadError);
   });
 
   test('BUSY at load is retryable, never a ModelLoadError, so no same-job fallback', async () => {
@@ -377,5 +381,164 @@ describe('v0_37 transcribe.cpp language hint', () => {
     ).toEqual({ mode: 'native', hint: 'en' });
     expect(transcribeCppRunHint(r, undefined)).toEqual({ mode: 'native', hint: 'en' });
     expect(transcribeCppRunHint(r, () => NEMOTRON)).toEqual({ mode: 'native', hint: 'en-US' });
+  });
+});
+
+// v0.40: a memo over thirty seconds, decoded in pieces on one loaded model.
+describe('v0_40 a long memo in pieces', () => {
+  const HZ = 16_000;
+  /** A silent memo of `secs`, whose pieces are `/c/1.wav`, `/c/2.wav`, …; every file event is logged. */
+  function longMemo(secs: number, over: { write?: () => Promise<void> } = {}) {
+    const files: string[] = [];
+    const silence = new Int16Array(4 * HZ);
+    let made = 0;
+    let onDisk = 0;
+    const pieces: MemoPieceFiles = {
+      pause: () => Promise.resolve(),
+      open: () => ({
+        totalSamples: secs * HZ,
+        read: (_at, n) => silence.subarray(0, n),
+        async writePiece(start, end) {
+          onDisk += 1;
+          expect(onDisk).toBe(1);
+          await over.write?.();
+          made += 1;
+          files.push(`write ${made} ${start / HZ}-${end / HZ}`);
+          return `/c/${made}.wav`;
+        },
+        removePiece() {
+          if (onDisk > 0) files.push(`remove ${made}`);
+          onDisk = 0;
+        },
+        close: () => files.push('close'),
+      }),
+    };
+    return { pieces, files };
+  }
+  /** Waits for run number `n`; gives up rather than hang when it never starts. */
+  async function started(s: ReturnType<typeof setup>, n: number) {
+    for (let i = 0; i < 500 && s.runs.length < n; i++) await flush();
+    expect(s.runs.length).toBe(n);
+  }
+  /** Answers each run as it starts with what `answer` gives for its number (from 1). */
+  async function answerAll(s: ReturnType<typeof setup>, count: number, answer: (n: number) => Record<string, unknown>) {
+    for (let n = 1; n <= count; n++) {
+      await started(s, n);
+      s.runs[n - 1]?.resolve(answer(n));
+    }
+  }
+  const line = (text: string) => ({ transcript: text, segments: [{ text, t0Ms: 1000, t1Ms: 2000 }] });
+  // Silence throughout: the latest quiet stretch of the allowed part, 150 ms before its end.
+  const CUTS = [19.85, 39.7];
+
+  test('v0_40 thirty seconds or less is one call on the memo itself', async () => {
+    const memo = longMemo(30);
+    const s = setup({}, { pieces: memo.pieces });
+    const p = runTranscribeCpp(req(), s.d);
+    await flush();
+    s.runs[0]?.resolve(okRaw());
+    const run = await p;
+    expect(s.calls).toEqual(['load /m/nemotron.gguf {"threads":4}', 'transcribe /w/memo.wav -', 'release']);
+    expect(memo.files).toEqual(['close']);
+    expect(run.pieces).toBeUndefined();
+  });
+
+  test('v0_40 pieces run one after another on one load, and join into one memo', async () => {
+    const memo = longMemo(60);
+    const log: string[] = [];
+    let clock = 0;
+    const s = setup({}, { pieces: memo.pieces, wavSeconds: () => 60, log: (l) => log.push(l), now: () => (clock += 10) });
+    const p = runTranscribeCpp({ ...req(), languageHint: 'native' }, s.d);
+    await answerAll(s, 3, (n) => okRaw(n === 2 ? { transcript: '', segments: [] } : line(`part ${n}`)));
+    const run = await p;
+    expect(s.calls).toEqual([
+      'load /m/nemotron.gguf {"threads":4}',
+      'transcribe /c/1.wav hi',
+      'transcribe /c/2.wav hi',
+      'transcribe /c/3.wav hi',
+      'release',
+    ]);
+    expect(memo.files).toEqual([
+      `write 1 0-${CUTS[0]}`, 'remove 1',
+      `write 2 ${CUTS[0]}-${CUTS[1]}`, 'remove 2',
+      `write 3 ${CUTS[1]}-60`, 'remove 3',
+      'close',
+    ]);
+    expect(run.transcript).toBe('part 1 part 3');
+    expect(run.segments).toEqual([
+      { startMs: 1000, endMs: 2000, text: 'part 1' },
+      { startMs: 40_700, endMs: 41_700, text: 'part 3' },
+    ]);
+    // Three decodes of one tick each; the ticks spent cutting and copying are not in it.
+    expect(run).toMatchObject({ pieces: 3, computeMs: 30, loadMs: 10, partial: false, durationSeconds: 60 });
+    expect(run.native).toEqual({ loadMs: 300, computeMs: 2700 });
+    expect(log).toHaveLength(4);
+    expect(log[1]).toBe('transcribe: piece 1 (0.0-19.9 s): cut 10 ms, copy 10 ms, decode 10 ms, 6 chars');
+  });
+
+  test('v0_40 a piece that stopped early marks the memo, and the later pieces still run', async () => {
+    const memo = longMemo(60);
+    const s = setup({}, { pieces: memo.pieces });
+    const p = runTranscribeCpp(req(), s.d);
+    await answerAll(s, 3, (n) => okRaw({ ...line(`part ${n}`), partial: n === 1 ? 'truncated' : null }));
+    expect(await p).toMatchObject({ partial: true, transcript: 'part 1 part 2 part 3' });
+  });
+
+  test('v0_40 a failed piece fails the memo as before, with its file deleted and the model freed', async () => {
+    const memo = longMemo(60);
+    const s = setup({}, { pieces: memo.pieces });
+    const p = runTranscribeCpp(req(), s.d);
+    await started(s, 1);
+    s.runs[0]?.reject(Object.assign(new Error('bad'), { code: 'ERR_TRANSCRIBE_CPP_AUDIO' }));
+    await expect(p).rejects.toBeInstanceOf(UnusableAudioError);
+    expect(memo.files.slice(-2)).toEqual(['remove 1', 'close']);
+    expect(s.runs).toHaveLength(1);
+    expect(s.calls[s.calls.length - 1]).toBe('release');
+  });
+
+  test('v0_40 a piece that cannot be written is retried by the queue, never sent whole', async () => {
+    const memo = longMemo(60, { write: () => Promise.reject(new Error('no space left')) });
+    const s = setup({}, { pieces: memo.pieces });
+    const e = await runTranscribeCpp(req(), s.d).catch((x: unknown) => x);
+    expect((e as Error).message).toBe('no space left');
+    expect(e).not.toBeInstanceOf(ModelLoadError);
+    expect(s.runs).toHaveLength(0);
+    expect(s.calls[s.calls.length - 1]).toBe('release');
+  });
+
+  test('v0_40 the deadline stops the running piece and starts no other', async () => {
+    const memo = longMemo(60);
+    const abort = createStepAbort();
+    const s = setup({}, { pieces: memo.pieces });
+    const p = runTranscribeCpp(req(abort), s.d);
+    await started(s, 1);
+    abort.abort();
+    await flush();
+    expect(s.aborted).toEqual([s.runs[0]?.token]);
+    s.runs[0]?.resolve(okRaw()); // it finished in the same instant
+    await expect(p).rejects.toBeInstanceOf(StepAbortedError);
+    expect(s.runs).toHaveLength(1);
+    expect(memo.files.slice(-2)).toEqual(['remove 1', 'close']);
+    expect(s.calls.filter((c) => c === 'release')).toHaveLength(1);
+  });
+
+  test('v0_40 the deadline between two pieces stops the search for the next cut', async () => {
+    const memo = longMemo(60);
+    const abort = createStepAbort();
+    let waits = 0;
+    const s = setup({}, { pieces: { ...memo.pieces, pause: () => Promise.resolve(void (waits += 1)) } });
+    const p = runTranscribeCpp(req(abort), s.d);
+    await started(s, 1);
+    const before = waits;
+    s.d.pieces.pause = () => {
+      waits += 1;
+      abort.abort();
+      return Promise.resolve();
+    };
+    s.runs[0]?.resolve(okRaw());
+    await expect(p).rejects.toBeInstanceOf(StepAbortedError);
+    expect(waits).toBe(before + 1);
+    expect(s.runs).toHaveLength(1);
+    expect(memo.files[memo.files.length - 1]).toBe('close');
   });
 });
