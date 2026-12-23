@@ -9,8 +9,11 @@ import {
   formatDuration,
   BACK_TO_EDIT_ACTION,
   FROZEN_SCRIPT_NOTE,
+  heardTranscript,
   OFFER_ORIGINAL_ACTION,
   OFFER_ORIGINAL_NOTE,
+  SHOW_AS_HEARD,
+  SHOW_CLEANED,
   SHOWING_ORIGINAL_NOTE,
   STALE_ORIGINAL_NOTE,
   answerSpellingAsk,
@@ -71,6 +74,7 @@ export default function MemoViewScreen() {
   const qc = useQueryClient();
   const tokens = useTokens();
   const [draft, setDraft] = useState<string | null>(null);
+  const [asHeard, setAsHeard] = useState(false);
   const [saving, setSaving] = useState(false);
   // v0.37.1 round 6: corrections of the last save that look like spelling fixes, to ask about.
   const [asks, setAsks] = useState<{ word: string; latin: string }[]>([]);
@@ -182,6 +186,9 @@ export default function MemoViewScreen() {
         transcript,
         memo?.transcriptOriginalStale,
       );
+  // v0.40: the words as heard, beside the desktop's clean version of them. Looking changes nothing.
+  const heardWords = heardTranscript(memo?.transcriptOriginal, hindiScript, memo?.transcriptBy);
+  const showHeard = asHeard && heardWords !== null && !editing;
   const chooseView = async (view: 'edit' | 'original') => {
     setSaving(true);
     try {
@@ -246,15 +253,25 @@ export default function MemoViewScreen() {
             </View>
           ) : (
             transcript.length > 0 && (
-              <Button
-                label="Edit"
-                icon="create-outline"
-                variant="ghost"
-                size="sm"
-                onPress={() => setDraft(transcriptDraft(paragraphs))}
-                className="-mr-3"
-                accessibilityLabel="Edit the transcript. The memo's title stays as it is."
-              />
+              <View className="-mr-3 flex-row">
+                {heardWords !== null && (
+                  <Button
+                    label={showHeard ? SHOW_CLEANED : SHOW_AS_HEARD}
+                    variant="ghost"
+                    size="sm"
+                    onPress={() => setAsHeard((v) => !v)}
+                    accessibilityLabel={showHeard ? 'Show the cleaned-up transcript.' : 'Show every word as it was heard.'}
+                  />
+                )}
+                <Button
+                  label="Edit"
+                  icon="create-outline"
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => setDraft(transcriptDraft(paragraphs))}
+                  accessibilityLabel="Edit the transcript. The memo's title stays as it is."
+                />
+              </View>
             )
           )}
         </View>
@@ -274,6 +291,10 @@ export default function MemoViewScreen() {
               style={{ includeFontPadding: false, lineHeight: 23, minHeight: 160, textAlignVertical: 'top' }}
             />
           </View>
+        ) : showHeard ? (
+          <Text variant="body" className="leading-[23px]" selectable>
+            {heardWords}
+          </Text>
         ) : lines ? (
           // v0.31.35: the timed sentences run on as one paragraph (nested Text), so the
           // transcript reads as prose; a tap on a sentence still plays from there.
