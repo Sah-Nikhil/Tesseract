@@ -1,5 +1,5 @@
 {
- "about": "v0.40: Hindi number words written as digits when a transcript is shown in Latin letters. Read by packages/shared/src/romanize-numbers.ts and apps/desktop/src-tauri/src/ai/numbers.rs, which must agree (romanize-parity.json). 'words': 0 to 99 with their spellings. 'scales': what multiplies the number before it. 'units' and 'latinUnits': what must follow 1 to 9 for them to become digits ('ek january', never 'ek baat'). 'links': a small number before one of these and a number that becomes digits does too ('ek se aath tarikh'). 'clock', 'quarters', 'halves': clock times ('saadhe paanch baje'). 'ordinals': written onto the number ('gyarah veen' → 11vi). 'twoFollows': after these 'do' is two and not 'give' ('do hazaar do mein' → 2002 mein). Change it, then bun run romanize:parity and bump ROMANIZER_REVISION.",
+ "about": "v0.40: Hindi number words written as digits when a transcript is shown in Latin letters. Read by packages/shared/src/romanize-numbers.ts and apps/desktop/src-tauri/src/ai/numbers.rs, which must agree (romanize-parity.json). 'words': 0 to 99 with their spellings. 'scales': what multiplies the number before it. 'units' and 'latinUnits': what must follow 1 to 9 for them to become digits ('ek january', never 'ek baat'). 'links': a small number before one of these and a number that becomes digits does too ('ek se aath tarikh'). 'clock', 'quarters', 'halves': clock times ('saadhe paanch baje'). 'ordinals': written onto the number ('gyarah veen' → 11vi). 'vagueCounts': a hundred after one of these stays a word ('kai sau rupye'). 'twoFollows': after these 'do' is two and not 'give' ('do hazaar do mein' → 2002 mein). Change it, then bun run romanize:parity and bump ROMANIZER_REVISION.",
  "words": {
   "शून्य": 0,
   "जीरो": 0,
@@ -268,6 +268,7 @@
   "वाँ": "va",
   "वा": "va"
  },
+ "vagueCounts": ["कई", "कुछ", "चंद"],
  "twoFollows": [
   "में",
   "का",

@@ -2096,6 +2096,22 @@
   "output": "Kolkata se Mysore gaya, surat acchi hai"
  },
  {
+  "input": "साढ़े तीन सौ रुपये, सवा दो सौ रुपये, पौने दो सौ प्रतिशत, कई सौ रुपये, कुछ सौ रुपये, सौ रुपये",
+  "output": "sadhe teen sau rupye, sawa do sau rupye, paune do sau pratishat, kai sau rupye, kuchh sau rupye, 100 rupye"
+ },
+ {
+  "input": "तीन सौ चार सौ रुपये, पाँच सौ छह सौ लोग, एक हज़ार पाँच सौ छह सौ रुपये, पाँच सौ एक हज़ार रुपये, पाँच सौ बीस करोड़",
+  "output": "300, 400 rupye, 500, 600 log, 1500, 600 rupye, 500, 1000 rupye, 520 crore"
+ },
+ {
+  "input": "दो चार सौ रुपये, पाँच सात हज़ार, पाँच दस हज़ार, सबको दो दो हज़ार, पाँच पाँच सौ रुपये दो, दो तीन चार सौ",
+  "output": "do chaar sau rupye, paanch saat hazar, paanch das hazar, sabko do do hazar, paanch paanch sau rupye do, do teen chaar sau"
+ },
+ {
+  "input": "पाँच छह हज़ार रुपये, सात आठ सौ रुपये, दस बारह हज़ार, पाँच हज़ार छह सौ, तीन पाँच हज़ार",
+  "output": "paanch chhah hazar rupye, saat aath sau rupye, das barah hazar, 5600, teen paanch hazar"
+ },
+ {
   "input": "अभी चाट GPT खोलो मुझे कल क्लाइन कॉल का सेट अप करना है और लॉयर ने रिक्वार्मेंट्स भेजी हैं",
   "output": "abhi ChatGPT kholo mujhe kal client call ka setup karna hai aur lawyer ne requirements bheji hain"
  },

@@ -141,7 +141,8 @@ fn kind(word: &str) -> Kind {
 }
 
 /// The words a spoken correction replaces, cue included: "X s, no, Y s" with the same words `s`
-/// said twice loses "X s, no". A plain "नहीं" is a cue only between two numbers, days or places.
+/// said twice loses "X s, no". A plain "नहीं" is a cue only between two numbers: with days and places it
+/// is how one says "not X, but Y", and leaving X out would lose what was said.
 fn first_repair(n: &[&str]) -> Option<std::ops::Range<usize>> {
     let l = lists();
     for i in 1..n.len() {
@@ -162,7 +163,12 @@ fn first_repair(n: &[&str]) -> Option<std::ops::Range<usize>> {
                             continue;
                         }
                         let one = |w: &[&str]| w.iter().all(|k| kind(k) == kind(w[0])).then(|| kind(w[0]));
-                        let same_kind = one(x).is_some() && one(x) == one(y) && one(x) != Some(Kind::Other);
+                        let same_kind = one(x) == one(y)
+                            && match one(x) {
+                                Some(Kind::Number) => true,
+                                Some(Kind::DayOrPlace) => *strong,
+                                _ => false,
+                            };
                         let named = *strong && a == 1 && b == 1 && s >= 2 && kind(x[0]) == kind(y[0])
                             && !l.common.contains(x[0]) && !l.common.contains(y[0]);
                         if (same_kind || named) && best.is_none_or(|(bs, _)| s > bs) {
@@ -186,7 +192,8 @@ fn first_repair(n: &[&str]) -> Option<std::ops::Range<usize>> {
 fn drop_hesitations_and_repairs(words: &mut [String]) {
     let l = lists();
     for w in words.iter_mut() {
-        if l.hesitations.contains(&key(w)) {
+        // "ER" and "UM" are names, not sounds.
+        if l.hesitations.contains(&key(w)) && !w.chars().any(char::is_uppercase) {
             w.clear();
         }
     }
@@ -222,22 +229,36 @@ fn can_end_a_sentence(word: &str) -> bool {
         || ["गा", "गी", "गे"].iter().any(|e| k.strip_suffix(e).is_some_and(|stem| stem.ends_with(['\u{0902}', '\u{0901}', 'े', 'ए', 'ो', 'ओ'])))
 }
 
+/// The listed name two neighbouring words spell, when it is written with a capital where the second
+/// begins ("chat gpt" → ChatGPT). Never a place: "let's go a little" is not Goa.
+fn two_word_name(first: &str, second: &str) -> Option<&'static String> {
+    let (a, b) = (key(first), key(second));
+    if a.len() < 2 || b.is_empty() || !first.is_ascii() || !second.is_ascii() || ends_with_mark(first) {
+        return None;
+    }
+    lists().names.get(&format!("{a}{b}")).filter(|n| n.is_ascii() && n[a.len()..].starts_with(|c: char| c.is_ascii_uppercase()))
+}
+
+/// `name` in place of the letters of `word`, which keeps its brackets, quotes and marks.
+fn renamed(word: &str, name: &str) -> String {
+    let head = word.len() - word.trim_start_matches(|c: char| !is_letter(c)).len();
+    let tail = word.trim_end_matches(|c: char| !is_letter(c)).len();
+    format!("{}{name}{}", &word[..head.min(tail)], &word[tail..])
+}
+
 /// Balanced: full stops and names. `lines` are the recognizer's timed lines of the same words.
 fn punctuate(words: &mut [String], lines: Option<&[TranscriptSegment]>) {
     let l = lists();
     for i in 0..words.len() {
         // "chat gpt" is one name said as two words.
-        let next = (i + 1 < words.len()).then(|| format!("{}{}", key(&words[i]), key(&words[i + 1])));
-        if let Some(name) = next.and_then(|k| l.names.get(&k)).filter(|n| !n.contains(' ')) {
-            if !words[i].is_empty() && !words[i + 1].is_empty() && words[i].is_ascii() && words[i + 1].is_ascii() {
-                words[i].clone_from(name);
-                words[i + 1].clear();
-                continue;
-            }
+        if let Some(name) = words.get(i + 1).and_then(|next| two_word_name(&words[i], next)) {
+            words[i] = renamed(&words[i + 1], name);
+            words[i + 1].clear();
+            continue;
         }
         if words[i].is_ascii() {
             if let Some(name) = l.names.get(&key(&words[i])).filter(|n| !n.contains(' ')) {
-                words[i].clone_from(name);
+                words[i] = renamed(&words[i], name);
             }
         }
     }
@@ -350,7 +371,8 @@ fn repeated(given: &[String], g: usize, matched: &HashMap<usize, usize>) -> bool
     (1..=4usize).any(|len| {
         (g.saturating_sub(len - 1)..=g).any(|from| {
             let run = from..from + len;
-            if run.end > given.len() || run.clone().any(|k| matched.contains_key(&k)) {
+            // A number said twice is two digits of a phone number, or "two each": never a repeat.
+            if run.end > given.len() || run.clone().any(|k| matched.contains_key(&k) || kind(&given[k]) == Kind::Number) {
                 return false;
             }
             let copy = |at: usize| at + len <= given.len() && given[at..at + len] == given[run.clone()] && (at..at + len).all(|k| matched.contains_key(&k));
@@ -428,6 +450,14 @@ mod tests {
     fn v0_40_balanced_spells_names_and_keeps_every_word() {
         assert_eq!(rules("umm chat gpt खोलो bangalore में", CleanupLevel::Balanced), "umm ChatGPT खोलो Bangalore में।");
         assert_eq!(rules("तीन बजे नहीं चार बजे", CleanupLevel::Balanced), "तीन बजे नहीं चार बजे।");
+        assert_eq!(rules("(delhi), chat gpt, और \"goa\". गया", CleanupLevel::Balanced), "(Delhi), ChatGPT, और \"Goa\". गया।");
+    }
+
+    #[test]
+    fn v0_40_two_english_words_never_become_a_place() {
+        for said in ["चलो let's go a little faster ठीक है", "मैं as sam said कल आऊंगा", "in dia pat na raj kot", "i phone करूंगा"] {
+            assert_eq!(rules(said, CleanupLevel::Balanced).trim_end_matches(['।', '.']), said);
+        }
     }
 
     #[test]
@@ -450,6 +480,10 @@ mod tests {
             "मुझे तेरह plates चाहिए पंद्रह नहीं",
             "नहीं मैं कल नहीं आ पाऊंगा",
             "चाय नहीं coffee चाहिए",
+            "सोमवार को meeting नहीं मंगलवार को meeting है",
+            "दिल्ली में बारिश नहीं मुंबई में बारिश है",
+            "आज पैसे नहीं कल पैसे मिलेंगे",
+            "उसको ER ले गए",
             "राम को नहीं श्याम को बुलाओ",
             "तीन रुपये मतलब तीन रुपये ही देना",
             "ये अच्छा है नहीं नहीं बहुत अच्छा है",
@@ -462,6 +496,12 @@ mod tests {
 
     fn accepted(text: &str, answer: &str) -> String {
         shown(&accept(&by_rules(text, None, CleanupLevel::Accurate).unwrap().words, answer).unwrap())
+    }
+
+    #[test]
+    fn v0_40_the_model_may_not_drop_a_digit_said_twice() {
+        assert_eq!(accepted("नौ नौ आठ सात छह पाँच चार", "नौ आठ सात छह पाँच चार"), "नौ नौ आठ सात छह पाँच चार।");
+        assert_eq!(accepted("सबको दो दो हज़ार रुपये देना", "सबको दो हज़ार रुपये देना।"), "सबको दो दो हज़ार रुपये देना।");
     }
 
     #[test]

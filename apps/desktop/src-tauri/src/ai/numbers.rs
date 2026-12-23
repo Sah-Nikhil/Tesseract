@@ -26,6 +26,7 @@ struct Raw {
     quarters: HashMap<String, i64>,
     halves: HashMap<String, String>,
     ordinals: HashMap<String, String>,
+    vague_counts: Vec<String>,
     two_follows: Vec<String>,
     spelled_digits: usize,
 }
@@ -43,6 +44,7 @@ struct Data {
     quarters: HashMap<String, i64>,
     halves: HashMap<String, String>,
     ordinals: HashMap<String, String>,
+    vague_counts: HashSet<String>,
     two_follows: HashSet<String>,
     spelled_digits: usize,
 }
@@ -69,6 +71,7 @@ fn data() -> &'static Data {
             quarters: map(raw.quarters),
             halves: map(raw.halves),
             ordinals: map(raw.ordinals),
+            vague_counts: set(raw.vague_counts),
             two_follows: set(raw.two_follows),
             spelled_digits: raw.spelled_digits,
         }
@@ -137,9 +140,19 @@ impl Reader<'_> {
         self.tail(value * 100, i + 2)
     }
 
-    /// `value` plus the number word at `i`, if there is one. "दो" is also "give".
+    /// Whether word `i` is a count with a "सौ" or a scale of its own.
+    fn multiplied(&self, i: usize) -> bool {
+        self.word(i).is_some()
+            && self.joined(i + 1)
+            && (self.norms[i + 1] == self.d.hundred || self.d.scales.contains_key(&self.norms[i + 1]))
+    }
+
+    /// `value` plus the number word at `i`, if there is one. "दो" is also "give". A word with a "सौ" of
+    /// its own starts the next number ("तीन सौ चार सौ"), and one with a scale when the sizes make a range.
     fn tail(&self, value: u64, i: usize) -> (u64, usize) {
-        let more = if self.joined(i) { self.word(i).unwrap_or(0) } else { 0 };
+        let own = self.multiplied(i)
+            && self.d.scales.get(&self.norms[i + 1]).is_none_or(|&s| self.word(i).unwrap_or(0) * s <= 10 * value);
+        let more = if self.joined(i) && !own { self.word(i).unwrap_or(0) } else { 0 };
         let counted = more != 2
             || self.before(i + 1, &self.d.units)
             || (self.joined(i + 1)
@@ -174,10 +187,19 @@ impl Reader<'_> {
         if k > 0 && self.spaced(k) && (d.quarters.contains_key(&self.norms[k - 1]) || d.halves.contains_key(&self.norms[k - 1])) {
             return None;
         }
+        let previous = if k > 0 && self.spaced(k) { Some(&self.norms[k - 1]) } else { None };
+        let counted_before = previous.and_then(|p| d.words.get(p)).copied();
+        // A hundred alone is 100, but not what a fraction or a vague count left over: "साढ़े तीन सौ" is 350.
         if *first == d.hundred {
-            return self.before(k + 1, &d.hundred_units).then(|| (1, "100".to_string()));
+            let alone = counted_before.is_none() && !previous.is_some_and(|p| d.vague_counts.contains(p));
+            return (alone && self.before(k + 1, &d.hundred_units)).then(|| (1, "100".to_string()));
         }
         let hour = self.word(k)?;
+        // "पाँच छह हज़ार" is five or six thousand and "दो दो हज़ार" two thousand each, never 5 and
+        // 6000: two counts before one "सौ" or scale stay in words, both of them.
+        if self.multiplied(k) && counted_before.is_some() {
+            return None;
+        }
 
         // Digits said one by one.
         let mut run = 0;
@@ -229,6 +251,9 @@ impl Reader<'_> {
             }
         }
         let words = end - k;
+        if words == 1 && self.joined(end) && self.multiplied(end) {
+            return None;
+        }
         // "ग्यारह वीं सदी": the recognizer writes the ending apart.
         if let Some(ordinal) = self.joined(end).then(|| d.ordinals.get(&self.norms[end])).flatten().filter(|_| total >= 5) {
             return Some((words + 1, format!("{total}{ordinal}")));
@@ -271,6 +296,11 @@ mod tests {
             ("दो हज़ार छब्बीस", "2026"),
             ("एक करोड़ बीस लाख", "1,20,00,000"),
             ("पाँच लाख", "5 lakh"),
+            ("तीन सौ चार सौ रुपये", "300, 400 rupye"),
+            ("एक हज़ार पाँच सौ छह सौ रुपये", "1500, 600 rupye"),
+            ("पाँच सौ बीस करोड़", "520 crore"),
+            ("पाँच सौ एक हज़ार रुपये", "500, 1000 rupye"),
+            ("एक सौ बीस हज़ार", "1,20,000"),
             ("साढ़े पाँच बजे", "5:30 baje"),
             ("पौने एक बजे", "12:45 baje"),
             ("नौ आठ सात छह पाँच चार", "987654"),
@@ -286,6 +316,11 @@ mod tests {
             ("मुझे पाँच सौ दो", "mujhe 500 do"),
             ("साढ़े पाँच हज़ार", "sadhe paanch hazar"),
             ("सौ लोग", "sau log"),
+            ("साढ़े तीन सौ रुपये", "sadhe teen sau rupye"),
+            ("कई सौ रुपये", "kai sau rupye"),
+            ("पाँच छह हज़ार रुपये", "paanch chhah hazar rupye"),
+            ("दस बारह हज़ार रुपये", "das barah hazar rupye"),
+            ("सबको दो दो हज़ार रुपये", "sabko do do hazar rupye"),
             ("थक गया हूँ", "thak gaya hoon"),
         ] {
             assert_eq!(romanize_hindi(said), shown);

@@ -27,6 +27,7 @@ const CLOCK = set(data.clock);
 const QUARTERS = map<number>(data.quarters);
 const HALVES = map<string>(data.halves);
 const ORDINALS = map<string>(data.ordinals);
+const VAGUE = set(data.vagueCounts);
 const TWO_FOLLOWS = set(data.twoFollows);
 const SCALE_NAMES: Record<string, string> = data.scaleNames;
 
@@ -73,8 +74,16 @@ export function numberAt(
     return latin !== null && LATIN_UNITS.has(latin[1].toLowerCase());
   };
 
-  if (norms[k] === HUNDRED) return before(k + 1, HUNDRED_UNITS) ? { length: 1, output: '100' } : null;
+  const previous = k > 0 && SPACES.test(gaps[k]) ? norms[k - 1] : '';
+  // A hundred alone is 100, but not what a fraction or a vague count left over: "साढ़े तीन सौ" is 350.
+  if (norms[k] === HUNDRED) {
+    return !WORDS.has(previous) && !VAGUE.has(previous) && before(k + 1, HUNDRED_UNITS) ? { length: 1, output: '100' } : null;
+  }
   if (!WORDS.has(norms[k])) return null;
+  // "पाँच छह हज़ार" is five or six thousand and "दो दो हज़ार" two thousand each, never 5 and 6000:
+  // two counts before one "सौ" or scale stay in words, both of them.
+  const multiplied = (i: number) => i < norms.length && WORDS.has(norms[i]) && joined(i + 1) && (norms[i + 1] === HUNDRED || SCALES.has(norms[i + 1]));
+  if (multiplied(k) && WORDS.has(previous)) return null;
 
   // Digits said one by one.
   let run = 0;
@@ -95,9 +104,12 @@ export function numberAt(
     return tail(value * 100, i + 2);
   };
   // "दो" is also "give": "पाँच सौ दो" is 500 to give, unless a unit, a scale or a word like "में"
-  // follows it ("दो हज़ार दो में").
+  // follows it ("दो हज़ार दो में"). A word with a "सौ" of its own starts the next number:
+  // "तीन सौ चार सौ" is 300 to 400. With a scale the sizes tell: "पाँच सौ एक हज़ार" is 500 to 1000,
+  // but nobody says 100 to 20,000, so "एक सौ बीस हज़ार" is 1,20,000.
   const tail = (value: number, i: number): { value: number; end: number } => {
-    const more = joined(i) ? (WORDS.get(norms[i]) ?? 0) : 0;
+    const own = multiplied(i) && (norms[i + 1] === HUNDRED || WORDS.get(norms[i])! * SCALES.get(norms[i + 1])! <= 10 * value);
+    const more = joined(i) && !own ? (WORDS.get(norms[i]) ?? 0) : 0;
     const counted = more !== 2 || before(i + 1, UNITS) || (joined(i + 1) && (SCALES.has(norms[i + 1]) || TWO_FOLLOWS.has(norms[i + 1])));
     return more > 0 && counted ? { value: value + more, end: i + 1 } : { value, end: i };
   };
@@ -131,6 +143,7 @@ export function numberAt(
     if (!joined(i) || !WORDS.has(norms[i])) break;
   }
   const words = end - k;
+  if (words === 1 && joined(end) && multiplied(end)) return null;
   // "ग्यारह वीं सदी": the recognizer writes the ending apart.
   const ordinal = joined(end) ? ORDINALS.get(norms[end]) : undefined;
   if (ordinal !== undefined && total >= 5) return { length: words + 1, output: `${total}${ordinal}` };
