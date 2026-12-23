@@ -14,6 +14,7 @@ pub mod hindi_engine;
 pub mod scripts;
 pub mod setup;
 pub mod slots;
+pub mod speech_models;
 pub mod transcribe;
 
 use crate::models_host::llama_server_path;
@@ -64,7 +65,7 @@ pub fn make_generative(app: &AppHandle) -> Option<LlamaChat> {
 pub fn make_transcriber(app: &AppHandle) -> Option<transcribe::Transcriber> {
     let bin = crate::models_host::whisper_server_path(app)?;
     let model = crate::models_host::audio_model_path(app)?;
-    Some(transcribe::Transcriber::new(bin, model).with_hindi_engine(hindi_engine::HindiEngine::from_env()))
+    Some(transcribe::Transcriber::new(bin, model))
 }
 
 /// Build the captioning-slot host (model + mmproj), if installed.

@@ -1405,14 +1405,22 @@ fn write_desktop_transcript_inner(
     // timed lines, which the timing pass then needs not redo. Different text that happens to
     // display alike (पिता / पीता, both "pita") is new words: rewritten, lines cleared and
     // re-timed, like any change.
-    let same_original = stored_original.map(|o| o.text) == original.as_ref().map(|o| o.text.clone());
+    let same_original = stored_original.as_ref().map(|o| &o.text) == original.as_ref().map(|o| &o.text);
     let unchanged = same_original && stored.as_deref().map(flatten_tiptap).as_deref() == Some(text.trim());
     if unchanged {
         let watermark = crate::commands::objects::next_watermark(conn)?;
+        // v0.40: what this run brought besides the words is kept: its lines, and its clean version, which
+        // may be waiting for the model ("Transcribe again" after choosing Accurate).
+        let updated = stored_original
+            .zip(original)
+            .map(|(s, new)| crate::ai::romanize::TranscriptOriginal { segments: new.segments, clean: new.clean, ..s }.column())
+            .transpose()?;
         conn.execute(
-            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1, transcript_original_stale = 0 \
+            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1, transcript_original_stale = 0, \
+               transcript_original = COALESCE(?3, transcript_original), \
+               transcript_segments = COALESCE(?4, transcript_segments) \
              WHERE id = ?2 AND transcript_by IS NOT 'user'",
-            params![watermark, obj_id],
+            params![watermark, obj_id, updated, segments_column],
         )
     } else {
         conn.execute(
@@ -2536,7 +2544,9 @@ pub(crate) async fn wait_for_retag_to_yield(app: &AppHandle) {
         let guard = state.db.lock().unwrap();
         guard
             .as_ref()
-            .is_some_and(|c| crate::sync::retag::run_waiting(c) || crate::memo_timings::jobs_waiting(c))
+            .is_some_and(|c| {
+                crate::sync::retag::run_waiting(c) || crate::memo_timings::jobs_waiting(c) || crate::memo_cleanup::any_waiting(c)
+            })
     };
     if !waiting {
         return;
@@ -2996,8 +3006,9 @@ async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio
     // run F2): with several languages, decoded in the most probable of the memo's own languages,
     // never one it wasn't captured in (`Transcriber::transcribe_memo`).
     let decode = {
-        let guard = state.transcriber.lock().await;
-        let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
+        let mut guard = state.transcriber.lock().await;
+        let t = guard.as_mut().ok_or("the transcription slot is not loaded")?;
+        t.use_hindi_engine(crate::ai::hindi_engine::files(app)).await;
         t.transcribe_memo(&pcm, &languages).await
     };
     // v0.37.2 (the user's decision of 2026-12-22): a memo Whisper was not sure is English was also

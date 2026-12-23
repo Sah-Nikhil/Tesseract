@@ -742,7 +742,7 @@ fn probe_nvidia_gpu() -> bool {
 /// Remove a model's files. Refused while that model is downloading: the download
 /// would go on appending to a `.part` this just deleted.
 #[tauri::command]
-pub fn delete_model(app: AppHandle, slot: String, model_id: String) -> Result<(), String> {
+pub async fn delete_model(app: AppHandle, slot: String, model_id: String) -> Result<(), String> {
     let slot_e = Slot::from_str(&slot).ok_or("unknown slot")?;
     let spec = slots::find_model(slot_e, &model_id).ok_or("unknown model id")?;
     let key = format!("{slot}:{model_id}");
@@ -755,12 +755,31 @@ pub fn delete_model(app: AppHandle, slot: String, model_id: String) -> Result<()
             e
         }
     })?;
-    let dir = crate::ai::slot_dir(&app, slot_e)?;
+    // v0.40: a running speech-server holds its model open, and Windows then refuses the delete.
+    // `try_lock`, because the guard is held for as long as a memo takes to transcribe.
+    let state = app.state::<crate::vault::AppState>();
+    let _transcriber = if slot_e == Slot::HindiSpeech {
+        let mut g = state
+            .transcriber
+            .try_lock()
+            .map_err(|_| "a memo is being transcribed — delete the model when it has finished".to_string())?;
+        if let Some(t) = g.as_mut() {
+            t.use_hindi_engine(None).await;
+        }
+        Some(g)
+    } else {
+        None
+    };
+    remove_model_files(&crate::ai::slot_dir(&app, slot_e)?, spec);
+    Ok(())
+}
+
+/// Delete one model's files, whole and partial, and nothing else in its folder.
+pub(crate) fn remove_model_files(dir: &Path, spec: &ModelSpec) {
     for f in spec.files {
         std::fs::remove_file(dir.join(f.filename)).ok();
         std::fs::remove_file(dir.join(format!("{}.part", f.filename))).ok();
     }
-    Ok(())
 }
 
 fn sha256_file(path: &std::path::Path) -> Result<String, String> {

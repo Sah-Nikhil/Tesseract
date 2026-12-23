@@ -18,9 +18,9 @@ export interface ThirdPartyLicences {
  * `npm`: a JavaScript package in the desktop's production bundle. `font`: a font file the
  * bundle carries (Geist, and Excalidraw's Assistant), under its own licence. `data` (v0.37.1
  * round 5): a word list compiled in (the Hindi romanizer's English words: CMU Pronouncing
- * Dictionary, SCOWL).
+ * Dictionary, SCOWL). `model` (v0.40): a speech model the app downloads (SraVaani).
  */
-export type LicenceKind = 'crate' | 'c' | 'npm' | 'font' | 'data';
+export type LicenceKind = 'crate' | 'c' | 'npm' | 'font' | 'data' | 'model';
 
 export interface LicenceComponent {
   kind: LicenceKind;

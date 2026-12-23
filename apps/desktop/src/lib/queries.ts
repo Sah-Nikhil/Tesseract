@@ -176,6 +176,7 @@ export const useSetAiDataDir = () => {
       void qc.invalidateQueries({ queryKey: ["settings"] });
       void qc.invalidateQueries({ queryKey: ["modelStatus"] });
       void qc.invalidateQueries({ queryKey: ["slots"] });
+      void qc.invalidateQueries({ queryKey: ["speechModels"] });
     },
   });
 };

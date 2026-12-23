@@ -498,6 +498,26 @@ export interface DownloadProgress {
 
 export const listSlots = () => invoke<SlotInfo[]>("list_slots");
 
+// v0.40: the languages the user speaks and the speech models that go with them. These models are
+// not rows of `listSlots`: which of them matter follows from the languages.
+export interface LanguageModelInfo {
+  language: string;
+  name: string;
+  /** The language is one of the user's, so setup lists the model. */
+  needed: boolean;
+  slot: string;
+  model: SlotModelInfo;
+}
+
+export interface SpeechModelsStatus {
+  /** `speechLanguages` when it was answered, else English and the languages of the Vault's memos. */
+  languages: string[];
+  /** Languages with a model of their own on this machine; Whisper writes every other. */
+  models: LanguageModelInfo[];
+}
+
+export const speechModelsStatus = () => invoke<SpeechModelsStatus>("speech_models_status");
+
 export const downloadModel = (slot: string, modelId: string) =>
   invoke<void>("download_model", { slot, modelId });
 
@@ -836,6 +856,9 @@ export interface VaultConfig {
   hindiScript: HindiScript;
   // v0.40: how much a Hindi memo transcribed here is cleaned up. Default "balanced".
   memoCleanup: MemoCleanup;
+  // v0.40: the languages the user speaks; null = never answered. Read the effective ones from
+  // `speechModelsStatus().languages`.
+  speechLanguages: string[] | null;
   // v0.35 (ADR-0055): days of Note version history kept — 7, 30, 90, 365, or null for
   // forever. Default 30.
   versionHistoryDays: number | null;
@@ -871,6 +894,7 @@ export interface SettingsPatch {
   partialAcceptAfter?: PartialAcceptAfter; // v0.37 — anything else is refused
   hindiScript?: HindiScript; // v0.37.1 — anything else is refused; re-derives every Hindi memo
   memoCleanup?: MemoCleanup; // v0.40 — anything else is refused; memos transcribed from then on
+  speechLanguages?: string[]; // v0.40 — an unknown code or an empty list is refused
   versionHistoryDays?: number | null; // v0.35, ADR-0055 — 7/30/90/365 or null; anything else is refused
 }
 

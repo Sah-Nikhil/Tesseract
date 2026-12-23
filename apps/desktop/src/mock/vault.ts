@@ -795,6 +795,7 @@ export const SETTINGS: VaultConfig = {
   partialAcceptAfter: "24h",
   hindiScript: "latin",
   memoCleanup: "balanced",
+  speechLanguages: null,
   versionHistoryDays: 30,
 };
 
@@ -936,6 +937,14 @@ export const SLOTS = [
   },
 ];
 
+// v0.40: the Hindi speech model, not downloaded.
+export const HINDI_SPEECH = {
+  language: "hi",
+  name: "SraVaani 1.5",
+  slot: "hindi-speech",
+  model: { id: "sravaani-1.5-q8_0", label: "SraVaani 1.5 (Hindi transcription)", sizeMb: 540, installed: false },
+};
+
 // One-tap AI setup (Windows): the AI engine is installed and the bundle's models
 // partly so, which is the state the Settings row has most to say about. Nothing
 // advances it — there is no download in the mock.
@@ -947,9 +956,10 @@ export const AI_SETUP_STATUS = {
     { key: "server:whisper-server", kind: "runtime", slot: "server", id: "whisper-server", label: "Transcription engine", bytes: 8_573_270, remaining: 8_573_270, state: "waiting", error: null },
     { key: "text:embeddinggemma-300m-q8", kind: "model", slot: "text", id: "embeddinggemma-300m-q8", label: "EmbeddingGemma 300m (Q8_0)", bytes: 328_577_056, remaining: 0, state: "installed", error: null },
     { key: "audio:whisper-large-v3-turbo-q5_0", kind: "model", slot: "audio", id: "whisper-large-v3-turbo-q5_0", label: "Whisper large-v3-turbo (Q5_0)", bytes: 574_041_195, remaining: 574_041_195, state: "waiting", error: null },
+    { key: "hindi-speech:sravaani-1.5-q8_0", kind: "model", slot: "hindi-speech", id: "sravaani-1.5-q8_0", label: "SraVaani 1.5 (Hindi transcription)", bytes: 540_187_040, remaining: 540_187_040, state: "waiting", error: null },
   ],
-  remainingBytes: 8_573_270 + 574_041_195,
-  neededBytes: 637_000_000,
+  remainingBytes: 8_573_270 + 574_041_195 + 540_187_040,
+  neededBytes: 1_205_000_000,
   freeBytes: 120_000_000_000,
   runDownloaded: 0,
   runTotal: 0,

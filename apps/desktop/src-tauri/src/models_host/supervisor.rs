@@ -162,6 +162,8 @@ pub struct LlamaServer {
     label: &'static str,
     ready_timeout: Duration,
     ready: ReadyProbe,
+    /// See [`Self::in_the_background`].
+    background: bool,
     health: reqwest::Client,
     running: Mutex<Option<Running>>,
     last_used: Mutex<Instant>,
@@ -202,6 +204,7 @@ impl LlamaServer {
             label,
             ready_timeout,
             ready,
+            background: false,
             health: reqwest::Client::builder()
                 .timeout(HEALTH_TIMEOUT)
                 .build()
@@ -209,6 +212,22 @@ impl LlamaServer {
             running: Mutex::new(None),
             last_used: Mutex::new(Instant::now()),
         }
+    }
+
+    /// v0.40: for a server that computes on the processor. It starts below normal priority, so the
+    /// programs in use go first: on 4 cores, frames another program drew late fell from 46 % to none,
+    /// and the engine took 9 % longer.
+    pub fn in_the_background(mut self) -> Self {
+        self.background = true;
+        self
+    }
+
+    /// The Windows process creation flags.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn creation_flags(&self) -> u32 {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
+        CREATE_NO_WINDOW | if self.background { BELOW_NORMAL_PRIORITY_CLASS } else { 0 }
     }
 
     /// Base URL (`http://127.0.0.1:PORT`) of a live server this process owns,
@@ -244,7 +263,7 @@ impl LlamaServer {
         // Windows: llama-server.exe is a console-subsystem binary — without
         // CREATE_NO_WINDOW it pops a visible cmd window on every spawn.
         #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.creation_flags(self.creation_flags());
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("failed to spawn {} ({}): {e}", self.bin_name(), self.label))?;

@@ -68,6 +68,8 @@ import { draftChanged } from "../lib/settingsDraft";
 import { RetagBar, RetagCancelButton, useRetagBar } from "../components/RetagProgress";
 import { RetagDialog } from "../components/RetagDialog";
 import { MemoTimingsBar, MemoTimingsCancelButton, MemoTimingsDialog, useMemoTimingsBar } from "../components/MemoTimings";
+import { AI_LEVEL_LABEL, aiLevelHint, showsLanguageModel, speechModelsLine } from "../lib/speechModels";
+import { LanguagePicker } from "../components/LanguagePicker";
 import { bulkDownloadLabel, bulkDownloadSize, fmtMb, isAbortedDownload, isActiveDownload } from "../lib/modelDownloads";
 import {
   TRANSCRIPTION_MODE_OPTIONS,
@@ -93,7 +95,6 @@ import {
   HINDI_SCRIPT_OPTIONS,
   hindiScriptHint,
   MEMO_CLEANUP_OPTIONS,
-  memoCleanupHint,
   parseMemoCleanup,
   LEARNED_SPELLINGS_EMPTY,
   LEARNED_SPELLINGS_HINT,
@@ -180,7 +181,12 @@ function ModelRow({
 
   const remove = async () => {
     if (!(await confirmAction({ title: `Delete ${model.label}?`, okLabel: "Delete", danger: true }))) return;
-    await api.deleteModel(slot, model.id);
+    setErr(null);
+    try {
+      await api.deleteModel(slot, model.id);
+    } catch (e) {
+      setErr(String(e));
+    }
     onChanged();
   };
 
@@ -457,6 +463,7 @@ function ModelsSection() {
   const qc = useQueryClient();
   const slots = useQuery({ queryKey: ["slots"], queryFn: api.listSlots });
   const status = useQuery({ queryKey: ["modelStatus"], queryFn: api.modelStatus });
+  const speech = useQuery({ queryKey: ["speechModels"], queryFn: api.speechModelsStatus });
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
   const setAiDataDir = useSetAiDataDir();
   // One-tap AI setup: on Windows the "Recommended models" row is the app-lifetime
@@ -490,6 +497,7 @@ function ModelsSection() {
       }));
       if (e.payload.done) {
         void qc.invalidateQueries({ queryKey: ["slots"] });
+        void qc.invalidateQueries({ queryKey: ["speechModels"] });
         // A runtime finished by the installer: the engine rows read this.
         if (e.payload.slot === "server") void qc.invalidateQueries({ queryKey: ["modelStatus"] });
         void qc.invalidateQueries({ queryKey: ["aiSetup"] });
@@ -690,6 +698,23 @@ function ModelsSection() {
       toast.error(`Couldn't save that: ${String(e)}`);
     }
   };
+  // v0.40: the languages the user speaks. They decide which speech models are listed here and in the
+  // setup row above; nothing downloads until the user asks.
+  const refetchSpeech = () => {
+    void qc.invalidateQueries({ queryKey: ["speechModels"] });
+    void qc.invalidateQueries({ queryKey: ["aiSetup"] });
+  };
+  const setLanguages = async (languages: string[]) => {
+    // Shown at once, so a second click before the save returns adds to this one.
+    qc.setQueryData<api.SpeechModelsStatus>(["speechModels"], (old) => old && { ...old, languages });
+    try {
+      await api.updateSettings({ speechLanguages: languages });
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+    } catch (e) {
+      toast.error(`Couldn't save that: ${String(e)}`);
+    }
+    refetchSpeech();
+  };
   const setTranscriptionMode = async (v: string) => {
     try {
       await api.updateSettings({ transcriptionMode: asTranscriptionMode(v) });
@@ -818,6 +843,20 @@ function ModelsSection() {
           decides what the phone does at capture; the desktop acts on the mark each
           memo carries, so a change applies to memos recorded from then on. */}
       <SettingsGroup title="Voice memos">
+        {speech.data && (
+          <SettingRow label="Languages you speak">
+            <LanguagePicker className="mt-1.5" chosen={speech.data.languages} onChange={(l) => void setLanguages(l)} />
+            <p className="mt-2 mb-1 text-[12.5px] leading-[18px] text-muted-foreground">{speechModelsLine(speech.data.models)}</p>
+          </SettingRow>
+        )}
+        {speech.data?.models.map((m) => {
+          const p = progress[`${m.slot}:${m.model.id}`] ?? null;
+          return (
+            showsLanguageModel(m, isActiveDownload(p)) && (
+              <ModelRow key={m.slot} slot={m.slot} model={m.model} progress={p} onChanged={refetchSpeech} />
+            )
+          );
+        })}
         <SettingRow
           label="Phone memos are transcribed by"
           hint={transcriptionModeHint(transcriptionMode)}
@@ -881,11 +920,11 @@ function ModelsSection() {
           }
         />
         <SettingRow
-          label="Clean up Hindi memos"
-          hint={memoCleanupHint(memoCleanup)}
+          label={AI_LEVEL_LABEL}
+          hint={aiLevelHint(memoCleanup)}
           control={
             <Select value={memoCleanup} onValueChange={(v) => void setMemoCleanup(v)} disabled={!settings.data}>
-              <SelectTrigger size="sm" aria-label="Clean up Hindi memos" className="w-28">
+              <SelectTrigger size="sm" aria-label={AI_LEVEL_LABEL} className="w-28">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

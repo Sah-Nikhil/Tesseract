@@ -573,16 +573,26 @@ pub(crate) async fn time_one(app: &AppHandle, id: &str) -> Result<TimingOutcome,
         }
     };
     let pcm = crate::jobs::decode_memo_audio(app, id).await?;
-    let reply = {
-        let guard = state.transcriber.lock().await;
-        let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
-        let language = t.timing_language(&pcm, &languages, original_read.as_deref().unwrap_or(&content)).await;
-        t.transcribe_timed(&pcm, &language).await?
-    };
     // v0.37.1: a Hindi memo shown in Latin is aligned against what Whisper wrote (its original),
     // which is what this re-run writes too.
     let source = align_source(original_read.as_deref(), &content);
-    let segments = match judge(&source, &reply.segments) {
+    let judged = {
+        let mut guard = state.transcriber.lock().await;
+        let t = guard.as_mut().ok_or("the transcription slot is not loaded")?;
+        t.use_hindi_engine(crate::ai::hindi_engine::files(app)).await;
+        let language = t.timing_language(&pcm, &languages, original_read.as_deref().unwrap_or(&content)).await;
+        let first = judge(&source, &t.transcribe_timed(&pcm, &language).await?.segments);
+        // v0.40: words the Hindi engine does not recognise as its own may be Whisper's, from before the
+        // engine was installed or while it was down.
+        match first {
+            Ok(s) => Ok(s),
+            Err(reason) => match t.transcribe_timed_by_whisper(&pcm, &language).await {
+                Some(again) => judge(&source, &again?.segments),
+                None => Err(reason),
+            },
+        }
+    };
+    let segments = match judged {
         Ok(s) => s,
         Err(reason) => return Ok(TimingOutcome::Skipped(reason)),
     };

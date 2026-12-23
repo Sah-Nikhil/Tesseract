@@ -7,6 +7,8 @@
 //! answer is refused; that is logged for developers (`[clean-up] fell back: …`, never with the memo's
 //! words) and not shown to the user (their decision of 2026-12-23).
 
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -20,6 +22,28 @@ use crate::vault::AppState;
 
 /// How long one drain spends here before titles and captions get their turn.
 const PHASE_BUDGET: Duration = Duration::from_secs(180);
+
+/// A request that fails (no graphics memory, a server that would not start) is tried again by a later
+/// drain, this many times for a memo while the app runs; then the rules' words stay.
+const TRIES: u32 = 3;
+static FAILED: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+
+/// Whether `id`'s failed request is to be tried again later.
+fn try_later(id: &str) -> bool {
+    let mut failed = FAILED.lock().unwrap();
+    let n = failed.entry(id.to_string()).or_default();
+    *n += 1;
+    let again = *n < TRIES;
+    if !again {
+        failed.remove(id);
+    }
+    again
+}
+
+/// Whether a memo waits for the model: a Sync then waits for this pass to stop (`wait_for_retag_to_yield`).
+pub(crate) fn any_waiting(conn: &Connection) -> bool {
+    waiting(conn).is_ok_and(|ids| !ids.is_empty())
+}
 
 /// The memos with words the model has yet to go over, newest first.
 fn waiting(conn: &Connection) -> Result<Vec<String>, String> {
@@ -91,9 +115,14 @@ fn settle(conn: &Connection, id: &str, piece: &std::ops::Range<usize>, read_as: 
     Ok(store(conn, id, &raw, original, clean)? && more)
 }
 
-/// Go over every waiting memo, until none are left or [`PHASE_BUDGET`] is spent.
+/// Go over every waiting memo, until none are left or [`PHASE_BUDGET`] is spent. **Never while
+/// `sync_running` is set**, like the re-tag phase: a Sync waits for the drain before it files anything.
 pub(crate) async fn drain(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
+    let syncing = || state.sync_running.load(std::sync::atomic::Ordering::SeqCst);
+    if syncing() {
+        return Ok(());
+    }
     let with_conn = |f: &dyn Fn(&Connection) -> Result<bool, String>| -> Result<bool, String> {
         let guard = state.db.lock().unwrap();
         f(guard.as_ref().ok_or("vault not initialized")?)
@@ -117,10 +146,10 @@ pub(crate) async fn drain(app: &AppHandle) -> Result<(), String> {
     }
     let started = Instant::now();
     let mut changed: Vec<String> = Vec::new();
-    for id in ids {
+    'memos: for id in ids {
         loop {
-            if started.elapsed() > PHASE_BUDGET {
-                break;
+            if started.elapsed() > PHASE_BUDGET || syncing() {
+                break 'memos;
             }
             let next = {
                 let guard = state.db.lock().unwrap();
@@ -138,9 +167,22 @@ pub(crate) async fn drain(app: &AppHandle) -> Result<(), String> {
                     chat.complete_json_with(crate::ai::prompts::MEMO_CLEANUP_SYSTEM, &input, crate::ai::prompts::MEMO_CLEANUP_SCHEMA, Some(limit), 0.0)
                         .await
                 }));
-                match one.next().await {
+                // A Sync waits only seconds for this pass, and an answer can take a minute: the request is
+                // dropped, and its words are done again later.
+                let reply = loop {
+                    match tokio::time::timeout(Duration::from_millis(200), one.next()).await {
+                        Ok(reply) => break reply,
+                        Err(_) if syncing() => break 'memos,
+                        Err(_) => {}
+                    }
+                };
+                match reply {
                     Some(Ok(v)) => v.get("cleaned").and_then(|c| c.as_str()).map(str::to_string).ok_or_else(|| "no answer".to_string()),
                     // The server's own words can quote its input: only that it failed is logged.
+                    Some(Err(_)) | None if try_later(&id) => {
+                        eprintln!("[clean-up] the generative model failed; trying again later");
+                        break 'memos;
+                    }
                     Some(Err(_)) | None => Err("the generative model failed".to_string()),
                 }
             } else {
@@ -209,6 +251,30 @@ mod tests {
             assert!(timed.contains("4000"), "the engine's lines are kept: {timed}");
             assert_eq!(waiting(&v.conn).unwrap().contains(&id.to_string()), waits, "{id}");
         }
+    }
+
+    /// "Transcribe again" after choosing Accurate: the same words, and nothing for the rules to change.
+    #[test]
+    fn v0_40_the_same_words_again_still_take_the_new_level_and_lines() {
+        let v = TestVault::new();
+        memo(&v, "m");
+        let said = "मैं कल आऊंगा ठीक है";
+        write_cleaned_transcript(&v.conn, "m", said, None, CleanupLevel::Balanced, 10).unwrap();
+        let before = shown(&v, "m");
+        let edited = |v: &TestVault| v.conn.query_row("SELECT modified_at FROM objects WHERE id = 'm'", [], |r| r.get::<_, i64>(0)).unwrap();
+        let clock = edited(&v);
+        assert!(waiting(&v.conn).unwrap().is_empty());
+        write_cleaned_transcript(&v.conn, "m", said, Some(&[line(said, 100, 2000)]), CleanupLevel::Accurate, 20).unwrap();
+        assert_eq!((shown(&v, "m"), edited(&v)), (before, clock), "no edit: the same words");
+        assert_eq!(waiting(&v.conn).unwrap(), ["m"], "the model gets it");
+        let timed: String = v.conn.query_row("SELECT transcript_segments FROM objects WHERE id = 'm'", [], |r| r.get(0)).unwrap();
+        assert!(timed.contains("2000"), "{timed}");
+    }
+
+    #[test]
+    fn v0_40_a_failed_request_is_tried_again_a_few_times() {
+        assert_eq!([try_later("x"), try_later("x"), try_later("x")], [true, true, false]);
+        assert!(try_later("y"), "each memo counts its own");
     }
 
     #[test]

@@ -1779,6 +1779,34 @@ mod tests {
         Some(Some(TranscriptOriginal { text: text.to_string(), segments: None, spellings: None, clean: None }))
     }
 
+    /// v0.40 review: a phone that pulled a memo before the model was done and then renames it sends the
+    /// unfinished clean version back; the finished one stays.
+    #[test]
+    fn v0_40_a_phone_never_undoes_a_finished_clean_up() {
+        use crate::ai::cleanup::Clean;
+        let v = TestVault::new();
+        let with = |words: &[&str], pending| {
+            let clean = words.first().map(|_| Clean { words: words.iter().map(|w| w.to_string()).collect(), pending });
+            TranscriptOriginal { text: "मैं मैं आऊंगा".into(), segments: None, spellings: None, clean }
+        };
+        let finished = with(&["", "मैं", "आऊंगा।"], None);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, transcript_by, transcript_original) \
+                 VALUES ('m', 'voice_memo', 'capture_stream', 1, 1, 'desktop', ?1)",
+                [finished.column().unwrap()],
+            )
+            .unwrap();
+        for sent in [with(&["मैं", "मैं", "आऊंगा।"], Some(0)), with(&[], None)] {
+            let got = crate::commands::objects::incoming_original(&v.conn, &push("m", 2, "x", Some("desktop"), Some(Some(sent)))).unwrap();
+            assert_eq!(TranscriptOriginal::parse(&got.column.unwrap()).unwrap().clean, finished.clean);
+        }
+        // Transcribed again at Fast since: there is none, and the phone's old one does not bring it back.
+        v.conn.execute("UPDATE objects SET transcript_original = ?1 WHERE id = 'm'", [with(&[], None).column().unwrap()]).unwrap();
+        let got = crate::commands::objects::incoming_original(&v.conn, &push("m", 3, "x", Some("desktop"), Some(Some(finished)))).unwrap();
+        assert_eq!(TranscriptOriginal::parse(&got.column.unwrap()).unwrap().clean, None);
+    }
+
     fn original_text(v: &TestVault, id: &str) -> Option<String> {
         row(v, id).1.as_deref().and_then(TranscriptOriginal::parse).map(|o| o.text)
     }

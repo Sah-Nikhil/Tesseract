@@ -19,7 +19,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::ai::hindi_engine::{self, EngineError, HindiEngine};
+use crate::ai::hindi_engine::{self, EngineError, EngineFiles, HindiEngine};
 use crate::ai::heard_language::{heard_fields, settle_language, LanguageCheck};
 use crate::models_host::supervisor::{LlamaServer, ReadyProbe};
 use crate::sync::config;
@@ -42,7 +42,8 @@ pub struct MemoDecode {
 pub struct Transcriber {
     server: LlamaServer,
     client: reqwest::Client,
-    /// Trial: what decodes Hindi instead of Whisper ([`crate::ai::hindi_engine`]); usually `None`.
+    /// What decodes Hindi instead of Whisper ([`crate::ai::hindi_engine`]); `None` until its model
+    /// is downloaded. Set by [`Transcriber::use_hindi_engine`].
     hindi: Option<HindiEngine>,
 }
 
@@ -126,9 +127,22 @@ impl Transcriber {
         }
     }
 
-    pub fn with_hindi_engine(mut self, engine: Option<HindiEngine>) -> Self {
-        self.hindi = engine;
-        self
+    /// Decode Hindi with these files from now on; `None` leaves it to Whisper. The engine that is
+    /// running is stopped only when the files differ from its own.
+    pub async fn use_hindi_engine(&mut self, files: Option<EngineFiles>) {
+        if self.hindi.as_ref().map(HindiEngine::files) == files.as_ref() {
+            return;
+        }
+        if let Some(old) = self.hindi.take() {
+            eprintln!("[hindi-engine] stopped using {}", old.files().model.display());
+            old.shutdown().await;
+        }
+        self.hindi = files.map(HindiEngine::new);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hindi_files(&self) -> Option<&EngineFiles> {
+        self.hindi.as_ref().map(HindiEngine::files)
     }
 
     /// The Hindi engine's reply for a decode in Hindi; `None` when there is no such engine, the
@@ -270,6 +284,13 @@ impl Transcriber {
             None => self.infer(pcm, inference_fields(true, language)).await?,
         };
         Transcript::from_reply(&body)
+    }
+
+    /// v0.40: [`Transcriber::transcribe_timed`] by Whisper alone, for a Hindi memo Whisper wrote: the
+    /// Hindi engine's words are too different to time it by. `None` when Whisper did the first run.
+    pub async fn transcribe_timed_by_whisper(&self, pcm: &crate::ai::audio::Pcm, language: &str) -> Option<Result<Transcript, String>> {
+        self.hindi.as_ref().filter(|_| language == "hi")?;
+        Some(self.infer(pcm, inference_fields(true, language)).await.and_then(|body| Transcript::from_reply(&body)))
     }
 
     /// One POST to `/inference` with these text fields after the audio, returning the reply's body.
