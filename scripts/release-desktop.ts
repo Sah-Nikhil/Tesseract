@@ -35,6 +35,16 @@ if (!signing && !unsigned) {
 
 preflight(skipPreflight);
 
+// v0.40: the Hindi speech engine, before the bundle that carries it (`resources/bin/`). It compiles
+// two programs, which takes about four minutes, and removes the old ones first, so a failure can
+// neither ship an old engine nor ship without one.
+console.log("\nBuilding the Hindi speech engine (bun scripts/build-speech-server.ts)...");
+const engineCode = runInherit(["bun", "scripts/build-speech-server.ts"], ROOT);
+if (engineCode !== 0) {
+  console.error(`the speech engine's build failed (exit ${engineCode}); no installer was built`);
+  process.exit(engineCode);
+}
+
 console.log(
   "\nBuilding desktop installer (bun --cwd apps/desktop run tauri build --config src-tauri/tauri.bundle.conf.json)...",
 );

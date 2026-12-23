@@ -49,10 +49,28 @@ per version (`PREBUILT_LIBRARIES`). A new version with no pinned files fails the
 | --- | --- |
 | `onnxruntime-1.24.2-LICENSE.txt`, `onnxruntime-1.24.2-ThirdPartyNotices.txt` | `onnxruntime/LICENSE` and `onnxruntime/ThirdPartyNotices.txt` inside Microsoft's [`onnxruntime` 1.24.2 wheel on PyPI](https://pypi.org/project/onnxruntime/1.24.2/) (`onnxruntime-1.24.2-cp313-cp313-win_amd64.whl`, SHA-256 `1fd824ee4f6fb811bc47ffec2b25f129f31a087214ca91c8b4f6fda32962b78f`, checked 2026-12-05). The GitHub repository URL answered 404 that day, so the release package was the source. |
 
+## The Hindi speech engine
+
+The Windows installer carries `speech-server-avx2.exe` and `speech-server-x64.exe` (v0.40), compiled
+from `apps/desktop/native/speech-server`. Everything in them is listed from `ENGINE_PARTS`, with the
+version read from the build's own CMake files, so a new version with no pinned text fails the
+generator. `scripts/build-speech-server.ts` also compares the first five files with the source it
+compiled, and fails if the exe links a library nobody listed.
+
+| Files | Source |
+| --- | --- |
+| `transcribe.cpp-0.5.2-LICENSE.txt` | `LICENSE` in [transcribe.cpp at `af4ea6d`](https://github.com/handy-computer/transcribe.cpp/tree/af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982), the archive the build pins by SHA-256 |
+| `transcribe.cpp-0.5.2-ggml-LICENSE.txt`, `-miniz-LICENSE.txt`, `-silero_vad-LICENSE.txt` | `ggml/LICENSE`, `src/third_party/miniz/LICENSE` and `src/third_party/silero_vad/LICENSE` in the same archive |
+| `transcribe.cpp-0.5.2-sgemm-LICENSE.txt` | the comment at the top of `ggml/src/ggml-cpu/llamafile/sgemm.cpp` in the same archive (Mozilla's own copyright, MIT) |
+| `yarn-LICENSE.txt` | [jquesnelle/yarn `LICENSE`](https://github.com/jquesnelle/yarn/blob/master/LICENSE), master on 2026-12-23. ggml's `ops.cpp` has a function based on it and names only the copyright and "MIT". |
+| `cpp-httplib-0.20.1-LICENSE.txt` | [cpp-httplib `LICENSE`](https://github.com/yhirose/cpp-httplib/blob/v0.20.1/LICENSE) at tag `v0.20.1` |
+
+## Programs the installer does not carry
+
 llama.cpp's `llama-server` and whisper.cpp's `whisper-server` are not listed: the installer
-ships no copy (`resources/bin/` holds only its README); the app downloads them from their own
+ships no copy; the app downloads them from their own
 GitHub releases at run time, which carry their own licences. The generator fails if
-`resources/bin/` holds anything else (`unexpectedBinaries`), so a fetched `llama-server` can't
+`resources/bin/` holds anything but its README and the speech engine (`unexpectedBinaries`), so a fetched `llama-server` can't
 ship unlisted.
 
 ## Fonts

@@ -24,6 +24,73 @@
   !define TESSERACT_AUTOSTART_NAME "Tesseract"
 !endif
 
+; v0.40: stop the Hindi speech engine before its files are replaced or deleted.
+;
+; `resources\bin\speech-server-*.exe` are the first programs the installer carries that keep
+; running on their own. Tauri's template ends a running `desktop.exe` by force, and Windows does
+; not end a program's children with it, so an engine that was loaded lives on and keeps its file
+; locked: the installer would stop at "Error opening file for writing", and a silent one would leave
+; the old engine in place. (The in-app updater stops the engine itself, `prepare_update_install`.)
+;
+; Only a process running exactly the file in this install folder is ended, by comparing its full
+; path. Another Tesseract build, or another program of the same name, is left alone.
+!macro TESSERACT_STOP_PROGRAM PATH
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  ; TH32CS_SNAPPROCESS. PROCESSENTRY32W is 556 bytes in a 32-bit program, which the installer is;
+  ; the process id is its third DWORD.
+  System::Call 'kernel32::CreateToolhelp32Snapshot(i 2, i 0) p .r0'
+  ${If} $0 <> -1
+    System::Alloc 556
+    Pop $1
+    System::Call '*$1(i 556)'
+    System::Call 'kernel32::Process32FirstW(p r0, p r1) i .r2'
+    ${DoWhile} $2 <> 0
+      System::Call '*$1(i, i, i .r3)'
+      ; PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE. Fails, and moves on,
+      ; for processes that are not this user's.
+      System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i r3) p .r4'
+      ${If} $4 <> 0
+        System::Call 'kernel32::QueryFullProcessImageNameW(p r4, i 0, w .r5, *i ${NSIS_MAX_STRLEN}) i .r3'
+        ${If} $3 <> 0
+        ${AndIf} $5 == "${PATH}"
+          System::Call 'kernel32::TerminateProcess(p r4, i 1)'
+          ; The file is free once the process is gone, not once it was told to go.
+          System::Call 'kernel32::WaitForSingleObject(p r4, i 5000)'
+        ${EndIf}
+        System::Call 'kernel32::CloseHandle(p r4)'
+      ${EndIf}
+      System::Call 'kernel32::Process32NextW(p r0, p r1) i .r2'
+    ${Loop}
+    System::Free $1
+    System::Call 'kernel32::CloseHandle(p r0)'
+  ${EndIf}
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
+!macro TESSERACT_STOP_SPEECH_ENGINE
+  ; The template asks to close Tesseract right after this hook. Asked here instead (the second time
+  ; it finds nothing running), or the open app could start the engine again behind the question.
+  !ifmacrodef CheckIfAppIsRunning
+    !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !endif
+  !insertmacro TESSERACT_STOP_PROGRAM "$INSTDIR\resources\bin\speech-server-avx2.exe"
+  !insertmacro TESSERACT_STOP_PROGRAM "$INSTDIR\resources\bin\speech-server-x64.exe"
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro TESSERACT_STOP_SPEECH_ENGINE
+!macroend
+
 ; v0.30.2 (ADR-0026 amendment): hand the registration across a reinstall.
 ;
 ; Tauri's template deletes the Run value on every uninstall that is not an update
@@ -45,6 +112,7 @@
 ; guard below is the template's own condition, kept for the WiX-migration path that
 ; does run it.
 !macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro TESSERACT_STOP_SPEECH_ENGINE
   ${If} $UpdateMode <> 1
     Push $0
     Push $1

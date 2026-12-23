@@ -18,6 +18,8 @@ import type {
   LicenceText,
   ThirdPartyLicences,
 } from "../../packages/shared/src/licences";
+import type { ModelNotice } from "../../packages/shared/src/model-notices";
+import { ENGINE_EXES } from "./engine-build";
 
 const LICENCE_FILE = /^(?:licen[cs]e|copying|copyright|notice)/i;
 
@@ -272,6 +274,32 @@ export function bundledData(specs: BundledData[], upstreamDir: string): Componen
   }));
 }
 
+/**
+ * v0.40: the model files setup downloads, from the notices the phone shows (`MODEL_NOTICES`). The
+ * credit and the citation the authors ask for travel with the licence text. That list also holds the
+ * word lists, which `BUNDLED_DATA` already covers, so the caller leaves those out.
+ */
+export function modelNotices(notices: readonly ModelNotice[]): Component[] {
+  return notices.map((n) => {
+    const licence = Object.keys(LICENCE_NAMES).find((id) => LICENCE_NAMES[id] === n.licenceName);
+    if (!licence) throw new Error(`${n.title}: no SPDX id for "${n.licenceName}" in LICENCE_NAMES`);
+    const [, name, version] = /^(.+) (\d[\d.]*)$/.exec(n.title) ?? [];
+    if (!name || !version) throw new Error(`${n.title}: a model notice's title must end in its version`);
+    const credit = [n.credit, n.links.map((l) => `${l.label}: ${l.url}`).join("\n"), n.citation].filter(Boolean).join("\n\n");
+    return {
+      kind: "model",
+      name: name,
+      version,
+      licence,
+      repository: n.links[0]?.url ?? null,
+      files: [
+        { name: "Licence", text: normalise(n.licenceText) },
+        { name: "Credit and citation", text: normalise(credit) },
+      ],
+    };
+  });
+}
+
 const FONT_FILE = /\.(?:woff2?|ttf|otf)$/i;
 
 /** The fonts as components, with their pinned licence texts. */
@@ -305,13 +333,148 @@ export function unlistedFonts(dir: string, specs: BundledFont[]): string[] {
 }
 
 /**
- * `resources/bin/` is bundled whole. It holds only its README in every build so far; a
- * fetched `llama-server` (`scripts/fetch-llama-server.ps1`) would ship llama.cpp with no
- * notice, so anything else there fails the generator.
+ * v0.40: what `speech-server-*.exe` is made of (`apps/desktop/native/speech-server`), a program the
+ * Windows installer carries beside `desktop.exe`. Its source is downloaded at build time and is in
+ * no crate, so the texts are pinned in `scripts/licences/upstream/`, by the version the build itself
+ * pins: a new version with no pinned text fails the generator. `scripts/build-speech-server.ts`
+ * compares the texts that have a `source` with the source it compiled.
  */
-export function unexpectedBinaries(binDir: string): string[] {
+export interface EnginePart {
+  name: string;
+  licence: string;
+  repository: string;
+  /** Which pinned version the part moves with. */
+  from: "transcribe.cpp" | "cpp-httplib";
+  /** Pinned file name, `VERSION` standing for that version. */
+  pinned: string;
+  /** Where the text is in transcribe.cpp's source. */
+  source?: string;
+}
+
+const GGML = "https://github.com/ggml-org/ggml";
+
+export const ENGINE_PARTS: EnginePart[] = [
+  {
+    name: "transcribe.cpp",
+    licence: "MIT",
+    repository: "https://github.com/handy-computer/transcribe.cpp",
+    from: "transcribe.cpp",
+    pinned: "transcribe.cpp-VERSION-LICENSE.txt",
+    source: "LICENSE",
+  },
+  {
+    name: "ggml (in transcribe.cpp)",
+    licence: "MIT",
+    repository: GGML,
+    from: "transcribe.cpp",
+    pinned: "transcribe.cpp-VERSION-ggml-LICENSE.txt",
+    source: "ggml/LICENSE",
+  },
+  {
+    name: "miniz (in transcribe.cpp)",
+    licence: "MIT",
+    repository: "https://github.com/richgel999/miniz",
+    from: "transcribe.cpp",
+    pinned: "transcribe.cpp-VERSION-miniz-LICENSE.txt",
+    source: "src/third_party/miniz/LICENSE",
+  },
+  {
+    name: "Silero VAD segmentation (in transcribe.cpp)",
+    licence: "MIT",
+    repository: "https://github.com/snakers4/silero-vad",
+    from: "transcribe.cpp",
+    pinned: "transcribe.cpp-VERSION-silero_vad-LICENSE.txt",
+    source: "src/third_party/silero_vad/LICENSE",
+  },
+  {
+    // A ggml source file under its own copyright; the text is the comment at its top.
+    name: "llamafile matrix kernels (in ggml)",
+    licence: "MIT",
+    repository: "https://github.com/Mozilla-Ocho/llamafile",
+    from: "transcribe.cpp",
+    pinned: "transcribe.cpp-VERSION-sgemm-LICENSE.txt",
+    source: "ggml/src/ggml-cpu/llamafile/sgemm.cpp",
+  },
+  {
+    // ggml's ops.cpp names the copyright and the licence only; the text is the project's own.
+    name: "YaRN (in ggml)",
+    licence: "MIT",
+    repository: "https://github.com/jquesnelle/yarn",
+    from: "transcribe.cpp",
+    pinned: "yarn-LICENSE.txt",
+  },
+  {
+    name: "cpp-httplib",
+    licence: "MIT",
+    repository: "https://github.com/yhirose/cpp-httplib",
+    from: "cpp-httplib",
+    pinned: "cpp-httplib-VERSION-LICENSE.txt",
+  },
+];
+
+const ENGINE_PINS = {
+  "transcribe.cpp": {
+    file: "apps/mobile/modules/transcribe-cpp/android/cmake/TranscribeCppSource.cmake",
+    variable: "TRANSCRIBE_CPP_VERSION",
+  },
+  "cpp-httplib": { file: "apps/desktop/native/speech-server/CMakeLists.txt", variable: "HTTPLIB_VERSION" },
+} as const;
+
+/** The version the engine's build pins for `from`, read from its CMake file. */
+export function engineVersion(root: string, from: EnginePart["from"]): string {
+  const { file, variable } = ENGINE_PINS[from];
+  const m = new RegExp(`^set\\(${variable} "([^"]+)"\\)`, "m").exec(readFileSync(join(root, file), "utf8"));
+  if (!m) throw new Error(`no ${variable} in ${file}`);
+  return m[1]!;
+}
+
+const pinnedEngineFile = (root: string, part: EnginePart) => part.pinned.replace("VERSION", engineVersion(root, part.from));
+
+/** The engine's parts as components, with their pinned licence texts. */
+export function engineComponents(root: string, upstreamDir: string, parts: EnginePart[] = ENGINE_PARTS): Component[] {
+  return parts.map((part) => {
+    const file = pinnedEngineFile(root, part);
+    const path = join(upstreamDir, file);
+    if (!existsSync(path)) throw new Error(`${part.name}: speech-server is built from a version with no pinned ${file} in ${upstreamDir}`);
+    return {
+      kind: "c",
+      name: part.name,
+      version: engineVersion(root, part.from),
+      licence: part.licence,
+      repository: part.repository,
+      files: [{ name: `${file.replace(/\.txt$/, "")} (upstream source)`, text: normalise(readFileSync(path, "utf8")) }],
+    };
+  });
+}
+
+/** Pinned files whose text is not in the transcribe.cpp source at `sourceDir` that was compiled. */
+export function stalePinnedTexts(root: string, sourceDir: string): string[] {
+  return ENGINE_PARTS.filter((part) => {
+    if (!part.source) return false;
+    const pinned = normalise(readFileSync(join(root, "scripts/licences/upstream", pinnedEngineFile(root, part)), "utf8"));
+    let text = normalise(readFileSync(join(sourceDir, part.source), "utf8"));
+    if (part.source.endsWith(".cpp")) text = text.replace(/^\/\/ ?/gm, "").slice(0, pinned.length);
+    return text !== pinned;
+  }).map((part) => pinnedEngineFile(root, part));
+}
+
+const isWindows = (target: string) => target.includes("-windows-");
+
+/**
+ * `resources/bin/` is bundled whole. Beside its README it may hold the Hindi speech engine
+ * (`ENGINE_EXES`, listed by `engineComponents`), in the Windows installer only. Anything else, such
+ * as a fetched `llama-server` (`scripts/fetch-llama-server.ps1`), would ship with no notice, so it
+ * fails the generator.
+ */
+export function unexpectedBinaries(binDir: string, target: string): string[] {
   if (!existsSync(binDir)) return [];
-  return readdirSync(binDir).filter((n) => n !== "README.md").sort(compare);
+  const allowed = ["README.md", ...(isWindows(target) ? ENGINE_EXES : [])];
+  return readdirSync(binDir).filter((n) => !allowed.includes(n)).sort(compare);
+}
+
+/** The engine as components for `target`; the Mac app has no engine. */
+export function engineFor(target: string, root: string, upstreamDir: string): Component[] {
+  return isWindows(target) ? engineComponents(root, upstreamDir) : [];
 }
 
 export type LicenceFile = { name: string; text: string };
@@ -553,7 +716,7 @@ export function licenceNames(expression: string): string {
 }
 
 /** Crates, then bundled C, then npm; each by name, then version. */
-const KIND_ORDER: Record<LicenceKind, number> = { crate: 0, c: 1, npm: 2, font: 3, data: 4 };
+const KIND_ORDER: Record<LicenceKind, number> = { crate: 0, c: 1, npm: 2, font: 3, data: 4, model: 5 };
 
 function sortComponents(components: Component[]): Component[] {
   return [...components].sort(

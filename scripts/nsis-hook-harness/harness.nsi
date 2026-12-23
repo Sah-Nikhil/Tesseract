@@ -2,6 +2,8 @@
 ; program and runs its two macros in the order Tauri's uninstaller does (PRE, then
 ; POST), against a scratch registry key instead of the real Run key.
 ;
+; v0.40: `/ENGINE=<folder>` runs the install hook instead, with that folder as the install folder.
+;
 ; Driven by `scripts/test-installer-hooks.ps1`; not meant to be run by hand. The
 ; defines below are the only overrides: everything else is the shipped macro text.
 
@@ -21,6 +23,14 @@ OutFile "${OUTFILE}"
 ; Declared by Tauri's template in the real uninstaller.
 Var UpdateMode
 
+; The template's own macro ends `desktop.exe` by name, which on a developer's PC is the real app, so
+; the harness has one that only records that it was asked.
+!define MAINBINARYNAME "tesseract-hookharness"
+!define PRODUCTNAME "HarnessApp"
+!macro CheckIfAppIsRunning executableName productName
+  WriteRegStr HKCU "Software\TesseractHookHarness" "Asked" "${executableName}"
+!macroend
+
 !include "${HOOKS}"
 
 Section
@@ -31,6 +41,16 @@ Section
   ${GetOptions} $R0 "/UPDATE" $R1
   ${IfNot} ${Errors}
     StrCpy $UpdateMode 1
+  ${EndIf}
+
+  ClearErrors
+  ${GetOptions} $R0 "/ENGINE=" $R1
+  ${IfNot} ${Errors}
+    StrCpy $INSTDIR $R1
+    !insertmacro NSIS_HOOK_PREINSTALL
+    ; `Quit` alone exits 2.
+    SetErrorLevel 0
+    Quit
   ${EndIf}
 
   !insertmacro NSIS_HOOK_PREUNINSTALL

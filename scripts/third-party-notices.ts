@@ -8,7 +8,8 @@
  *
  * Shipped means compiled in: crates on normal edges from the `desktop` crate for the
  * target triple, C libraries those crates build from bundled source (libopus) or link
- * from a prebuilt download (ONNX Runtime, with pinned texts), and JS reached
+ * from a prebuilt download (ONNX Runtime, with pinned texts), the Hindi speech engine the
+ * Windows installer carries as programs of its own (`ENGINE_PARTS`, v0.40), and JS reached
  * through `@tesseract/desktop`'s production dependencies. Dev and build edges are skipped.
  *
  * Output is generated and gitignored. `tauri.bundle.conf.json` runs this before every
@@ -28,6 +29,8 @@ import {
   bundledFonts,
   bundledJs,
   bundledSources,
+  engineFor,
+  modelNotices,
   unexpectedBinaries,
   unlistedFonts,
   canonicalTexts,
@@ -40,6 +43,9 @@ import {
   type CargoMetadata,
   type Component,
 } from "./lib/third-party-notices";
+import { missingEngineExes } from "./lib/engine-build";
+import { MODEL_NOTICES } from "../packages/shared/src/model-notices";
+import { WORD_LIST_NOTICES } from "../packages/shared/src/word-list-notices";
 
 const ROOT = resolve(import.meta.dir, "..");
 const MANIFEST = join(ROOT, "apps/desktop/src-tauri/Cargo.toml");
@@ -50,6 +56,8 @@ const OUT_JSON = join(ROOT, "apps/desktop/src-tauri/THIRD_PARTY_NOTICES.json");
 const LICENCES = join(import.meta.dir, "licences");
 /** Tauri sets this for `beforeBuildCommand`; a bare run means the Windows installer. */
 const TARGET = process.env.TAURI_ENV_TARGET_TRIPLE || "x86_64-pc-windows-msvc";
+/** Inside a bundled `tauri build`, not a bare `bun run notices`. */
+const BUNDLING = !!process.env.TAURI_ENV_TARGET_TRIPLE;
 
 /** The crate whose binary ships (`apps/desktop/src-tauri`'s package name). */
 const SHIPPED_ROOTS = ["desktop"];
@@ -98,14 +106,24 @@ if (import.meta.main) {
   if (unlisted.length > 0) {
     throw new Error(`fonts in apps/desktop/dist with no BUNDLED_FONTS entry (add one, with its licence): ${unlisted.join(", ")}`);
   }
-  const binaries = unexpectedBinaries(join(APP, "src-tauri/resources/bin"));
+  const bin = join(APP, "src-tauri/resources/bin");
+  const binaries = unexpectedBinaries(bin, TARGET);
   if (binaries.length > 0) {
     throw new Error(`resources/bin/ would ship ${binaries.join(", ")} with no licence notice; remove them or list them`);
   }
-  const rust = cargoComponents();
+  // v0.40: this runs in every bundled build, whoever starts it, so it is where an installer without
+  // the Hindi engine is refused. The app would only say it can't find it, on the user's PC.
+  const missing = BUNDLING && TARGET.includes("-windows-") ? missingEngineExes(bin) : [];
+  if (missing.length > 0) {
+    throw new Error(`resources/bin/ has no ${missing.join(", ")}; run \`bun scripts/build-speech-server.ts\` first`);
+  }
+  const rust = [...cargoComponents(), ...engineFor(TARGET, ROOT, join(LICENCES, "upstream"))];
   const js = bundledJs(APP, BUILD_ONLY);
   const fonts = bundledFonts(BUNDLED_FONTS, join(LICENCES, "upstream"));
-  const data = bundledData(BUNDLED_DATA, join(LICENCES, "upstream"));
+  const data = [
+    ...bundledData(BUNDLED_DATA, join(LICENCES, "upstream")),
+    ...modelNotices(MODEL_NOTICES.filter((n) => !WORD_LIST_NOTICES.includes(n))),
+  ];
   const all = [...rust, ...js, ...fonts, ...data];
   const canonical = canonicalTexts(LICENCES);
   writeFileSync(OUT, render(all, canonical));
