@@ -49,10 +49,14 @@ pub struct Transcriber {
 
 /// The flags `whisper-server` is spawned with, as a pure function so the choices
 /// below are testable without a binary, a model or a subprocess.
+///
+/// v0.40: only the model's file name is passed, and the server is started in the model's folder
+/// ([`LlamaServer::started_in`]). whisper-server reads its arguments in Windows' code page, so a full
+/// path under a user name written in Devanagari never reached it, and no memo was transcribed.
 pub fn whisper_args(model_path: &std::path::Path) -> Vec<String> {
     vec![
         "-m".into(),
-        model_path.to_string_lossy().into_owned(),
+        model_path.file_name().unwrap_or(model_path.as_os_str()).to_string_lossy().into_owned(),
         // Forced English, matching the phone exactly
         // (`apps/mobile/src/ai/transcription.ts` sets `language: 'en'`).
         // Same reason as there: 'auto' mis-detects accented English and
@@ -118,7 +122,8 @@ impl Transcriber {
                     path: "/",
                     accept_any_status: true,
                 },
-            ),
+            )
+            .started_in(model_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."))),
             client: reqwest::Client::builder()
                 .timeout(Duration::from_millis(config::WHISPER_REQUEST_TIMEOUT_MS))
                 .build()
@@ -695,8 +700,8 @@ mod tests {
         let joined = args.join(" ");
 
         assert!(
-            joined.contains("-m /models/audio/turbo.bin"),
-            "the model path must be passed: {joined}"
+            joined.contains("-m turbo.bin "),
+            "the model's file name must be passed, without its folder (v0.40): {joined}"
         );
         // Forced English. 'auto' mis-detects accented English on both devices, and a
         // divergence here means one memo reads differently depending on which machine

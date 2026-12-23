@@ -164,6 +164,8 @@ pub struct LlamaServer {
     ready: ReadyProbe,
     /// See [`Self::in_the_background`].
     background: bool,
+    /// See [`Self::started_in`].
+    folder: Option<PathBuf>,
     health: reqwest::Client,
     running: Mutex<Option<Running>>,
     last_used: Mutex<Instant>,
@@ -205,6 +207,7 @@ impl LlamaServer {
             ready_timeout,
             ready,
             background: false,
+            folder: None,
             health: reqwest::Client::builder()
                 .timeout(HEALTH_TIMEOUT)
                 .build()
@@ -219,6 +222,14 @@ impl LlamaServer {
     /// and the engine took 9 % longer.
     pub fn in_the_background(mut self) -> Self {
         self.background = true;
+        self
+    }
+
+    /// v0.40: start the server in `folder`, so that its arguments can name a file there without the
+    /// folder. For a program that reads its arguments in Windows' own code page (whisper-server), which
+    /// turns a folder named in another script into "?".
+    pub fn started_in(mut self, folder: &Path) -> Self {
+        self.folder = Some(folder.to_path_buf());
         self
     }
 
@@ -251,6 +262,9 @@ impl LlamaServer {
         let mut cmd = Command::new(&self.bin);
         cmd.args(&self.args);
         cmd.args(["--host", HOST, "--port", &port.to_string()]);
+        if let Some(folder) = &self.folder {
+            cmd.current_dir(folder);
+        }
         cmd.kill_on_drop(true);
         cmd.stdout(std::process::Stdio::null());
         // v0.28.1: piped, not null. A server that dies during startup explains itself
@@ -489,6 +503,23 @@ mod tests {
             "expected the dead child to be reported, got: {err}"
         );
         drop(squatter);
+    }
+
+    /// The child writes a file under a relative name; it must land in the folder it was started in.
+    #[tokio::test]
+    async fn v0_40_a_server_starts_in_the_folder_it_is_given() {
+        let folder = std::env::temp_dir().join(format!("tesseract-निखिल-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&folder).unwrap();
+        #[cfg(windows)]
+        let (bin, args) = (PathBuf::from("cmd"), vec!["/C".to_string(), "echo x>here.txt&rem".to_string()]);
+        #[cfg(not(windows))]
+        let (bin, args) = (PathBuf::from("sh"), vec!["-c".to_string(), "echo x > here.txt".to_string()]);
+
+        let server = LlamaServer::new(bin, args, 0, "test", Duration::from_secs(5)).started_in(&folder);
+        server.endpoint().await.unwrap_err();
+        let written = folder.join("here.txt").is_file();
+        std::fs::remove_dir_all(&folder).ok();
+        assert!(written, "the server did not start in its folder");
     }
 
     #[test]
