@@ -2,12 +2,14 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { enable as enableAutostart } from "@tauri-apps/plugin-autostart";
 import { homeDir, join } from "@tauri-apps/api/path";
-import { ArrowLeft, FolderOpen, HardDrive } from "lucide-react";
+import { ArrowLeft, FolderOpen, HardDrive, Mic } from "lucide-react";
+import { DEFAULT_MEMO_CLEANUP, MEMO_CLEANUP_OPTIONS, type MemoCleanup } from "@tesseract/shared";
 import { useChooseVault } from "../lib/queries";
 import { Button } from "@/components/ui/button";
 import { TesseractMark } from "@/components/TesseractMark";
 import { Switch } from "@/components/ui/switch";
 import * as api from "../lib/api";
+import { cn } from "../lib/utils";
 import { isDevBuild, supportsCloseToTray, supportsOneTapAiSetup } from "../lib/platform";
 import { requestAiSetupOffer } from "../lib/aiSetup";
 import {
@@ -24,13 +26,16 @@ import {
 // the "Use default" choice resolves `%USERPROFILE%\TesseractVault` client-side
 // via the same tauri path APIs Rust's `home_dir()` uses) so the "Inside the
 // Vault" AI option can build `{vault}\ai` without waiting on a round trip.
-type Step = "vault" | "ai";
+// v0.40: between them, how much Hindi voice memos are cleaned up (the user's decision of
+// 2026-12-23: chosen at setup, as the phone's speed is).
+type Step = "vault" | "memos" | "ai";
 
 export default function FirstRun() {
   const chooseVault = useChooseVault();
   const [step, setStep] = useState<Step>("vault");
   const [vaultPath, setVaultPath] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  const [memoCleanup, setMemoCleanup] = useState<MemoCleanup>(DEFAULT_MEMO_CLEANUP);
   // v0.19.7 D2b: close-to-tray still *defaults* off — this only changes where the
   // question is asked. Default-off's real cost is discoverability: the switch lives
   // in Settings → General, and nobody visits Settings to solve a problem they
@@ -49,7 +54,7 @@ export default function FirstRun() {
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir === "string") {
       setVaultPath(dir);
-      setStep("ai");
+      setStep("memos");
     }
   };
 
@@ -61,7 +66,7 @@ export default function FirstRun() {
   const pickDefaultVault = async () => {
     const dir = await join(await homeDir(), "TesseractVault");
     setVaultPath(dir);
-    setStep("ai");
+    setStep("memos");
   };
 
   const finish = async (aiDir: string | null) => {
@@ -101,6 +106,7 @@ export default function FirstRun() {
         // Only on the platforms where the switch is rendered (D17). On macOS nothing
         // was asked, so nothing is recorded.
         onSuccess: () => {
+          if (memoCleanup !== DEFAULT_MEMO_CLEANUP) void api.updateSettings({ memoCleanup });
           if (supportsCloseToTray) {
             void api.updateSettings({
               closeToTray: keepRunning,
@@ -202,6 +208,59 @@ export default function FirstRun() {
     );
   }
 
+  if (step === "memos") {
+    return (
+      <main
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          height: "100vh",
+          padding: 16,
+        }}
+      >
+        <Empty className="max-w-md border-none">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Mic />
+            </EmptyMedia>
+            <EmptyTitle>How tidy should Hindi memos be?</EmptyTitle>
+            <EmptyDescription>
+              For voice memos in Hindi, or Hindi mixed with English. You can always see the words as
+              they were heard, and change this later in Settings.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <div className="flex w-full flex-col gap-2" role="radiogroup" aria-label="Clean up Hindi memos">
+              {MEMO_CLEANUP_OPTIONS.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={memoCleanup === o.value}
+                  onClick={() => setMemoCleanup(o.value)}
+                  className={cn(
+                    "w-full rounded-lg border px-3.5 py-2.5 text-left text-[13.5px]",
+                    memoCleanup === o.value ? "border-accent-border bg-accent-subtle" : "hover:bg-secondary",
+                  )}
+                >
+                  <span className="font-medium">{o.label}</span>
+                  <span className="mt-0.5 block text-[13px] leading-5 text-muted-foreground">{o.hint}</span>
+                </button>
+              ))}
+            </div>
+            <Button className="mt-1 w-full" onClick={() => setStep("ai")}>
+              Continue
+            </Button>
+            <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setStep("vault")}>
+              <ArrowLeft /> Back
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </main>
+    );
+  }
+
   return (
     <main
       style={{
@@ -254,7 +313,7 @@ export default function FirstRun() {
             variant="ghost"
             size="sm"
             className="mt-1 text-muted-foreground"
-            onClick={() => setStep("vault")}
+            onClick={() => setStep("memos")}
             disabled={chooseVault.isPending}
           >
             <ArrowLeft /> Back

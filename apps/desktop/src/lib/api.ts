@@ -29,7 +29,7 @@ import type {
   ThirdPartyLicences,
 } from "@tesseract/shared";
 import type { TranscriptionMode } from "./transcriptionMode";
-import type { HindiScript, PartialAcceptAfter } from "@tesseract/shared";
+import type { MemoCleanup, HindiScript, PartialAcceptAfter } from "@tesseract/shared";
 
 export const vaultStatus = () => invoke<boolean>("vault_status");
 
@@ -834,6 +834,8 @@ export interface VaultConfig {
   // v0.37.1 (ADR-0060, 2026-12-10): the script a Hindi transcript is shown in, "latin" (the
   // default) or "devanagari". Vault-level; the phone can change it too.
   hindiScript: HindiScript;
+  // v0.40: how much a Hindi memo transcribed here is cleaned up. Default "balanced".
+  memoCleanup: MemoCleanup;
   // v0.35 (ADR-0055): days of Note version history kept — 7, 30, 90, 365, or null for
   // forever. Default 30.
   versionHistoryDays: number | null;
@@ -868,6 +870,7 @@ export interface SettingsPatch {
   transcriptionMode?: TranscriptionMode; // v0.31.11, ADR-0050 — anything else is refused
   partialAcceptAfter?: PartialAcceptAfter; // v0.37 — anything else is refused
   hindiScript?: HindiScript; // v0.37.1 — anything else is refused; re-derives every Hindi memo
+  memoCleanup?: MemoCleanup; // v0.40 — anything else is refused; memos transcribed from then on
   versionHistoryDays?: number | null; // v0.35, ADR-0055 — 7/30/90/365 or null; anything else is refused
 }
 

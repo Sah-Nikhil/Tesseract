@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowLeft, Copy, PanelRight, Pencil, RotateCcw } from "lucide-react";
+import { ArrowLeft, Copy, Ear, PanelRight, Pencil, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   activeLineIndex,
   canSaveTranscript,
   formatDuration,
   FROZEN_SCRIPT_NOTE,
+  heardTranscript,
   markTerms,
   BACK_TO_EDIT_ACTION,
   OFFER_ORIGINAL_ACTION,
   OFFER_ORIGINAL_NOTE,
   parseHindiScript,
+  SHOW_AS_HEARD,
+  SHOW_CLEANED,
   SHOWING_ORIGINAL_NOTE,
   STALE_ORIGINAL_NOTE,
   transcriptViewOffer,
@@ -87,6 +90,7 @@ export default function MemoView({
   const [inspectorId, setInspectorId] = useState<string>(memoId);
   // v0.31.31: the edit in progress, or null while the transcript is only shown.
   const [draft, setDraft] = useState<string | null>(null);
+  const [asHeard, setAsHeard] = useState(false);
   const saveTranscript = useSetMemoTranscript();
   // v0.37.1 round 6 (ADR-0060, 2026-12-13): corrections of the last save that look like
   // spelling fixes, asked about one by one; nothing is learned without a yes.
@@ -152,9 +156,12 @@ export default function MemoView({
   const lines = audio ? transcriptLines(paragraphs, memo.transcriptSegments) : null;
   const playing = lines && heard ? activeLineIndex(lines, positionMs) : -1;
 
+  // v0.40: the words as heard, beside the clean version of them. Looking changes nothing.
+  const heardWords = heardTranscript(memo.transcriptOriginal, parseHindiScript(settings.data?.hindiScript), memo.transcriptBy);
+  const showHeard = asHeard && heardWords !== null && draft === null;
   const copyTranscript = () => {
     navigator.clipboard
-      .writeText(transcript)
+      .writeText(showHeard ? heardWords : transcript)
       .then(() => toast("Transcript copied"))
       .catch((e) => toast.error(`Couldn't copy: ${e}`));
   };
@@ -378,6 +385,18 @@ export default function MemoView({
                           <RotateCcw /> Transcribe again
                         </Button>
                       )}
+                      {heardWords !== null && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="-mr-1 text-muted-foreground"
+                          aria-pressed={showHeard}
+                          onClick={() => setAsHeard((v) => !v)}
+                          title={showHeard ? "Show the cleaned-up transcript." : "Show every word as it was heard."}
+                        >
+                          <Ear /> {showHeard ? SHOW_CLEANED : SHOW_AS_HEARD}
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"
@@ -411,6 +430,10 @@ export default function MemoView({
                     "text-[14px] leading-relaxed",
                   )}
                 />
+              ) : showHeard ? (
+                <p style={{ fontSize: 14, lineHeight: 1.7, margin: 0 }} data-testid="memo-heard">
+                  {heardWords}
+                </p>
               ) : lines ? (
                 // v0.31.31 (ADR-0054): a click on a sentence plays from there, and the
                 // one being played is lit. v0.31.35: the sentences run on as one paragraph,

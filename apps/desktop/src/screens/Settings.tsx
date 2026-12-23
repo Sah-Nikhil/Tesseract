@@ -92,6 +92,9 @@ import {
   FORGET_SPELLING_ACTION,
   HINDI_SCRIPT_OPTIONS,
   hindiScriptHint,
+  MEMO_CLEANUP_OPTIONS,
+  memoCleanupHint,
+  parseMemoCleanup,
   LEARNED_SPELLINGS_EMPTY,
   LEARNED_SPELLINGS_HINT,
   LEARNED_SPELLINGS_LABEL,
@@ -677,6 +680,16 @@ function ModelsSection() {
       toast.error(`Couldn't save that: ${String(e)}`);
     }
   };
+  // v0.40: applies to memos transcribed from now on; the ones already here keep their words.
+  const memoCleanup = parseMemoCleanup(settings.data?.memoCleanup);
+  const setMemoCleanup = async (v: string) => {
+    try {
+      await api.updateSettings({ memoCleanup: parseMemoCleanup(v) });
+      await qc.invalidateQueries({ queryKey: ["settings"] });
+    } catch (e) {
+      toast.error(`Couldn't save that: ${String(e)}`);
+    }
+  };
   const setTranscriptionMode = async (v: string) => {
     try {
       await api.updateSettings({ transcriptionMode: asTranscriptionMode(v) });
@@ -859,6 +872,24 @@ function ModelsSection() {
               </SelectTrigger>
               <SelectContent>
                 {HINDI_SCRIPT_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
+        <SettingRow
+          label="Clean up Hindi memos"
+          hint={memoCleanupHint(memoCleanup)}
+          control={
+            <Select value={memoCleanup} onValueChange={(v) => void setMemoCleanup(v)} disabled={!settings.data}>
+              <SelectTrigger size="sm" aria-label="Clean up Hindi memos" className="w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {MEMO_CLEANUP_OPTIONS.map((o) => (
                   <SelectItem key={o.value} value={o.value}>
                     {o.label}
                   </SelectItem>

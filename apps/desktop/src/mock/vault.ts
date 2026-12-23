@@ -794,6 +794,7 @@ export const SETTINGS: VaultConfig = {
   transcriptionMode: "phone",
   partialAcceptAfter: "24h",
   hindiScript: "latin",
+  memoCleanup: "balanced",
   versionHistoryDays: 30,
 };
 
