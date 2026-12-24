@@ -430,7 +430,11 @@ export default function App() {
   // "Review placements" both jump to an unfiltered Insights feed.
   const openInsightsAt = (start: "work" | "imports") =>
     push({ kind: "insights", filterObjectId: null, start, asked: ++insightsAsked });
-  const openImports = () => openInsightsAt("imports");
+  const openImports = () => {
+    // A list from before the import would open on something else: Insights picks its first one once.
+    qc.removeQueries({ queryKey: ["insights"] });
+    openInsightsAt("imports");
+  };
 
   // v0.17: these PUSH rather than replace, so Back returns to the surface you came
   // from — the Inbox, a Folder, or a Custom Canvas three levels down. Previously
@@ -837,6 +841,8 @@ export default function App() {
             key={route.canvasObjectId}
             canvasObjectId={route.canvasObjectId}
             focusId={route.focusId}
+            // The path to the Inbox is there already; this is for coming from anywhere else.
+            onBack={stack.length > 1 && stack[stack.length - 2].kind !== "board" ? pop : undefined}
             onOpenNote={openFromNote}
             onOpenDrawing={openFromDrawing}
             onOpenCanvas={openCanvas}

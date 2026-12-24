@@ -254,7 +254,12 @@ export default function TimelineCalendar({
       onScroll={(e) => {
         place.current.top = e.currentTarget.scrollTop;
       }}
-      className="group/calendar sticky top-4 max-h-[calc(100vh-1rem)] w-48 shrink-0 overflow-y-auto overscroll-contain [&:not(:hover)::-webkit-scrollbar-thumb]:bg-transparent!"
+      // Its end doesn't scroll the page along. Only while it can scroll: Chromium holds the wheel on a
+      // short calendar as well, and the mouse is over it after every click on a day.
+      onPointerEnter={({ currentTarget: nav }) => {
+        nav.style.overscrollBehaviorY = nav.scrollHeight > nav.clientHeight ? "contain" : "auto";
+      }}
+      className="group/calendar sticky top-4 max-h-[calc(100vh-1rem)] w-48 shrink-0 overflow-y-auto [&:not(:hover)::-webkit-scrollbar-thumb]:bg-transparent!"
     >
       {/* The margin is room for the ring on today, and at the bottom for the last weeks to be
           scrolled above the window's edge while the page is at its top. */}

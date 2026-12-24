@@ -75,6 +75,14 @@ function Feed({
     touches.current++;
   };
 
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
+
   const answered = async (insight: Insight, sent: Promise<unknown>) => {
     const before = touches.current;
     const index = insights.findIndex((i) => i.id === insight.id);
@@ -90,8 +98,12 @@ function Feed({
         setFailedId(insight.id);
       };
       // Already on with another one: swapping it away would put the next click on the wrong pair.
-      if (touches.current === before) show();
-      else toast.error("An answer couldn't be applied.", { action: { label: "Show", onClick: show } });
+      if (gone.current) toast.error("An answer in Insights couldn't be applied.");
+      else if (touches.current === before) show();
+      else toast.error("An answer couldn't be applied.", {
+          // Pressed after leaving Insights, it has nothing to show it in.
+          action: { label: "Show", onClick: () => !gone.current && show() },
+        });
       void qc.invalidateQueries({ queryKey: ["insights"] });
     }
   };

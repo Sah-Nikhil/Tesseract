@@ -5,7 +5,14 @@
 
 export const lessMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Tab"]);
+export const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Tab"]);
+
+/** Whether the user means the page. The calendar beside the list takes keys on its own, a click in it is
+ *  the next jump, and the wheel scrolls it; but one short enough to fit passes the wheel on. */
+export function forThePage(e: Event): boolean {
+  const nav = e.target instanceof Element ? e.target.closest("nav") : null;
+  return !nav || (e.type === "wheel" && nav.scrollHeight <= nav.clientHeight);
+}
 
 /** Chromium takes 1.5 s at most. This is for an engine without `scrollend`, or one that never sends it. */
 const GIVE_UP_MS = 4000;
@@ -52,8 +59,7 @@ export function glide(page: HTMLElement, place: () => number, done: () => void):
 
   const on = { capture: true, passive: true, signal: listening.signal };
   const byHand = (e: Event) => {
-    // The calendar beside the list scrolls and takes keys on its own, and a click in it is the next jump.
-    if (!(e.target instanceof Element && e.target.closest("nav"))) stop();
+    if (forThePage(e)) stop();
   };
   page.addEventListener("scrollend", (e) => e.target === page && go(), on);
   page.addEventListener("wheel", byHand, on);

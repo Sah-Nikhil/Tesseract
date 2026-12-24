@@ -5,7 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Bookmark, ChevronRight, FileText, FileType2, Image, LayoutDashboard, ListTodo, PenLine } from "lucide-react";
+import { Bookmark, ChevronLeft, ChevronRight, FileText, FileType2, Image, LayoutDashboard, ListTodo, PenLine } from "lucide-react";
 import type { CanvasObject } from "@tesseract/shared";
 import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
@@ -67,6 +67,7 @@ export default function CustomCanvas({
   onOpenInsights,
   onNavigateToCanvas,
   onNavigateToBoard,
+  onBack,
 }: {
   canvasObjectId: string;
   /** v0.31.1: a card to centre and flash on arrival (Ctrl+K opening a note that lives here). */
@@ -79,6 +80,8 @@ export default function CustomCanvas({
   onOpenInsights?: (id: string) => void;
   onNavigateToCanvas: (id: string) => void;
   onNavigateToBoard: () => void;
+  /** Absent when Back would be the Inbox, which the path beside it leads to. */
+  onBack?: () => void;
 }) {
   const qc = useQueryClient();
   const viewQ = useCustomCanvas(canvasObjectId);
@@ -532,6 +535,11 @@ export default function CustomCanvas({
                   entry — so only the ancestors get a clickable crumb, and the tail
                   is rendered once, below, as the current position. Mapping the whole
                   array here printed the canvas's own name twice. */}
+              {onBack && (
+                <button onClick={onBack} title="Back" aria-label="Back">
+                  <ChevronLeft size={14} />
+                </button>
+              )}
               {crumbs.slice(0, -1).map((c, i) => (
                 <span key={`${c.objectId ?? "root"}-${i}`} style={{ display: "contents" }}>
                   <button

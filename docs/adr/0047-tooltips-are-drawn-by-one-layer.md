@@ -34,7 +34,8 @@ tooltip, was already in the repo and used nowhere. Excalidraw's toolbar also use
 - It looks like `ui/tooltip.tsx`: the foreground colour as background, 12 px, an arrow.
   **Changed in v0.40.4** (the user found it boxy): the menu colours, a thin border, rounder corners, a soft
   shadow and no arrow. A folder's contents (name, then an icon and a count per kind) are the first tooltip a string
-  can't hold, so that one uses `ui/tooltip.tsx` in the same look (`components/FolderTip.tsx`).
+  can't hold, so that one uses `ui/tooltip.tsx` in the same look (`components/FolderTip.tsx`). A day in the Timeline's calendar has the same card (`components/DayCard.tsx`), placed by hand beside the whole
+  calendar so that it covers no dot. Both are for the mouse only, like the rest.
   Placement is `lib/tooltipPosition.ts`, pure and unit-tested.
 
 ## Rejected, and kept as the way back: a Radix `<Tooltip>` at every site

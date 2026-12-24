@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { objectTypeLabel } from "../lib/objectTypeLabel";
-import { glide, lessMotion, slideIn } from "../lib/glide";
+import { forThePage, glide, lessMotion, SCROLL_KEYS, slideIn } from "../lib/glide";
 import { previewFor } from "../lib/timelineRow";
 import {
   countEntries,
@@ -373,15 +373,23 @@ export default function Timeline({
   const onScroll = () => {
     // On the way somewhere else: what goes past is not what is being read.
     if (pending.current !== null || gliding.current !== null) return;
+    // The room a jump left under the last row goes as soon as it is out of sight.
+    if (tailRef.current!.offsetHeight > 0) makeRoom(pageRef.current!.scrollTop);
     const day = readDay();
     if (day) moveTo(monthOf(day));
+  };
+  /** Scrolled by hand before a jump's rows were here: it stays where the user is. */
+  const byHand = (e: React.SyntheticEvent) => {
+    if (pending.current?.kind === "glide" && forThePage(e.nativeEvent)) pending.current = null;
   };
 
   // --- Opening a row, and coming back from it ---
 
   const leaving = useRef({ filter, list, month: scrolledTo, opened });
   useLayoutEffect(() => {
-    leaving.current = { filter, list, month: scrolledTo, opened };
+    // While another list loads, the rows on screen are still the last one's.
+    const shown = settled || filter !== leaving.current.filter ? list : leaving.current.list;
+    leaving.current = { filter, list: shown, month: scrolledTo, opened };
     open.current = (o) => {
       const now = { day: dayKey(o.createdAt) };
       setOpened(now);
@@ -416,7 +424,15 @@ export default function Timeline({
   const showCalendar = !narrow && counts.months.length > 0;
 
   return (
-    <div ref={pageRef} onScroll={onScroll} className="h-screen overflow-y-auto px-6 pt-7 pb-12">
+    <div
+      ref={pageRef}
+      onScroll={onScroll}
+      onWheelCapture={byHand}
+      onTouchStartCapture={byHand}
+      onKeyDownCapture={(e) => SCROLL_KEYS.has(e.key) && byHand(e)}
+      // The day's heading stays at the top, so a row reached with Tab has to stop below it.
+      className={cn("h-screen overflow-y-auto px-6 pt-7 pb-12", shownStart === null ? "scroll-pt-10" : "scroll-pt-22")}
+    >
       <div className={cn("mx-auto", narrow ? "max-w-200" : "max-w-250")}>
         {/* Same size and weight as Settings' PageHeader and Insights' title — the
             three were 20px semibold, 18px regular and 18px regular. */}

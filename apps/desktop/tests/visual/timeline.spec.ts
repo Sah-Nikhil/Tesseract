@@ -319,7 +319,12 @@ const inView = (el: Locator) =>
     return top >= box.top && bottom <= Math.min(box.bottom, window.innerHeight);
   });
 const scrollList = (page: Page, key: string) =>
-  page.evaluate((k) => document.querySelector(`[data-month="${k}"]`)!.scrollIntoView({ block: "start" }), key);
+  page.evaluate((k) => {
+    // Not `scrollIntoView`, which leaves room for the day's heading.
+    const el = document.querySelector(`[data-month="${k}"]`)!;
+    const list = el.closest(".overflow-y-auto")!;
+    list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  }, key);
 const column = (page: Page) => calendar(page).evaluate((el) => el.scrollTop);
 /** What an Object arriving from the phone does. */
 const refetch = (page: Page) => emit(page, "objects-changed", {});
@@ -909,4 +914,52 @@ test("v0_40_4 an item without a real date does not stretch the calendar back to 
   await expect(calendar(page).getByRole("button", { name: /Sep/ }).first()).toBeVisible();
   await expect(calendar(page).getByText("2025")).toBeAttached();
   await expect(calendar(page).getByText(/19\d\d|200\d/)).toHaveCount(0);
+});
+
+test("v0_40_4 the wheel over a calendar too short to scroll scrolls the page, and stops a jump", async ({ page }) => {
+  await bigTimeline(page, 5, 100);
+  const box = (await calendar(page).boundingBox())!;
+  await page.mouse.move(box.x + 60, box.y + 60);
+  await page.mouse.wheel(0, 300);
+  await still(page);
+  expect(await scrollTop(page)).toBeGreaterThan(250);
+
+  await days(page, "July 2026").last().click();
+  await expect.poll(() => scrollTop(page)).toBeGreaterThan(1500);
+  await page.mouse.wheel(0, 40); // without moving the mouse off the calendar
+  await still(page);
+  const stopped = await scrollTop(page);
+  await page.waitForTimeout(700);
+  expect(await scrollTop(page)).toBe(stopped);
+  expect(Math.abs(await offTop(page, "2026-07-01"))).toBeGreaterThan(200);
+});
+
+test("v0_40_4 the room under the last row goes once it is out of sight", async ({ page }) => {
+  await bigTimeline(page, 1, 60);
+  const under = () =>
+    rows(page).last().evaluate((el) => {
+      const list = el.closest(".overflow-y-auto")!;
+      return list.scrollHeight - list.scrollTop - (el.getBoundingClientRect().bottom - list.getBoundingClientRect().top);
+    });
+  const before = await under();
+  await calendar(page).locator("[data-dot]").last().click();
+  await still(page);
+  expect(await under()).toBeGreaterThan(before + 200);
+  const list = (await rows(page).first().boundingBox())!;
+  await page.mouse.move(list.x + 200, 300);
+  await page.mouse.wheel(0, -1500);
+  await still(page);
+  await expect.poll(under).toBeLessThan(before + 2);
+});
+
+test("v0_40_4 Back from a Canvas returns to the Timeline", async ({ page }) => {
+  await timeline(page);
+  await page.getByRole("button", { name: "Field notes" }).first().click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Timeline" })).toBeVisible();
+  // From the Inbox the path is enough.
+  await rail(page, "Inbox");
+  await page.locator(".board-card").filter({ hasText: "Field notes" }).first().dblclick();
+  await expect(page.locator(".canvas-crumbs")).toContainText("Field notes");
+  await expect(page.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
 });

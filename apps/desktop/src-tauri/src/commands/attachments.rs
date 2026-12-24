@@ -46,6 +46,9 @@ pub(crate) fn ext_for_mime(mime: &str) -> &str {
         "video/3gpp" => "3gp",
         "video/x-matroska" => "mkv",
         "video/x-msvideo" => "avi",
+        "video/x-ms-wmv" => "wmv",
+        "video/x-m4v" => "m4v",
+        "video/3gpp2" => "3g2",
         // fall back to the subtype (e.g. "image/tiff" -> "tiff")
         _ => mime.rsplit('/').next().unwrap_or("bin"),
     }
@@ -334,8 +337,8 @@ pub fn list_attachments(state: State<AppState>, object_id: String) -> Result<Vec
 /// What `open_attachment` hands to the system: documents and media, by file extension. Opening is
 /// what a double-click in Explorer does, so a program or a script must never get here, whoever
 /// put it in the Vault (an import, or a paired phone).
-const OPENABLE: [&str; 28] = [
-    "pdf", "mp4", "m4v", "mov", "webm", "mkv", "avi", "mpg", "mpeg", "3gp", "3gpp", "wmv", "mp3", "m4a", "aac", "wav", "ogg",
+const OPENABLE: [&str; 29] = [
+    "pdf", "mp4", "m4v", "mov", "webm", "mkv", "avi", "mpg", "mpeg", "3gp", "3gpp", "3g2", "wmv", "mp3", "m4a", "aac", "wav", "ogg",
     "opus", "flac", "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "avif", "txt",
 ];
 
@@ -426,8 +429,11 @@ mod tests {
         };
         assert!(with_file("attachments/a.pdf", true).unwrap().ends_with("a.pdf"));
         assert!(with_file("attachments/clip.MP4", true).is_ok());
-        // Every kind of video a phone shares gets an ending that opens.
-        for mime in ["video/mp4", "video/webm", "video/quicktime", "video/3gpp", "video/x-matroska", "video/x-msvideo"] {
+        // The usual kinds of video a phone shares get an ending that opens.
+        for mime in [
+            "video/mp4", "video/webm", "video/quicktime", "video/3gpp", "video/3gpp2", "video/x-matroska", "video/x-msvideo",
+            "video/x-ms-wmv", "video/x-m4v",
+        ] {
             assert!(with_file(&format!("attachments/v.{}", ext_for_mime(mime)), true).is_ok(), "{mime}");
         }
         for bad in ["attachments/run.exe", "attachments/run.bat", "attachments/link.lnk", "attachments/page.html", "attachments/none"] {

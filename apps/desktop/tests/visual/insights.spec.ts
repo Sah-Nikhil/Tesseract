@@ -792,10 +792,19 @@ test("v0_40_4 an answer that fails late does not take away the pair being read",
 });
 
 test("v0_40_4 'Review now' on the Sync warning goes to the import, with the failures closed", async ({ page }) => {
-  await seed(page, { duplicate: 3, imports: 1 }, { failures: 7 });
+  await seed(page, { duplicate: 3 }, { failures: 7 });
+  await on(page, "duplicate-0");
   await rail(page, "Inbox");
   await page.evaluate(() => {
     const m = (window as SeedWindow).__tesseract_mock!;
+    // The import came in after Insights was looked at, so the list it kept is without it.
+    const list = m.getCommand("list_insights")!;
+    m.setCommand("list_insights", async (a) => {
+      await new Promise((done) => setTimeout(done, 150));
+      const payload = { batchId: "b", collectionId: "col-shop", collectionName: "Shop", objectIds: ["seed-0"] };
+      const late = { id: "import_placement-0", kind: "import_placement", payload, dedupeKey: "late", status: "pending", createdAt: 1 };
+      return [...((await list(a)) as unknown[]), late];
+    });
     // Rust rejects with a plain string.
     // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
     m.setCommand("run_sync", () => Promise.reject("UNREVIEWED_IMPORTS:1"));
