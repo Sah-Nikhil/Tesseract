@@ -40,7 +40,7 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 
 - **Type, weight and radius have one home each** (v0.34). The text sizes are rem steps in `@theme` in
   `styles/global.css` (v0.40; `text-sm` is 13px). New or changed text uses a step, never `text-[13px]`;
-  Settings is converted, the other screens still have pixel sizes. Weights are by role: `font-medium` and `font-semibold`, or
+  `Settings.tsx` and `settings-ui.tsx` are converted; `ui/` parts and the other screens still have pixel sizes. Weights are by role: `font-medium` and `font-semibold`, or
   `var(--font-weight-medium)` in plain CSS and inline styles, never a number. They differ per
   theme on purpose, because light text on a dark ground reads a step heavier. Radius: 6px controls
   and rows, 8px cards and menus, 10px floating toolbars, 12px panels and dialogs.

@@ -6791,12 +6791,15 @@ app picks the models. Plan: `docs/plans/v0.40-hindi-model-on-the-desktop.md`; AD
       properly, full stops, and at Accurate a clean-up by the local model. The words as heard are kept.
 - [x] **Stream shows a few lines of a memo** with "Read more" (phone).
 - [x] **Whisper works from a folder named in another script** (`KNOWN_ISSUES.md` § v0.40).
-- [x] Two independent reviews of the desktop; every finding fixed but one, accepted: the engine can stay
+- [x] Folders has a Back in its header, and Settings text is a step larger on a rem scale (desktop).
+- [x] Three independent reviews; every finding fixed but one, accepted: the engine can stay
       after quitting during a long memo.
-- [ ] **The phone's switch to SraVaani 1.5 for Hindi**: built, waits for its measurements on the phone.
-- [x] The phone says a better model is available (`modelOffer.ts`), on AI setup and in Settings,
+- [x] **The phone picks SraVaani 1.5 when Hindi is chosen**, alone or with English (measured on the Nothing
+      Phone (3a) Pro, 2026-12-24). Phones that load the engine for older processors keep what they had until it is
+      measured there. Not tried through the app's own setup yet.
+- [x] The phone says when a better or newer model is available (`modelOffer.ts`), on AI setup and in Settings,
       wherever setup itself would choose that model. Not seen on a phone yet.
 - [ ] Work `user_test.md` and `mobile_test.md` § v0.40. Not checked yet: a clean install, the GitHub
       build of the engine, a real PC without AVX2, first run in the real app.
 
-**Suite (2026-12-24):** cargo 1012, bun 1237, jest 1328 (3577).
+**Suite (2026-12-24):** cargo 1012, bun 1246, jest 1338 (3596).
