@@ -152,6 +152,12 @@ success while doing nothing. The rules below are the ones that have already caus
   - **The user picks languages, never a model** (`speechLanguages`, `ai::speech_models`): a language
     with a model of its own is a row of `SPECIALISTS`. The languages decide what is offered and
     downloaded; an installed model writes its language's memos whether or not it is ticked.
+  - **A pause alone never ends a sentence** (`ai::cleanup::sentence_ends_at`, ADR-0062 amended 2026-12-24): the
+    grammar on both sides must say so, and in doubt there is no full stop. The phone runs the same rules
+    (`packages/shared/src/cleanup.ts`, lists in `hi-cleanup.json`); `cleanup-parity.json` keeps them equal (`bun run
+    romanize:parity`). The AI model's own full stops go through `stop_impossible`.
+  - A phone's English memo can have a `transcript_original` (words as heard beside a `clean`): "has an original"
+    does not mean Hindi.
   - `TESSERACT_HINDI_SPEECH_SERVER` and `TESSERACT_HINDI_SPEECH_MODEL` each replace one file, for
     tests.
 - **One server, one folder:** `bin/llama` and `bin/whisper`. Both ship `ggml.dll` from

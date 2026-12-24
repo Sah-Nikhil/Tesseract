@@ -1031,10 +1031,11 @@ impl TranscriptOriginal {
         self.shown_with(script, &self.own_spellings())
     }
 
-    /// Read back; anything malformed, or with no Devanagari, is no original.
+    /// Read back; anything malformed is no original, and so is a text with no Devanagari, unless it has a
+    /// clean version (v0.40: a phone keeps what it heard in English beside it).
     pub fn parse(raw: &str) -> Option<TranscriptOriginal> {
         let o: TranscriptOriginal = serde_json::from_str(raw).ok()?;
-        if !has_devanagari(&o.text) {
+        if !has_devanagari(&o.text) && o.clean.is_none() {
             return None;
         }
         Some(TranscriptOriginal { segments: o.segments.filter(|s| !s.is_empty()), ..o })
@@ -1112,6 +1113,8 @@ impl TranscriptOriginal {
     /// `shownTranscript`: in Latin, the memo's first letter is a capital (round 3) — on the text
     /// and on the line holding that letter, so the lines still join to the text.
     pub fn shown_with(&self, script: HindiScript, overrides: &Overrides) -> (String, Option<Vec<TranscriptSegment>>) {
+        // v0.40: an English memo's original (kept for its clean version) is Latin whatever the setting.
+        let script = if has_devanagari(&self.text) { script } else { HindiScript::Latin };
         // v0.40: the clean version when there is one, with a capital after each full stop too.
         if let Some(clean) = self.clean_version() {
             let (text, segments) = clean.shown_with(script, overrides);
@@ -1805,6 +1808,28 @@ mod tests {
         v.conn.execute("UPDATE objects SET transcript_original = ?1 WHERE id = 'm'", [with(&[], None).column().unwrap()]).unwrap();
         let got = crate::commands::objects::incoming_original(&v.conn, &push("m", 3, "x", Some("desktop"), Some(Some(finished)))).unwrap();
         assert_eq!(TranscriptOriginal::parse(&got.column.unwrap()).unwrap().clean, None);
+    }
+
+    /// v0.40: what a phone heard in English is kept beside its clean version, and shows the same whatever the
+    /// Hindi script. Without a clean version an English "original" is still none.
+    #[test]
+    fn v0_40_a_phones_english_memo_keeps_what_was_heard() {
+        use crate::ai::cleanup::{by_rules, CleanupLevel};
+        let v = TestVault::new();
+        let heard = "we met at the office i liked it";
+        let segments = Some(vec![seg(0, 900, "we met at the office"), seg(1900, 3000, "i liked it")]);
+        let clean = by_rules(heard, segments.as_deref(), CleanupLevel::Balanced);
+        let sent = |clean| Some(Some(TranscriptOriginal { text: heard.into(), segments: segments.clone(), spellings: None, clean }));
+        let shown = "We met at the office I liked it.";
+        crate::commands::objects::upsert_object_core(&v.conn, &push("e", 200, shown, None, sent(clean.clone()))).unwrap();
+        for script in [HindiScript::Latin, HindiScript::Devanagari] {
+            rederive_all(&v.conn, script).unwrap();
+            assert_eq!(row(&v, "e").0, shown, "{script:?}");
+        }
+        assert_eq!(original_text(&v, "e").as_deref(), Some(heard));
+        assert!(!stale(&v, "e"));
+        crate::commands::objects::upsert_object_core(&v.conn, &push("n", 200, shown, None, sent(None))).unwrap();
+        assert_eq!((row(&v, "n").0.as_str(), original_text(&v, "n")), (shown, None));
     }
 
     fn original_text(v: &TestVault, id: &str) -> Option<String> {

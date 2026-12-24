@@ -949,7 +949,7 @@ pub(crate) fn set_transcript_view_core(conn: &Connection, id: &str, view: &str, 
     let Some((content, kept, original)) = row else {
         return Err("only an edited voice memo has an edit and an original to choose between".to_string());
     };
-    if original.as_deref().and_then(crate::ai::romanize::TranscriptOriginal::parse).is_none() {
+    if !original.as_deref().and_then(crate::ai::romanize::TranscriptOriginal::parse).is_some_and(|o| crate::ai::romanize::has_devanagari(&o.text)) {
         return Err("this memo has no original to show".to_string());
     }
     let kept = kept.unwrap_or_else(|| crate::jobs::doc_paragraphs(content.as_deref().unwrap_or("")).join("\n"));
@@ -1220,11 +1220,12 @@ pub(crate) fn incoming_original(conn: &Connection, input: &IncomingObject) -> Re
             .filter(|s| !s.is_empty())
             .or_else(|| same.and_then(|s| s.segments.clone()))
             .or_else(|| o.segments.clone());
-        if let Some(t) = TranscriptOriginal::of(&o.text, segments) {
-            let column = TranscriptOriginal { spellings, clean, ..t }.column()?;
+        // v0.40: `parse` decides what is an original, as it will when the column is read back.
+        let column = TranscriptOriginal { text: o.text.clone(), segments: segments.filter(|s| !s.is_empty()), spellings, clean }.column()?;
+        if TranscriptOriginal::parse(&column).is_some() {
             return Ok(IncomingOriginal { column: Some(column.clone()), stale: false, supplied: Some(column) });
         }
-        // An "original" with no Devanagari is no original: read like `null` below.
+        // An "original" with no Devanagari and no clean version is no original: read like `null` below.
     }
     let Some(stored) = stored else { return Ok(none) };
     if pushed_stale {

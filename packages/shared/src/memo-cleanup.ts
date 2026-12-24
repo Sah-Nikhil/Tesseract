@@ -2,7 +2,7 @@
  * v0.40 (the user's decisions of 2026-12-23): how much a Hindi memo the desktop transcribes is cleaned
  * up. The rules are the desktop's (`ai::cleanup`, `memo_cleanup`); this is what both apps say about it.
  */
-import { cleanVersion, hasDevanagari, shownTranscript, type HindiScript } from './hindi-script';
+import { cleanVersion, shownTranscript, type HindiScript } from './hindi-script';
 import type { TranscriptOriginal } from './schema';
 
 export type MemoCleanup = 'fast' | 'balanced' | 'accurate';
@@ -34,7 +34,7 @@ export function heardTranscript(
   script: HindiScript,
   transcriptBy: string | null | undefined,
 ): string | null {
-  if (!original || transcriptBy === 'user' || !hasDevanagari(original.text) || !cleanVersion(original)) return null;
+  if (!original || transcriptBy === 'user' || !cleanVersion(original)) return null;
   const heard = shownTranscript({ ...original, clean: null }, script).text;
   return heard === shownTranscript(original, script).text ? null : heard;
 }

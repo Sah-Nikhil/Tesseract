@@ -399,6 +399,7 @@ export async function transcribeAudio(
     audioCtx: run.audioCtx,
     segments: run.segments,
     ...(run.partial ? { incomplete: true } : {}),
+    ...(model.candidate.writesPunctuation === false ? { unpunctuated: true } : {}),
     // v0.37: which model wrote it, so the pipeline can report the first saved transcript of a
     // newly active model (`reportSpeechTranscribed`), which lets the previous model's file go.
     modelId: model.candidate.id,

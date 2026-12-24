@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import gold from '../packages/shared/romanize/gold.json';
 import loanGold from '../packages/shared/romanize/gold-loanwords.json';
 import learnCaseFile from '../packages/shared/romanize/learn-cases.json';
+import cleanupCases from '../packages/shared/romanize/cleanup-cases.json';
+import { cleanUpTranscript, grammarKey, stopImpossible } from '../packages/shared/src/cleanup';
 import {
   capitalizeFirstLetter,
   classifyCorrection,
@@ -25,6 +27,9 @@ export const PARITY_PATH = join(import.meta.dir, '..', 'packages', 'shared', 'ro
 /** Round 3: the memo-level rules both copies must share — the shown transcript (capital,
  *  overrides, lines), learning from a hand edit, and `represents`. */
 export const MEMO_PARITY_PATH = join(import.meta.dir, '..', 'packages', 'shared', 'romanize', 'romanize-memo-parity.json');
+
+/** v0.40: the memo clean-up's rules (`cleanup.ts`, `ai::cleanup`). */
+export const CLEANUP_PARITY_PATH = join(import.meta.dir, '..', 'packages', 'shared', 'romanize', 'cleanup-parity.json');
 
 /** Inputs beyond the gold set: the shapes a transcript can take. */
 export const EDGE_CASES: string[] = [
@@ -117,7 +122,8 @@ export const ROMANIZER_GOLD_HASH: Record<number, string> = {
   // 8 (v0.37.2): misheard forms of ChatGPT; pinned by an edge case, no gold-set sentence changes.
   8: 'dcca4f5c8dd062935e960e631f7bbc824b9c956a22ed41e39a3113e365a1b965',
   // 9 (v0.40): numbers in digits, places and months in their English spelling.
-  9: '196459771245be13e7799b977ff7baf4118f68c48bcb01374a8ad7be70bf3130',
+  // The memo shown for an English original with a clean version is in this hash too (v0.40 had not shipped).
+  9: 'a381bb5b4810d428824acf9d810168045349763e7e21c50bf985374df28f6261',
 };
 
 export function goldOutputsHash(): string {
@@ -175,6 +181,12 @@ export function memoParity() {
     { text: 'chat gpt खोलो', segments: null, clean: { words: ['ChatGPT', '', 'खोलो।'] } },
     { text: 'मैं कल जाऊंगा', segments: null, clean: { words: ['मैं', 'कल।'] } },
     { text: 'मैं कल', segments: null, clean: { words: ['', ''] } },
+    // v0.40: an English memo from the phone: the same in either script, capitals included.
+    {
+      text: 'we met at the office it was good i think',
+      segments: [seg(0, 900, 'we met at the office'), seg(1900, 3000, 'it was good i think')],
+      clean: { words: ['we', 'met', 'at', 'the', 'office.', 'it', 'was', 'good', 'I', 'think.'] },
+    },
   ];
   const shown = originals.flatMap((original) =>
     (['latin', 'devanagari'] as const).flatMap((script) =>
@@ -272,6 +284,57 @@ export function memoParity() {
   return { shown, learn, represents, classify, suggestions, pinned, pinnedRepresents, capitals };
 }
 
+/** One of `cleanup-cases.json`'s memos as its words, and where its pauses are: how many words come before
+ *  each, and whether a sentence ends there. */
+export function cleanupMemo(line: string): { lang: string; words: string[]; pauses: { at: number; ends: boolean }[] } {
+  const words: string[] = [];
+  const pauses: { at: number; ends: boolean }[] = [];
+  for (const t of line.slice(4).split(' ')) {
+    if (t === '|' || t === '/') pauses.push({ at: words.length, ends: t === '|' });
+    else {
+      words.push(t.replace(/,$/, ''));
+      if (t.endsWith(',')) pauses.push({ at: words.length, ends: false });
+    }
+  }
+  return { lang: line.slice(0, 2), words, pauses };
+}
+
+/** Timed lines of `words` with a second of silence at each of `at`. */
+export function linesPausedAt(words: readonly string[], at: readonly number[]) {
+  const cuts = [0, ...at, words.length];
+  return cuts.slice(1).map((end, k) => seg(k * 3000, k * 3000 + 2000, words.slice(cuts[k], end).join(' ')));
+}
+
+/** v0.40: every written memo, its thinking pauses alone, and the shapes a transcript can take. */
+export function cleanupParity() {
+  const memos = (cleanupCases as { memos: string[] }).memos.map(cleanupMemo);
+  const inputs = [
+    ...memos.map((m) => ({ text: m.words.join(' '), segments: linesPausedAt(m.words, m.pauses.map((p) => p.at)) })),
+    ...memos.map((m) => ({ text: m.words.join(' '), segments: linesPausedAt(m.words, m.pauses.filter((p) => !p.ends).map((p) => p.at)) })),
+    { text: 'i’m in delhi and i think chat gpt is good', segments: null },
+    { text: "i phone करूंगा a i और i i t की बात i'll see i pad i'd i'dd", segments: null },
+    { text: '(delhi), chat gpt, और "goa". let’s go a little', segments: null },
+    // Lines of other words, a mark already there, a line too short a pause, an empty line.
+    { text: 'ठीक है अब चलो', segments: [seg(0, 1000, 'ठीक है'), seg(5000, 6000, 'चलो')] },
+    { text: 'मैं घर जाऊंगा। मैं कल आऊंगा मैं परसों जाऊंगा', segments: [seg(0, 900, 'मैं घर जाऊंगा।'), seg(1700, 2500, 'मैं कल आऊंगा'), seg(3200, 4000, 'मैं परसों जाऊंगा')] },
+    { text: 'मैं कल आऊंगा मैं परसों जाऊंगा', segments: [seg(0, 900, 'मैं कल आऊंगा'), seg(1599, 2500, 'मैं परसों जाऊंगा')] },
+    { text: 'मैं कल आऊंगा मैं परसों जाऊंगा', segments: [seg(0, 900, 'मैं कल आऊंगा'), seg(1600, 1700, ''), seg(2500, 3500, 'मैं परसों जाऊंगा')] },
+    { text: '  ', segments: null },
+  ];
+  const clean = inputs.map((i) => ({ ...i, words: cleanUpTranscript(i.text, i.segments)?.words ?? null }));
+  const impossible = memos.flatMap((m) =>
+    m.pauses.map(({ at }) => {
+      const [before, after] = [m.words.slice(0, at).map(grammarKey), m.words.slice(at).map(grammarKey)];
+      return { before: before.join(' '), after: after.join(' '), output: stopImpossible(before, after) };
+    }),
+  );
+  return { clean, impossible };
+}
+
+export function cleanupParityJson(): string {
+  return JSON.stringify(cleanupParity()) + '\n';
+}
+
 export function memoParityJson(): string {
   return JSON.stringify(memoParity(), null, 1) + '\n';
 }
@@ -284,6 +347,7 @@ if (import.meta.main) {
   for (const [path, next] of [
     [PARITY_PATH, parityJson()],
     [MEMO_PARITY_PATH, memoParityJson()],
+    [CLEANUP_PARITY_PATH, cleanupParityJson()],
   ] as const) {
     if (process.argv.includes('--check')) {
       const now = readFileSync(path, 'utf8').replace(/\r\n/g, '\n');

@@ -482,6 +482,14 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   Existing setups keep their model until the user applies setup or takes a suggestion (next bullets).
   The file is `packages/shared/ai-setup/sravaani-1.5.json`, which the desktop downloads too: change
   the pin only there. The extract test fails on a file whose weights were not measured.
+- **SraVaani writes no full stops and no capitals; the phone adds the safe ones** (v0.40, ADR-0062 amended
+  2026-12-24, `packages/shared/src/cleanup.ts`). The candidate says so (`writesPunctuation: false`), never a model's
+  name; Whisper and Nemotron are left alone, and so is a memo that may be in a language other than Hindi or
+  English. **A pause alone never ends a sentence** (`sentenceEndsAt`): in doubt there is no full stop, because one
+  at a thinking pause is far worse than a missing one. The rules and lists are the desktop's too: after changing
+  either, run `bun run romanize:parity`, and keep the written pauses in `cleanup-cases.json` at zero wrong ones.
+  An English memo then has a `transcript_original` as well (its words as heard), so "has an original" no longer
+  means Hindi: ask `hasDevanagari` before offering anything about the Hindi script.
 - **Wait is ranked on the cohort self-tuning measures**: lab speech clips of 15 s or more
   (`computeRtfFull`), per language where measured (`computeRtfFullByLanguage`; a language set is
   the mean of its languages), so the memo correction compares like with like. Every row is

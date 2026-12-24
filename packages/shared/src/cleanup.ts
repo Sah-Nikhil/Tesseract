@@ -1,0 +1,243 @@
+/**
+ * v0.40 (ADR-0062): full stops, names and "I" for a transcript whose engine writes none (SraVaani).
+ *
+ * The user's rule of 2026-12-24: a wrong full stop is far worse than a missing one. People pause to
+ * think, so **a pause alone never ends a sentence**: the grammar on both sides of it must say so, and
+ * in doubt there is no stop (`sentenceEndsAt`). The lists and their reasons are in
+ * `packages/shared/romanize/hi-cleanup.json`; `ai::cleanup` on the desktop is the same rules, and
+ * `cleanup-parity.json` pins the output both must produce (`bun run romanize:parity`).
+ *
+ * The words as heard are never changed. A clean version is one entry per word of them, kept in the
+ * memo's `transcript_original.clean`, so its lines keep their times and "As heard" still works.
+ */
+import rules from '../romanize/hi-cleanup.json';
+import places from '../romanize/hi-places.json';
+import { normalizeDevanagari } from './devanagari';
+import type { TranscriptSegment } from './schema';
+
+/** A pause this long may end a sentence; the engines' lines break at the same one (`kPauseMs`). */
+const PAUSE_MS = 700;
+/** How far after a pause the next sentence's verb is looked for. */
+const VERB_REACH = 14;
+
+const LETTER = /[\p{Alphabetic}\p{N}\u0900-\u0963\u0971-\u097F]/u;
+
+/** A word for comparing: lower case, letters, signs and digits only. */
+export function cleanupKey(word: string): string {
+  return [...normalizeDevanagari(word)].filter((c) => LETTER.test(c)).join('').toLowerCase();
+}
+
+/** The same, with its apostrophes ("we're" is not "were") and one nasal sign (चूँकि is चूंकि). */
+export function grammarKey(word: string): string {
+  const plain = normalizeDevanagari(word).replace(/\u2019/g, "'").replace(/\u0901/g, '\u0902');
+  return [...plain].filter((c) => c === "'" || LETTER.test(c)).join('').toLowerCase();
+}
+
+/** Each list of `stops` as a set of words and pairs of words. */
+const lists = <K extends string>(o: Record<K, readonly string[]>) =>
+  Object.fromEntries(
+    Object.entries<readonly string[]>(o).map(([k, v]) => [k, new Set(v.map((w) => w.split(' ').map(grammarKey).join(' ')))]),
+  ) as unknown as Record<K, ReadonlySet<string>>;
+const HI = lists(rules.stops.hi);
+const EN = lists(rules.stops.en);
+const NOT_SPEAKER = new Set(rules.notSpeaker);
+const NAMES = new Map<string, string>([
+  ...Object.values(places.places as Record<string, string>).map((n) => [cleanupKey(n), n] as const),
+  ...rules.names.map((n) => [cleanupKey(n), n] as const),
+]);
+
+/** `findLastIndex`, which the apps' TypeScript target does not have yet. */
+function lastIndex<T>(list: readonly T[], is: (item: T, i: number) => boolean): number {
+  for (let i = list.length - 1; i >= 0; i--) if (is(list[i], i)) return i;
+  return -1;
+}
+
+const isDevanagari = (c: string | undefined) => c !== undefined && c >= '\u0900' && c <= '\u097F';
+const isHindi = (key: string) => isDevanagari(key[0]);
+const isAscii = (w: string) => /^[\x00-\x7F]*$/.test(w);
+const endsWithMark = (w: string) => /[.?!।॥…,;:]$/.test(w);
+const stopped = (w: string) => `${w}${isDevanagari(w[w.length - 1]) ? '।' : '.'}`;
+
+/** The word at `i`, or it and the next one, is in the list (which holds words and pairs). */
+const listed = (list: ReadonlySet<string>, words: readonly string[], i: number) =>
+  list.has(words[i]) || list.has(`${words[i]} ${words[i + 1]}`);
+
+/** है, था, चाहिए, and the future: जाऊंगा, आएगी, करेंगे, मिलोगे. */
+const hindiFinal = (w: string) => HI.finals.has(w) || /[\u0902ेएोओ](?:गा|गी|गे)$/.test(w);
+const hindiVerb = (w: string) => hindiFinal(w) || HI.past.has(w) || HI.verbs.has(w);
+
+/** Where the last word that opens a clause is, unless the clause before it was already complete ("ये वो
+ *  किताब है जो मुझे चाहिए"). "जब" and "अगर" open the next sentence as easily, so they always wait. */
+function waitingOpener(before: readonly string[]): number {
+  const at = lastIndex(before, (_, i) => listed(HI.openers, before, i));
+  return at > 0 && hindiFinal(before[at - 1]) && !listed(HI.ifs, before, at) ? -1 : at;
+}
+
+function hindiEnd(before: readonly string[], next: string): boolean {
+  const n = before.length;
+  if (n < 3 || !(hindiFinal(before[n - 1]) || HI.past.has(before[n - 1])) || HI.pointing.has(before[n - 2])) return false;
+  for (let i = Math.max(0, n - 5); i < n; i++) if (listed(HI.frames, before, i)) return false;
+  // "जो किताब मेज पर रखी है" and "अगर बारिश होती है" still wait for their other half.
+  const opener = waitingOpener(before);
+  if (opener < 0) return true;
+  const rest = before.slice(opener + 1);
+  const answered = rest.some((w) => HI.answers.has(w));
+  return rest.filter(hindiFinal).length >= 2 && (answered || !HI.third.has(next));
+}
+
+const englishVerb = (words: readonly string[], i: number) =>
+  EN.verbs.has(words[i]) || words[i].endsWith('ed') || (i > 0 && EN.starters.has(words[i - 1]));
+
+function englishEnd(before: readonly string[], after: readonly string[]): boolean {
+  const n = before.length;
+  if (n < 4 || before.some(isHindi) || EN.never.has(before[n - 1]) || EN.verbs.has(before[n - 1])) return false;
+  if (before.slice(-3).some((w) => EN.frames.has(w))) return false;
+  const verb = before.findIndex((_, i) => englishVerb(before, i));
+  if (verb < 0 || verb === n - 1) return false;
+  // "when i get home" waits for its other half; "the app crashes when i upload a photo" does not.
+  const opener = before.findIndex((w) => EN.openers.has(w));
+  if (opener >= 0 && (opener < verb || !before.some((_, i) => i > opener + 1 && englishVerb(before, i)))) return false;
+  if (listed(EN.resets, after, 0)) return true;
+  // "the file | you sent me": a clause can hang on this noun, unless the next one has its own object.
+  if (!before.slice(-4).some((w) => EN.heads.has(w))) return true;
+  return EN.filled.has(after[2]) || (EN.be.has(after[1]) && !['i', 'we', 'you'].includes(after[0]) && !after[2].endsWith('ing'));
+}
+
+function starts(after: readonly string[]): boolean {
+  if (after.length < 3) return false;
+  // "राहुल ने बताया": a doer opens a sentence too, but not "जिसने" or "और राहुल ने".
+  const doer = (after[1] === 'ने' || after[2] === 'ने') && !HI.openers.has(after[0]) && !HI.waits.has(after[0]);
+  if (doer || listed(HI.starters, after, 0)) return after.slice(1, VERB_REACH).some(hindiVerb);
+  if (listed(EN.resets, after, 0) || EN.starters.has(`${after[0]} ${after[1]}`)) return true;
+  if (!EN.starters.has(after[0])) return false;
+  // "surely i will | she said": who said it, not a new sentence.
+  if (after[0] !== 'i' && EN.said.has(after[1])) return false;
+  if (after[0] === 'there') return EN.be.has(after[1]);
+  return after[0].includes("'") || ['please', 'lets', 'im', 'ive'].includes(after[0]) || EN.pronouns.has(after[0]) || EN.verbs.has(after[1]);
+}
+
+/** Whether a sentence ends between `before` (the words since the last full stop) and `after` (the
+ *  words up to the next pause), given that there is a pause between them. Both as `grammarKey`s. */
+export function sentenceEndsAt(before: readonly string[], after: readonly string[]): boolean {
+  // "it … it was": the same word again is someone starting over.
+  if (before.length === 0 || before[before.length - 1] === after[0] || !starts(after)) return false;
+  return isHindi(before[before.length - 1]) ? hindiEnd(before, after[0]) : englishEnd(before, after);
+}
+
+/** Whether a full stop cannot stand between these words, wherever it came from (the desktop's AI model
+ *  puts its own): the sentence visibly goes on. */
+export function stopImpossible(before: readonly string[], after: readonly string[]): boolean {
+  const n = before.length;
+  if (n === 0 || after.length === 0) return false;
+  const last = before[n - 1];
+  if (HI.waits.has(after[0]) || HI.links.has(last) || EN.links.has(last)) return true;
+  if (!isHindi(last)) return false;
+  // "problem ये है | …", "मुझे लगता है | ये ठीक है".
+  if (hindiFinal(last) && HI.pointing.has(before[n - 2])) return true;
+  if (hindiFinal(last) && [2, 3].some((k) => n >= k && listed(HI.frames, before, n - k))) return true;
+  const opener = waitingOpener(before);
+  if (opener < 0) return false;
+  const rest = before.slice(opener + 1);
+  return rest.filter(hindiVerb).length < 2 && !rest.some((w) => HI.answers.has(w));
+}
+
+/** The listed name two neighbouring words spell, when it has a capital where the second begins
+ *  ("chat gpt" → ChatGPT). Never a place: "let's go a little" is not Goa. */
+function twoWordName(first: string, second: string): string | null {
+  const a = cleanupKey(first);
+  const b = cleanupKey(second);
+  if (a.length < 2 || b === '' || !isAscii(first) || !isAscii(second) || endsWithMark(first)) return null;
+  const name = NAMES.get(a + b);
+  return name && isAscii(name) && /^[A-Z]/.test(name.slice(a.length)) ? name : null;
+}
+
+/** `name` in place of the letters of `word`, which keeps its brackets, quotes and marks. */
+function renamed(word: string, name: string): string {
+  const chars = [...word];
+  const first = chars.findIndex((c) => LETTER.test(c));
+  const last = lastIndex(chars, (c) => LETTER.test(c));
+  return first < 0 ? name + word : chars.slice(0, first).join('') + name + chars.slice(last + 1).join('');
+}
+
+/** "i" and "i'm" are the speaker; the i of "i phone" or of a spelled-out "a i" is not. */
+function speaker(words: readonly string[], i: number): string | null {
+  const w = words[i];
+  if (/^i['’](?:m|ll|ve|d)$/.test(w)) return `I${w.slice(1)}`;
+  if (w !== 'i') return null;
+  const lone = (x: string | undefined) => x !== undefined && /^[b-hj-z]$|^a$/i.test(x);
+  const next = words[i + 1];
+  if (next === 'i') return speaker(words, i + 1);
+  if (lone(words[i - 1]) || (lone(next) && next !== 'a') || (next !== undefined && NOT_SPEAKER.has(next))) return null;
+  return 'I';
+}
+
+const splitWords = (t: string) => t.split(/\s+/).filter(Boolean);
+
+/**
+ * The clean version of what an engine that writes no punctuation heard: one entry per word of `text`,
+ * '' for one that joined its neighbour ("chat gpt"). `segments` are the engine's timed lines of the
+ * same words; without them there are no pauses, and only the memo's end gets a full stop. The capital
+ * after a full stop is added where the transcript is shown (`capitalizeSentences`). `complete` false: the
+ * engine stopped early, so the last word ends nothing. Null: no words.
+ */
+export function cleanUpTranscript(
+  text: string,
+  segments: readonly TranscriptSegment[] | null | undefined,
+  complete = true,
+): { words: string[] } | null {
+  const heard = splitWords(text);
+  if (heard.length === 0) return null;
+  const words = [...heard];
+  for (let i = 0; i < words.length; i++) {
+    const pair = i + 1 < words.length ? twoWordName(words[i], words[i + 1]) : null;
+    if (pair) {
+      words[i] = renamed(words[i + 1], pair);
+      words[++i] = '';
+      continue;
+    }
+    const name = isAscii(words[i]) ? NAMES.get(cleanupKey(words[i])) : undefined;
+    if (name && !name.includes(' ')) words[i] = renamed(words[i], name);
+    else words[i] = speaker(heard, i) ?? words[i];
+  }
+  for (const at of stopsAt(heard, segments ?? [])) {
+    const last = lastIndex(words, (w, i) => i < at && w !== '');
+    if (last >= 0 && !endsWithMark(words[last])) words[last] = stopped(words[last]);
+  }
+  const end = lastIndex(words, (w) => w !== '');
+  if (complete && !endsWithMark(words[end])) words[end] = stopped(words[end]);
+  return { words };
+}
+
+/** How many words come before each full stop the pauses between `segments` allow. */
+function stopsAt(words: readonly string[], segments: readonly TranscriptSegment[]): number[] {
+  const counts = segments.map((s) => splitWords(s.text).length);
+  // Lines that are not these words can't say where they pause.
+  if (counts.reduce((a, b) => a + b, 0) !== words.length) return [];
+  const pauses: number[] = [];
+  let at = 0;
+  for (let k = 0; k + 1 < segments.length; k++) {
+    at += counts[k];
+    if (at > 0 && at < words.length && segments[k + 1].startMs - segments[k].endMs >= PAUSE_MS && pauses[pauses.length - 1] !== at) pauses.push(at);
+  }
+  const keyed = words.map(grammarKey);
+  const out: number[] = [];
+  let from = 0;
+  pauses.forEach((p, k) => {
+    from = Math.max(from, lastIndex(words, (w, i) => i < p - 1 && /[.?!।॥]$/.test(w)) + 1);
+    if (!sentenceEndsAt(keyed.slice(from, p), keyed.slice(p, pauses[k + 1]))) return;
+    out.push(p);
+    from = p;
+  });
+  return out;
+}
+
+/** What the phone's transcribe step keeps beside the words of an engine that writes no punctuation. The
+ *  rules know Hindi and English; a memo that may be in another language stays as it was heard. */
+export function phoneCleanVersion(
+  text: string,
+  segments: readonly TranscriptSegment[],
+  memo: { languages: readonly string[]; complete: boolean },
+): { words: string[] } | null {
+  if (!memo.languages.every((l) => l === 'hi' || l === 'en')) return null;
+  return cleanUpTranscript(text, segments, memo.complete);
+}

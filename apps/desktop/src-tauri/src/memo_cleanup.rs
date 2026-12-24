@@ -237,8 +237,8 @@ mod tests {
         let lines = [line("umm मैं मैं कल आऊंगा", 0, 2000), line("ठीक है", 4000, 5000)];
         for (id, level, want, waits) in [
             ("f", CleanupLevel::Fast, "Umm main main kal aaunga theek hai", false),
-            ("b", CleanupLevel::Balanced, "Umm main main kal aaunga. Theek hai.", false),
-            ("a", CleanupLevel::Accurate, "Main main kal aaunga. Theek hai.", true),
+            ("b", CleanupLevel::Balanced, "Umm main main kal aaunga theek hai.", false),
+            ("a", CleanupLevel::Accurate, "Main main kal aaunga theek hai.", true),
         ] {
             memo(&v, id);
             write_cleaned_transcript(&v.conn, id, HEARD, Some(&lines), level, 10).unwrap();
