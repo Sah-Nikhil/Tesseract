@@ -125,7 +125,7 @@ test("Insights — a pair beside an open Inspector", async ({ page }) => {
   await open(page);
   await rail(page, "Insights");
   await ready(page, "These two look alike");
-  await page.getByRole("button", { name: "Next suggestion" }).click();
+  await page.keyboard.press("ArrowRight");
   await page.getByRole("button", { name: "llama.cpp server flags", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Inspector" })).toBeVisible();
   await page.waitForTimeout(700);

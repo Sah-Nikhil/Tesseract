@@ -195,6 +195,12 @@ async function seed(page: Page, counts: Counts, opts: { failures?: number; waiti
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const current = (page: Page) => page.locator("[data-insight]").first();
 const on = (page: Page, id: string) => expect(current(page)).toHaveAttribute("data-insight", id);
+/** The Right key, from nowhere in particular: the way on that is there with and without the list. */
+const goOn = async (page: Page) => {
+  await current(page).waitFor();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("ArrowRight");
+};
 const answers = (page: Page) => page.evaluate(() => (window as SeedWindow).__answers!);
 const work = (page: Page) => page.getByRole("complementary", { name: "Background work" });
 /** The fade is over and every name has loaded. */
@@ -248,7 +254,7 @@ for (const theme of ["dark", "light"] as const) {
       for (const shot of ["pictures", "connection", "folder-tag", "twin-tags", "import"]) {
         await settled(page);
         await page.screenshot({ path: `${SHOTS}/insights-${shot}-${theme}.png` });
-        await button(page, "Next suggestion").click();
+        await goOn(page);
       }
       await on(page, "duplicate-100");
     });
@@ -371,6 +377,7 @@ for (const { name, counts, press, sent } of ANSWERS) {
 }
 
 test("v0_40_4 the arrows go through them without answering, and come round at either end", async ({ page }) => {
+  await page.setViewportSize({ width: 860, height: 720 }); // no room for the list
   await seed(page, { duplicate: 2, related: 1 });
   await on(page, "duplicate-0");
   await button(page, "Next suggestion").click();
@@ -430,7 +437,7 @@ test("v0_40_4 after an answer the next one is there, and a second Enter does not
   await page.keyboard.press("Tab");
   await expect(page.locator("[data-insight=duplicate-1] button").first()).toBeFocused();
   // The last in the list gives way to the first.
-  await button(page, "Next suggestion").click();
+  await goOn(page);
   await on(page, "duplicate-2");
   await button(page, "Link them").click();
   await on(page, "duplicate-1");
@@ -460,13 +467,13 @@ test("v0_40_4 an answer that fails brings that pair back and says so, even the l
   await page.evaluate(() => {
     (window as SeedWindow).__failAnswers = true;
   });
-  await button(page, "Next suggestion").click();
+  await goOn(page);
   await on(page, "duplicate-1");
   await button(page, "Link them").click();
   await expect(page.getByRole("alert")).toHaveText("Couldn't apply — try again.");
   await on(page, "duplicate-1");
   // It belongs to that pair only.
-  await button(page, "Next suggestion").click();
+  await goOn(page);
   await on(page, "duplicate-0");
   await expect(page.getByRole("alert")).toHaveCount(0);
 
@@ -678,9 +685,9 @@ test("v0_40_4 from an Object's Inspector, only what is about that Object", async
   await page.getByRole("button", { name: "Suggestions available" }).click();
   // Two of the fixture's five: a pair, and the folder it was imported into.
   await on(page, "ins-duplicate");
-  await button(page, "Next suggestion").click();
+  await goOn(page);
   await on(page, "ins-import-placement");
-  await button(page, "Next suggestion").click();
+  await goOn(page);
   await on(page, "ins-duplicate");
   await button(page, "Not the same").click();
   await button(page, "Let Sync decide").click();
@@ -694,4 +701,38 @@ test("v0_40_4 the Inbox's failed pill opens Insights with Background work alread
   await open(page);
   await page.locator(".board-pill-dock").getByText(/failed/).click();
   await expect(page.getByRole("heading", { name: "Background work" })).toBeVisible();
+});
+
+test("v0_40_4 the list names everything, shows the start of every kind, and picks what is on the right", async ({ page }) => {
+  await seed(page, MANY);
+  await settled(page);
+  const list = page.getByRole("navigation", { name: "Suggestions" });
+  for (const kind of ["Look-alikes", "Connections", "Tags", "Imports"]) {
+    await expect(list.getByRole("heading", { name: kind })).toBeInViewport();
+  }
+  await expect(list.locator("[data-row]")).toHaveCount(4 + 4 + 4 + 1);
+  await expect(button(page, "Next suggestion")).toHaveCount(0);
+
+  await list.locator("[data-row=collection_tag-1]").click();
+  await on(page, "collection_tag-1");
+  await expect(list.locator("[aria-current=true]")).toHaveAttribute("data-row", "collection_tag-1");
+  await page.keyboard.press("ArrowUp");
+  await on(page, "collection_tag-0");
+  await expect(list.locator("[data-row=collection_tag-0]")).toBeFocused();
+
+  await list.getByRole("region", { name: "Look-alikes" }).getByRole("button", { name: "Show more" }).click();
+  await expect(list.getByRole("region", { name: "Look-alikes" }).locator("[data-row]")).toHaveCount(30);
+  expect(await answers(page)).toEqual([]);
+
+  // Answering takes the row away and goes on to the next.
+  await list.locator("[data-row=duplicate-2]").click();
+  await button(page, "Not the same").click();
+  await on(page, "duplicate-3");
+  await expect(list.locator("[data-row=duplicate-2]")).toHaveCount(0);
+});
+
+test("v0_40_4 the list steps aside for one suggestion, and in a narrow window", async ({ page }) => {
+  await seed(page, { duplicate: 1 });
+  await on(page, "duplicate-0");
+  await expect(page.getByRole("navigation", { name: "Suggestions" })).toHaveCount(0);
 });

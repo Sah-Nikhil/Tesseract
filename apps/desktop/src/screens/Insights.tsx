@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Insight } from "@tesseract/shared";
 import { AnimatedInspector } from "../components/Inspector";
 import { BackgroundWorkPanel } from "../components/BackgroundWorkPanel";
 import { EmptyFeedReason } from "../components/insights/EmptyFeedReason";
+import { SuggestionList } from "../components/insights/SuggestionList";
 import { SuggestionView } from "../components/insights/SuggestionView";
 import { WorkStatus } from "../components/insights/WorkStatus";
 import * as api from "../lib/api";
@@ -12,16 +13,22 @@ import { useInsights } from "../lib/queries";
 import { THREE_COLUMNS_MIN, useNarrow } from "../lib/useNarrow";
 import { cn } from "../lib/utils";
 
+/** The narrowest place for the list and a pair side by side: the list's 256 px and two readable cards. */
+const LIST_AND_PAIR_MIN = 840;
+
 /**
- * v0.40.4: the suggestions, one at a time. The list before it ("the outside") is still being
- * designed, so for now this goes through every suggestion there is, kind by kind.
+ * v0.40.4: the suggestions by name on the left, one of them on the right. Where there is no room for
+ * the list, or only one suggestion, the pair is alone, with arrows to the others.
  */
 function Feed({
   filterObjectId,
+  status,
   onOpenObject,
   onShowWork,
 }: {
   filterObjectId: string | null;
+  /** What the background work is doing, in the pair's top right corner. */
+  status: ReactNode;
   onOpenObject: (id: string) => void;
   onShowWork: () => void;
 }) {
@@ -48,6 +55,7 @@ function Feed({
 
   // Answering the last one, or its answer failing, swaps the whole view, and the keyboard with it.
   const rootRef = useRef<HTMLDivElement>(null);
+  const noRoom = useNarrow(rootRef, LIST_AND_PAIR_MIN);
   const answeredHere = useRef(false);
   const empty = place === null;
   useLayoutEffect(() => {
@@ -72,21 +80,44 @@ function Feed({
 
   const step = (by: 1 | -1) => () => place && setAt(stepIn(insights, place.index, by));
   const several = insights.length > 1;
+  const listed = several && !noRoom;
 
   return (
-    <div ref={rootRef} className="flex flex-1 flex-col">
+    <div ref={rootRef} className="flex h-full min-w-0 flex-1">
+      {place && listed && (
+        <SuggestionList
+          insights={insights}
+          currentId={place.id}
+          onPick={(id) => setAt({ id, index: insights.findIndex((i) => i.id === id) })}
+        />
+      )}
+      <Pane status={status}>
       {place ? (
         <SuggestionView
           insight={insights[place.index]}
           failed={failedId === place.id}
           onPrevious={several ? step(-1) : undefined}
           onNext={several ? step(1) : undefined}
+          arrows={!listed}
           onAnswered={(insight, sent) => void answered(insight, sent)}
           onOpenObject={onOpenObject}
         />
       ) : (
         <EmptyFeedReason filtered={filterObjectId !== null} onShowWork={onShowWork} />
       )}
+      </Pane>
+    </div>
+  );
+}
+
+/** The part that shows one suggestion, or says why there is none. */
+function Pane({ status, children }: { status: ReactNode; children: ReactNode }) {
+  return (
+    <div className="min-w-0 flex-1 overflow-y-auto px-6 pt-7 pb-6">
+      <div className="mx-auto flex min-h-full max-w-212 flex-col">
+        <div className="flex min-h-5 shrink-0 justify-end">{status}</div>
+        {children}
+      </div>
     </div>
   );
 }
@@ -122,33 +153,33 @@ export default function Insights({
     statusRef.current?.focus();
   };
 
+  const status = <WorkStatus buttonRef={statusRef} open={workOpen} onToggle={workOpen ? closeWork : showWork} />;
+
   return (
     <div ref={rootRef} className="relative flex h-full">
-      <div className="min-w-0 flex-1 overflow-y-auto px-6 pt-7 pb-6">
-        <div className="mx-auto flex min-h-full max-w-212 flex-col">
-          {/* The screen has no visible title; this names it for a screen reader. */}
-          <h1 className="sr-only">Insights</h1>
-          <div className="flex min-h-5 shrink-0 justify-end">
-            <WorkStatus buttonRef={statusRef} open={workOpen} onToggle={workOpen ? closeWork : showWork} />
+      {/* The screen has no visible title; this names it for a screen reader. */}
+      <h1 className="sr-only">Insights</h1>
+      {insightsQ.isPending ? (
+        <Pane status={status}>
+          <div className="my-auto pb-12 text-center text-base text-muted-foreground">Loading…</div>
+        </Pane>
+      ) : insightsQ.isError && !insightsQ.data ? (
+        // Not `EmptyFeedReason`: that would call a feed that never loaded an empty one.
+        <Pane status={status}>
+          <div role="alert" className="my-auto pb-12 text-center text-base text-destructive">
+            Couldn't load your suggestions — leave Insights and come back to try again.
           </div>
-          {insightsQ.isPending ? (
-            <div className="my-auto pb-12 text-center text-base text-muted-foreground">Loading…</div>
-          ) : insightsQ.isError && !insightsQ.data ? (
-            // Not `EmptyFeedReason`: that would call a feed that never loaded an empty one.
-            <div role="alert" className="my-auto pb-12 text-center text-base text-destructive">
-              Couldn't load your suggestions — leave Insights and come back to try again.
-            </div>
-          ) : (
-            // Keyed, so one Object's suggestions don't start where the whole feed was left.
-            <Feed
-              key={filterObjectId ?? "all"}
-              filterObjectId={filterObjectId}
-              onOpenObject={openObject}
-              onShowWork={showWork}
-            />
-          )}
-        </div>
-      </div>
+        </Pane>
+      ) : (
+        // Keyed, so one Object's suggestions don't start where the whole feed was left.
+        <Feed
+          key={filterObjectId ?? "all"}
+          filterObjectId={filterObjectId}
+          status={status}
+          onOpenObject={openObject}
+          onShowWork={showWork}
+        />
+      )}
       {/* v0.40.4: closed until asked for, and over the content where there is no room beside it. */}
       {workOpen && (
         <BackgroundWorkPanel

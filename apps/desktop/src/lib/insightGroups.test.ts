@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Insight, InsightKind } from "@tesseract/shared";
 
-import { inOrder, involvesObject, pairOf, placeIn, stepIn } from "./insightGroups";
+import { inOrder, involvesObject, listGroups, pairOf, placeIn, stepIn } from "./insightGroups";
 
 const make = (id: string, kind: InsightKind, payload: unknown): Insight => ({
   id,
@@ -73,4 +73,19 @@ describe("v0_40_4 which suggestions Insights shows, and in what order", () => {
     expect(stepIn(list, 2, 1)).toEqual({ id: "a", index: 0 });
     expect(stepIn(list, 0, -1)).toEqual({ id: "c", index: 2 });
   });
+});
+
+test("v0_40_4 the list has a heading per kind, one for both kinds of tag, and none that is empty", () => {
+  const groups = listGroups([
+    make("twin", "tag_duplicate", {}),
+    make("import", "import_placement", {}),
+    make("folder", "collection_tag", {}),
+    make("alike", "duplicate", { similarity: 0.9 }),
+    make("closer", "duplicate", { similarity: 0.95 }),
+  ]);
+  expect(groups.map((g) => [g.label, g.insights.map((i) => i.id)])).toEqual([
+    ["Look-alikes", ["closer", "alike"]],
+    ["Tags", ["folder", "twin"]],
+    ["Imports", ["import"]],
+  ]);
 });

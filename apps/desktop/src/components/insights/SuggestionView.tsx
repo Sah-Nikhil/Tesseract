@@ -42,6 +42,7 @@ export function SuggestionView({
   failed,
   onPrevious,
   onNext,
+  arrows = true,
   onAnswered,
   onOpenObject,
 }: {
@@ -50,6 +51,8 @@ export function SuggestionView({
   /** Left out when there is nothing to go to; both arrows go away then. */
   onPrevious?: () => void;
   onNext?: () => void;
+  /** Whether to draw the two arrows. The Left and Right keys work either way. */
+  arrows?: boolean;
   onAnswered: (insight: Insight, sent: Promise<unknown>) => void;
   onOpenObject: (id: string) => void;
 }) {
@@ -122,7 +125,9 @@ export function SuggestionView({
             </p>
           )}
         </div>
-        {onPrevious && onNext && !choosing && (
+        {/* Choosing what to merge puts a sentence here; the room for it is kept, so nothing moves. */}
+        {!choosing && !arrows && <div className="mt-4 h-7" />}
+        {arrows && onPrevious && onNext && !choosing && (
           <div className={cn("flex justify-center gap-1", failed ? "mt-2" : "mt-4")}>
             <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Previous suggestion" onClick={onPrevious}>
               <ChevronLeft />

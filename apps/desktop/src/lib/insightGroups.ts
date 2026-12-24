@@ -35,6 +35,32 @@ export function inOrder(insights: readonly Insight[]): Insight[] {
   );
 }
 
+/** The list's headings. Both kinds of Tag suggestion share one. */
+const LABELS: Partial<Record<InsightKind, string>> = {
+  duplicate: "Look-alikes",
+  relationship_suggestion: "Connections",
+  collection_tag: "Tags",
+  tag_duplicate: "Tags",
+  import_placement: "Imports",
+};
+
+export interface ListGroup {
+  label: string;
+  insights: Insight[];
+}
+
+/** The suggestions under their headings, keeping their order. A heading with nothing is left out. */
+export function listGroups(insights: readonly Insight[]): ListGroup[] {
+  const groups: ListGroup[] = [];
+  for (const insight of inOrder(insights)) {
+    const label = LABELS[insight.kind] ?? "";
+    const last = groups.at(-1);
+    if (last?.label === label) last.insights.push(insight);
+    else groups.push({ label, insights: [insight] });
+  }
+  return groups;
+}
+
 /** The Objects a suggestion compares: the two cards. Empty for the kinds that aren't a pair. */
 export function pairOf(insight: Insight): string[] {
   if (insight.kind === "duplicate") return (insight.payload as DuplicatePayload).objectIds;
