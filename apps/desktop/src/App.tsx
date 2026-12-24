@@ -106,7 +106,8 @@ export type Route =
   // Search result matched, when opened from there.
   | { kind: "memo"; memoId: string; highlight?: MatchTerm[] }
   | { kind: "folders"; view?: FoldersView } // v0.31.24: what was open, for Back
-  | { kind: "insights"; filterObjectId: string | null }
+  // `work`: arrive with Background work open, from something that says a job failed (v0.40.4).
+  | { kind: "insights"; filterObjectId: string | null; work?: boolean }
   // v0.27: `page` is optional and defaults to Appearance, so every existing
   // `reset({ kind: "settings" })` — the rail, Alt+5, the failed-jobs toast — keeps
   // behaving exactly as it did.
@@ -379,7 +380,7 @@ export default function App() {
           description: "Insights → Background work has the reason.",
           action: {
             label: "Open",
-            onClick: () => setStack([{ kind: "insights", filterObjectId: null }]),
+            onClick: () => setStack([{ kind: "insights", filterObjectId: null, work: true }]),
           },
         },
       );
@@ -416,6 +417,7 @@ export default function App() {
   // v0.13 D9: the sync-gate dialog's "Review now" and the import summary dialog's
   // "Review placements" both jump to an unfiltered Insights feed.
   const openInsights = () => push({ kind: "insights", filterObjectId: null });
+  const openBackgroundWork = () => push({ kind: "insights", filterObjectId: null, work: true });
 
   // v0.17: these PUSH rather than replace, so Back returns to the surface you came
   // from — the Inbox, a Folder, or a Custom Canvas three levels down. Previously
@@ -801,7 +803,7 @@ export default function App() {
             onOpenCanvas={openCanvas}
             onOpenMemo={openMemo}
             onOpenInsights={openInsightsFor}
-            onNavigateToInsights={openInsights}
+            onNavigateToInsights={openBackgroundWork}
             onOpenPhoneSettings={() => reset({ kind: "settings", page: "sync" })}
           />
         ) : route.kind === "memo" ? (
@@ -841,7 +843,7 @@ export default function App() {
         ) : route.kind === "settings" ? (
           <Settings onNavigateToInsights={openInsights} initialPage={route.page} />
         ) : route.kind === "insights" ? (
-          <Insights filterObjectId={route.filterObjectId} />
+          <Insights key={route.work ? "work" : "feed"} filterObjectId={route.filterObjectId} startWithWork={route.work} />
         ) : route.kind === "trash" ? (
           <Trash />
         ) : route.kind === "folders" ? (

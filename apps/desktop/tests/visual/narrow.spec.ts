@@ -17,20 +17,18 @@ const inspectCard = async (page: Page, text: string) => {
 
 const box = async (page: Page, selector: string) => (await page.locator(selector).first().boundingBox())!;
 
-test("v0_40 Insights: the Background work panel gives its room to the Inspector and comes back", async ({ page }) => {
+test("v0_40_4 Insights: Background work gives its room to the Inspector, and the pair keeps enough", async ({ page }) => {
   await open(page);
   await rail(page, "Insights");
   const panel = page.getByRole("heading", { name: "Background work" });
+  await page.getByTitle("Background work").click();
   await expect(panel).toBeVisible();
-  await page.getByRole("button", { name: /^Related notes/ }).click();
-  await page.getByRole("button", { name: /^Review .*llama\.cpp server flags/ }).click();
-  await page.getByText("llama.cpp server flags", { exact: true }).first().click();
+  // The panel lies over the second card here, not over the first.
+  await page.getByRole("button", { name: /^Cosine similarity over raw/ }).click();
+  await expect(page.getByRole("complementary", { name: "Inspector" })).toBeVisible();
   await expect(panel).toHaveCount(0);
-  // The feed's own column: a group, without the page padding around it.
-  const card = page.locator("section").filter({ has: page.getByRole("button", { name: /^Possible duplicates/ }) });
-  expect((await card.boundingBox())!.width).toBeGreaterThanOrEqual(360);
-  await page.getByTitle("Close").first().click();
-  await expect(panel).toBeVisible();
+  await page.waitForTimeout(300);
+  expect((await box(page, "[data-insight]")).width).toBeGreaterThanOrEqual(360);
 });
 
 test("v0_40 Inbox: the toolbar drops its words, keeps its names, and nothing overlaps", async ({ page }) => {

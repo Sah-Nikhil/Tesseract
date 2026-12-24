@@ -8,61 +8,47 @@ import type {
 } from "@tesseract/shared";
 
 /**
- * v0.40.4: the Insights feed as one group per kind, so that everything waiting for the user
- * fits on one screen. Fifty-three full cards in a row said the same thing over many screens of
- * scrolling. This file decides what is in a group and which rows show; `screens/Insights.tsx`
- * draws it.
+ * v0.40.4: which suggestions the Insights screen can draw, in what order, and which one is shown
+ * when the one on screen goes away. `components/insights/` draws them.
  */
 
-/** Every kind the screen can draw, in the order it is worth doing them. Imported folders come
- *  first because Sync waits for them (v0.13 D9). `collection_suggestion` never fires. */
-const KINDS = [
-  ["import_placement", "Imported folders"],
-  ["duplicate", "Possible duplicates"],
-  ["relationship_suggestion", "Related notes"],
-  ["collection_tag", "Tags from folders"],
-  ["tag_duplicate", "Duplicate tags"],
-] as const satisfies readonly (readonly [InsightKind, string])[];
-
-export type GroupKind = (typeof KINDS)[number][0];
-
-export interface InsightGroup {
-  kind: GroupKind;
-  label: string;
-  insights: Insight[];
-}
-
-/** Rows a group opens with, and how many "Show more" adds. */
-export const FIRST_ROWS = 3;
-export const MORE_ROWS = 10;
+/** Every kind the screen can draw, in order. `collection_suggestion` never fires. */
+const KINDS: readonly InsightKind[] = [
+  "duplicate",
+  "relationship_suggestion",
+  "collection_tag",
+  "tag_duplicate",
+  "import_placement",
+];
 
 /** How alike the two are, for the two kinds that compare a pair of Objects. */
-export function similarityOf(insight: Insight): number | null {
-  if (insight.kind !== "duplicate" && insight.kind !== "relationship_suggestion") return null;
+function similarityOf(insight: Insight): number {
+  if (insight.kind !== "duplicate" && insight.kind !== "relationship_suggestion") return 0;
   return (insight.payload as DuplicatePayload | RelationshipSuggestionPayload).similarity;
 }
 
-/** One group per kind that has something in it. Pairs are listed most alike first; the rest, and
- *  equally alike pairs, keep the order they came in (newest first). */
-export function groupInsights(insights: readonly Insight[]): InsightGroup[] {
-  return KINDS.map(([kind, label]) => ({
-    kind,
-    label,
-    insights: insights
-      .filter((i) => i.kind === kind)
-      .sort((a, b) => (similarityOf(b) ?? 0) - (similarityOf(a) ?? 0)),
-  })).filter((g) => g.insights.length > 0);
+/** The suggestions kind by kind. Pairs are listed most alike first; the rest, and equally alike
+ *  pairs, keep the order they came in (newest first). A kind the screen can't draw is left out. */
+export function inOrder(insights: readonly Insight[]): Insight[] {
+  return KINDS.flatMap((kind) =>
+    insights.filter((i) => i.kind === kind).sort((a, b) => similarityOf(b) - similarityOf(a)),
+  );
+}
+
+/** The Objects a suggestion compares: the two cards. Empty for the kinds that aren't a pair. */
+export function pairOf(insight: Insight): string[] {
+  if (insight.kind === "duplicate") return (insight.payload as DuplicatePayload).objectIds;
+  if (insight.kind !== "relationship_suggestion") return [];
+  const { from, to } = insight.payload as RelationshipSuggestionPayload;
+  return [from, to];
 }
 
 /** Whether a suggestion is about this Object, for the feed opened from an Object's Inspector. */
 export function involvesObject(insight: Insight, objectId: string): boolean {
   switch (insight.kind) {
     case "duplicate":
-      return (insight.payload as DuplicatePayload).objectIds.includes(objectId);
-    case "relationship_suggestion": {
-      const p = insight.payload as RelationshipSuggestionPayload;
-      return p.from === objectId || p.to === objectId;
-    }
+    case "relationship_suggestion":
+      return pairOf(insight).includes(objectId);
     case "import_placement":
     case "collection_tag":
       return (insight.payload as ImportPlacementPayload | CollectionTagPayload).objectIds.includes(objectId);
@@ -71,27 +57,23 @@ export function involvesObject(insight: Insight, objectId: string): boolean {
   }
 }
 
-/** The group that is open without being asked: the first one, and still that one when a more
- *  urgent kind arrives while the user is working in it. */
-export function defaultOpenKind(current: GroupKind | null, groups: readonly InsightGroup[]): GroupKind | null {
-  return groups.some((g) => g.kind === current) ? current : (groups[0]?.kind ?? null);
+/** The suggestion on screen, and where it is in the list. */
+export interface Place {
+  id: string;
+  index: number;
 }
 
-/** Where the keyboard goes when a suggestion has been answered and its row is gone: the row that
- *  took its place, else the one above it, else the next group's heading. */
-export type FocusTarget = { row: string } | { group: GroupKind } | null;
-
-export function focusAfterRemoval(
-  groups: readonly InsightGroup[],
-  removed: { kind: GroupKind; index: number },
-): FocusTarget {
-  const rows = groups.find((g) => g.kind === removed.kind)?.insights;
-  if (rows) return { row: (rows[removed.index] ?? rows[rows.length - 1]).id };
-  const order = KINDS.map(([kind]) => kind);
-  const next = groups.find((g) => order.indexOf(g.kind) > order.indexOf(removed.kind)) ?? groups[groups.length - 1];
-  return next ? { group: next.kind } : null;
+/** Where the screen is after the list changed. The same suggestion if it is still there; else the
+ *  one that took its place; after the last one, the first. `null` when nothing is left. */
+export function placeIn(insights: readonly Insight[], at: Place): Place | null {
+  const index = insights.findIndex((i) => i.id === at.id);
+  if (index >= 0) return { id: at.id, index };
+  const next = at.index < insights.length ? at.index : 0;
+  return insights[next] ? { id: insights[next].id, index: next } : null;
 }
 
-/** The groups the user opened or closed, kept while the app runs: leaving Insights and coming
- *  back must not undo it. Not stored anywhere; a restart begins with the first group open. */
-export const rememberedGroups = new Map<GroupKind, boolean>();
+/** One step back or on, going round at either end. */
+export function stepIn(insights: readonly Insight[], index: number, by: 1 | -1): Place {
+  const next = (index + by + insights.length) % insights.length;
+  return { id: insights[next].id, index: next };
+}
