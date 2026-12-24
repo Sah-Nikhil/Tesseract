@@ -24,9 +24,10 @@ import {
 /** A better model for the user's languages. Needs no memos of its own. */
 export interface ModelOffer extends OfferBase {
   kind: 'model';
-  /** Why it is better. `fewer-errors`: the languages it gets fewer words wrong in, and any it gets
-   *  more wrong in although it is ahead over all of them. `newer-version`: it replaces the model in
-   *  use without a lower measured error, so nothing is claimed about accuracy. */
+  /** Why it is offered. `fewer-errors`: what it gets fewer words wrong in, and anything it gets more
+   *  wrong in although it is ahead over all of it, as error keys (`hi`, `en-IN`); only recordings both
+   *  models were measured on are named. `newer-version`: it replaces the model in use and nothing is
+   *  claimed about accuracy. */
   why: { kind: 'fewer-errors'; better: string[]; worse: string[] } | { kind: 'newer-version' };
 }
 
@@ -47,14 +48,22 @@ export type NoModelOfferReason =
   | 'nothing-to-compare'
   | 'failed-before'
   | 'declined'
-  /** Another model, but no better in these languages. */
-  | 'not-better';
+  /** Another model, but no better in these languages on recordings both were measured on. */
+  | 'not-better'
+  /** Hindi is shown in Devanagari, and Hindi word error is counted in Latin letters: the order can turn
+   *  round (SraVaani 1.5 and Nemotron do), so nothing is suggested. */
+  | 'devanagari';
 
 export type SetupOfferResult =
   | { kind: 'offer'; offer: SetupOffer }
   | { kind: 'none'; reason: NoSpeedOfferReason | NoModelOfferReason };
 
-export type OfferInput = RankContext & { state: SetupState; timings: readonly PipelineTiming[] };
+export type OfferInput = RankContext & {
+  state: SetupState;
+  timings: readonly PipelineTiming[];
+  /** The user reads Hindi transcripts in Devanagari. */
+  devanagari?: boolean;
+};
 
 /**
  * What Apply chooses for a slider and languages: the memo-corrected pick when the rules trust it,
@@ -100,6 +109,8 @@ export function evaluateModelOffer(
   if (state.selection.mode === 'desktop') return { kind: 'none', reason: 'desktop-transcribes' };
   if (state.speech.candidateId !== null || state.jobs.some((j) => j.role === 'speech')) return { kind: 'none', reason: 'setup-busy' };
 
+  if (input.devanagari && state.languages.includes('hi')) return { kind: 'none', reason: 'devanagari' };
+
   const { pick } = setupPick(input);
   if (pick.kind !== 'selected' || pick.basis === 'unmeasured-baseline') return { kind: 'none', reason: 'nothing-to-compare' };
   const { candidateId } = pick;
@@ -115,11 +126,15 @@ export function evaluateModelOffer(
   const theirs = speechModelError(candidateId, context);
   if (!mine || !theirs) return { kind: 'none', reason: 'nothing-to-compare' };
   const offered = input.candidates?.find((c) => c.id === candidateId) ?? speechCandidate(candidateId);
+  const than = (sign: number) =>
+    state.languages.flatMap((lang) => {
+      const [a, b] = [theirs.byLanguage[lang], mine.byLanguage[lang]];
+      return a && b && a.key === b.key && sign * (a.pct - b.pct) > 0 ? [a.key] : [];
+    });
+  const better = than(-1);
   let why: ModelOffer['why'];
-  if (theirs.meanPct < mine.meanPct) {
-    const than = (sign: number) =>
-      state.languages.filter((lang) => sign * ((theirs.byLanguage[lang] ?? 0) - (mine.byLanguage[lang] ?? 0)) > 0);
-    why = { kind: 'fewer-errors', better: than(-1), worse: than(1) };
+  if (theirs.meanPct < mine.meanPct && better.length > 0) {
+    why = { kind: 'fewer-errors', better, worse: than(1) };
   } else if (offered?.supersedes?.includes(activeId)) {
     why = { kind: 'newer-version' };
   } else {

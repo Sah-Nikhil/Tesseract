@@ -4,7 +4,7 @@
 import {
   SPEECH_LANGUAGES,
   speechCandidate,
-  speechLanguageName,
+  speechErrorKeyName,
   speechLanguageGapNotes,
   type SpeechLanguage,
   type SpeechPick,
@@ -139,8 +139,8 @@ export function speedOfferView(offer: SpeedOffer): OfferView {
   };
 }
 
-function languageList(codes: readonly string[]): string {
-  const names = codes.map(speechLanguageName);
+function languageList(keys: readonly string[]): string {
+  const names = keys.map(speechErrorKeyName);
   return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`;
 }
 
@@ -158,7 +158,7 @@ export function modelOfferView(offer: ModelOffer): OfferView {
   const bytes = offer.pick.downloadBytes;
   return {
     offer,
-    title: 'A better speech model is available',
+    title: `A ${why.kind === 'newer-version' ? 'newer' : 'better'} speech model is available`,
     lines: [
       `${reason} ${bytes > 0 ? `It downloads ${formatBytes(bytes)}.` : 'It is already on this phone.'}`,
       ...(active?.perLineTimings === true && !offer.pick.perLineTimings ? [NO_TIMINGS_LINE] : []),
@@ -285,7 +285,9 @@ export function setupStatusView(input: {
     headline = 'No model for your languages';
   } else if (activeLabel && runtime.speedOffer) {
     // Short enough for the Settings row, which drops a headline over 28 characters.
-    headline = runtime.speedOffer.kind === 'speed' ? 'A better model fits' : 'A better model is available';
+    const offer = runtime.speedOffer;
+    if (offer.kind === 'speed') headline = 'A better model fits';
+    else headline = offer.why.kind === 'newer-version' ? 'A newer model is available' : 'A better model is available';
   } else if (activeLabel) {
     headline = `Ready · ${activeLabel}${titlesInstalled ? ' and titles' : ''}`;
   } else if (state.onboarding === 'skipped' || state.onboarding === 'pending') {

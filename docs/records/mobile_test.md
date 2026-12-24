@@ -4382,11 +4382,21 @@ app's memory (TOTAL RSS and TOTAL SWAP). With Nemotron, and again with SraVaani:
   appears.
 - [ ] A long Hindi memo is shown in the chosen script from start to end, and "As heard" has all of it.
 
-**"A better speech model is available"** (the user's decision of 2026-12-24). Needs a phone whose model in use is
-not the one setup would choose now, for example one set up with Nemotron for English and Hindi, once
-SraVaani 1.5's measurements are in the build.
+**SraVaani 1.5 for Hindi speakers** (ADR-0058, amendment of 2026-12-24; phones that load the dotprod engine
+build). Figures: `docs/research/voice-transcription/PHONE_LAB_2026_12.md` § "SraVaani 1.5 against Nemotron, 2026-12-24".
 
-- [ ] Settings shows "A better model is available" on the offline transcription row, and AI setup shows the card
+- [x] Lab run on the Nothing Phone (3a) Pro, dotprod build: Hindi, Indian-accented English, silence, speed and memory.
+- [ ] The same on the armv8 build (the larger clip set for both models, and Nemotron's short set).
+- [ ] AI setup with English and Hindi chosen picks SraVaani 1.5 at Fast, Balanced and Accurate, with its wait.
+- [ ] AI setup with Hindi alone picks it too. With English alone it picks what it did before.
+- [ ] A phone set up with Nemotron downloads nothing by itself after the update; it shows the card of the next list.
+- [ ] The first memo after the switch is transcribed by SraVaani 1.5, and Nemotron's file is deleted after it.
+- [ ] Settings → About → Licences shows SraVaani 1.5 with its MIT text and citation.
+
+**"A better speech model is available"** (the user's decision of 2026-12-24). Needs a phone whose model in use is
+not the one setup would choose now, for example one set up with Nemotron for English and Hindi.
+
+- [ ] Settings shows "A better model is available" ("A newer model…" over SraVaani 1.0) on the offline transcription row, and AI setup shows the card
   with the reason, the download size, "Switch to …" and "Keep …". Nothing downloads before a tap.
 - [ ] "Keep …" removes the card. It stays away after leaving the screen and after a restart, and comes back
   after Apply only if setup still chooses that model.

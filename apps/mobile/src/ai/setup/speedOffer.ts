@@ -1,3 +1,5 @@
+import { currentHindiScript } from '@/lib/hindi-script-store';
+
 import { getTimings, hydrateTimings } from '../timingLog';
 import { checkDevice } from './deviceCheck';
 import { applySetup } from './setup';
@@ -18,7 +20,8 @@ export function refreshSpeedOffer(): Promise<void> {
       await setupStore.hydrated();
       await hydrateTimings();
       const { profile } = await checkDevice();
-      const result = evaluateOffer({ state: setupStore.get(), timings: getTimings(), profile });
+      const devanagari = (await currentHindiScript()) === 'devanagari';
+      const result = evaluateOffer({ state: setupStore.get(), timings: getTimings(), profile, devanagari });
       setupStore.patchRuntime({ speedOffer: result.kind === 'offer' ? result.offer : null });
     } catch {
       // A suggestion is never worth an error: without one, setup simply offers nothing.

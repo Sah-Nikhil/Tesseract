@@ -363,7 +363,7 @@ All under `tmp/` (gitignored) unless named otherwise. Not kept in git.
 | Runner | `tmp/ai-setup-benchmark/run-lab.ps1` (heat guard, one model per run), `run-speed.ps1`, `run-session*.ps1` |
 | Scoring | `tmp/ai-setup-benchmark/score.py` and `test_score.py`; `speed_median.py` |
 | Results | `tmp/ai-setup-benchmark/runs/` (`results-*.json`, `meta-*.json`, `logcat-*.txt`, `outcomes.csv`, `scoreboard.md`, `scoreboard.csv`); speed session in `runs-speed/` |
-| Inputs behind the shipped rows (checked in) | [`phone-lab-2026-12-rows.json`](phone-lab-2026-12-rows.json): for every `SPEECH_MEASUREMENTS` row (the five lab rows and, since 2026-12-09, one Nemotron row per production CPU variant), plus SraVaani's lab-10 rows (under `uncataloguedRows` until it was catalogued later on 2026-12-09): each raw run's SHA-256, per-clip compute / audio / load / peak, word edits and silence words, the scorer's and fixtures' SHA-256, the runtime builds, and the derivation rules. `scripts/lib/speech-measurements-extract.test.ts` recomputes the rows from it. Generator (not committed): `tmp/ranker-pairs/make_extract.py`. |
+| Inputs behind the shipped rows (checked in) | [`phone-lab-2026-12-rows.json`](phone-lab-2026-12-rows.json): for every `SPEECH_MEASUREMENTS` row (the five lab rows and, since 2026-12-09, one Nemotron row per production CPU variant), plus SraVaani's lab-10 rows (under `uncataloguedRows` until it was catalogued later on 2026-12-09): each raw run's SHA-256, per-clip compute / audio / load / peak, word edits and silence words, the scorer's and fixtures' SHA-256, the runtime builds, and the derivation rules. Since 2026-12-24 also SraVaani 1.5's and Nemotron's new dotprod rows with their larger clip set, and Hindi word edits in Latin letters for every row; Nemotron's older dotprod row moved to `supersededRows`. `scripts/lib/speech-measurements-extract.test.ts` recomputes the rows from it. Generators (not committed): `tmp/ranker-pairs/make_extract.py`, `tmp/speech-rows-2026-12-23/add_rows.py`. |
 | transcribe.cpp lab module | `tmp/transcribe-lab/` (`PIN.txt`, `REPORT.md`, `module/`, `overlay.sh`) |
 | UTF-8 diagnosis | `tmp/whisperrn-utf8/REPORT.md`, harness and patch candidates |
 | Indic conversions | `tmp/indic-models/tc/REPORT.md` (SraVaani, Indic-Transcribe), `tmp/indic-models/wrn/REPORT.md` (Collabora, Zindagi, Oriserve, Hinglish set) |
@@ -518,3 +518,102 @@ dotprod. Word error is from scored copies (`tmp/ai-setup-benchmark/i8mm-scored/{
   `SPEECH_MEASUREMENTS` and stay in the extract as history. The armv8 and dotprod libraries of
   the rebuilt APK are byte-identical to lab-10's, so their rows keep counting. Recorded in
   ADR-0058 (amendment of 2026-12-10).
+
+## SraVaani 1.5 against Nemotron, 2026-12-24
+
+Written 2026-12-24. Which model should write Hindi, and English beside it, on the phone? Observation,
+from a lab APK of the app's own v0.40 sources on the same Nothing Phone (3a) Pro, on 2026-12-23 and 24.
+
+**Method.** SraVaani 1.5 Q8_0 (our conversion, `V3SPER/sravaani-1.5-gguf`) and Nemotron 3.5 ASR
+streaming 0.6B Q8_0 on the production transcribe.cpp module, dotprod build, no language hint, each run in
+a fresh process.
+
+- **Short set** (the lab's 34 clips): three rounds for SraVaani, one for Nemotron. American English, speech on
+  silence, load, speed and memory come from it.
+- **Larger set**, for word error only: 105 FLEURS Hindi clips and 100 CMU ARCTIC clips by four Indian speakers
+  of English. Every 4th clip of each set, a rule fixed before any run.
+- A clip over 30 s was cut into pieces of at most 20 s, as the app cuts a memo. SraVaani's first two rounds were
+  made while the limit was still 20 s; their clips over 20 s were run again under the final rule.
+- Hindi is counted in Latin letters, after the app's own converter (`shownText`) on both the reference and the
+  transcript. The Devanagari count is given beside it. Both models were scored in one pass by the same code.
+- The engine libraries have the same instructions as lab-10's. They are not byte-identical, because the
+  build folder's name is compiled in as text.
+
+| | SraVaani 1.5 | Nemotron 3.5 |
+|---|---|---|
+| Hindi, 105 clips, Latin letters | **8.2 %** | 10.8 % |
+| The same clips, Devanagari | 13.6 % | **11.0 %** |
+| Indian-accented English, 100 clips | **6.2 %** | 11.1 % |
+| American English, 10 clips | 30.0 % | **19.5 %** |
+| Words written on 7 clips without speech | 0 | 0 |
+| Seconds per minute of Hindi, load included | **9.0** | 15.0 |
+| Peak memory | **1.5 GB** | 1.7 GB |
+
+**The same clips compared** (SraVaani minus Nemotron, 5,000 resamples of the clips; a minus means SraVaani is better):
+
+| | Difference in points | 95 % interval | Clips better / worse / equal |
+|---|---|---|---|
+| Hindi, Latin letters | -2.6 | -4.2 to -1.0 | 47 / 25 / 33 |
+| Hindi, Devanagari | +2.6 | +0.5 to +4.6 | 23 / 48 / 34 |
+| Indian-accented English | -4.9 | -9.9 to -0.6 | 23 / 22 / 55 |
+
+- **Hindi: better as the app shows it by default.** In Devanagari the order turns round, because SraVaani writes
+  English words in Latin letters where the FLEURS references spell them in Devanagari.
+- **Indian-accented English: better, but mostly because of one speaker.** Words wrong per speaker, SraVaani / Nemotron:
+  aup 10.0 / 5.5, axb 7.2 / 7.2, gka 5.7 / 9.2, slp 1.9 / 23.1. About as many clips got worse as better.
+  Without speaker slp the two are level (7.6 % and 7.3 %), and English and Hindi together still favours SraVaani
+  (7.9 % against 8.9 %). The interval above treats clips as independent, although they come from four people.
+- **English and Hindi together** (geometric mean, as setup ranks): 7.1 % against 10.9 %.
+- **American English:** SraVaani 1.5 is over setup's 20 % limit, so it is never picked for English alone.
+- **Where they tie:** on five Hindi tutorials by single speakers (MUCS, 30 minutes, on the PC, Latin letters)
+  SraVaani 1.5 had 18.0 % of words wrong and Nemotron 17.2 %.
+- **On the PC** SraVaani also leads on Hindi with noise (`docs/plans/v0.40-hindi-model-on-the-desktop.md`).
+- **Against SraVaani 1.0** there is no lead: on the nine short-set Hindi clips on this phone 1.0 had 7.4 % wrong and 1.5
+  8.8 % (1.0's clips over 30 s ran whole), and on 80 clean Hindi clips on the PC 8.6 % and 9.6 %. Both differences
+  could be chance. The app therefore calls 1.5 newer than 1.0, not better.
+
+**Heat.** Highest Android thermal status seen in each run (0 none, 3 severe), polled every few seconds:
+
+| Run | Highest status |
+|---|---|
+| SraVaani, short set, round 1 | 1 |
+| SraVaani, short set, round 2 | 2 |
+| SraVaani, short set, round 3 | 3 |
+| SraVaani, larger set | 2 |
+| Nemotron, short set | 2 |
+| Nemotron, larger set | 3 |
+
+Speed is computed as for every row: compute ÷ audio over the speech clips of 15 s or more, then the median over rounds. No
+clip was left out for heat. The clips it reads ended at status 0 to 2 (SraVaani) and 1 (Nemotron); status 3 in
+round 3 came on other clips. Nemotron's speed rests on one round of
+four Hindi clips and is probably a little slow: the 20 long clips of its larger set, a hotter run, give about 12.7 s per minute
+of Hindi instead of 15.0. SraVaani gives about 9 s on both.
+
+**Not measured yet: the armv8 build.** SraVaani 1.5 has its three short rounds there (30 % wrong in American English, no words on
+silence, about 12 s per minute of Hindi) but not the larger set, and Nemotron has nothing new. So SraVaani 1.5 has no armv8 row,
+and phones that load that build are offered what they were before.
+
+**Decision (the user, 2026-12-23):** SraVaani 1.5 whenever Hindi is chosen (ADR-0058, amendment of 2026-12-24).
+
+| Languages chosen, dotprod build | Before (Fast / Balanced / Accurate) | Now |
+|---|---|---|
+| Hindi | SraVaani 1.0 / the same / the same | SraVaani 1.5 / the same / the same |
+| English and Hindi | Nemotron 3.5 / the same / the same | SraVaani 1.5 / the same / the same |
+| English | Parakeet v3 / Whisper small / Whisper small | Parakeet TDT 0.6B v3 / Whisper small / Whisper small |
+
+A phone model nobody measured gets the same change for Hindi and for English and Hindi, when it loads the dotprod build.
+
+**Left for a later version (the user, 2026-12-24): Spanish, French, German, Portuguese and Italian.** Setup has no model
+for them on the phone, because none was measured. One run was made before that decision: Parakeet TDT 0.6B v3, 40
+FLEURS test clips per language, 2026-12-23, highest thermal status 3. It is not in the row file and ranks nothing.
+
+| | es | fr | de | pt | it |
+|---|---|---|---|---|---|
+| Words wrong | 4.4 % | 3.6 % | 4.6 % | 5.1 % | 3.9 % |
+| Seconds of compute per minute of audio | 14.8 | 15.5 | 14.8 | 14.5 | 14.7 |
+
+Peak memory was 1.2 GB. The raw run and the clip list are in the lab's scratch folder
+(`tmp/device-run-9/runs/parakeet-languages`, gitignored).
+
+**Not checked:** other phones, a memo recorded with the microphone, and how Parakeet's memory grows on a long memo
+(whisper.rn decodes it in one pass).

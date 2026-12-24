@@ -106,7 +106,7 @@ describe('v0_40 a phone set up before SraVaani 1.5 hears about it (invented rows
     for (const preference of SPEECH_PREFERENCES) {
       const both = offered(evaluateModelOffer(simulated(using(NEMOTRON, { preference, languages: ['en', 'hi'] }))));
       expect(both).toMatchObject({ candidateId: SRAVAANI_15, activeId: NEMOTRON, preference, languages: ['en', 'hi'], appliedAt: 100 });
-      expect(both.why).toEqual({ kind: 'fewer-errors', better: ['en', 'hi'], worse: [] });
+      expect(both.why).toEqual({ kind: 'fewer-errors', better: ['en-IN', 'hi'], worse: [] });
       const hindi = offered(evaluateModelOffer(simulated(using(NEMOTRON, { preference, languages: ['hi'] }))));
       expect(hindi.why).toEqual({ kind: 'fewer-errors', better: ['hi'], worse: [] });
     }
@@ -145,7 +145,7 @@ describe('v0_40 a phone set up before SraVaani 1.5 hears about it (invented rows
     expect(v.offer).toBe(o);
     expect(v.title).toBe('A better speech model is available');
     expect(v.lines).toEqual([
-      'In our tests, SraVaani 1.5 got fewer words wrong in English and Hindi than Nemotron 3.5 ASR 0.6B. It downloads 540 MB.',
+      'In our tests, SraVaani 1.5 got fewer words wrong in Indian English and Hindi than Nemotron 3.5 ASR 0.6B. It downloads 540 MB.',
       'Nothing changes unless you switch.',
     ]);
     expect([v.acceptLabel, v.declineLabel]).toEqual(['Switch to SraVaani 1.5', 'Keep Nemotron 3.5 ASR 0.6B']);
@@ -169,6 +169,69 @@ describe('v0_40 a phone set up before SraVaani 1.5 hears about it (invented rows
     expect(v.headline).toBe('A better model is available');
     expect(v.headline.length).toBeLessThanOrEqual(28);
     expect(v.offer?.offer).toBe(o);
+  });
+});
+
+describe('v0_40 the same card with the phone’s real rows (measured 2026-12-24)', () => {
+  const real = (state: SetupState, variant: 'dotprod' | 'armv8' = 'dotprod', chip = 'qti:sm7635'): OfferInput => ({
+    state,
+    timings: [],
+    profile: { ...PHONE(variant), chip },
+  });
+
+  it.each(['qti:sm7635', 'mediatek:mt6789'])('v0_40 on %s: Nemotron and SraVaani 1.0 users hear about SraVaani 1.5, in words the rows support', (chip) => {
+    const line = (state: SetupState) => modelOfferView(offered(evaluateModelOffer(real(state, 'dotprod', chip)))).lines[0];
+    for (const preference of SPEECH_PREFERENCES) {
+      expect(line(using(NEMOTRON, { preference, languages: ['en', 'hi'] }))).toBe(
+        'In our tests, SraVaani 1.5 got fewer words wrong in Indian English and Hindi than Nemotron 3.5 ASR 0.6B. It downloads 540 MB.',
+      );
+      expect(line(using(NEMOTRON, { preference, languages: ['hi'] }))).toBe(
+        'In our tests, SraVaani 1.5 got fewer words wrong in Hindi than Nemotron 3.5 ASR 0.6B. It downloads 540 MB.',
+      );
+      expect(line(using(SRAVAANI_10, { preference, languages: ['hi'] }))).toBe('SraVaani 1.5 is a newer version of SraVaani 1.0. It downloads 540 MB.');
+    }
+  });
+
+  it('v0_40 names only what both models were measured on: Whisper has no Indian English figure', () => {
+    // The two English figures come from different recordings; on the American ones 1.5 is far behind.
+    const small = offered(evaluateModelOffer(real(using(SMALL, { languages: ['en', 'hi'] }))));
+    expect(small.why).toEqual({ kind: 'fewer-errors', better: ['hi'], worse: [] });
+    expect(modelOfferView(small).lines[0]).toContain('got fewer words wrong in Hindi than');
+    const old = offered(evaluateModelOffer(real(using(SRAVAANI_10, { languages: ['en', 'hi'] }))));
+    expect(old.why).toEqual({ kind: 'newer-version' });
+  });
+
+  it('v0_40 "better" is said only with a measured lead; a newer version is called newer', () => {
+    const title = (id: string) => modelOfferView(offered(evaluateModelOffer(real(using(id, { languages: ['hi'] }))))).title;
+    expect(title(NEMOTRON)).toBe('A better speech model is available');
+    expect(title(SRAVAANI_10)).toBe('A newer speech model is available');
+    const state = using(SRAVAANI_10, { languages: ['hi'] });
+    const runtime = {
+      phase: 'idle', check: null, speechPick: null, titles: null, activeArtifactId: null, activity: null, staged: {}, waiting: null, notice: null,
+      speedOffer: offered(evaluateModelOffer(real(state))),
+    } satisfies SetupRuntime;
+    const { headline } = setupStatusView({ state, runtime, activeSpeechId: SRAVAANI_10, titlesInstalled: false });
+    expect(headline).toBe('A newer model is available');
+  });
+
+  it('v0_40 nothing is suggested to someone who reads Hindi in Devanagari, where the order turns round', () => {
+    for (const languages of [['hi'], ['en', 'hi']]) {
+      expect(outcome(evaluateOffer({ ...real(using(NEMOTRON, { languages })), devanagari: true }))).toBe('devanagari');
+    }
+    // The script says nothing about people who don't speak Hindi.
+    expect(outcome(evaluateOffer({ ...input(accurateSmall()), devanagari: true }))).toBe(TO_TURBO);
+  });
+
+  it('v0_40 on the armv8 build, where SraVaani 1.5 has no row, nobody is offered it', () => {
+    for (const chip of ['qti:sm7635', 'mediatek:mt6789']) {
+      for (const active of [NEMOTRON, SRAVAANI_10, SMALL]) {
+        for (const languages of [['en'], ['hi'], ['en', 'hi']]) {
+          for (const preference of SPEECH_PREFERENCES) {
+            expect(outcome(evaluateOffer(real(using(active, { preference, languages }), 'armv8', chip)))).not.toContain(SRAVAANI_15);
+          }
+        }
+      }
+    }
   });
 });
 
