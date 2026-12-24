@@ -5,7 +5,7 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Bookmark, FileText, FileType2, Image, LayoutDashboard, Lock, PenLine, RefreshCw, Square } from "lucide-react";
+import { Bookmark, FileText, FileType2, Image, LayoutDashboard, Lock, Orbit, PenLine, Square } from "lucide-react";
 import type { CanvasObject, Collection } from "@tesseract/shared";
 import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
@@ -683,7 +683,7 @@ export default function Board({
             <ToolbarButton icon={<Square size={16} />} label="Box" onClick={newBox} />
             <span className="tb-sep" />
             <ToolbarButton
-              icon={<RefreshCw size={16} className={syncing ? "animate-spin" : undefined} />}
+              icon={<Orbit size={16} className={syncing ? "animate-spin" : undefined} />}
               label={syncing ? "Syncing…" : "Sync"}
               disabled={syncing}
               onClick={() => void doSync()}

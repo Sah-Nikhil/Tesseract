@@ -49,7 +49,8 @@ import {
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
 import { titleFor } from "../lib/objectTitle";
-import { contentsList, folderContents } from "../lib/objectTypeLabel";
+import FolderTip from "../components/FolderTip";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { startFailedMessage, startedMessage } from "../lib/retagRun";
 import { AnimatedInspector } from "../components/Inspector";
 import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
@@ -250,37 +251,37 @@ function FolderTreeItem({
   return (
     <div>
       <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <div
-            className={"folder-row" + (selected ? " selected" : "") + (dragOver ? " drag-over" : "")}
-            onClick={onSelect}
-            onDragOver={onDragOver}
-            onDragLeave={onDragLeave}
-            onDrop={onDrop}
-            data-tip-side="right"
-            title={`${contentsList(folderContents(c.typeCounts, 0).full) || "Empty"}\n\n${c.createdBy === "user" ? "Created by you" : "Created by Sync"}`}
-          >
-            <button
-              className="folder-chevron"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggle();
-              }}
+        <FolderTip collection={c} side="right">
+          <ContextMenuTrigger asChild>
+            <div
+              className={"folder-row" + (selected ? " selected" : "") + (dragOver ? " drag-over" : "")}
+              onClick={onSelect}
+              onDragOver={onDragOver}
+              onDragLeave={onDragLeave}
+              onDrop={onDrop}
             >
-              {c.memberCount > 0 ? (
-                isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />
-              ) : null}
-            </button>
-            <span className="folder-glyph">
-              <FolderIcon size={16} />
-            </span>
-            <span className="folder-name">{c.name}</span>
-            {/* v0.20: a shelf member is marked in the tree too, so the two views
-                agree about what's on Quick Open without opening the root. */}
-            {c.quickOpenRank != null && <Star size={12} className="folder-star" />}
-            <span className="folder-count">{c.memberCount}</span>
-          </div>
-        </ContextMenuTrigger>
+              <button
+                className="folder-chevron"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggle();
+                }}
+              >
+                {c.memberCount > 0 ? (
+                  isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />
+                ) : null}
+              </button>
+              <span className="folder-glyph">
+                <FolderIcon size={16} />
+              </span>
+              <span className="folder-name">{c.name}</span>
+              {/* v0.20: a shelf member is marked in the tree too, so the two views
+                  agree about what's on Quick Open without opening the root. */}
+              {c.quickOpenRank != null && <Star size={12} className="folder-star" />}
+              <span className="folder-count">{c.memberCount}</span>
+            </div>
+          </ContextMenuTrigger>
+        </FolderTip>
         <ContextMenuContent>
           <ContextMenuItem onSelect={actions.toggleQuickOpen}>
             {c.quickOpenRank != null ? "Remove from Quick Open" : "Add to Quick Open"}
@@ -764,6 +765,8 @@ export default function Folders({
   };
 
   return (
+    // The same waits as `TooltipLayer`, for the folders' own tooltips.
+    <TooltipProvider delayDuration={500} skipDelayDuration={300} disableHoverableContent>
     <div ref={rootRef} className="folders-screen">
       <aside className={"folders-sidebar" + (sidebarOpen ? "" : " collapsed") + (treeAside ? " aside" : "")}>
         <div className="folders-sidebar-header">
@@ -1219,5 +1222,6 @@ export default function Folders({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+    </TooltipProvider>
   );
 }

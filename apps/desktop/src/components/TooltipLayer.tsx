@@ -41,15 +41,13 @@ function readableAsItIs(el: Element): boolean {
 export default function TooltipLayer() {
   const bubbleRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
-  const noteRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    if (!bubbleRef.current || !textRef.current || !noteRef.current) return;
+    if (!bubbleRef.current || !textRef.current) return;
     // Typed consts, because the function declarations below are hoisted and would not
     // see the null check above.
     const bubble: HTMLDivElement = bubbleRef.current;
     const text: HTMLSpanElement = textRef.current;
-    const note: HTMLSpanElement = noteRef.current;
 
     /** The element whose title is lifted, and what the title said. */
     let anchor: Element | null = null;
@@ -83,10 +81,7 @@ export default function TooltipLayer() {
       if (title === null) return;
       el.removeAttribute("title");
       lifted = title;
-      // A blank line in the title starts a quieter second part.
-      const cut = title.indexOf("\n\n");
-      text.textContent = cut < 0 ? title : title.slice(0, cut);
-      note.textContent = cut < 0 ? "" : title.slice(cut + 2);
+      text.textContent = title;
       if (labelAdded) el.setAttribute("aria-label", title);
     }
 
@@ -203,7 +198,7 @@ export default function TooltipLayer() {
     };
   }, []);
 
-  // Soft and in the app's own colours, like a menu, not the inverted box of `ui/tooltip.tsx`.
+  // Soft and in the app's own colours, like a menu; `ui/tooltip.tsx` has the same look.
   // Above every dialog and menu (z-50), and never in the mouse's way.
   return createPortal(
     <div
@@ -213,7 +208,6 @@ export default function TooltipLayer() {
       className="app-tooltip pointer-events-none fixed z-[100] max-w-[280px] animate-in rounded-xl border border-border bg-popover px-3 py-2 text-sm leading-snug whitespace-pre-line text-popover-foreground shadow-md fade-in-0 zoom-in-95 data-[side=bottom]:origin-top data-[side=left]:origin-right data-[side=right]:origin-left data-[side=top]:origin-bottom motion-reduce:animate-none"
     >
       <span ref={textRef} className="block text-pretty" />
-      <span ref={noteRef} className="mt-1.5 block text-muted-foreground empty:hidden" />
     </div>,
     document.body,
   );

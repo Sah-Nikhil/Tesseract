@@ -73,16 +73,28 @@ test("v0_40_4 a title inside a titled element shows one tooltip, and both titles
 test("v0_40_4 a folder in the sidebar says what is in it; a card adds only what it left out", async ({ page }) => {
   await open(page);
   await rail(page, "Folders");
-  // "Unfiled" comes first and is no folder, so it has no title.
-  const row = page.locator(".folder-row[title]").first();
-  await (await row.elementHandle()).hover();
-  await expect(tooltip(page)).toHaveText(/^(Empty|\d+ [\s\S]+)Created by (you|Sync)$/);
-  await page.waitForTimeout(200);
+  const tip = page.locator("[data-slot=tooltip-content]");
+  // "Unfiled" comes first and is no folder.
+  await page.locator(".folder-row").filter({ hasText: "Research" }).first().hover();
+  await expect(tip).toContainText("Research");
+  await expect(tip).toContainText("2 Notes");
+  await expect(tip).toContainText("Created by Sync");
+  await expect(tooltip(page).filter({ visible: true })).toHaveCount(1); // Radix's own, for screen readers
+  await page.waitForTimeout(250);
   await expect(page).toHaveScreenshot("polish-folder-tooltip.png");
 
-  // A name that fits is not repeated in a tooltip.
+  // This card says "2 more", so it tells you what they are.
   await page.mouse.move(5, 700);
-  await page.locator(".collection-card-name").first().hover();
+  await expect(tip).toHaveCount(0);
+  const card = (name: string) => page.locator(".collection-card").filter({ hasText: name }).first();
+  await card("Research").hover();
+  await expect(tip).toContainText("1 Website");
+
+  // This one names everything already, and its name fits.
+  await page.mouse.move(5, 700);
+  await expect(tip).toHaveCount(0);
+  await card("Writing").locator(".collection-card-name").hover();
   await page.waitForTimeout(800);
-  await expect(tooltip(page)).toBeHidden();
+  await expect(tip).toHaveCount(0);
+  await expect(page.locator(".app-tooltip")).toBeHidden();
 });

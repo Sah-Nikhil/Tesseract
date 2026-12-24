@@ -26,9 +26,6 @@ export function folderContents(counts: readonly { type: string; count: number }[
   };
 }
 
-/** The same words for a tooltip, one kind to a line. */
-export const contentsList = (contents: string) => contents.replace(/ · /g, "\n");
-
 /** The label with a count in front: "1 PDF", "2 Canvases". */
 export function objectTypeCount(type: string, count: number): string {
   const label = objectTypeLabel(type);
