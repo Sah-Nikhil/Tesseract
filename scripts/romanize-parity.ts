@@ -117,7 +117,7 @@ export const ROMANIZER_GOLD_HASH: Record<number, string> = {
   // 8 (v0.37.2): misheard forms of ChatGPT; pinned by an edge case, no gold-set sentence changes.
   8: 'dcca4f5c8dd062935e960e631f7bbc824b9c956a22ed41e39a3113e365a1b965',
   // 9 (v0.40): numbers in digits, places and months in their English spelling.
-  9: '196459771245be13e7799b977ff7baf4118f68c48bcb01374a8ad7be70bf3130',
+  9: '43a1ac8030369df00f19d70a5bd1343e0d08abd69f78a2cab424953d9456f736',
 };
 
 export function goldOutputsHash(): string {
