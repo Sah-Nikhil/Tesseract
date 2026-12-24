@@ -338,6 +338,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   threshold (`partialAcceptAfter`) is the desktop's Vault-level setting, cached and written back
   by `lib/partial-accept-store.ts` (the generic `lib/synced-setting.ts`, the mode's rules) on
   every `/health` probe; the desktop runs the clock.
+- **One interrupted recording at a time** (v0.40, user 2026-12-24): `beginRecording` refuses a new recording
+  while one waits (`INTERRUPTED_FIRST_TOAST`), the mic dims and says why, and the Stream shows one card,
+  oldest first. Resume, Finish or Discard opens the way again.
 - **A recording cut off by the app's end waits on the Stream; in doubt, keep the audio**
   (v0.37, ADR-0058 2026-12-12 + fix round 1; replaces the 2026-12-08 auto-rescue, which looked
   for `recording_<ms>_<uuid>.wav` and never found anything: audio-studio names each file
@@ -568,12 +571,14 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   records the memo's capture `languages` (`TranscribeDetail.languages`; absent = `['en']`), and
   speeds are learned only from memos of the chosen language set. The log's read merges early
   records (`ai/timingStore.ts`) instead of racing them.
+- **Setup never names a model to the user** (v0.40, `statusView.ts`): "voice model", "Update", "Keep current". The
+  names are in the licences and the log.
 - **A better model is offered, never installed** (v0.40, `ai/setup/modelOffer.ts`). `evaluateOffer` fills
   the same card and store slot: the speed suggestion first, else setup's own choice for the stored
   slider and languages (`setupPick`, the function Apply uses), when it has a lower measured error than
   the model in use or `supersedes` it. It needs no memos. A phone model nobody
   measured gets it too, for what setup would choose there. A
-  "Keep" is `modelOfferDeclined` (still version 1) and silences that model on both kinds of card until
+  "Keep" is added to `modelOffersDeclined` (still version 1) and silences that model on both kinds of card until
   setup is applied again. The card claims fewer wrong words only for
   languages both models were measured on with the same recordings (the same `werPctByLanguage` key), says
   "newer" when it replaces the model without a lead, and stays away from Hindi speakers who read Devanagari.

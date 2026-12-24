@@ -4370,7 +4370,7 @@ app's memory (TOTAL RSS and TOTAL SWAP). With Nemotron, and again with SraVaani:
 - [ ] A memo of about 28 minutes finishes. Logcat shows `transcribe: … s, in pieces of at most 20 s`,
   then one `transcribe: piece N (…)` line for each piece, and memory stays level instead of growing.
   (2026-12-23, SraVaani, with pieces of 120 s: 238 s, level at 1.9 GB; 10 minutes in the background: 81 s.)
-- [ ] The words around the cuts are neither lost nor doubled: play the memo at two of the times
+- [ ] (2026-12-24: an 81 s Hindi memo in 5 pieces had every sentence, once.) The words around the cuts are neither lost nor doubled: play the memo at two of the times
   between pieces in the logcat lines and read along.
 - [ ] Tapping a line near the end of that memo plays that line.
 - [ ] A memo of 30 seconds or less has no `piece` line and reads as before.
@@ -4390,26 +4390,38 @@ build). Figures: `docs/research/voice-transcription/PHONE_LAB_2026_12.md` § "Sr
 - [ ] AI setup with English and Hindi chosen picks SraVaani 1.5 at Fast, Balanced and Accurate, with its wait.
 - [ ] AI setup with Hindi alone picks it too. With English alone it picks what it did before.
 - [ ] A phone set up with Nemotron downloads nothing by itself after the update; it shows the card of the next list.
-- [ ] The first memo after the switch is transcribed by SraVaani 1.5, and Nemotron's file is deleted after it.
+- [x] The first memo after the switch is transcribed by SraVaani 1.5, and Nemotron's file is deleted after it. (2026-12-24)
+- [ ] Its transcripts have no full stops and no capitals, in Hindi or English; Nemotron wrote both. Open, see `WHATS_LEFT.md`.
 - [ ] Settings → About → Licences shows SraVaani 1.5 with its MIT text and citation.
 
-**"A better speech model is available"** (the user's decision of 2026-12-24). Needs a phone whose model in use is
-not the one setup would choose now, for example one set up with Nemotron for English and Hindi.
+**"A better voice model is available"** (the user's decisions of 2026-12-24; setup never names a model). Needs a
+phone whose model in use is not the one setup would choose now, for example one set up with Nemotron for
+English and Hindi. The rows ticked with a date were seen with the first wording, which still named the models.
 
-- [ ] Settings shows "A better model is available" ("A newer model…" over SraVaani 1.0) on the offline transcription row, and AI setup shows the card
-  with the reason, the download size, "Switch to …" and "Keep …". Nothing downloads before a tap.
-- [ ] "Keep …" removes the card. It stays away after leaving the screen and after a restart, and comes back
+- [x] (2026-12-24) Settings shows the update on the offline transcription row, and AI setup shows the card with the
+  reason, the download size and two buttons. Nothing downloads before a tap.
+- [ ] The words now: Settings "Voice update available"; card "A better voice model is available" ("A newer…" over
+  SraVaani 1.0), "Update" and "Keep current"; status "Downloading voice model · 42%", then "Ready". No model name
+  anywhere on the two screens.
+- [ ] "Keep current" removes the card. It stays away after leaving the screen and after a restart, and comes back
   after Apply only if setup still chooses that model.
-- [ ] "Switch to …" starts the download. A memo recorded meanwhile is transcribed by the old model, and the first
-  memo after the download by the new one.
-- [ ] While a memo is transcribing, "Switch to …" is greyed out with the count above it.
+- [x] (2026-12-24) "Update" starts the download, and the first memo after it is transcribed by the new model.
+- [ ] A memo recorded during the download is transcribed by the old model.
+- [ ] While a memo is transcribing, "Update" is greyed out with the count above it.
 - [ ] A phone on the model setup recommends, and a phone where only English is chosen, show no card.
+
+**One interrupted recording at a time** (the user's decision of 2026-12-24).
+
+- [ ] Crash the app while recording and reopen it: one card, and the mic is dimmed. A tap on it says "Resume, finish or
+  discard the interrupted recording first." and records nothing.
+- [ ] After Finish, after Discard, and after Resume and stop, the mic records again.
+- [ ] Two recordings left by an older version show one after the other, the older first.
 
 **Long transcripts on the Stream** (the user's request of 2026-12-23).
 
-- [ ] A long memo shows about four lines ending in "…" and "Read more"; a short one shows all its words
+- [x] (2026-12-24) A long memo shows about four lines ending in "…" and "Read more"; a short one shows all its words
   and no "Read more".
-- [ ] "Read more" opens the memo's screen with the whole transcript; so does a double tap on the words,
+- [x] (2026-12-24, long memos) "Read more" opens the memo's screen with the whole transcript; so does a double tap on the words,
   on long and short memos. Back returns to the same place in the Stream.
 - [ ] One tap on the words does nothing, and scrolling the Stream by dragging on them works.
 - [ ] An Incomplete memo keeps "Transcribe again" and "Keep this text" under the short text.

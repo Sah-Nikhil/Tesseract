@@ -14,7 +14,9 @@ import { glow, withAlpha } from '@/lib/color';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
 import { InterruptedRecordingCard } from './InterruptedRecordingCard';
 import { askForNotificationsIfNeeded } from '@/lib/notifications';
+import { INTERRUPTED_FIRST_TOAST } from '@/lib/recording-interrupt';
 import { textSelectionColors } from '@/lib/text-selection';
+import { showToast } from '@/lib/toast';
 
 export interface InputBarHandlers {
   onSendText: (text: string) => void;
@@ -267,11 +269,13 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
 
   // v0.37 (ADR-0058, 2026-12-12): recordings the app was killed in wait here, paused, until
   // the user resumes, finishes or discards them. Never during a recording (the strip above
-  // replaces this whole bar then).
+  // replaces this whole bar then). v0.40 (user, 2026-12-24): one at a time, and the mic starts
+  // nothing new until it is decided (`beginRecording` refuses too).
+  const micWaits = recorder.interrupted.length > 0 || recorder.cardBusy !== null;
   const interruptedCards =
     recorder.interrupted.length > 0 ? (
       <View className="gap-2 border-t border-hairline-top bg-surface-floating px-3 pt-2">
-        {recorder.interrupted.map((r) => (
+        {recorder.interrupted.slice(0, 1).map((r) => (
           <InterruptedRecordingCard
             key={r.id}
             durationMs={r.durationMs}
@@ -410,15 +414,20 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
           // first press and every press after while denied), so the "Transcribing"
           // notification this memo will trigger can actually show. Recording starts
           // whatever the answer — a refusal must never cost the capture.
-          onPress={() =>
+          onPress={() => {
+            if (micWaits) {
+              showToast(INTERRUPTED_FIRST_TOAST);
+              return;
+            }
             void askForNotificationsIfNeeded()
               .catch(() => undefined)
-              .then(() => recorder.start())
-          }
+              .then(() => recorder.start());
+          }}
           scaleTo={0.88}
           hitSlop={hitSlopFor(COMPOSER_H)}
           className="h-[44px] w-[44px] items-center justify-center"
-          accessibilityLabel="Record voice memo"
+          style={{ opacity: micWaits ? 0.5 : 1 }}
+          accessibilityLabel={micWaits ? `Record voice memo. ${INTERRUPTED_FIRST_TOAST}` : 'Record voice memo'}
         >
           <View
             className="items-center justify-center bg-surface-raised"
