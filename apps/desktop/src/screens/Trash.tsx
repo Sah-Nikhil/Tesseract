@@ -114,7 +114,7 @@ export default function Trash() {
       >
         <div style={{ padding: "14px 16px 10px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <h2 style={{ fontSize: 15, fontWeight: "var(--font-weight-semibold)", margin: 0, display: "flex", alignItems: "center", gap: 7 }}>
+            <h2 style={{ fontSize: "var(--text-xl)", fontWeight: "var(--font-weight-semibold)", margin: 0, display: "flex", alignItems: "center", gap: 7 }}>
               <Trash2 size={15} /> Trash
             </h2>
             {items.length > 0 && (
@@ -130,13 +130,13 @@ export default function Trash() {
               </Button>
             )}
           </div>
-          <p style={{ fontSize: 11, color: "var(--muted-foreground)", margin: "4px 0 0" }}>
+          <p style={{ fontSize: "var(--text-base)", color: "var(--muted-foreground)", margin: "4px 0 0" }}>
             Deleted items stay here for {TRASH_RETENTION_DAYS} days.
           </p>
         </div>
         <div style={{ flex: 1, overflowY: "auto" }}>
           {items.length === 0 && (
-            <p style={{ padding: "8px 16px", color: "var(--muted-foreground)", fontSize: 13 }}>Trash is empty.</p>
+            <p style={{ padding: "8px 16px", color: "var(--muted-foreground)", fontSize: "var(--text-base)" }}>Trash is empty.</p>
           )}
           {items.map((o) => (
             // v0.17: a trashed Custom Canvas took its children with it, and
@@ -161,8 +161,8 @@ export default function Trash() {
                 <div
                   style={{
                     fontWeight: "var(--font-weight-medium)",
-                    fontSize: 13.5,
-                    lineHeight: "19px",
+                    fontSize: "var(--text-base)",
+                    lineHeight: "var(--text-base--line-height)",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
@@ -170,7 +170,7 @@ export default function Trash() {
                 >
                   {titleFor(o)}
                 </div>
-                <div style={{ fontSize: 12.5, lineHeight: "18px", color: "var(--muted-foreground)" }}>
+                <div style={{ fontSize: "var(--text-sm)", lineHeight: "var(--text-sm--line-height)", color: "var(--muted-foreground)" }}>
                   Deleted {shortDate(o.deletedAt ?? 0)} · {daysRemainingLabel(o.deletedAt ?? 0)}
                 </div>
               </div>
@@ -210,15 +210,15 @@ export default function Trash() {
       <main style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 24 }}>
         {selected ? (
           <div style={{ maxWidth: 640 }}>
-            <div style={{ fontSize: 18, fontWeight: "var(--font-weight-semibold)", display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ fontSize: "var(--text-xl)", fontWeight: "var(--font-weight-semibold)", display: "flex", alignItems: "center", gap: 8 }}>
               <TypeIcon type={selected.type} size={18} color="var(--foreground)" /> {titleFor(selected)}
             </div>
-            <div style={{ fontSize: 12, color: "var(--muted-foreground)", margin: "6px 0 16px" }}>
+            <div style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)", margin: "6px 0 16px" }}>
               {objectTypeLabel(selected.type)} · Created {fmtDate(selected.createdAt)} · Deleted{" "}
               {fmtDate(selected.deletedAt ?? 0)} · {daysRemainingLabel(selected.deletedAt ?? 0)}
             </div>
             {snippetFor(selected) && (
-              <p style={{ whiteSpace: "pre-wrap", fontSize: 13, lineHeight: 1.5 }}>{snippetFor(selected)}</p>
+              <p style={{ whiteSpace: "pre-wrap", fontSize: "var(--text-base)", lineHeight: 1.5 }}>{snippetFor(selected)}</p>
             )}
             <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
               <Button variant="outline" size="sm" onClick={() => doRestore(selected)}>
@@ -233,12 +233,12 @@ export default function Trash() {
                 <Trash2 /> Delete now
               </Button>
             </div>
-            <p style={{ fontSize: 11, color: "var(--muted-foreground)", marginTop: 16 }}>
+            <p style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)", marginTop: 16 }}>
               Read-only preview — restore to edit.
             </p>
           </div>
         ) : (
-          <div style={{ height: "100%", display: "grid", placeItems: "center", color: "var(--muted-foreground)", fontSize: 13 }}>
+          <div style={{ height: "100%", display: "grid", placeItems: "center", color: "var(--muted-foreground)", fontSize: "var(--text-base)" }}>
             Select an item to preview.
           </div>
         )}

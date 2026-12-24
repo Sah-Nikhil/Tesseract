@@ -48,7 +48,7 @@ export default function DrawingReading({
   return (
     <section
       aria-label="What Tesseract read"
-      className="drawing-reading border-b border-border bg-card px-3 py-1.5 text-[12px] text-card-foreground"
+      className="drawing-reading border-b border-border bg-card px-3 py-1.5 text-sm text-card-foreground"
     >
       <button
         type="button"
@@ -71,17 +71,17 @@ export default function DrawingReading({
                   {tidy.words.map((w, i) => (
                     <li
                       key={`${i}-${w}`}
-                      className="rounded border border-border bg-muted px-1.5 py-px text-[12px] text-foreground"
+                      className="rounded border border-border bg-muted px-1.5 py-px text-sm text-foreground"
                     >
                       {w}
                     </li>
                   ))}
                 </ul>
               )}
-              {tidy.shows && <p className="text-[12px] text-muted-foreground">{tidy.shows}</p>}
+              {tidy.shows && <p className="text-sm text-muted-foreground">{tidy.shows}</p>}
             </>
           ) : (
-            <p className="whitespace-pre-wrap text-[12px] text-muted-foreground">{tidy.text}</p>
+            <p className="whitespace-pre-wrap text-sm text-muted-foreground">{tidy.text}</p>
           )}
         </div>
       )}

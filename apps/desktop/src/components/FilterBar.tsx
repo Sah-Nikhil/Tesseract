@@ -57,7 +57,7 @@ function MultiSelect<T extends string>({
           {selected.length > 0 && (
             <Badge
               variant="secondary"
-              className="ml-0.5 h-4.5 rounded-sm px-1 text-[11px] tabular-nums"
+              className="ml-0.5 h-4.5 rounded-sm px-1 text-xs tabular-nums"
             >
               {selected.length}
             </Badge>

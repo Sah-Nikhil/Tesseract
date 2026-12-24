@@ -33,7 +33,7 @@ export default function ShortcutsHelp({
             <section key={group} style={{ marginBottom: 18 }}>
               <h3
                 style={{
-                  fontSize: 12,
+                  fontSize: "var(--text-sm)",
                   fontWeight: "var(--font-weight-medium)",
                   color: "var(--muted-foreground)",
                   margin: "0 0 6px",
@@ -50,7 +50,7 @@ export default function ShortcutsHelp({
                     justifyContent: "space-between",
                     gap: 16,
                     padding: "5px 0",
-                    fontSize: 13,
+                    fontSize: "var(--text-base)",
                   }}
                 >
                   <span>{s.label}</span>

@@ -77,7 +77,7 @@ export default function CloseToTrayPrompt({
             quits it.
           </DialogDescription>
         </DialogHeader>
-        <p className="m-0 text-[13px] text-muted-foreground">
+        <p className="m-0 text-sm text-muted-foreground">
           Turn this on and ✕ hides Tesseract to the tray instead. You can change it any time in
           Settings → General.
         </p>

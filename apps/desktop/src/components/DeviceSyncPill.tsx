@@ -82,20 +82,20 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
 
       <PopoverContent align="end" side="top" sideOffset={8} className="w-80 p-0">
         <div className="border-b border-border px-4 py-3">
-          <div className="text-[13px] font-medium">{state.label}</div>
+          <div className="text-base font-medium">{state.label}</div>
           {!serverEnabled && (
-            <p className="mt-1 text-[12px] text-muted-foreground">
+            <p className="mt-1 text-sm text-muted-foreground">
               Nothing can reach this machine while Phone sync is off.
             </p>
           )}
           {listenError !== null && (
-            <p className="mt-1 text-[12px] text-muted-foreground">
+            <p className="mt-1 text-sm text-muted-foreground">
               {withStop(listenError)} Tesseract keeps retrying on its own, and paired phones
               reconnect once it starts. Nothing needs re-pairing.
             </p>
           )}
           {serverEnabled && listenError === null && live.length === 0 && (
-            <p className="mt-1 text-[12px] text-muted-foreground">
+            <p className="mt-1 text-sm text-muted-foreground">
               Show a pairing code in Settings and scan it from the phone app.
             </p>
           )}
@@ -138,10 +138,10 @@ function DeviceDetail({ device, now }: { device: api.Device; now: number }) {
   return (
     <div className="border-b border-border px-4 py-3 last:border-b-0">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="truncate text-[13px]">{device.name}</span>
-        <span className="shrink-0 text-[12px] text-muted-foreground">{device.platform}</span>
+        <span className="truncate text-base">{device.name}</span>
+        <span className="shrink-0 text-sm text-muted-foreground">{device.platform}</span>
       </div>
-      <div className="mt-0.5 text-[12px] text-muted-foreground">
+      <div className="mt-0.5 text-sm text-muted-foreground">
         {linkPhrase(link, device, now)}
         {device.connected ? " · connected" : ""}
       </div>
@@ -149,18 +149,18 @@ function DeviceDetail({ device, now }: { device: api.Device; now: number }) {
       {/* v0.37.1 round 10 (ADR-0059): which device to update, in full. */}
       {link === "paused" && (
         <div className="mt-2 rounded-md border border-warn/30 bg-warn/10 px-2.5 py-2">
-          <p className="text-[12px] break-words text-foreground select-text">{device.lastSyncStatus}</p>
+          <p className="text-sm break-words text-foreground select-text">{device.lastSyncStatus}</p>
         </div>
       )}
 
       {link === "failed" && (
         <div className="mt-2 rounded-md bg-danger-subtle px-2.5 py-2">
-          <div className="text-[12px] font-medium text-destructive">
+          <div className="text-sm font-medium text-destructive">
             Last error
           </div>
           {/* Verbatim and selectable. The phone calls this the only diagnostic it
               has, and anything that shortens or rewords it is a regression. */}
-          <p className="mt-1 text-[12px] break-words text-destructive select-text">
+          <p className="mt-1 text-sm break-words text-destructive select-text">
             {device.lastSyncStatus}
           </p>
         </div>
@@ -175,7 +175,7 @@ function DeviceDetail({ device, now }: { device: api.Device; now: number }) {
         >
           Sync now
         </Button>
-        <span className="text-[11.5px] text-muted-foreground">
+        <span className="text-sm text-balance text-muted-foreground">
           {device.connected
             ? "The phone also syncs itself every 60s."
             : "Open the app on the phone to reach it."}
@@ -185,7 +185,7 @@ function DeviceDetail({ device, now }: { device: api.Device; now: number }) {
       {/* `lastSeenAt` is throttled to one write a minute, so it is shown as a
           relative age and never as a precise time — the schema's own header says so.
           It is the weaker signal here and stays last, under the phone's own account. */}
-      <div className="mt-2 text-[11.5px] text-muted-foreground">
+      <div className="mt-2 text-sm text-muted-foreground">
         Paired {fmtWhen(device.createdAt)} · last request{" "}
         {device.lastSeenAt === null ? "never" : formatAgo(device.lastSeenAt, now)}
       </div>

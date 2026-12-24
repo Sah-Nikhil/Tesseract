@@ -52,7 +52,7 @@ import { cn, nativeControl } from "../lib/utils";
 // The five <SelectItem>s both dropdowns in this file offer. Identical in each, so
 // they are built once — the difference between the two is only the trigger.
 const relationshipItems = RELATIONSHIP_TYPES.map((t) => (
-  <SelectItem key={t} value={t} className="text-[12.5px]">
+  <SelectItem key={t} value={t}>
     {relationshipLabel(t)}
   </SelectItem>
 ));
@@ -77,7 +77,7 @@ const panelCard = "rounded-xl border bg-card shadow-xs";
 
 // Absent content is muted *and* smaller than real content — an empty state should
 // not compete with a filled one for attention.
-const emptyNote = "text-[11.5px] text-muted-foreground/70";
+const emptyNote = "text-sm text-muted-foreground/70";
 
 // Icon-only affordance small enough to sit inside a tag pill or a relationship row,
 // where even Button's `icon-xs` (24px) would stretch the line.
@@ -101,7 +101,7 @@ const revealOnRowHover =
 // dropped, leaving a 32px control next to a 28px Input. Override the *variant*, not the
 // utility. Same story for the chevron: it ships a hardcoded `size-4`, so shrinking it
 // needs `!` (twMerge can't reconcile classes on two different elements).
-const triggerH7 = "data-[size=sm]:h-7 w-full rounded-lg py-0 text-[12.5px] [&>svg]:size-3.5!";
+const triggerH7 = "data-[size=sm]:h-7 w-full rounded-lg py-0 [&>svg]:size-3.5!";
 
 // A list row that is itself a target: bleeds into the panel's padding so the
 // highlight reads as full-width, the way the reference sidebars do.
@@ -124,9 +124,9 @@ function Section({
   return (
     <section className="space-y-2">
       <div className="flex min-h-6 items-center gap-2">
-        <h3 className="text-[13px] font-medium">{title}</h3>
+        <h3 className="text-base font-medium">{title}</h3>
         {count !== undefined && count > 0 && (
-          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-[10px] font-medium text-muted-foreground tabular-nums">
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-xs font-medium text-muted-foreground tabular-nums">
             {count}
           </span>
         )}
@@ -142,8 +142,8 @@ function Section({
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-3 px-3 py-2">
-      <span className="shrink-0 text-[11.5px] text-muted-foreground">{label}</span>
-      <span className="min-w-0 truncate text-[12px] font-medium tabular-nums">{children}</span>
+      <span className="shrink-0 text-sm text-muted-foreground">{label}</span>
+      <span className="min-w-0 truncate text-sm font-medium tabular-nums">{children}</span>
     </div>
   );
 }
@@ -175,7 +175,7 @@ function AudioSection({ object }: { object: TesseractObject }) {
     <Section
       title="Audio"
       action={
-        duration && <span className="text-[11px] text-muted-foreground tabular-nums">{duration}</span>
+        duration && <span className="text-xs text-muted-foreground tabular-nums">{duration}</span>
       }
     >
       {audio ? (
@@ -226,7 +226,7 @@ function CommentSection({ object, onSaved }: { object: TesseractObject; onSaved:
   return (
     <Section
       title="Comment"
-      action={saving && <span className="text-[11px] text-muted-foreground">Saving…</span>}
+      action={saving && <span className="text-sm text-muted-foreground">Saving…</span>}
     >
       <textarea
         value={draft}
@@ -245,7 +245,7 @@ function CommentSection({ object, onSaved }: { object: TesseractObject; onSaved:
           // the fixed `rows` + resize handle) — a progressive enhancement, not a
           // dependency.
           "field-sizing-content min-h-16 w-full resize-y rounded-lg px-2.5 py-2 font-sans",
-          "text-[12.5px] leading-relaxed placeholder:text-muted-foreground",
+          "text-sm leading-relaxed placeholder:text-muted-foreground",
         )}
       />
     </Section>
@@ -320,7 +320,7 @@ function TitleField({ object, pinned }: { object: TesseractObject; pinned: boole
         }}
         placeholder="Untitled"
         aria-label="Object title"
-        className="h-7 rounded-lg text-[14px] font-semibold"
+        className="h-7 rounded-lg text-lg font-semibold"
       />
     );
   }
@@ -333,7 +333,7 @@ function TitleField({ object, pinned }: { object: TesseractObject; pinned: boole
           setEditing(true);
         }}
         title={`${shown}\n\nDouble-click to rename`}
-        className="line-clamp-3 flex-1 cursor-text rounded-sm text-[14.5px] leading-snug font-semibold tracking-[-0.015em] wrap-break-word"
+        className="line-clamp-3 flex-1 cursor-text rounded-sm text-lg leading-snug font-semibold tracking-[-0.015em] wrap-break-word"
       >
         {pinned && (
           <Pin size={11} className="mr-1 mb-px inline-block align-baseline text-accent-text" />
@@ -385,7 +385,7 @@ function RelRow({
         <button
           onClick={() => onNavigate({ id: rel.peer.id, type: rel.peer.type })}
           title={peerTitle}
-          className="block w-full truncate text-left text-[12.5px] font-medium transition-colors hover:text-accent-text hover:underline"
+          className="block w-full truncate text-left text-base font-medium transition-colors hover:text-accent-text hover:underline"
         >
           {peerTitle}
         </button>
@@ -403,8 +403,8 @@ function RelRow({
             className={cn(
               // `data-[size=sm]:h-4` and `[&>svg]:size-2.5!`, not `h-4`/`size-2.5` —
               // see triggerH7 for why the plain utilities are dropped.
-              "-ml-1 mt-px gap-0.5 rounded-sm px-1 py-0 data-[size=sm]:h-4 [&>svg]:size-2.5!",
-              "border-transparent bg-transparent text-[10.5px] text-muted-foreground shadow-none",
+              "-ml-1 mt-px gap-0.5 rounded-sm px-1 py-0 data-[size=sm]:h-4.5 [&>svg]:size-2.5!",
+              "border-transparent bg-transparent text-sm text-muted-foreground shadow-none",
               "transition-colors group-hover/row:border-input hover:text-foreground",
               "dark:bg-transparent dark:hover:bg-transparent",
             )}
@@ -533,7 +533,7 @@ export default function Inspector({
   );
 
   if (!object) {
-    return shell(<div className="p-4 text-[12.5px] text-muted-foreground">Loading…</div>);
+    return shell(<div className="p-4 text-base text-muted-foreground">Loading…</div>);
   }
 
   // `invalidateObjectViews`, not `objectQ.refetch()`: pinning is one flag with several
@@ -595,7 +595,7 @@ export default function Inspector({
               selections, so without this a half-typed rename would carry over to the
               next Object you click. */}
           <TitleField key={object.id} object={object} pinned={object.pinned} />
-          <div className="mt-0.5 text-[11px] text-muted-foreground capitalize">
+          <div className="mt-0.5 text-sm text-muted-foreground capitalize">
             {object.type.replace(/_/g, " ")}
             {/* v0.16.1: voice memos only — null for every other type. */}
             {duration && ` · ${duration}`}
@@ -621,18 +621,18 @@ export default function Inspector({
             here. Absent for the overwhelming majority of Objects. */}
         {!!failedJobs.data?.length && (
           <div className={cn(panelCard, "border-warn/40 bg-warn/5 p-3")}>
-            <div className="flex items-center gap-1.5 text-[12px] font-medium text-warn">
+            <div className="flex items-center gap-1.5 text-sm font-medium text-warn">
               <TriangleAlert size={13} /> Background work failed
             </div>
             <ul className="m-0 mt-1.5 list-none space-y-1.5 p-0">
               {failedJobs.data.map((j) => (
-                <li key={j.id} className="text-[11.5px] leading-[1.45]">
+                <li key={j.id} className="text-sm leading-[1.45]">
                   <span className="text-muted-foreground">{jobLabel(j.jobType)}: </span>
                   {j.lastError ?? "reason not recorded"}
                 </li>
               ))}
             </ul>
-            <p className="m-0 mt-1.5 text-[11px] text-muted-foreground/80">
+            <p className="m-0 mt-1.5 text-sm text-muted-foreground/80">
               Insights → Background work can retry these.
             </p>
           </div>
@@ -646,8 +646,8 @@ export default function Inspector({
           <DetailRow label="Modified">{fmtDate(object.modifiedAt)}</DetailRow>
           <div className="flex items-start justify-between gap-3 px-3 py-2.5">
             <div className="min-w-0 space-y-0.5">
-              <div className="text-[12px] font-medium">Pinning</div>
-              <p className="text-[11.5px] leading-[1.45] text-muted-foreground/80">
+              <div className="text-base font-medium">Pinning</div>
+              <p className="text-sm leading-[1.45] text-muted-foreground/80">
                 {pinExplainer}
               </p>
             </div>
@@ -668,7 +668,7 @@ export default function Inspector({
             variant="outline"
             size="sm"
             onClick={() => onOpenInsights(object.id)}
-            className="w-full justify-start rounded-xl border-accent-border bg-accent-subtle text-[12.5px] text-accent-text hover:bg-accent-subtle/70 dark:bg-accent-subtle"
+            className="w-full justify-start rounded-xl border-accent-border bg-accent-subtle text-sm text-accent-text hover:bg-accent-subtle/70 dark:bg-accent-subtle"
           >
             <Lightbulb size={13} /> Suggestions available
           </Button>
@@ -691,7 +691,7 @@ export default function Inspector({
               {tags.map((t) => (
                 <span
                   key={t.id}
-                  className="group/tag inline-flex items-center gap-1 rounded-md border border-accent-border/60 bg-accent-subtle py-0.5 pr-1 pl-2 text-[11.5px] font-medium text-accent-text"
+                  className="group/tag inline-flex items-center gap-1 rounded-md border border-accent-border/60 bg-accent-subtle py-0.5 pr-1 pl-2 text-xs font-medium text-accent-text"
                 >
                   {t.name}
                   <button
@@ -727,7 +727,7 @@ export default function Inspector({
               onChange={(e) => setTagInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleAddTag()}
               placeholder={tags.length ? "Add tag…" : "No tags yet — add one…"}
-              className="h-7 flex-1 rounded-lg text-[12.5px]"
+              className="h-7 flex-1 rounded-lg text-sm"
             />
             <Button size="xs" onClick={handleAddTag} className="h-7 px-2.5">
               Add
@@ -762,7 +762,7 @@ export default function Inspector({
                 onChange={(e) => setLinkQuery(e.target.value)}
                 onKeyDown={(e) => e.key === "Escape" && closeLinker()}
                 placeholder="Search objects…"
-                className="h-7 rounded-lg text-[12.5px]"
+                className="h-7 rounded-lg text-sm"
               />
               <Select value={linkType} onValueChange={(v) => setLinkType(v as RelationshipType)}>
                 <SelectTrigger size="sm" aria-label="Relationship type" className={triggerH7}>
@@ -786,8 +786,8 @@ export default function Inspector({
                     className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-accent"
                   >
                     <TypeIcon type={o.type} size={13} />
-                    <span className="min-w-0 flex-1 truncate text-[12.5px]">{objectLabel(o)}</span>
-                    <span className="shrink-0 text-[10.5px] text-muted-foreground capitalize">
+                    <span className="min-w-0 flex-1 truncate text-sm">{objectLabel(o)}</span>
+                    <span className="shrink-0 text-sm text-muted-foreground capitalize">
                       {o.type.replace(/_/g, " ")}
                     </span>
                   </button>

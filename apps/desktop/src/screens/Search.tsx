@@ -95,7 +95,7 @@ function ResultsState({
     return (
       <div className="flex flex-col items-center gap-3 text-muted-foreground">
         <Loader2 className="size-5 animate-spin" />
-        <p className="text-[13px]">Searching your Vault…</p>
+        <p className="text-base">Searching your Vault…</p>
       </div>
     );
   }
@@ -518,7 +518,7 @@ export default function Search({
                   aria-label="Recent searches"
                   className="absolute top-[calc(100%+6px)] right-0 left-0 z-40 overflow-hidden rounded-lg border bg-popover p-1 shadow-lg animate-in fade-in-0 zoom-in-95 duration-150"
                 >
-                  <div className="px-2 pt-1 pb-1.5 text-[12px] font-medium text-muted-foreground">
+                  <div className="px-2 pt-1 pb-1.5 text-sm font-medium text-muted-foreground">
                     Recent searches
                   </div>
                   {historyItems.map((q, i) => (
@@ -533,7 +533,7 @@ export default function Search({
                         runQuery(q);
                       }}
                       className={cn(
-                        "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[13px]",
+                        "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm",
                         i === historyIndex ? "bg-accent text-accent-foreground" : "text-foreground",
                       )}
                     >
@@ -589,7 +589,7 @@ export default function Search({
           {hasSearched && (
             <div
               aria-live="polite"
-              className="mt-2.5 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted-foreground"
+              className="mt-2.5 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
             >
               <span>
                 <span className="text-foreground">{results.length}</span>{" "}
@@ -653,7 +653,7 @@ export default function Search({
                     {filingCount > 0 && (
                       <Badge
                         variant="secondary"
-                        className="ml-0.5 h-4.5 rounded-sm px-1 text-[11px] tabular-nums"
+                        className="ml-0.5 h-4.5 rounded-sm px-1 text-xs tabular-nums"
                       >
                         {filingCount}
                       </Badge>
@@ -664,7 +664,7 @@ export default function Search({
                     {filingCount > 0 && (
                       <Badge
                         variant="secondary"
-                        className="ml-0.5 h-4.5 rounded-sm px-1 text-[11px] tabular-nums"
+                        className="ml-0.5 h-4.5 rounded-sm px-1 text-xs tabular-nums"
                       >
                         {filingCount}
                       </Badge>
@@ -677,7 +677,7 @@ export default function Search({
           )}
 
           {!vectorUsed && results.length > 0 && (
-            <div className="mt-2.5 flex items-start gap-2 rounded-md border border-warn/30 bg-warn/10 px-2.5 py-1.5 text-[12px] leading-relaxed">
+            <div className="mt-2.5 flex items-start gap-2 rounded-md border border-warn/30 bg-warn/10 px-2.5 py-1.5 text-sm leading-relaxed">
               <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" />
               <span className="text-foreground/85">
                 Keyword results only — no text embedding model is installed, so nothing here is ranked
@@ -701,7 +701,7 @@ export default function Search({
               </div>
             ) : (
               <div className="p-5">
-                <p className="mb-3 text-[12px] text-muted-foreground">
+                <p className="mb-3 text-sm text-muted-foreground">
                   Drag to arrange · Re-tag and File as Collection use the ticked cards · double-click to open
                 </p>
                 <div
@@ -779,13 +779,13 @@ export default function Search({
                           <Check className="size-3" />
                         </button>
 
-                        <span className="line-clamp-2 pr-6 text-[13.5px] leading-[18px] font-medium">{title}</span>
+                        <span className="line-clamp-2 pr-6 text-base leading-[18px] font-medium">{title}</span>
                         {snippetFor(o) && (
-                          <p className="mt-1 mb-0 line-clamp-2 text-[12px] leading-[17px] text-muted-foreground">
+                          <p className="mt-1 mb-0 line-clamp-2 text-sm leading-[17px] text-muted-foreground">
                             {snippetFor(o)}
                           </p>
                         )}
-                        <span className="mt-auto flex items-center gap-[5px] pt-2 text-[12px] leading-[15px] text-muted-foreground">
+                        <span className="mt-auto flex items-center gap-[5px] pt-2 text-sm leading-[15px] text-muted-foreground">
                           <TypeIcon type={o.type} size={13} />
                           {typeLabel(o)}
                         </span>
@@ -826,7 +826,7 @@ export default function Search({
                           className="size-3.5 shrink-0 cursor-pointer"
                         />
                       )}
-                      <span className="w-7 shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
+                      <span className="w-7 shrink-0 text-xs tabular-nums text-muted-foreground">
                         #{i + 1}
                       </span>
                       <TypeIcon type={o.type} size={15} />
@@ -836,14 +836,14 @@ export default function Search({
                         onClick={() => (listSelecting ? toggleIncluded(o.id) : openObject(o))}
                         className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left"
                       >
-                        <span className="w-full truncate text-[13px] font-medium">{title}</span>
+                        <span className="w-full truncate text-base font-medium">{title}</span>
                         {snippet && (
-                          <span className="w-full truncate text-[11px] text-muted-foreground">
+                          <span className="w-full truncate text-sm text-muted-foreground">
                             {snippet}
                           </span>
                         )}
                       </button>
-                      <span className="shrink-0 text-[12px] text-muted-foreground">
+                      <span className="shrink-0 text-sm text-muted-foreground">
                         {typeLabel(o)}
                       </span>
                     </li>

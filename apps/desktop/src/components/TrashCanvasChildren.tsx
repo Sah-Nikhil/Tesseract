@@ -34,7 +34,7 @@ export default function TrashCanvasChildren({ objectId }: { objectId: string }) 
           background: "none",
           padding: "2px 0 6px",
           cursor: "pointer",
-          fontSize: 11,
+          fontSize: "var(--text-sm)",
           color: "var(--muted-foreground)",
         }}
       >
@@ -45,7 +45,7 @@ export default function TrashCanvasChildren({ objectId }: { objectId: string }) 
       </button>
 
       {open && !childrenQ.isFetching && children.length === 0 && (
-        <div style={{ fontSize: 11, color: "var(--muted-foreground)", paddingBottom: 6 }}>
+        <div style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)", paddingBottom: 6 }}>
           This canvas was empty.
         </div>
       )}
@@ -59,7 +59,7 @@ export default function TrashCanvasChildren({ objectId }: { objectId: string }) 
               alignItems: "center",
               gap: 6,
               padding: "3px 0",
-              fontSize: 12,
+              fontSize: "var(--text-sm)",
               color: "var(--muted-foreground)",
             }}
           >

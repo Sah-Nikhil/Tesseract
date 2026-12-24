@@ -50,7 +50,7 @@ const WikilinkSuggestionList = forwardRef<
       }}
     >
       {items.length === 0 && (
-        <div style={{ padding: "6px 10px", fontSize: 13, color: "var(--muted-foreground)" }}>
+        <div style={{ padding: "6px 10px", fontSize: "var(--text-sm)", color: "var(--muted-foreground)" }}>
           No matching objects
         </div>
       )}
@@ -64,7 +64,7 @@ const WikilinkSuggestionList = forwardRef<
           style={{
             padding: "6px 10px",
             borderRadius: 4,
-            fontSize: 13,
+            fontSize: "var(--text-sm)",
             cursor: "pointer",
             background: i === selected ? "var(--accent-subtle)" : "transparent",
             display: "flex",
@@ -73,7 +73,7 @@ const WikilinkSuggestionList = forwardRef<
           }}
         >
           <span>{objectLabel(item)}</span>
-          <span style={{ color: "var(--muted-foreground)", fontSize: 11 }}>{item.type}</span>
+          <span style={{ color: "var(--muted-foreground)", fontSize: "var(--text-sm)" }}>{item.type}</span>
         </div>
       ))}
     </div>

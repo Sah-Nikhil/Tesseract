@@ -5054,6 +5054,7 @@ Any test build made after `bun scripts/build-speech-server.ts` (without the engi
 - [ ] An English memo is still written by Whisper.
 - [ ] A memo of 25 minutes or more finishes, and its line times are right to the end.
 - [ ] Settings: every page reads comfortably in both themes and nothing wraps badly in a small window.
+- [ ] Every other screen (Inbox cards, a full box, Notes, Folders, Timeline, Search, Insights, Inspector, Trash, dialogs, toasts): text reads comfortably, the same kind of text is the same size, and no card is cut at the bottom of a box.
 - [ ] Folders: an open folder, a tag and Unfiled have a chevron before the title; it returns to Quick Open.
 - [ ] An AI folder under a path in Devanagari: an English memo is transcribed. (Whisper's server and model
   checked there on 2026-12-24, not the whole app.)

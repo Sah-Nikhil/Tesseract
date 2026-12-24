@@ -241,7 +241,7 @@ export default function MemoView({
           <TypeIcon type="voice_memo" size={15} color="var(--accent-text)" />
           <strong
             style={{
-              fontSize: 13,
+              fontSize: "var(--text-lg)",
               fontWeight: "var(--font-weight-medium)",
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -250,7 +250,7 @@ export default function MemoView({
           >
             {title}
           </strong>
-          <span style={{ fontSize: 12, color: "var(--muted-foreground)", whiteSpace: "nowrap" }}>
+          <span style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)", whiteSpace: "nowrap" }}>
             {duration && `${duration} · `}
             {new Date(memo.createdAt).toLocaleString(undefined, {
               month: "short",
@@ -300,7 +300,7 @@ export default function MemoView({
                   }}
                 />
               ) : (
-                <div style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>
+                <div style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)" }}>
                   {attachmentsQ.isLoading
                     ? "Loading audio…"
                     : "No audio synced for this memo yet — the phone pushes the recording on its next sync."}
@@ -316,7 +316,7 @@ export default function MemoView({
                 <div className="section-label" style={{ marginBottom: 6 }}>
                   Summary
                 </div>
-                <div style={{ fontSize: 14, lineHeight: 1.6 }}>
+                <div style={{ fontSize: "var(--text-base)", lineHeight: 1.6 }}>
                   {memo.aiSummary}
                 </div>
               </div>
@@ -338,7 +338,7 @@ export default function MemoView({
                       kept (on the phone, or automatically after the Vault's threshold). */}
                   {memo.transcriptBy === "mobile_partial" && (
                     <span
-                      className="text-[11px] text-warn"
+                      className="text-sm text-warn"
                       title="The phone's transcription stopped early. No title is made from it until it is transcribed again or kept."
                     >
                       Incomplete
@@ -346,7 +346,7 @@ export default function MemoView({
                   )}
                   {memo.transcriptBy === "user" && (
                     <span
-                      className="text-[11px] text-muted-foreground"
+                      className="text-sm text-muted-foreground"
                       title="Your edit. Transcribing again on either device won't replace it."
                     >
                       Edited
@@ -427,18 +427,18 @@ export default function MemoView({
                   className={cn(
                     nativeControl,
                     "field-sizing-content min-h-40 w-full resize-y px-3 py-2 font-sans",
-                    "text-[14px] leading-relaxed",
+                    "text-base leading-relaxed",
                   )}
                 />
               ) : showHeard ? (
-                <p style={{ fontSize: 14, lineHeight: 1.7, margin: 0 }} data-testid="memo-heard">
+                <p style={{ fontSize: "var(--text-base)", lineHeight: 1.7, margin: 0 }} data-testid="memo-heard">
                   {heardWords}
                 </p>
               ) : lines ? (
                 // v0.31.31 (ADR-0054): a click on a sentence plays from there, and the
                 // one being played is lit. v0.31.35: the sentences run on as one paragraph,
                 // not one block each, so the transcript still reads as prose.
-                <p ref={transcriptRef} style={{ fontSize: 14, lineHeight: 1.7, margin: 0 }} data-testid="memo-lines">
+                <p ref={transcriptRef} style={{ fontSize: "var(--text-base)", lineHeight: 1.7, margin: 0 }} data-testid="memo-lines">
                   {lines.map((l, i) => (
                     <span key={i}>
                       {i > 0 ? " " : null}
@@ -465,7 +465,7 @@ export default function MemoView({
                   ))}
                 </p>
               ) : paragraphs.length > 0 ? (
-                <div ref={transcriptRef} style={{ fontSize: 14, lineHeight: 1.7 }}>
+                <div ref={transcriptRef} style={{ fontSize: "var(--text-base)", lineHeight: 1.7 }}>
                   {paragraphs.map((p, i) => (
                     <p key={i} style={{ margin: "0 0 12px" }}>
                       <Marked text={p} terms={highlight} />
@@ -473,13 +473,13 @@ export default function MemoView({
                   ))}
                 </div>
               ) : wrongScript ? null : (
-                <div style={{ fontSize: 13, color: "var(--muted-foreground)" }}>
+                <div style={{ fontSize: "var(--text-base)", color: "var(--muted-foreground)" }}>
                   No transcript. Either the phone hasn't finished transcribing this memo yet, or
                   the recording produced nothing to transcribe.
                 </div>
               )}
               {wrongScript && !editing && (
-                <p className="mt-1 flex items-center gap-2 text-[13px] text-muted-foreground" data-testid="memo-wrong-script">
+                <p className="mt-1 flex items-center gap-2 text-base text-muted-foreground" data-testid="memo-wrong-script">
                   <span>{wrongScript}</span>
                   <Button
                     variant="ghost"
@@ -497,7 +497,7 @@ export default function MemoView({
                 </p>
               )}
               {asks.map((a) => (
-                <p key={a.word} className="mt-1 flex items-center gap-2 text-[13px]" data-testid="memo-spelling-ask">
+                <p key={a.word} className="mt-1 flex items-center gap-2 text-base" data-testid="memo-spelling-ask">
                   <span>{spellingQuestion(a.word, a.latin)}</span>
                   <Button size="sm" disabled={answering} onClick={() => void answerAsk(a, true)}>
                     {SPELLING_YES}
@@ -510,7 +510,7 @@ export default function MemoView({
               {/* v0.37.1 (ADR-0060, 2026-12-10): an edited Hindi transcript no longer follows
                   the Hindi script setting; say so where the user would look for the change. */}
               {offer === "show-original" || offer === "back-to-edit" ? (
-                <p className="mt-1 flex items-center gap-2 text-[12px] text-muted-foreground" data-testid="memo-offer-original">
+                <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground" data-testid="memo-offer-original">
                   <span>{offer === "show-original" ? OFFER_ORIGINAL_NOTE : SHOWING_ORIGINAL_NOTE}</span>
                   <Button
                     variant="ghost"
@@ -523,12 +523,12 @@ export default function MemoView({
                 </p>
               ) : (
                 offer === "frozen" ? (
-                  <p className="mt-1 text-[12px] text-muted-foreground" data-testid="memo-script-frozen">
+                  <p className="mt-1 text-sm text-muted-foreground" data-testid="memo-script-frozen">
                     {FROZEN_SCRIPT_NOTE}
                   </p>
                 ) : (
                   offer === "stale" && (
-                    <p className="mt-1 text-[12px] text-muted-foreground" data-testid="memo-original-stale">
+                    <p className="mt-1 text-sm text-muted-foreground" data-testid="memo-original-stale">
                       {STALE_ORIGINAL_NOTE}
                     </p>
                   )

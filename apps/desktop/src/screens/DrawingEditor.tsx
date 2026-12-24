@@ -604,7 +604,7 @@ export default function DrawingEditor({
   if (!initial) {
     if (waitError)
       return (
-        <div className="flex flex-col items-start gap-2 p-4 text-[13px]">
+        <div className="flex flex-col items-start gap-2 p-4 text-base">
           <p>This drawing's last changes haven't saved yet: {waitError}</p>
           <div className="flex gap-2">
             <button onClick={() => setRetry((n) => n + 1)}>Try again</button>
@@ -614,7 +614,7 @@ export default function DrawingEditor({
       );
     if (held)
       return (
-        <div className="flex flex-col items-start gap-2 p-4 text-[13px]">
+        <div className="flex flex-col items-start gap-2 p-4 text-base">
           <p role="status">
             {slowWait
               ? "Still saving this drawing. Its last save hasn't finished yet; you can go back and open it again later."
@@ -648,8 +648,8 @@ export default function DrawingEditor({
               Custom Canvas it returns to that canvas. */}
           <ArrowLeft size={13} /> Back
         </button>
-        <strong style={{ fontSize: 13, fontWeight: "var(--font-weight-medium)" }}>Drawing</strong>
-        <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+        <strong style={{ fontSize: "var(--text-lg)", fontWeight: "var(--font-weight-medium)" }}>Drawing</strong>
+        <span style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)" }}>
           {saving ? "Saving…" : "Sketch here — saved automatically."}
         </span>
         {/* Fix round 4: in place of Excalidraw's image tool (stored first, then placed). */}

@@ -71,17 +71,17 @@ function ObjectPreview({ objectId, onNavigate }: { objectId: string; onNavigate:
   return (
     <div className={previewBox}>
       <div
-        className="cursor-pointer truncate text-[13.5px] leading-[19px] font-medium underline-offset-2 hover:underline"
+        className="cursor-pointer truncate text-base font-medium underline-offset-2 hover:underline"
         onClick={() => onNavigate(o.id)}
       >
         {objectLabel(o)}
       </div>
-      <div className="mt-0.5 truncate text-[12.5px] leading-[18px] text-muted-foreground">
+      <div className="mt-0.5 truncate text-sm text-muted-foreground">
         {snippetOf(o) || "No preview"}
       </div>
       {/* One line in both cells, so sibling cards stay the same height. */}
       <div
-        className="mt-1 truncate text-[12px] leading-4 text-muted-foreground"
+        className="mt-1 truncate text-sm text-muted-foreground"
         title={`Created ${fmtDate(o.createdAt)} · Modified ${fmtDate(o.modifiedAt)}`}
       >
         {objectTypeLabel(o.type)} · Modified {shortDate(o.modifiedAt)}
@@ -104,13 +104,13 @@ function CardShell({
   return (
     <div className={cn(settingsCard, "mb-3")}>
       <div className="mb-2.5 flex h-6 items-center justify-between">
-        <span className="text-[12.5px] font-medium text-muted-foreground">{kindLabel[kind] ?? kind}</span>
+        <span className="text-sm font-medium text-muted-foreground">{kindLabel[kind] ?? kind}</span>
         <Button variant="ghost" size="xs" className="-mr-2 font-normal text-muted-foreground" onClick={onDismiss}>
           Dismiss
         </Button>
       </div>
       {children}
-      {error && <div className="mt-1.5 text-[12px] text-destructive">{error}</div>}
+      {error && <div className="mt-1.5 text-sm text-destructive">{error}</div>}
     </div>
   );
 }
@@ -139,7 +139,7 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
         <ObjectPreview objectId={a} onNavigate={onNavigate} />
         <ObjectPreview objectId={b} onNavigate={onNavigate} />
       </div>
-      <div className="mt-2.5 mb-3 text-[12.5px] text-muted-foreground" title={`Compared in ${payload.space} space`}>
+      <div className="mt-2.5 mb-3 text-sm text-muted-foreground" title={`Compared in ${payload.space} space`}>
         {Math.round(payload.similarity * 100)}% similar
       </div>
       {!merging ? (
@@ -153,14 +153,14 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
         </div>
       ) : (
         <div className="rounded-[10px] border border-border p-2">
-          <div className="mb-1.5 text-[12px]">Keep which one?</div>
-          <label className="block text-[12px]">
+          <div className="mb-1.5 text-base">Keep which one?</div>
+          <label className="block text-base">
             <input type="radio" checked={survivor === a} onChange={() => setSurvivor(a)} /> <ObjectRadioLabel id={a} />
           </label>
-          <label className="block text-[12px]">
+          <label className="block text-base">
             <input type="radio" checked={survivor === b} onChange={() => setSurvivor(b)} /> <ObjectRadioLabel id={b} />
           </label>
-          <div className="my-1.5 text-[11px] text-warn">
+          <div className="my-1.5 text-sm text-warn">
             The other object moves to Trash (15 days to restore it if this was a mistake).
           </div>
           <div className="flex gap-1.5">
@@ -207,11 +207,11 @@ function RelationshipCard({ insight, onNavigate }: { insight: Insight; onNavigat
         <ObjectPreview objectId={payload.to} onNavigate={onNavigate} />
       </div>
       <div className="mt-2.5 mb-3 flex flex-wrap items-center gap-1">
-        <span className="mr-1 text-[12.5px] text-muted-foreground">Based on</span>
+        <span className="mr-1 text-sm text-muted-foreground">Based on</span>
         {payload.evidence.map((e) => (
           <span
             key={e}
-            className="rounded-full bg-muted px-2 py-0.5 text-[11.5px] leading-4 text-muted-foreground"
+            className="rounded-full bg-muted px-2 py-0.5 text-xs leading-4 text-muted-foreground"
           >
             {e}
           </span>
@@ -219,12 +219,12 @@ function RelationshipCard({ insight, onNavigate }: { insight: Insight; onNavigat
       </div>
       <div className="flex items-center gap-1.5">
         <Select value={type} onValueChange={(v) => setType(v as RelationshipType)}>
-          <SelectTrigger size="sm" aria-label="Relationship type" className="text-[12.5px]">
+          <SelectTrigger size="sm" aria-label="Relationship type">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {RELATIONSHIP_TYPES.map((t) => (
-              <SelectItem key={t} value={t} className="text-[12.5px]">
+              <SelectItem key={t} value={t}>
                 {relationshipLabel(t)}
               </SelectItem>
             ))}
@@ -255,9 +255,9 @@ function TagDuplicateCard({ insight }: { insight: Insight }) {
       error={approve.isError ? "Couldn't apply — try again." : null}
     >
       {[a, b].map((id) => (
-        <label key={id} className="mb-1.5 flex items-center gap-2 text-[13px]">
+        <label key={id} className="mb-1.5 flex items-center gap-2 text-base">
           <input type="radio" checked={survivor === id} onChange={() => setSurvivor(id)} />
-          {nameOf(id)} <span className="text-[12px] text-muted-foreground">{payload.counts[id] ?? 0} uses</span>
+          {nameOf(id)} <span className="text-sm text-muted-foreground">{payload.counts[id] ?? 0} uses</span>
         </label>
       ))}
       <Button size="sm" className="mt-1.5" onClick={() => approve.mutate({ id: insight.id, options: { survivorId: survivor } })}>
@@ -281,14 +281,14 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
   return (
     <div className={cn(settingsCard, "mb-3")}>
       <div className="mb-2.5 flex h-6 items-center justify-between">
-        <span className="text-[12.5px] font-medium text-muted-foreground">{kindLabel.import_placement}</span>
+        <span className="text-sm font-medium text-muted-foreground">{kindLabel.import_placement}</span>
       </div>
-      <div className="mb-1.5 text-[13px]">
+      <div className="mb-1.5 text-base">
         <strong className="font-medium">{payload.objectIds.length}</strong> note{payload.objectIds.length === 1 ? "" : "s"} imported into{" "}
         <strong className="font-medium">{payload.collectionName}</strong>
       </div>
       {previewIds.length > 0 && (
-        <ul className="m-0 mb-3 list-none p-0 text-[12px] leading-[19px] text-muted-foreground">
+        <ul className="m-0 mb-3 list-none p-0 text-sm leading-[19px] text-muted-foreground">
           {previewIds.map((id) => (
             <li key={id} className="cursor-pointer truncate underline-offset-2 hover:text-foreground hover:underline" onClick={() => onNavigate(id)}>
               <ObjectRadioLabel id={id} />
@@ -306,7 +306,7 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
         </Button>
       </div>
       {approve.isError && (
-        <div className="mt-1.5 text-[12px] text-destructive">Couldn't apply — try again.</div>
+        <div className="mt-1.5 text-sm text-destructive">Couldn't apply — try again.</div>
       )}
     </div>
   );
@@ -329,15 +329,15 @@ function CollectionTagCard({ insight, onNavigate }: { insight: Insight; onNaviga
   return (
     <div className={cn(settingsCard, "mb-3")}>
       <div className="mb-2.5 flex h-6 items-center justify-between">
-        <span className="text-[12.5px] font-medium text-muted-foreground">{kindLabel.collection_tag}</span>
+        <span className="text-sm font-medium text-muted-foreground">{kindLabel.collection_tag}</span>
       </div>
-      <div className="mb-1.5 text-[13px]">
+      <div className="mb-1.5 text-base">
         Sync filed <strong className="font-medium">{count}</strong> item{count === 1 ? "" : "s"} into{" "}
         <strong className="font-medium">{payload.collectionName}</strong>. Tag {count === 1 ? "it" : "them"}{" "}
         <strong className="font-medium">{payload.collectionName.trim().toLowerCase()}</strong>?
       </div>
       {previewIds.length > 0 && (
-        <ul className="m-0 mb-3 list-none p-0 text-[12px] leading-[19px] text-muted-foreground">
+        <ul className="m-0 mb-3 list-none p-0 text-sm leading-[19px] text-muted-foreground">
           {previewIds.map((id) => (
             <li key={id} className="cursor-pointer truncate underline-offset-2 hover:text-foreground hover:underline" onClick={() => onNavigate(id)}>
               <ObjectRadioLabel id={id} />
@@ -355,7 +355,7 @@ function CollectionTagCard({ insight, onNavigate }: { insight: Insight; onNaviga
         </Button>
       </div>
       {approve.isError && (
-        <div className="mt-1.5 text-[12px] text-destructive">Couldn't apply — try again.</div>
+        <div className="mt-1.5 text-sm text-destructive">Couldn't apply — try again.</div>
       )}
     </div>
   );
@@ -386,7 +386,7 @@ function EmptyFeedReason() {
 
   if (failedCount > 0) {
     return (
-      <div className="text-[13px] leading-[1.6] text-muted-foreground">
+      <div className="text-base leading-[1.6] text-muted-foreground">
         No suggestions — and {failedCount} background job{failedCount === 1 ? "" : "s"}{" "}
         {failedCount === 1 ? "has" : "have"} failed, so some of this Vault was never
         processed. <span className="text-warn">Background work</span> has the reason and
@@ -397,7 +397,7 @@ function EmptyFeedReason() {
 
   if (active > 0) {
     return (
-      <div className="text-[13px] leading-[1.6] text-muted-foreground">
+      <div className="text-base leading-[1.6] text-muted-foreground">
         Nothing to suggest yet — {active} item{active === 1 ? "" : "s"} still being
         processed. Insights can only suggest from work that has finished; Background work
         tracks it.
@@ -408,7 +408,7 @@ function EmptyFeedReason() {
   // The one case where the original sentence was true. Refresh is real advice here and
   // nowhere else, which is why it only appears here.
   return (
-    <div className="text-[13px] leading-[1.6] text-muted-foreground">
+    <div className="text-base leading-[1.6] text-muted-foreground">
       No suggestions right now. Everything in this Vault has been processed — Insights
       scans after each Sync, or hit Refresh to scan now.
     </div>
@@ -469,7 +469,7 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
               {rescan.isPending ? "Scanning…" : "Refresh"}
             </Button>
           </div>
-          <p className="mt-0.5 mb-5 text-[12.5px] text-muted-foreground">
+          <p className="mt-0.5 mb-5 text-base text-muted-foreground">
             Suggestions only. Nothing changes until you approve one.
           </p>
 

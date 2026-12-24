@@ -25,7 +25,7 @@ export function cn(...inputs: ClassValue[]) {
  *  `ToggleGroup` and its items, with `spacing={0.5}` so the items keep their own corners. */
 export const segmentedGroup = "h-8 rounded-lg bg-muted p-[3px]";
 export const segmentedItem =
-  "h-[26px] min-w-0 rounded-md px-2.5 text-[12.5px] text-muted-foreground hover:bg-transparent data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm data-[state=on]:ring-1 data-[state=on]:ring-border dark:data-[state=on]:bg-input dark:data-[state=on]:shadow-none dark:data-[state=on]:ring-0";
+  "h-[26px] min-w-0 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-transparent data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm data-[state=on]:ring-1 data-[state=on]:ring-border dark:data-[state=on]:bg-input dark:data-[state=on]:shadow-none dark:data-[state=on]:ring-0";
 
 export const nativeControl =
   "rounded-md border border-input bg-background outline-none transition-[color,box-shadow] " +

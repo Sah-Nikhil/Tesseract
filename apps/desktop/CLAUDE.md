@@ -39,8 +39,12 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 ## Components and styling
 
 - **Type, weight and radius have one home each** (v0.34). The text sizes are rem steps in `@theme` in
-  `styles/global.css` (v0.40; `text-sm` is 13px). New or changed text uses a step, never `text-[13px]`;
-  `Settings.tsx` and `settings-ui.tsx` are converted; `ui/` parts and the other screens still have pixel sizes. Weights are by role: `font-medium` and `font-semibold`, or
+  `styles/global.css` (v0.40), and every screen uses them: `text-*`, or `var(--text-*)` in plain CSS
+  and inline styles. A pixel size fails `scripts/lib/desktop-text-scale.test.ts`. The same role gets the
+  same step on every screen: page title `text-xl`; the title of a group, panel, dialog or open Object
+  `text-lg`; a row, card or Object title, body text, choices and "Loading…"/empty messages `text-base`;
+  secondary lines, buttons, menus, fields, toolbars, tooltips and toasts `text-sm`; badges, counts,
+  chips, keys, progress captions and rail captions `text-xs`. Weights are by role: `font-medium` and `font-semibold`, or
   `var(--font-weight-medium)` in plain CSS and inline styles, never a number. They differ per
   theme on purpose, because light text on a dark ground reads a step heavier. Radius: 6px controls
   and rows, 8px cards and menus, 10px floating toolbars, 12px panels and dialogs.
@@ -62,8 +66,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   converted files an inline `style` should only hold computed values.
 - **Hover and active/selected styles must be separate `cn()` branches**, never layered —
   Tailwind sorts `hover:` last and silently flips which one wins.
-- **An inline `fontSize` becomes `text-[Npx]`, never `text-xs`/`text-sm`** — those carry a
-  line-height the app doesn't otherwise set.
+- **A `text-*` step sets a line height too; `var(--text-*)` sets only the size.** Where the height is
+  measured (Canvas cards, Search's 124px cards), set the line height in px beside it.
 - **Tooltips: write `title=`.** `components/TooltipLayer.tsx` (mounted once in `main.tsx`)
   draws every one in the app's style (v0.30.9, ADR-0047); nothing needs wrapping. It lifts the
   title only while the mouse rests on the element, so `getByTitle` fails on that one element
@@ -185,7 +189,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   make them match.
 - **A card's height is a Rust constant, `nominal_card_h`.** Rust can't see the CSS, so if you
   change a card's markup (`object-card.css`, `canvas-card.css`, `BookmarkCard.tsx`), update
-  that constant too, or boxes clip their cards with every test still green.
+  that constant too, or boxes clip their cards with every Rust test still green (`board.spec.ts`
+  fills four cards and compares, v0.40).
 - **Right-click on a box** opens `components/BoxContextMenu.tsx`: Rename, Tidy up now, Lock
   arrangement. Delete and Merge live in Folders on purpose. A locked box (`layout_locked`,
   ADR-0038) is not arranged automatically, but "Tidy up now" still works on it.

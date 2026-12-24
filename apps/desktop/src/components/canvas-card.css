@@ -12,8 +12,8 @@
   gap: 6px;
   padding: 10px 12px 8px;
   font-weight: var(--font-weight-medium);
-  font-size: 13.5px;
-  line-height: 1.32;
+  font-size: var(--text-base);
+  line-height: 18px;
   letter-spacing: -0.003em;
 }
 .canvas-card-title span {
@@ -33,7 +33,8 @@
   border: 1px dashed var(--border);
   border-radius: calc(var(--radius) - 4px);
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-sm);
+  line-height: 18px;
   color: var(--muted-foreground);
 }
 .canvas-card-icons {
@@ -49,7 +50,8 @@
   padding: 2px 6px;
   border-radius: 999px;
   background: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
@@ -57,14 +59,14 @@
   list-style: none;
   margin: 0;
   padding: 0 12px 8px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
 }
 .canvas-card-titles li {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.5;
+  line-height: 18px;
 }
 
 /* --- Breadcrumb bar (Custom Canvas screen) --- */
@@ -84,7 +86,7 @@
   height: 36px;
   padding: 0 3px;
   box-shadow: var(--shadow-md);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 /* v0.31.1: set by CustomCanvas when the breadcrumb would reach the centred toolbar. */
 .canvas-toolbar-stacked .board-toolbar {
@@ -97,7 +99,7 @@
   padding: 0 7px;
   border-radius: 7px;
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
   white-space: nowrap;
   max-width: 160px;
@@ -136,7 +138,7 @@
   padding: 6px 12px;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--foreground);
 }
 .board-toolbar-like:hover {
@@ -152,7 +154,7 @@
 .inline-note {
   padding: 10px 12px;
   min-height: 64px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.45;
   cursor: text;
 }
@@ -192,8 +194,8 @@
   flex-shrink: 0;
 }
 .todo-card .todo-title {
-  font-size: 13.5px;
-  line-height: 1.35;
+  font-size: var(--text-base);
+  line-height: 18px;
   flex: 1;
   min-width: 0;
 }

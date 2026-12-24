@@ -179,7 +179,7 @@ export default function AudioPlayer({
       />
 
       {failed ? (
-        <div className="flex items-center gap-2 py-0.5 text-[12.5px] text-warn">
+        <div className="flex items-center gap-2 py-0.5 text-sm text-warn">
           <AlertTriangle size={14} className="shrink-0" /> Couldn&apos;t play this file
         </div>
       ) : (
@@ -204,7 +204,7 @@ export default function AudioPlayer({
           disabled={!seekable}
           title="Back 10 seconds"
         >
-          <span className="text-[12px] tabular-nums">−10s</span>
+          <span className="text-sm tabular-nums">−10s</span>
         </button>
         <button
           className={cn(apBtn, apPlay)}
@@ -219,12 +219,12 @@ export default function AudioPlayer({
           disabled={!seekable}
           title="Forward 10 seconds"
         >
-          <span className="text-[12px] tabular-nums">+10s</span>
+          <span className="text-sm tabular-nums">+10s</span>
         </button>
 
         {/* flex-1 absorbs the slack, so the transport doesn't reflow as the digits
             change width; tabular-nums stops the digits themselves jittering. */}
-        <span className="ml-1.5 flex-1 truncate text-[12px] tabular-nums text-muted-foreground">
+        <span className="ml-1.5 flex-1 truncate text-sm tabular-nums text-muted-foreground">
           {formatDuration(positionMs) ?? "0:00"}
           {totalMs != null && ` / ${formatDuration(totalMs)}`}
         </span>
@@ -232,7 +232,7 @@ export default function AudioPlayer({
         <button
           // `.ap-speed` re-stated the colour after `.ap-btn` and won on source
           // order; here tailwind-merge resolves the two text-* utilities the same way.
-          className={cn(apBtn, apBtnHover, "text-[12px] tabular-nums text-muted-foreground")}
+          className={cn(apBtn, apBtnHover, "text-sm tabular-nums text-muted-foreground")}
           onClick={cycleSpeed}
           title="Playback speed"
         >

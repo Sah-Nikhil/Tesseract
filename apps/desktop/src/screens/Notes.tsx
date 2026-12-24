@@ -92,8 +92,8 @@ function NoteRow({
           display: "flex",
           alignItems: "center",
           gap: 5,
-          fontSize: 13.5,
-          lineHeight: "19px",
+          fontSize: "var(--text-base)",
+          lineHeight: "var(--text-base--line-height)",
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{title || "New note"}</span>
@@ -142,8 +142,8 @@ function NoteRow({
         // selected row's `accent-subtle`, the darkest-contrast ground this line sits on.
         className="text-muted-foreground dark:text-[color:color-mix(in_oklch,var(--muted-foreground)_90%,var(--background))]"
         style={{
-          fontSize: 12.5,
-          lineHeight: "18px",
+          fontSize: "var(--text-sm)",
+          lineHeight: "var(--text-sm--line-height)",
           marginTop: 1,
           overflowWrap: "anywhere",
           display: "-webkit-box",
@@ -451,7 +451,7 @@ export default function Notes({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search notes…"
-              className="pl-7 text-[13px]"
+              className="pl-7"
             />
           </div>
           <div style={{ display: "flex" }}>
@@ -505,7 +505,7 @@ export default function Notes({
                 flexShrink: 0,
                 padding: "0 12px 0 max(24px, calc((100% - 660px) / 2))",
                 borderBottom: "1px solid var(--border)",
-                fontSize: 12,
+                fontSize: "var(--text-sm)",
                 color: "var(--muted-foreground)",
               }}
             >
@@ -574,7 +574,7 @@ export default function Notes({
                     (`editorOff`), and the remount gets a new key so it starts from the
                     restored text. */}
                 {isNoteHeld(selected.id) && !previewVersionId && (
-                  <div className="text-[13px] text-muted-foreground">
+                  <div className="text-base text-muted-foreground">
                     Still saving this note. It opens again as soon as that finishes.
                   </div>
                 )}
@@ -627,7 +627,7 @@ export default function Notes({
           aria-label="Restoring a version"
           className="fixed inset-0 z-50 grid place-items-center bg-background/40"
         >
-          <div className="rounded-lg border bg-card px-4 py-2.5 text-[13px] shadow-sm">Restoring version…</div>
+          <div className="rounded-lg border bg-card px-4 py-2.5 text-base shadow-sm">Restoring version…</div>
         </div>
       )}
 

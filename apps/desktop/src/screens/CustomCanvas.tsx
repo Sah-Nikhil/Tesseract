@@ -443,8 +443,8 @@ export default function CustomCanvas({
         }}
       >
         <LayoutDashboard size={28} strokeWidth={1.5} />
-        <div style={{ fontSize: 14 }}>This canvas is no longer available.</div>
-        <div style={{ fontSize: 12 }}>It may have been moved to Trash.</div>
+        <div style={{ fontSize: "var(--text-base)" }}>This canvas is no longer available.</div>
+        <div style={{ fontSize: "var(--text-sm)" }}>It may have been moved to Trash.</div>
         <button className="board-toolbar-like" onClick={onNavigateToBoard} style={{ marginTop: 4 }}>
           Back to Inbox
         </button>

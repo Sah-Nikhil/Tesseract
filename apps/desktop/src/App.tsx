@@ -83,7 +83,7 @@ const railButtonActive = "bg-accent-subtle text-accent-text";
 const railButtonIdle = "hover:bg-accent hover:text-foreground";
 
 /** The caption under each rail icon. Was `.rail button span`. */
-const railLabel = "text-[10.5px] leading-[13px] font-medium";
+const railLabel = "text-xs leading-[13px] font-medium";
 
 /** v0.31.1: `aria-current` for a rail entry — colour alone doesn't say it's open. */
 const current = (active: boolean) => (active ? ("page" as const) : undefined);
@@ -745,11 +745,12 @@ export default function App() {
               style={{
                 position: "absolute",
                 top: 1,
-                right: 6,
+                // "99+" is twice as wide; further right, it still leaves the bulb showing.
+                right: (failedJobs.data || pendingInsights.data || 0) > 99 ? 1 : 6,
                 background: failedJobs.data ? "var(--warn)" : "var(--primary)",
                 color: "var(--primary-foreground)",
                 borderRadius: 999,
-                fontSize: 9.5,
+                fontSize: "var(--text-xs)",
                 fontWeight: 600,
                 fontVariantNumeric: "tabular-nums",
                 lineHeight: "14px",

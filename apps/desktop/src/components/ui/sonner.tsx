@@ -30,6 +30,11 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--border-radius": "var(--radius)",
         } as React.CSSProperties
       }
+      // Sonner sets its own font and pixel sizes; these give a toast the app's.
+      toastOptions={{
+        style: { fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)" },
+        classNames: { description: "text-sm", actionButton: "text-sm!", cancelButton: "text-sm!" },
+      }}
       {...props}
     />
   )

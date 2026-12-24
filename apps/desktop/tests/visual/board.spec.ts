@@ -203,6 +203,42 @@ test.describe("light theme", () => {
   });
 });
 
+/**
+ * v0.40: Rust packs boxes with `nominal_card_h` (`commands/canvas.rs`) and cannot see the
+ * CSS, so a bigger font or line height that makes a full card taller than that constant
+ * clips the last row of a box with every Rust test still green. This fills each card's
+ * text to its clamp and measures it. The numbers are Rust's; change both together.
+ */
+test("v0_40 a full Inbox card fits the height Rust reserves for it", async ({ page }) => {
+  await open(page);
+  await settled(page);
+  const heights = await page.evaluate(() => {
+    const long = "Words long enough to wrap onto every line the clamp allows and then some ".repeat(5);
+    const card = (text: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(".board-card")).find((c) => (c.textContent ?? "").includes(text))!;
+    const note = card("Three things that moved");
+    const bookmark = card("adr.github.io");
+    const canvas = card("Field notes");
+    const plain = card("Garden plan");
+    for (const c of [note, bookmark, plain])
+      for (const el of c.querySelectorAll(".card-title, .card-snippet, .line-clamp-2, .line-clamp-3")) el.textContent = long;
+    canvas.querySelector<HTMLElement>(".canvas-card-cover")!.style.height = "160px";
+    return {
+      note: note.offsetHeight,
+      bookmark: bookmark.offsetHeight,
+      canvas: canvas.offsetHeight,
+      plain: plain.offsetHeight,
+    };
+  });
+  expect(heights.note).toBeLessThanOrEqual(137);
+  expect(heights.bookmark).toBeLessThanOrEqual(285);
+  expect(heights.canvas).toBeLessThanOrEqual(250);
+  expect(heights.plain).toBeLessThanOrEqual(84);
+  // And the text did reach its clamp, or the limits above prove nothing.
+  expect(heights.note).toBeGreaterThan(125);
+  expect(heights.bookmark).toBeGreaterThan(270);
+});
+
 test("the rail reaches every surface", async ({ page }) => {
   await open(page);
   // Not a screenshot: a smoke test that each rail entry mounts something. A screen

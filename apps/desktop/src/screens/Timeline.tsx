@@ -93,10 +93,10 @@ function Row({
         <TypeIcon type={o.type} size={15} />
       </span>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13.5, lineHeight: "19px", fontWeight: "var(--font-weight-medium)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <div style={{ fontSize: "var(--text-base)", lineHeight: "var(--text-base--line-height)", fontWeight: "var(--font-weight-medium)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {title}
         </div>
-        <div style={{ fontSize: 12.5, lineHeight: "18px", color: "var(--muted-foreground)" }}>
+        <div style={{ fontSize: "var(--text-sm)", lineHeight: "var(--text-sm--line-height)", color: "var(--muted-foreground)" }}>
           {rowWhen(o.createdAt, bucket)} · {objectTypeLabel(o.type)}
         </div>
       </div>
@@ -205,7 +205,7 @@ export default function Timeline({
         <FilterBar value={filter} onChange={(f) => { setFilter(f); setPages(1); }} />
 
         <div style={{ marginTop: 20 }}>
-          {buckets.length === 0 && <p style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</p>}
+          {buckets.length === 0 && <p style={{ color: "var(--muted-foreground)", fontSize: "var(--text-base)" }}>Nothing here.</p>}
           {buckets.map((b) => (
             <div key={b.label} style={{ marginBottom: 22 }}>
               <div className="section-label" style={{ marginBottom: 6 }}>

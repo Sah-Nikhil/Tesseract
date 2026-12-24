@@ -38,8 +38,8 @@
 }
 .board-card .card-title {
   font-weight: var(--font-weight-medium);
-  font-size: 13.5px;
-  line-height: 1.32;
+  font-size: var(--text-base);
+  line-height: 18px;
   letter-spacing: -0.003em;
   overflow: hidden;
   display: -webkit-box;
@@ -47,8 +47,8 @@
   -webkit-box-orient: vertical;
 }
 .board-card .card-snippet {
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: var(--text-sm);
+  line-height: 16px;
   color: var(--muted-foreground);
   margin-top: 4px;
   overflow: hidden;
@@ -60,7 +60,7 @@
    canvas read as a grid of little tables. It stays inside `KIND_ROW_H` (27px, Rust). */
 /* Also the Custom Canvas card's footer (CanvasCardBody.tsx). */
 .board-card .card-kind {
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 15px;
   color: var(--muted-foreground);
   padding: 4px 12px 8px;
