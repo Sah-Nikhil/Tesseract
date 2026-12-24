@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { placeTip, type TipSide } from "../lib/tooltipPosition";
+import { placeTip, type Box, type TipSide } from "../lib/tooltipPosition";
 
 /**
  * v0.30.9 (ADR-0047): every `title=` in the app, drawn in the app's style instead of the
@@ -106,8 +106,12 @@ export default function TooltipLayer() {
 
     function place() {
       if (!anchor || !anchor.isConnected) return hide();
-      const rect = anchor.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) return hide();
+      let rect: Box = anchor.getBoundingClientRect();
+      if (rect.right === rect.left && rect.bottom === rect.top) return hide();
+      // `data-tip-beside` on a container keeps the bubble clear of all of it, level with the
+      // element: beside the Timeline's calendar, never over its dots.
+      const whole = anchor.closest("[data-tip-beside]")?.getBoundingClientRect();
+      if (whole) rect = { left: whole.left, right: whole.right, top: rect.top, bottom: rect.bottom };
       const preferred = (anchor.closest("[data-tip-side]")?.getAttribute("data-tip-side") ?? "bottom") as TipSide;
       const p = placeTip(
         rect,

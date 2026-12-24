@@ -87,7 +87,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   draws every one in the app's style (v0.30.9, ADR-0047); nothing needs wrapping. It lifts the
   title only while the mouse rests on the element, so `getByTitle` fails on that one element
   during a hover. `data-tip-side="right"` (or `top`/`left`) on an element or an ancestor picks
-  the side. `title=""` opts out. `data-tip-cut` shows it only while the element's text is cut off.
+  the side. `title=""` opts out. `data-tip-cut` shows it only while the element's text is cut off. `data-tip-beside` on a container keeps the
+  bubble outside all of it (with side `left` or `right`), so it never covers a grid it explains.
   A titled element inside another shows the inner title alone (v0.40.4).
   `components/ui/tooltip.tsx` is only for rich content (`FolderTip.tsx`: an element with one has no `title`).
 - **Sync's icon is Lucide's `Orbit`** everywhere, never `RefreshCw`, which means refresh or retry.
