@@ -19,7 +19,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 
 /**
- * v0.27 (ADR-0042) — the Inbox's bottom-right answer to "is my phone synced?".
+ * v0.27 (ADR-0042) — the main view's bottom-right answer to "is my phone synced?": on the
+ * Inbox, and since v0.42.1 on the Graph while that is the main view.
  *
  * Deliberately not the toolbar's Sync button in a second place. That one is a **verb**
  * — a spinning orbit, top-centre, and it runs the local clustering pass, which has
@@ -34,7 +35,14 @@ import { cn } from "@/lib/utils";
  * once in `App.tsx`, not here — Settings renders the same states from the same query
  * and must not go stale just because the Board is not mounted.
  */
-export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: () => void }) {
+export function DeviceSyncPill({
+  onOpenPhoneSettings,
+  onOpenChange,
+}: {
+  onOpenPhoneSettings: () => void;
+  /** v0.42.1: the Graph holds still while the panel is open. */
+  onOpenChange?: (open: boolean) => void;
+}) {
   const settings = useSettings();
   const serverEnabled = settings.data?.serverEnabled ?? false;
   const devices = useDevices(serverEnabled);
@@ -59,7 +67,7 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
   const live = liveDevices(all);
 
   return (
-    <Popover>
+    <Popover onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <button
           // v0.30: the shape is `.board-pill`, shared with the Background work pill

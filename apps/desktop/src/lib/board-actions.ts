@@ -7,6 +7,7 @@
 // non-null exactly when the Board is the live screen — which is also precisely
 // when these actions are meaningful.
 
+import type { AddedFiles } from "./addToInbox";
 import type { PasteResult } from "./inbox-paste";
 
 export interface BoardActions {
@@ -14,6 +15,13 @@ export interface BoardActions {
   newDrawing: () => void | Promise<void>;
   newBox: () => void;
   newBookmark: () => void;
+  /// v0.42.1: what the create bar may offer here, and where it says things will land.
+  offers: () => { place: string; canvas: boolean; box: boolean };
+  /// The create bar has already asked for the files, the link or the name.
+  addFiles: (paths: string[]) => Promise<AddedFiles>;
+  addBookmark: (url: string) => Promise<void>;
+  addCanvas: (name: string) => Promise<void>;
+  addBox: (name: string) => Promise<void>;
   /// Board's paste path: spawns at the viewport centre and auto-files into a box
   /// under that point. Returns `null` when the clipboard held nothing usable.
   pasteAt: (data: DataTransfer) => Promise<PasteResult | null>;

@@ -19,7 +19,7 @@
  * `docs/records/user_test.md` is where a claim about the real app gets settled.
  */
 
-import type { FilterSpec, NewObject, ObjectPatch, TesseractObject } from "@tesseract/shared";
+import type { FilterSpec, NewObject, ObjectPatch, Relationship, RelationshipType, TesseractObject } from "@tesseract/shared";
 import { normalizeDevanagari, parseOriginalColumn, spellingSuggestions } from "@tesseract/shared";
 
 /** v0.37.1 round 6: the mock Vault's learned spellings (newest first). */
@@ -27,6 +27,8 @@ const learnedSpellings: { word: string; latin: string }[] = [];
 import * as vault from "./vault";
 import { contentHash } from "../lib/phoneEdits";
 import { drawingFingerprint as sharedFingerprint } from "../lib/drawingFingerprint";
+import { titleFor } from "../lib/objectTitle";
+import type { VaultGraph } from "../lib/api";
 
 type Args = Record<string, unknown>;
 type Handler = (args: Args) => unknown;
@@ -150,7 +152,17 @@ function bootTheme(): Partial<typeof vault.SETTINGS> {
   return {};
 }
 
-let settings = { ...vault.SETTINGS, ...bootTheme() };
+/** v0.42.1: the main view a spec asked for. The real one lives only in config.json. */
+function bootMainView(): Partial<typeof vault.SETTINGS> {
+  try {
+    if (localStorage.getItem("tesseract-mock-main-view") === "graph") return { mainView: "graph" };
+  } catch {
+    // As above.
+  }
+  return {};
+}
+
+let settings = { ...vault.SETTINGS, ...bootTheme(), ...bootMainView() };
 const noteVersions = vault.NOTE_VERSIONS.map((v) => ({ ...v }));
 let autostartEnabled = false;
 let clipboardText = "https://example.com/pasted-link";
@@ -158,6 +170,8 @@ let clipboardText = "https://example.com/pasted-link";
 const objects = vault.OBJECTS.map((o) => ({ ...o }));
 const collections = vault.COLLECTIONS.map((c) => ({ ...c }));
 const tags = vault.TAGS.map((t) => ({ ...t }));
+let relationships = vault.RELATIONSHIPS.map(({ peer: _peer, ...r }) => ({ ...r }));
+let nextRelationship = 1;
 let insights = vault.INSIGHTS.map((i) => ({ ...i }));
 let devices = vault.DEVICES.map((d) => ({ ...d }));
 
@@ -201,6 +215,12 @@ function timelineRows(f: FilterSpec): TesseractObject[] {
     .filter((o) => o.createdAt >= (f.dateFrom ?? -Infinity) && o.createdAt <= (f.dateTo ?? Infinity))
     .sort((x, y) => y.createdAt - x.createdAt);
 }
+
+/** A stored row as Rust lists it, with the summary of the Object at its other end. */
+const withPeer = (r: (typeof relationships)[number], peerId: string): Relationship[] => {
+  const o = active().find((x) => x.id === peerId);
+  return o ? [{ ...r, peer: { id: o.id, title: o.title, aiTitle: o.aiTitle, type: o.type } }] : [];
+};
 for (const o of objects) {
   const fp = o.type === "canvas_drawing" ? drawingFingerprint(o.content, o.id) : null;
   if (fp) pictures.set(o.id, fp);
@@ -693,7 +713,27 @@ const COMMANDS: Record<string, Handler> = {
   read_dropped_photo: (a) => {
     throw new Error(`no file at ${String(a.path)} in the browser mock`);
   },
-  import_files_to_vault: () => [],
+  import_files_to_vault: (a) =>
+    (a.paths as string[]).map((path) => {
+      if (path.includes("broken")) throw new Error("The file could not be read");
+      const row = {
+        ...objects[0],
+        id: `obj-file-${objects.length}`,
+        type: path.endsWith(".pdf") ? ("pdf" as const) : ("image" as const),
+        title: path.split("/").pop()!,
+        content: null,
+        aiTitle: null,
+        aiSummary: null,
+        primaryCollectionId: null,
+        deletedAt: null,
+        attachmentPath: null,
+        canvasId: a.canvasId as string,
+        canvasX: a.baseX as number,
+        canvasY: a.baseY as number,
+      };
+      objects.unshift(row);
+      return row;
+    }),
 
   // --- Canvas ---
   get_inbox: () => vault.CANVASES[vault.INBOX_CANVAS_ID],
@@ -759,15 +799,21 @@ const COMMANDS: Record<string, Handler> = {
   place_object_in_box: () => null,
 
   // --- Custom Canvas (v0.17, ADR-0020) ---
-  create_custom_canvas: (a) => ({
-    ...objects[0],
-    id: `obj-canvas-new-${objects.length}`,
-    type: "custom_canvas" as const,
-    title: a.name as string,
-    canvasId: a.parentCanvasId as string,
-    canvasX: a.x as number,
-    canvasY: a.y as number,
-  }),
+  create_custom_canvas: (a) => {
+    const row = {
+      ...objects[0],
+      id: `obj-canvas-new-${objects.length}`,
+      type: "custom_canvas" as const,
+      title: a.name as string,
+      content: null,
+      primaryCollectionId: null,
+      canvasId: a.parentCanvasId as string,
+      canvasX: a.x as number,
+      canvasY: a.y as number,
+    };
+    objects.unshift(row);
+    return row;
+  },
   get_custom_canvas: (a) => {
     const host = find(a.objectId as string);
     return {
@@ -870,12 +916,56 @@ const COMMANDS: Record<string, Handler> = {
 
   // --- Relationships + tags ---
   list_relationships: (a) => ({
-    outgoing: vault.RELATIONSHIPS.filter((r) => r.fromObjectId === a.objectId),
-    incoming: vault.RELATIONSHIPS.filter((r) => r.toObjectId === a.objectId),
+    outgoing: relationships.filter((r) => r.fromObjectId === a.objectId).flatMap((r) => withPeer(r, r.toObjectId)),
+    incoming: relationships.filter((r) => r.toObjectId === a.objectId).flatMap((r) => withPeer(r, r.fromObjectId)),
   }),
-  create_relationship: () => vault.RELATIONSHIPS[0],
-  delete_relationship: () => null,
-  update_relationship_type: () => null,
+  // v0.42: as `create_relationship_core` does: two different live ends, and a repeat
+  // returns the stored row with its first origin.
+  create_relationship: (a) => {
+    const { from, to, type, origin } = a as { from: string; to: string; type: RelationshipType; origin: Relationship["origin"] };
+    if (from === to) throw new Error("An Object can't be linked to itself.");
+    const live = new Set(active().map((o) => o.id));
+    if (!live.has(from) || !live.has(to)) throw new Error("One of these Objects is in the Trash or no longer exists.");
+    let row = relationships.find((r) => r.fromObjectId === from && r.toObjectId === to && r.type === type);
+    if (!row) {
+      row = { id: `rel-new-${nextRelationship++}`, fromObjectId: from, toObjectId: to, type, origin, createdAt: vault.FIXED_NOW };
+      relationships = [...relationships, row];
+    }
+    return withPeer(row, to)[0];
+  },
+  delete_relationship: (a) => {
+    relationships = relationships.filter((r) => r.id !== a.id);
+    return null;
+  },
+  // A retyped wikilink becomes hand-set (`update_relationship_type_core`).
+  update_relationship_type: (a) => {
+    relationships = relationships.map((r) => {
+      if (r.id !== a.id || r.type === a.type) return r;
+      const origin = r.origin === "manual_wikilink" ? "manual_picker" : r.origin;
+      return { ...r, type: a.type as RelationshipType, origin };
+    });
+    return null;
+  },
+  // v0.42: `commands/graph.rs`, from the same rows every other command here reads and writes.
+  vault_graph: (): VaultGraph => {
+    const live = active();
+    const ids = new Set(live.map((o) => o.id));
+    return {
+      inboxId: vault.INBOX_CANVAS_ID,
+      objects: live
+        .map((o) => ({
+          id: o.id,
+          type: o.type,
+          label: titleFor(o),
+          canvasId: o.canvasId,
+          primaryCollectionId: o.primaryCollectionId,
+          hostedCanvasId: o.id === vault.FIELD_CANVAS_OBJECT_ID ? vault.FIELD_CANVAS_ID : null,
+        }))
+        .sort((x, y) => (x.id < y.id ? -1 : 1)),
+      collections: collections.map(({ id, name }) => ({ id, name })).sort((x, y) => x.name.localeCompare(y.name)),
+      relationships: relationships.filter((r) => ids.has(r.fromObjectId) && ids.has(r.toObjectId)),
+    };
+  },
   reconcile_wikilinks: () => "applied",
   // v0.35 Amendment 3: the pending list. A spec seeds `window.__pendingLinks` (also before
   // boot, from an init script) and reads the calls from `window.__reconciledPending`.
@@ -1043,7 +1133,13 @@ const COMMANDS: Record<string, Handler> = {
   },
   // A folder picker with nobody to pick: returns the fixture Vault path, so First run
   // and the Import pane can be driven to their next state without a native dialog.
-  "plugin:dialog|open": () => "C:/Vault",
+  // A spec can say what the picker returns; several files only when the app asked for several.
+  "plugin:dialog|open": (a) => {
+    const picked = localStorage.getItem("tesseract-mock-picked");
+    if (!picked) return "C:/Vault";
+    const paths = JSON.parse(picked) as string[];
+    return (a.options as { multiple?: boolean } | undefined)?.multiple ? paths : paths[0];
+  },
   "plugin:dialog|save": () => "C:/Vault/export.md",
   // No `message` / `ask` / `confirm` (v0.30.8): the app never asks through the plugin any
   // more, so a call that comes back lands in `unhandled` and fails the specs that check it.

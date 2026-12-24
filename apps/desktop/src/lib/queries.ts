@@ -50,6 +50,9 @@ export const invalidateObjectViews = (qc: QueryClient) => {
   // child created or trashed on a canvas must change its card's "n items" count.
   void qc.invalidateQueries({ queryKey: ["customCanvas"] });
   void qc.invalidateQueries({ queryKey: ["canvasPreviews"] });
+  // v0.42: the Vault graph lives under this root, and trashing or restoring an Object
+  // changes the Relationships its peers show.
+  void qc.invalidateQueries({ queryKey: ["relationships"] });
 };
 
 export const useVaultStatus = () =>
@@ -256,9 +259,35 @@ export const useDeleteObject = () => {
 
 // --- Relationships & tags (v0.6) ---
 
-const invalidateRelationships = (qc: QueryClient, objectId: string) => {
-  void qc.invalidateQueries({ queryKey: ["relationships", objectId] });
+// v0.42: the whole root, not one Object's list. A Relationship shows in both ends'
+// Inspectors and in the Vault graph, and only mounted queries refetch.
+const invalidateRelationships = (qc: QueryClient) => {
+  void qc.invalidateQueries({ queryKey: ["relationships"] });
 };
+
+/**
+ * v0.42: the whole Vault as a graph.
+ *
+ * Keyed under `["relationships"]` so everything that already refreshes that root (a phone
+ * change, an applied wikilink reconcile, an accepted Insight) refreshes the graph too. An
+ * Object id is a UUID, so "vaultGraph" can't be one. The poll picks up background work that
+ * sends no event, such as a fetched link title. Unchanged rows keep their identity between
+ * refetches, and a failed refetch keeps the last `data` beside `error`.
+ */
+export const useVaultGraph = () =>
+  useQuery({
+    queryKey: ["relationships", "vaultGraph"],
+    queryFn: async ({ signal }) => {
+      // Several invalidations in one tick cancel and restart this query. Waiting a microtask
+      // means only the last one reads the Vault.
+      await Promise.resolve();
+      signal.throwIfAborted();
+      return api.vaultGraph();
+    },
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    refetchInterval: 30_000,
+  });
 
 export const useRelationships = (objectId: string | null) =>
   useQuery({
@@ -267,7 +296,8 @@ export const useRelationships = (objectId: string | null) =>
     enabled: objectId != null,
   });
 
-export const useCreateRelationship = (objectId: string) => {
+/** `_objectId` is unused since v0.42: every Relationship view refreshes. */
+export const useCreateRelationship = (_objectId?: string) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({
@@ -281,24 +311,25 @@ export const useCreateRelationship = (objectId: string) => {
       type: RelationshipType;
       origin: RelationshipOrigin;
     }) => api.createRelationship(from, to, type, origin),
-    onSuccess: () => invalidateRelationships(qc, objectId),
+    // On a refusal too: an end was trashed since this screen read it.
+    onSettled: () => invalidateRelationships(qc),
   });
 };
 
-export const useDeleteRelationship = (objectId: string) => {
+export const useDeleteRelationship = (_objectId?: string) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.deleteRelationship(id),
-    onSuccess: () => invalidateRelationships(qc, objectId),
+    onSuccess: () => invalidateRelationships(qc),
   });
 };
 
-export const useUpdateRelationshipType = (objectId: string) => {
+export const useUpdateRelationshipType = (_objectId?: string) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, type }: { id: string; type: RelationshipType }) =>
       api.updateRelationshipType(id, type),
-    onSuccess: () => invalidateRelationships(qc, objectId),
+    onSuccess: () => invalidateRelationships(qc),
   });
 };
 
@@ -341,7 +372,6 @@ export const useRemoveTag = (objectId: string) => {
 // insight's kind, so invalidate broadly alongside the insights list itself.
 const invalidateAfterInsightAction = (qc: QueryClient) => {
   void qc.invalidateQueries({ queryKey: ["insights"] });
-  void qc.invalidateQueries({ queryKey: ["relationships"] });
   void qc.invalidateQueries({ queryKey: ["objectTags"] });
   void qc.invalidateQueries({ queryKey: ["tags"] });
   invalidateObjectViews(qc);

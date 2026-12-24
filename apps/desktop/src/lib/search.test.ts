@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { objectLabel, searchObjects } from "./search";
+import { matchCollections, objectLabel, searchObjects } from "./search";
 import type { TesseractObject } from "@tesseract/shared";
 
 function obj(partial: Partial<TesseractObject> & { id: string }): TesseractObject {
@@ -51,5 +51,19 @@ describe("search", () => {
     expect(objectLabel({ title: "T", aiTitle: "AI" })).toBe("T");
     expect(objectLabel({ title: null, aiTitle: "AI" })).toBe("AI");
     expect(objectLabel({ title: null, aiTitle: null })).toBe("Untitled");
+  });
+});
+
+describe("v0_42_1 Collections in the search popup", () => {
+  const named = (...names: string[]) => names.map((name) => ({ name }));
+  const hits = (query: string, ...names: string[]) => matchCollections(named(...names), query).map((c) => c.name);
+
+  test("v0_42_1 every word has to be in the name, in any case and order", () => {
+    expect(hits("papers RESEARCH", "Research papers", "Research", "Papers")).toEqual(["Research papers"]);
+    expect(hits("  ", "Research")).toEqual([]);
+  });
+
+  test("v0_42_1 names that start with the query go first, and three at most are listed", () => {
+    expect(hits("re", "Old recipes", "Research", "Reading", "More reviews")).toEqual(["Reading", "Research", "More reviews"]);
   });
 });
