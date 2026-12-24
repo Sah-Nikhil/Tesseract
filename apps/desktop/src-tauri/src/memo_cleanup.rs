@@ -74,6 +74,11 @@ fn waiting(conn: &Connection) -> Result<Vec<String>, String> {
     rows.collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())
 }
 
+/// Whether this memo still waits, for its lines or for the model.
+pub(crate) fn waits(conn: &Connection, id: &str) -> Result<bool, String> {
+    Ok(read(conn, id)?.is_some())
+}
+
 /// A memo that still waits: its original as stored, and whether the phone transcribed it.
 struct Waiting {
     raw: String,
@@ -307,7 +312,7 @@ mod tests {
             ("a", CleanupLevel::Accurate, "Main main kal aaunga theek hai.", true),
         ] {
             memo(&v, id);
-            write_cleaned_transcript(&v.conn, id, HEARD, Some(&lines), level, false, 10).unwrap();
+            write_cleaned_transcript(&v.conn, id, HEARD, Some(&lines), level, true, 10).unwrap();
             assert_eq!(shown(&v, id), want);
             let (raw, timed): (String, String) = v
                 .conn
@@ -325,12 +330,12 @@ mod tests {
         let v = TestVault::new();
         memo(&v, "m");
         let said = "मैं कल आऊंगा ठीक है";
-        write_cleaned_transcript(&v.conn, "m", said, None, CleanupLevel::Balanced, false, 10).unwrap();
+        write_cleaned_transcript(&v.conn, "m", said, None, CleanupLevel::Balanced, true, 10).unwrap();
         let before = shown(&v, "m");
         let edited = |v: &TestVault| v.conn.query_row("SELECT modified_at FROM objects WHERE id = 'm'", [], |r| r.get::<_, i64>(0)).unwrap();
         let clock = edited(&v);
         assert!(waiting(&v.conn).unwrap().is_empty());
-        write_cleaned_transcript(&v.conn, "m", said, Some(&[line(said, 100, 2000)]), CleanupLevel::Accurate, false, 20).unwrap();
+        write_cleaned_transcript(&v.conn, "m", said, Some(&[line(said, 100, 2000)]), CleanupLevel::Accurate, true, 20).unwrap();
         assert_eq!((shown(&v, "m"), edited(&v)), (before, clock), "no edit: the same words");
         assert_eq!(waiting(&v.conn).unwrap(), ["m"], "the model gets it");
         let timed: String = v.conn.query_row("SELECT transcript_segments FROM objects WHERE id = 'm'", [], |r| r.get(0)).unwrap();
@@ -347,7 +352,7 @@ mod tests {
     fn v0_40_the_models_version_replaces_the_rules_and_survives_a_rewrite() {
         let v = TestVault::new();
         memo(&v, "m");
-        write_cleaned_transcript(&v.conn, "m", HEARD, Some(&[line(HEARD, 0, 3000)]), CleanupLevel::Accurate, false, 10).unwrap();
+        write_cleaned_transcript(&v.conn, "m", HEARD, Some(&[line(HEARD, 0, 3000)]), CleanupLevel::Accurate, true, 10).unwrap();
         let Waiting { raw, clean, done, .. } = read(&v.conn, "m").unwrap().unwrap();
         let piece = next_piece(&clean.words, done);
         assert_eq!(model_input(&clean.words[piece.clone()]), "मैं मैं कल आऊंगा ठीक है");
@@ -367,7 +372,7 @@ mod tests {
         let v = TestVault::new();
         for (id, answer) in [("x", Err("down".to_string())), ("y", Ok("बारिश पर एक कविता सुनो दोस्तों".to_string()))] {
             memo(&v, id);
-            write_cleaned_transcript(&v.conn, id, HEARD, None, CleanupLevel::Accurate, false, 10).unwrap();
+            write_cleaned_transcript(&v.conn, id, HEARD, None, CleanupLevel::Accurate, true, 10).unwrap();
             let Waiting { raw, clean, done, .. } = read(&v.conn, id).unwrap().unwrap();
             settle(&v.conn, id, &next_piece(&clean.words, done), &raw, answer).unwrap();
             assert_eq!(shown(&v, id), "Main main kal aaunga theek hai.");
@@ -379,7 +384,7 @@ mod tests {
     fn v0_40_an_edit_made_while_the_model_ran_is_never_written_over() {
         let v = TestVault::new();
         memo(&v, "m");
-        write_cleaned_transcript(&v.conn, "m", HEARD, None, CleanupLevel::Accurate, false, 10).unwrap();
+        write_cleaned_transcript(&v.conn, "m", HEARD, None, CleanupLevel::Accurate, true, 10).unwrap();
         let Waiting { raw, clean, done, .. } = read(&v.conn, "m").unwrap().unwrap();
         crate::commands::objects::set_memo_transcript_core(&v.conn, "m", "My own words", 20).unwrap();
         assert!(!settle(&v.conn, "m", &next_piece(&clean.words, done), &raw, Ok("मैं कल आऊंगा।".into())).unwrap());
@@ -392,7 +397,7 @@ mod tests {
         let v = TestVault::new();
         memo(&v, "m");
         let lines: Vec<_> = (0..60).map(|k| line("घर पर काम करूंगा", k * 3000, k * 3000 + 1500)).collect();
-        write_cleaned_transcript(&v.conn, "m", &"घर पर काम करूंगा ".repeat(60), Some(&lines), CleanupLevel::Accurate, false, 10).unwrap();
+        write_cleaned_transcript(&v.conn, "m", &"घर पर काम करूंगा ".repeat(60), Some(&lines), CleanupLevel::Accurate, true, 10).unwrap();
         let mut rounds = 0;
         while let Some(Waiting { raw, clean, done, .. }) = read(&v.conn, "m").unwrap() {
             let piece = next_piece(&clean.words, done);
@@ -457,7 +462,11 @@ mod tests {
     }
 
     fn stored(v: &TestVault) -> TranscriptOriginal {
-        transcript_originals_for_objects(&v.conn, &["p".to_string()]).unwrap().remove("p").unwrap()
+        stored_of(v, "p")
+    }
+
+    fn stored_of(v: &TestVault, id: &str) -> TranscriptOriginal {
+        transcript_originals_for_objects(&v.conn, &[id.to_string()]).unwrap().remove(id).unwrap()
     }
 
     /// Go over the memo as `drain` does, the model answering `answer`.
@@ -652,12 +661,79 @@ mod tests {
         assert_eq!(shown(&v, "h"), "I think we met.");
     }
 
+    /// Review R4, S3: the Hindi engine writes no marks and Whisper does, so Whisper's words stay as written below
+    /// Accurate in Hindi too. Only the script is the memo's (`hindiScript`), as before.
+    #[test]
+    fn v0_40_whispers_hindi_stays_as_written_below_accurate() {
+        let v = TestVault::new();
+        for (id, level) in [("b", CleanupLevel::Balanced), ("f", CleanupLevel::Fast)] {
+            memo(&v, id);
+            write_cleaned_transcript(&v.conn, id, "i think delhi में ठीक है", None, level, false, 10).unwrap();
+            assert_eq!(shown(&v, id), "I think delhi mein theek hai");
+            assert_eq!(stored_of(&v, id).clean, None);
+        }
+        assert!(waiting(&v.conn).unwrap().is_empty());
+    }
+
+    /// Review R4, S2: an older version of this desktop stored a phone's memo without its clean version.
+    #[test]
+    fn v0_40_a_clean_version_this_desktop_does_not_have_is_taken_from_the_phone() {
+        let c = case("hindi");
+        let bare = TranscriptOriginal { clean: None, ..heard(&c) };
+        let v = TestVault::new();
+        upsert_object_core(&v.conn, &push(200, None, &bare)).unwrap();
+        upsert_object_core(&v.conn, &IncomingObject { title: Some("Plan".into()), ..push(300, None, &heard(&c)) }).unwrap();
+        assert_eq!(stored(&v).clean, heard(&c).clean);
+        assert_eq!(waiting(&v.conn).unwrap(), ["p"]);
+
+        // The desktop's own transcript, made again at Fast, has none on purpose.
+        let v = TestVault::new();
+        upsert_object_core(&v.conn, &push(200, None, &bare)).unwrap();
+        v.conn.execute("UPDATE objects SET transcript_by = 'desktop' WHERE id = 'p'", []).unwrap();
+        upsert_object_core(&v.conn, &push(300, Some("desktop"), &heard(&c))).unwrap();
+        assert_eq!(stored(&v).clean, None);
+
+        // An incomplete memo transcribed again with the same words, now at Accurate; and never the other way.
+        let v = TestVault::new();
+        let mut balanced = heard(&c);
+        balanced.clean.as_mut().unwrap().pending = None;
+        upsert_object_core(&v.conn, &push(200, Some("mobile_partial"), &balanced)).unwrap();
+        upsert_object_core(&v.conn, &push(300, None, &heard(&c))).unwrap();
+        assert_eq!(waiting(&v.conn).unwrap(), ["p"]);
+        refine(&v, c["answer"].as_str().unwrap());
+        upsert_object_core(&v.conn, &push(400, None, &heard(&c))).unwrap();
+        assert_eq!(stored(&v).clean.unwrap().words, strings(&c["refined"]));
+    }
+
+    /// Review R4, M5: a Sync skips the model's pass over a memo but not its titles.
+    #[test]
+    fn v0_40_a_memo_that_waits_for_the_model_is_titled_after_it() {
+        let (v, c) = (TestVault::new(), case("hindi"));
+        upsert_object_core(&v.conn, &push(200, None, &heard(&c))).unwrap();
+        assert_eq!(jobs(&v, "title_summary"), 1);
+        assert_eq!(crate::jobs::next_titles(&v.conn), Vec::<String>::new());
+        assert_eq!(jobs(&v, "title_summary"), 1, "it stays queued");
+        refine(&v, c["answer"].as_str().unwrap());
+        assert_eq!(crate::jobs::next_titles(&v.conn), ["p"]);
+    }
+
+    /// Review R4, M6: the mark is about the Hindi script setting.
+    #[test]
+    fn v0_40_an_english_original_is_never_served_as_stale() {
+        for (which, stale) in [("hindi", Some(true)), ("english", None)] {
+            let v = TestVault::new();
+            upsert_object_core(&v.conn, &push(200, None, &heard(&case(which)))).unwrap();
+            v.conn.execute("UPDATE objects SET transcript_original_stale = 1 WHERE id = 'p'", []).unwrap();
+            assert_eq!(fetch_one(&v.conn, "p").unwrap().transcript_original_stale, stale, "{which}");
+        }
+    }
+
     /// "Transcribe again" while the model reads: its answer is for words that are gone.
     #[test]
     fn v0_40_an_answer_for_earlier_words_is_dropped() {
         let v = TestVault::new();
         memo(&v, "m");
-        let write = |text: &str| write_cleaned_transcript(&v.conn, "m", text, Some(&[line(text, 0, 900)]), CleanupLevel::Accurate, false, 10).unwrap();
+        let write = |text: &str| write_cleaned_transcript(&v.conn, "m", text, Some(&[line(text, 0, 900)]), CleanupLevel::Accurate, true, 10).unwrap();
         write("मैं मैं कल आऊंगा");
         let Waiting { raw, clean, done, .. } = read(&v.conn, "m").unwrap().unwrap();
         write("मैं मैं परसों आऊंगा");

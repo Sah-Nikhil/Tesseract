@@ -1012,6 +1012,11 @@ fn claim_summary_batch(conn: &Connection, cursor: &mut String) -> Result<(Vec<(S
     let full = page.len() == CLAIM_PAGE;
     for (job_id, obj_id) in page {
         cursor.clone_from(&job_id);
+        // v0.40: the title of a memo the model has yet to go over is made from the finished words. The job stays
+        // pending; the same model writes both, so this never waits for one that is missing.
+        if crate::memo_cleanup::waits(conn, &obj_id)? {
+            continue;
+        }
         match summary_input(conn, &obj_id) {
             Err(e) => mark(conn, &job_id, Err(format!("reading the Object to summarise failed: {e}"))),
             Ok(None) => mark(conn, &job_id, Ok(())),
@@ -1025,6 +1030,12 @@ fn claim_summary_batch(conn: &Connection, cursor: &mut String) -> Result<(Vec<(S
         }
     }
     Ok((out, full))
+}
+
+/// The memos the next title batch would take, for `memo_cleanup`'s tests.
+#[cfg(test)]
+pub(crate) fn next_titles(conn: &Connection) -> Vec<String> {
+    claim_summary_batch(conn, &mut String::new()).unwrap().0.into_iter().map(|(_, id, _)| id).collect()
 }
 
 /// The next `embed_text` batch after `cursor` (fix round 4, review G7): one page of at most
@@ -1326,21 +1337,21 @@ pub(crate) fn write_desktop_transcript(conn: &Connection, obj_id: &str, text: &s
 }
 
 /// v0.40: [`write_desktop_transcript`] with the recognizer's timed `lines`, when it gave them, and a
-/// memo's clean version at `level` kept beside the words (`ai::cleanup`). Devanagari always has an original;
-/// `tidy_latin` says that words in Latin letters are to be cleaned up too, and so keep one.
+/// memo's clean version at `level` kept beside the words (`ai::cleanup`), when `tidy` says that this engine's words
+/// in this language get one. Devanagari always has an original; Latin letters only with a clean version.
 pub(crate) fn write_cleaned_transcript(
     conn: &Connection,
     obj_id: &str,
     text: &str,
     lines: Option<&[crate::models::TranscriptSegment]>,
     level: crate::ai::cleanup::CleanupLevel,
-    tidy_latin: bool,
+    tidy: bool,
     now: i64,
 ) -> Result<(), String> {
     // v0.37.2 (review round 2, should-fix 1): the desktop's words and the phone's cleared reason
     // (the memo is `'desktop'` now) commit together, before the job is settled.
     crate::db::in_savepoint(conn, || {
-        write_desktop_transcript_inner(conn, obj_id, text, lines, level, tidy_latin, now)?;
+        write_desktop_transcript_inner(conn, obj_id, text, lines, level, tidy, now)?;
         refresh_desktop_transcribe_error(conn, obj_id).map(|_| ()).map_err(|e| e.to_string())
     })
 }
@@ -1351,7 +1362,7 @@ fn write_desktop_transcript_inner(
     text: &str,
     lines: Option<&[crate::models::TranscriptSegment]>,
     level: crate::ai::cleanup::CleanupLevel,
-    tidy_latin: bool,
+    tidy: bool,
     now: i64,
 ) -> Result<(), String> {
     let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
@@ -1387,12 +1398,12 @@ fn write_desktop_transcript_inner(
     let overrides = crate::ai::romanize::load_overrides(conn);
     let stored_original = stored_original.as_deref().and_then(crate::ai::romanize::TranscriptOriginal::parse);
     let latin = || crate::ai::romanize::TranscriptOriginal { text: text.trim().to_string(), segments: None, spellings: None, clean: None };
-    let heard = crate::ai::romanize::TranscriptOriginal::pinned(text.trim(), None, &overrides).or_else(|| tidy_latin.then(latin));
+    let heard = crate::ai::romanize::TranscriptOriginal::pinned(text.trim(), None, &overrides).or_else(|| tidy.then(latin));
     let original = heard.map(|o| {
         // The same recognizer text again, without lines this time: the stored ones still time it.
         let kept = stored_original.as_ref().filter(|s| s.text == o.text).and_then(|s| s.segments.clone());
         let segments = lines.map(|l| crate::ai::romanize::join_split_phrases(l, &o.own_spellings())).or(kept);
-        let clean = crate::ai::cleanup::by_rules(&o.text, segments.as_deref(), level);
+        let clean = tidy.then(|| crate::ai::cleanup::by_rules(&o.text, segments.as_deref(), level)).flatten();
         crate::ai::romanize::TranscriptOriginal { segments, clean, ..o }
     });
     // Latin words with no clean version (Fast, or nothing but "umm") show as they are, with no original.
@@ -3070,11 +3081,11 @@ async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio
     // v0.31.33 (ADR-0054 amended): no segments; `finish_transcribe_job` queues the job
     // that finds them.
     // v0.40: the Hindi engine's words come with their lines, so there is nothing left to find.
-    // The rules know Hindi and English. Whisper punctuates, so what it wrote in English is gone over only at
-    // Accurate; the Hindi engine does not, so its English words get the rules at Balanced as well.
-    let tidy_latin = matches!(language.as_str(), "hi" | "en")
+    // The rules know Hindi and English. Whisper punctuates, so what it wrote is gone over only at Accurate; the
+    // Hindi engine, the only one that gives lines, does not, so its words get the rules at Balanced as well.
+    let tidy = matches!(language.as_str(), "hi" | "en")
         && (level == crate::ai::cleanup::CleanupLevel::Accurate || decode.lines.is_some());
-    write_cleaned_transcript(conn, obj_id, &transcript, decode.lines.as_deref(), level, tidy_latin, now_ms())
+    write_cleaned_transcript(conn, obj_id, &transcript, decode.lines.as_deref(), level, tidy, now_ms())
 }
 
 async fn drain_captions(app: &AppHandle) -> Result<(), String> {

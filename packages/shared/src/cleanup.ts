@@ -62,6 +62,8 @@ const NUMBERS = keySet(Object.keys(numbers.words), Object.keys(numbers.scales), 
 const DAYS_AND_PLACES = new Set([...keySet(Object.keys(places.places), rules.days), ...NAMES.keys()]);
 const HESITATIONS = keySet(rules.hesitations);
 const COMMON = keySet(common.words);
+const ANSWERS = keySet(rules.answers);
+const TAKES_AN_ANSWER = keySet(rules.takesAnAnswer);
 /** What starts a spoken correction, longest first, so "नहीं नहीं" is not read as two single ones. */
 const CUES = [
   ...rules.strongCues.map((c) => ({ cue: c.split(' ').map(cleanupKey), strong: true })),
@@ -195,19 +197,34 @@ const kind = (w: string): Kind =>
   NUMBERS.has(w) || /^[0-9]+$/.test(w) ? 'number' : DAYS_AND_PLACES.has(w) ? 'day-or-place' : 'other';
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((w, i) => w === b[i]);
 
+const endsASentence = (w: string) => /[.?!।॥]["'”’)\]]*$/.test(w);
+const MARKS = /[.?!।॥…,;:]+$/;
+/** Whether the word opens or closes a quotation or a bracket. */
+const hasQuote = (w: string) => /["“”()[\]]|^['‘]|['’]$/.test(w);
+/** Whether the speaker broke off after this word, by a mark of the engine's. */
+const breaksOff = (w: string) => endsWithMark(w) || /[-–—]$/.test(w);
+
 /** The words a spoken correction replaces, cue included, as [from, to): "X s, no, Y s" with the same words `s`
- *  said twice loses "X s, no". A plain "नहीं" is a cue only between two numbers: with days and places it is
- *  how one says "not X, but Y". */
-function firstRepair(n: readonly string[]): [number, number] | null {
+ *  said twice loses "X s, no". `raw` are the words as they stand, `ownMarks` whether their engine punctuates.
+ *
+ *  A plain "no" or "नहीं" is a cue only between two numbers, and only where it can't be an answer. With days
+ *  and places it is how one says "not X, but Y"; "1 for no, 2 for yes" has the shape of a correction and is
+ *  none. In doubt every word stays: a correction missed is far better than words lost. */
+function firstRepair(raw: readonly string[], ownMarks: boolean): [number, number] | null {
+  const n = raw.map(cleanupKey);
   for (let i = 1; i < n.length; i++) {
     for (const { cue, strong } of CUES) {
       const after = i + cue.length;
       if (after >= n.length || !same(n.slice(i, after), cue)) continue;
+      const answers = TAKES_AN_ANSWER.has(n[i - 1]) || hindiVerb(grammarKey(raw[i - 1])) || (isAscii(n[i - 1]) && n[i - 1].endsWith('ed'));
+      if (!strong && (answers || (ownMarks && !breaksOff(raw[i - 1])))) continue;
       let best: { same: number; from: number } | null = null;
       for (let a = 1; a <= 3; a++) {
         for (let b = 1; b <= 3; b++) {
           for (let s = 6; s >= 1; s--) {
             if (i < s + a || after + b + s > n.length || !same(n.slice(i - s, i), n.slice(after + b, after + b + s))) continue;
+            // "5 votes no, 6 votes yes".
+            if (ANSWERS.has(n[after + b + s])) continue;
             const x = n.slice(i - s - a, i - s);
             const y = n.slice(after, after + b);
             if (same(x, y) || x.some((w) => y.includes(w) && kind(w) !== 'number')) continue;
@@ -221,6 +238,8 @@ function firstRepair(n: readonly string[]): [number, number] | null {
       if (best) {
         let from = best.from;
         while (from > 0 && kind(n[from]) === 'number' && kind(n[from - 1]) === 'number') from--;
+        // Half of a quotation would stay behind.
+        if (raw.slice(from, after).some(hasQuote)) continue;
         return [from, after];
       }
     }
@@ -228,38 +247,74 @@ function firstRepair(n: readonly string[]): [number, number] | null {
   return null;
 }
 
-const endsASentence = (w: string) => /[.?!।॥]["'”’)\]]*$/.test(w);
-const MARKS = /[.?!।॥…,;:]+$/;
+const isUpper = (c: string | undefined) => c !== undefined && /\p{Uppercase}/u.test(c);
+const upperLater = (w: string) => [...w].slice(1).some(isUpper);
+/** A capital at the start, unless the word has one of its own further on ("iPhone"). */
+const withCapital = (w: string) => (upperLater(w) ? w : capitalizeFirstLetter(w));
+const withoutCapital = (w: string) => (/^[A-Z]/.test(w) && !upperLater(w) ? w[0].toLowerCase() + w.slice(1) : w);
 
-/** Leaves out neighbouring words (`gone`, in order) and puts right what an engine with punctuation of its own
- *  wrote around them: "So, um, I left" loses both commas, "I left, um." keeps its full stop, and "Um, so"
- *  passes its capital on. */
-function leaveOut(words: string[], gone: readonly number[]): void {
-  const first = gone[0];
-  const last = gone[gone.length - 1];
+const opensWithACapital = (words: readonly string[], first: number) => {
   const before = lastIndex(words, (w, i) => i < first && w !== '');
-  const after = words.findIndex((w, i) => i > last && w !== '');
-  const mark = MARKS.exec(words[last])?.[0] ?? '';
-  const opened = /^\p{Uppercase}/u.test(words[first]) && (before < 0 || endsASentence(words[before]));
-  for (const i of gone) words[i] = '';
-  if (before >= 0 && !endsASentence(words[before])) {
-    if (endsASentence(mark)) words[before] = words[before].replace(MARKS, '') + mark;
-    else if (mark === ',' && words[before].endsWith(',')) words[before] = words[before].slice(0, -1);
+  return isUpper([...words[first]][0]) && (before < 0 || endsASentence(words[before]));
+};
+
+/** The capital of the word after the ones left out, `last` being the last of them. It opens the sentence now when
+ *  they did (`opened`), and no longer does when it stood after their full stop (`ended`) and none is left
+ *  before it. */
+function settleCapital(words: string[], last: number, opened: boolean, ended: boolean): void {
+  const before = lastIndex(words, (w, i) => i < last && w !== '');
+  const next = words.findIndex((w, i) => i > last && w !== '');
+  if (next < 0) return;
+  if (opened) words[next] = withCapital(words[next]);
+  else if (ended && before >= 0 && !endsASentence(words[before])) {
+    // Only words that are never names.
+    const k = grammarKey(words[next]);
+    const small = (EN.never.has(k) || EN.starters.has(k)) && !k.startsWith("i'") && k !== 'i';
+    if (small || kind(cleanupKey(words[next])) === 'number') words[next] = withoutCapital(words[next]);
   }
-  if (after >= 0 && opened) words[after] = capitalizeFirstLetter(words[after]);
 }
 
-/** Accurate's rules: hesitation sounds and corrected words left out (''). */
-function dropHesitationsAndRepairs(words: string[]): void {
+/** A hesitation is said between two words, so an engine's marks around it belong to them: "So, um, I left" loses
+ *  both commas, and "I left, um." keeps its full stop. */
+function leaveOutHesitation(words: string[], i: number): void {
+  const before = lastIndex(words, (w, k) => k < i && w !== '');
+  const after = words.findIndex((w, k) => k > i && w !== '');
+  const mark = MARKS.exec(words[i])?.[0] ?? '';
+  const opened = opensWithACapital(words, i);
+  let ended = endsASentence(mark);
+  words[i] = '';
+  if (before >= 0 && !endsASentence(words[before]) && cleanupKey(words[before]) !== '') {
+    // "I went to, um. The shop": no sentence ends with "to".
+    const k = grammarKey(words[before]);
+    const canEnd = !EN.never.has(k) && !EN.links.has(k) && !HI.links.has(k);
+    if (ended && canEnd) {
+      words[before] = words[before].replace(MARKS, '') + mark;
+      ended = false;
+    } else if (words[before].endsWith(',') && (mark === ',' || ended || after < 0)) words[before] = words[before].slice(0, -1);
+  }
+  // "So — um — I left" keeps one dash.
+  if (before >= 0 && after >= 0 && cleanupKey(words[before]) === '' && cleanupKey(words[after]) === '') words[after] = '';
+  settleCapital(words, i, opened, ended);
+}
+
+/** Accurate's rules: hesitation sounds and corrected words left out ('').
+ *
+ *  What goes takes its own marks along, and what stays keeps the marks it had: the "." after a "No." ends no
+ *  sentence once the "No." is gone. Only a hesitation differs (`leaveOutHesitation`). */
+function dropHesitationsAndRepairs(words: string[], ownMarks: boolean): void {
   for (let i = 0; i < words.length; i++) {
     // "ER" and "UM" are names, not sounds; "Um" opens a sentence.
-    if (HESITATIONS.has(cleanupKey(words[i])) && !/\p{Uppercase}/u.test([...words[i]].slice(1).join(''))) leaveOut(words, [i]);
+    if (HESITATIONS.has(cleanupKey(words[i])) && !upperLater(words[i]) && !hasQuote(words[i])) leaveOutHesitation(words, i);
   }
   for (;;) {
     const kept = words.flatMap((w, i) => (w === '' ? [] : [i]));
-    const gone = firstRepair(kept.map((i) => cleanupKey(words[i])));
+    const gone = firstRepair(kept.map((i) => words[i]), ownMarks);
     if (!gone) return;
-    leaveOut(words, kept.slice(...gone));
+    const [first, last] = [kept[gone[0]], kept[gone[1] - 1]];
+    const ended = endsASentence(words[last]);
+    const opened = opensWithACapital(words, first);
+    words.fill('', first, last + 1);
+    settleCapital(words, last, opened, ended);
   }
 }
 
@@ -281,7 +336,7 @@ export function cleanUpTranscript(
   { complete = true, accurate = false }: { complete?: boolean; accurate?: boolean } = {},
 ): { words: string[] } | null {
   const words = splitWords(text);
-  if (accurate) dropHesitationsAndRepairs(words);
+  if (accurate) dropHesitationsAndRepairs(words, hasOwnMarks(text));
   if (words.every((w) => w === '')) return null;
   const heard = [...words];
   const stops = stopsAt(heard, segments ?? []);

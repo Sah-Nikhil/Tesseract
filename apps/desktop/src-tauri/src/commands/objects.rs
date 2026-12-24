@@ -1120,7 +1120,8 @@ pub(crate) fn user_edit_and_view(conn: &Connection, id: &str) -> Result<(Option<
 }
 
 /// v0.37.1 round 8: the voice memos among `ids` whose original is stale (served as `null` with
-/// `transcriptOriginalStale: true`).
+/// `transcriptOriginalStale: true`). v0.40: only a Devanagari one. The mark explains why the Hindi script setting no
+/// longer changes the memo, which an English original (kept for its clean version) never did.
 pub(crate) fn stale_original_ids(conn: &Connection, ids: &[String]) -> rusqlite::Result<std::collections::HashSet<String>> {
     if ids.is_empty() {
         return Ok(std::collections::HashSet::new());
@@ -1128,7 +1129,9 @@ pub(crate) fn stale_original_ids(conn: &Connection, ids: &[String]) -> rusqlite:
     let placeholders = vec!["?"; ids.len()].join(",");
     let sql = format!(
         "SELECT id FROM objects WHERE id IN ({placeholders}) AND type = 'voice_memo' \
-         AND transcript_original IS NOT NULL AND transcript_original_stale = 1"
+         AND transcript_original IS NOT NULL AND transcript_original_stale = 1 \
+         AND NOT (json_valid(transcript_original) AND json_extract(transcript_original, '$.clean') IS NOT NULL \
+                  AND json_extract(transcript_original, '$.text') NOT GLOB '*[\u{0900}-\u{097F}]*')"
     );
     let mut stmt = conn.prepare(&sql)?;
     let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
@@ -1189,27 +1192,34 @@ pub(crate) fn incoming_original(conn: &Connection, input: &IncomingObject) -> Re
     if input.r#type != "voice_memo" {
         return Ok(none);
     }
-    type Row = (Option<String>, i64, Option<String>, Option<String>, Option<String>, Option<String>);
+    type Row = (Option<String>, i64, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
     let row: Option<Row> = conn
         .query_row(
-            "SELECT transcript_original, transcript_original_stale, content, transcript_user_edit, transcript_segments, type \
-             FROM objects WHERE id = ?1",
+            "SELECT transcript_original, transcript_original_stale, content, transcript_user_edit, transcript_segments, type, \
+             transcript_by FROM objects WHERE id = ?1",
             [&input.id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    let (stored_raw, stored_stale, stored_content, stored_edit, stored_segments, stored_type) =
-        row.unwrap_or((None, 0, None, None, None, None));
+    let (stored_raw, stored_stale, stored_content, stored_edit, stored_segments, stored_type, stored_by) =
+        row.unwrap_or((None, 0, None, None, None, None, None));
     let stored = stored_raw.as_deref().and_then(TranscriptOriginal::parse);
     let pushed_stale = input.transcript_original_stale == Some(true);
     if let (Some(Some(o)), false) = (&input.transcript_original, pushed_stale) {
         let same = stored.as_ref().filter(|s| s.text == o.text);
         let spellings = o.spellings.clone().or_else(|| same.and_then(|s| s.spellings.clone()));
-        // v0.40: the clean version is this desktop's work. A phone knows it at most as it last pulled it
-        // (perhaps before the model was done, or before "Transcribe again" at Fast took it away), and an
-        // older one pushes the original without it.
-        let clean = same.map_or_else(|| o.clean.clone(), |s| s.clean.clone());
+        // v0.40: the stored clean version is the newer one: the phone knows it at most as it last pulled it (perhaps
+        // before the model was done, or before "Transcribe again" at Fast took it away), and an older phone pushes
+        // the original without it. Two cases are the phone's to say (review R4, S2), each for its own
+        // transcript: this desktop has none (an older version of it dropped the phone's), and an incomplete
+        // transcript, which the model never went over, sent again at another level.
+        let phones = same.is_some_and(|s| match stored_by.as_deref() {
+            None => s.clean.is_none(),
+            Some("mobile_partial") => o.clean.is_some(),
+            _ => false,
+        });
+        let clean = same.filter(|_| !phones).map_or_else(|| o.clean.clone(), |s| s.clean.clone());
         // Round 11 (review of round 10, finding 4): the same recognizer text pushed without lines
         // (the phone pulled it before this desktop timed it) keeps the lines stored for it.
         // Round 12 (review of round 11, finding 7): pushed with an empty list of lines too. The

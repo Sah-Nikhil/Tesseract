@@ -14,7 +14,7 @@ export const DEFAULT_MEMO_CLEANUP: MemoCleanup = 'balanced';
 /** The levels as setup and Settings show them: named like the phone's speed slider. */
 export const MEMO_CLEANUP_OPTIONS: { value: MemoCleanup; label: string; hint: string }[] = [
   { value: 'fast', label: 'Fast', hint: 'No tidying: every word as you said it.' },
-  { value: 'balanced', label: 'Balanced', hint: 'Adds full stops and capitals to Hindi memos, and spells names properly.' },
+  { value: 'balanced', label: 'Balanced', hint: 'Adds full stops, capitals and names where the speech model writes none.' },
   { value: 'accurate', label: 'Accurate', hint: 'Also removes “umm” and repeats, applies spoken corrections, and adds missing full stops with AI.' },
 ];
 

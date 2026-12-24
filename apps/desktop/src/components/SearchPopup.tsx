@@ -39,7 +39,7 @@ export default function SearchPopup({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="overflow-hidden p-0 top-[24vh]" showCloseButton={false}>
+      <DialogContent className="top-[10vh] translate-y-0 overflow-hidden p-0" showCloseButton={false}>
         <DialogHeader className="sr-only">
           <DialogTitle>Search</DialogTitle>
           <DialogDescription>Quick search across the Vault</DialogDescription>

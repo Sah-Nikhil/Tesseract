@@ -23,7 +23,7 @@
   ],
   "pushed": ["we", "met", "rahul", "in", "Delhi", "the", "food", "was", "good", "but", "but", "we", "left", "early", "nobody", "called."],
   "answer": "We met Rahul in Delhi. The food was good, but we left early. Nobody called.",
-  "refined": ["We", "met", "rahul", "in", "Delhi.", "The", "food", "was", "good,", "but", "", "we", "left", "early.", "Nobody", "called."],
+  "refined": ["We", "met", "rahul", "in", "Delhi.", "The", "food", "was", "good,", "", "but", "we", "left", "early.", "Nobody", "called."],
   "latin": "We met rahul in Delhi. The food was good, but we left early. Nobody called."
  }
 }

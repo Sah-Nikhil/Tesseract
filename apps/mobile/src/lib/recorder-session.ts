@@ -19,6 +19,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 import { memoDurationMs, mp4DurationMs } from '@/lib/memo-duration';
 import {
+  blocksNewRecording,
   INTERRUPTED_FIRST_TOAST,
   cardFor,
   EMPTY_RECORDER_STATE,
@@ -491,10 +492,11 @@ function cleanJoinTemps(state: RecorderState): RecorderState {
 }
 
 function visibleCards(state: RecorderState): InterruptedCard[] {
-  // Oldest first: the Stream shows one at a time (v0.40).
+  // Oldest first: the Stream shows one at a time (v0.40). One whose Finish failed goes last, so it never
+  // hides the one the mic is waiting for.
   return state.interrupted
     .filter((s) => !inFlight.has(s.id))
-    .sort((a, b) => a.startedAt - b.startedAt)
+    .sort((a, b) => Number(!!a.finishing) - Number(!!b.finishing) || a.startedAt - b.startedAt)
     .map(cardFor);
 }
 
@@ -558,7 +560,8 @@ export function settleRecorder(nativeClosed: () => boolean): Promise<SettleResul
  * recording to resume is gone.
  *
  * v0.40 (user, 2026-12-24): a new recording is refused (throws `INTERRUPTED_FIRST_TOAST`) while an
- * interrupted one waits, also one found only now. One being saved by Finish does not count.
+ * interrupted one waits, also one found only now. One being saved by Finish does not count, nor one Finish
+ * could not save (`blocksNewRecording`).
  */
 export function beginRecording(
   resumeId: string | null,
@@ -589,7 +592,7 @@ export function beginRecording(
       session = found;
       state = { ...state, interrupted: state.interrupted.filter((s) => s.id !== resumeId) };
     } else {
-      if (visibleCards(state).length > 0) {
+      if (blocksNewRecording(visibleCards(state))) {
         tryWriteState(state); // what was settled above
         recorderLog('start refused: an interrupted recording is waiting');
         throw new Error(INTERRUPTED_FIRST_TOAST);

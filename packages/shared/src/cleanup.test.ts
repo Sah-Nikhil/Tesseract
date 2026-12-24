@@ -126,6 +126,126 @@ describe('v0_40 the phone tidies by its AI level', () => {
     expect(tidy('she said "we are together."', 'he left')).toBe('she said "we are together." he left.');
   });
 
+  // The desktop's tests hold the same rows (`ai::cleanup`), and `cleanup-parity.json` pins the two.
+  const accurate = (text: string, segments: ReturnType<typeof lines> | null = null) =>
+    cleanUpTranscript(text, segments, { accurate: true })!.words.filter(Boolean).join(' ');
+
+  test('v0_40 a correction leaves none of its marks', () => {
+    for (const [heard, kept] of [
+      ["Meet me at 5 o'clock. No. 6 o'clock.", "Meet me at 6 o'clock."],
+      ['I need 13 plates. No, no! 15 plates.', 'I need 15 plates.'],
+      ['I paid 500 rupees. Sorry! 600 rupees.', 'I paid 600 rupees.'],
+      ['See you Monday evening? No no. Tuesday evening.', 'See you Tuesday evening.'],
+      ['मुझे तेरह plates चाहिए। नहीं नहीं। पंद्रह plates चाहिए।', 'मुझे पंद्रह plates चाहिए।'],
+      ['Thirteen plates, no no, fifteen plates. Thanks.', 'Fifteen plates. Thanks.'],
+      ['Okay. Thirteen plates. No. Fifteen plates.', 'Okay. Fifteen plates.'],
+      ['He said "13 plates, no no, 15 plates."', 'He said "13 plates, no no, 15 plates."'],
+    ]) {
+      expect(accurate(heard)).toBe(kept);
+    }
+  });
+
+  test('v0_40 a "no" that may be an answer corrects nothing', () => {
+    for (const heard of [
+      'Dial 1 for no, 2 for yes, and 3 for maybe.',
+      'One is no, two is yes.',
+      'Five means no, six means maybe.',
+      '5 votes, no, 6 votes yes.',
+      'We have 5 rows no 6 rows.',
+      // Without a mark anywhere the engine is taken for one that writes none.
+      'एक का मतलब नहीं दो का मतलब हाँ',
+      'एक के लिए नहीं दो के लिए ठीक है',
+      'मैं एक बजे आया नहीं दो बजे आया',
+      'press one if no two if you are not sure',
+      'five means no six means nothing',
+      'five votes no six votes yes',
+    ]) {
+      expect(accurate(heard).replace(/[.।]$/, '')).toBe(heard.replace(/\.$/, ''));
+    }
+    expect(accurate('We need 5 plates, no, 6 plates.')).toBe('We need 6 plates.');
+    expect(accurate('we need five plates no six plates')).toBe('we need six plates.');
+    expect(accurate('कल सुबह दस बजे नहीं ग्यारह बजे मिलते हैं')).toBe('कल सुबह ग्यारह बजे मिलते हैं।');
+  });
+
+  test('v0_40 a hesitation leaves its neighbours right', () => {
+    for (const [heard, kept] of [
+      ['We need the, uh, store. Um. Then we left.', 'We need the store. Then we left.'],
+      ['I went to, um. The shop was closed.', 'I went to the shop was closed.'],
+      ['So — um — I left early, um', 'So — I left early.'],
+      ['Uh, eBay sales are up. He said "um" twice.', 'eBay sales are up. He said "um" twice.'],
+    ]) {
+      expect(accurate(heard)).toBe(kept);
+    }
+  });
+
+  // Made-up memos: a word that goes is a hesitation or part of a correction, and a mark that is not the
+  // engine's own on that word comes from a hesitation that went, a pause or the memo's end.
+  test('v0_40 no word is lost and no mark comes out of nowhere', () => {
+    const WORDS = 'we need five six plates the shop I went to it was good no sorry um Uh for मैं कल घर जाऊंगा नहीं पाँच छह बजे उम्म है and 12 Rahul "so then" —'.split(' ');
+    const TAILS = ['', '', '', '', ',', '.', '?', '…', '।', '!'];
+    const HESITATIONS = ['um', 'uh', 'उम्म'];
+    const letters = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+    const tail = (w: string) => /[.?!।॥…,;:]+$/.exec(w)?.[0] ?? '';
+    let seed = 7;
+    const next = (n: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+      return (seed >> 16) % n;
+    };
+    let hesitations = 0;
+    let corrected = 0;
+    for (let round = 0; round < 10_000; round++) {
+      const said: string[] = [];
+      while (said.length < 4 + (round % 12)) said.push(WORDS[next(WORDS.length)]);
+      // Every third memo holds a correction: "five plates no six plates".
+      if (round % 3 === 0) said.push('five', 'plates', ...['sorry', 'no'].slice(next(2), 2).slice(0, 1), 'six', 'plates');
+      const heard = round % 2 ? said : said.map((w) => w + TAILS[next(TAILS.length)]);
+      const segments: { startMs: number; endMs: number; text: string }[] = [];
+      for (let at = 0; at < heard.length; ) {
+        const end = Math.min(heard.length, at + 1 + next(6));
+        segments.push({ startMs: at * 1000, endMs: end * 1000 - (next(2) ? 900 : 0), text: heard.slice(at, end).join(' ') });
+        at = end;
+      }
+      const words = cleanUpTranscript(heard.join(' '), segments, { accurate: true })?.words;
+      if (!words) continue;
+      const context = `${heard.join(' ')} -> ${words.filter(Boolean).join(' ')}`;
+      expect(words.length).toBe(heard.length);
+      const pauses = new Set<number>();
+      let count = 0;
+      segments.forEach((s, i) => {
+        count += s.text.split(' ').length;
+        if (segments[i + 1] && segments[i + 1].startMs - s.endMs >= 700) pauses.add(count);
+      });
+      const kept = words.flatMap((w, i) => (w ? [i] : []));
+      kept.forEach((i, n) => {
+        expect(letters(words[i])).toBe(letters(heard[i]));
+        const mark = tail(words[i]);
+        if (mark === tail(heard[i]) || mark === '') return;
+        const until = kept[n + 1] ?? words.length;
+        const between = heard.slice(i + 1, until);
+        const passedOn = between.some((w) => HESITATIONS.includes(letters(w)) && tail(w) === mark);
+        const atPause = [...pauses].some((p) => p > i && p <= until);
+        if (!(passedOn || until === words.length || (mark !== ',' && atPause))) throw new Error(`"${mark}" on ${words[i]}: ${context}`);
+      });
+      // What went: a hesitation, the dash beside one, or a run that ends in "sorry" or "no".
+      for (let i = 0; i < words.length; i++) {
+        if (words[i]) continue;
+        let end = i;
+        while (end < words.length && !words[end]) end++;
+        const run = heard.slice(i, end).map(letters);
+        const rest = run.filter((w) => w && !HESITATIONS.includes(w));
+        if (rest.length === 0) hesitations++;
+        else {
+          corrected++;
+          if (!['sorry', 'no', 'नहीं'].includes(rest[rest.length - 1])) throw new Error(`lost ${run.join(' ')}: ${context}`);
+        }
+        i = end;
+      }
+    }
+    // The memos have to reach the removals.
+    expect(hesitations).toBeGreaterThan(3000);
+    expect(corrected).toBeGreaterThan(1000);
+  });
+
   test('v0_40 a memo in another language is left alone at every level', () => {
     expect([at('balanced', 'um hola', true, ['es']), at('accurate', 'um hola', true, ['en', 'es'])]).toEqual([null, null]);
   });

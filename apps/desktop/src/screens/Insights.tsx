@@ -503,8 +503,11 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
           already-empty feed further down, which is the bug this phase is fixing.
           D2's measurement: 1100px window − 68px rail − 280px here − 320px Inspector
           leaves the feed 432px, about 384px of content inside its `p-6`. Below that the
-          panel leaves while the Inspector is open (v0.40). */}
-      {!(narrow && inspectorId !== null) && <BackgroundWorkPanel />}
+          panel hides while the Inspector is open (v0.40); it stays mounted, so its scroll
+          position and a running Retry are there when it comes back. */}
+      <div className={narrow && inspectorId !== null ? "hidden" : "contents"}>
+        <BackgroundWorkPanel />
+      </div>
       <AnimatedInspector
         open={inspectorId !== null}
         objectId={inspectorId}

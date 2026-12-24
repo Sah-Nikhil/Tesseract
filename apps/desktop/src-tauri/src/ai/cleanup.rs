@@ -66,6 +66,9 @@ struct Lists {
     days_and_places: HashSet<String>,
     hesitations: HashSet<String>,
     cues: Vec<(Vec<String>, bool)>,
+    answers: HashSet<String>,
+    takes_an_answer: HashSet<String>,
+    said_twice: HashSet<String>,
     common: HashSet<String>,
     names: HashMap<String, String>,
     not_speaker: HashSet<String>,
@@ -152,6 +155,9 @@ fn lists() -> &'static Lists {
             days_and_places: keys(&places["places"]).into_iter().chain(keys(&rules["days"])).chain(names.keys().cloned()).collect(),
             hesitations: keys(&rules["hesitations"]).into_iter().collect(),
             cues: all_cues,
+            answers: keys(&rules["answers"]).into_iter().collect(),
+            takes_an_answer: keys(&rules["takesAnAnswer"]).into_iter().collect(),
+            said_twice: keys(&rules["saidTwice"]).into_iter().collect(),
             common: all_common,
             names,
             not_speaker: keys(&rules["notSpeaker"]).into_iter().collect(),
@@ -181,14 +187,25 @@ fn kind(word: &str) -> Kind {
 }
 
 /// The words a spoken correction replaces, cue included: "X s, no, Y s" with the same words `s`
-/// said twice loses "X s, no". A plain "नहीं" is a cue only between two numbers: with days and places it
-/// is how one says "not X, but Y", and leaving X out would lose what was said.
-fn first_repair(n: &[&str]) -> Option<std::ops::Range<usize>> {
+/// said twice loses "X s, no". `raw` are the words as they stand, `own_marks` whether their engine punctuates.
+///
+/// A plain "no" or "नहीं" is a cue only between two numbers, and only where it can't be an answer. With days and
+/// places it is how one says "not X, but Y"; "1 for no, 2 for yes" has the shape of a correction and is
+/// none. In doubt every word stays: a correction missed is far better than words lost.
+fn first_repair(raw: &[&str], own_marks: bool) -> Option<std::ops::Range<usize>> {
     let l = lists();
+    let keyed: Vec<String> = raw.iter().map(|w| key(w)).collect();
+    let n: Vec<&str> = keyed.iter().map(String::as_str).collect();
     for i in 1..n.len() {
         for (cue, strong) in &l.cues {
             let after = i + cue.len();
             if after >= n.len() || n[i..after] != cue[..] {
+                continue;
+            }
+            let answers = l.takes_an_answer.contains(n[i - 1])
+                || hindi_verb(&grammar_key(raw[i - 1]))
+                || (n[i - 1].is_ascii() && n[i - 1].ends_with("ed"));
+            if !strong && (answers || (own_marks && !breaks_off(raw[i - 1]))) {
                 continue;
             }
             let mut best: Option<(usize, usize)> = None; // (same words, where X starts)
@@ -196,6 +213,10 @@ fn first_repair(n: &[&str]) -> Option<std::ops::Range<usize>> {
                 for b in 1..=3usize {
                     for s in (1..=6usize).rev() {
                         if i < s + a || after + b + s > n.len() || n[i - s..i] != n[after + b..after + b + s] {
+                            continue;
+                        }
+                        // "5 votes no, 6 votes yes".
+                        if n.get(after + b + s).is_some_and(|next| l.answers.contains(*next)) {
                             continue;
                         }
                         let (x, y) = (&n[i - s - a..i - s], &n[after..after + b]);
@@ -221,6 +242,10 @@ fn first_repair(n: &[&str]) -> Option<std::ops::Range<usize>> {
                 while from > 0 && kind(n[from]) == Kind::Number && kind(n[from - 1]) == Kind::Number {
                     from -= 1;
                 }
+                // Half of a quotation would stay behind.
+                if raw[from..after].iter().any(|w| has_quote(w)) {
+                    continue;
+                }
                 return Some(from..after);
             }
         }
@@ -235,44 +260,100 @@ pub fn phone_memos_keep_every_word() -> bool {
 }
 
 /// Accurate's rules: hesitation sounds and corrected words left out ("").
-fn drop_hesitations_and_repairs(words: &mut [String]) {
+///
+/// What goes takes its own marks along, and what stays keeps the marks it had: the "." after a "No." ends no
+/// sentence once the "No." is gone. Only a hesitation differs ([`leave_out_hesitation`]).
+fn drop_hesitations_and_repairs(words: &mut [String], own_marks: bool) {
     let l = lists();
     for i in 0..words.len() {
         // "ER" and "UM" are names, not sounds; "Um" opens a sentence.
-        if l.hesitations.contains(&key(&words[i])) && !words[i].chars().skip(1).any(char::is_uppercase) {
-            leave_out(words, &[i]);
+        if l.hesitations.contains(&key(&words[i])) && !words[i].chars().skip(1).any(char::is_uppercase) && !has_quote(&words[i]) {
+            leave_out_hesitation(words, i);
         }
     }
     loop {
         let kept: Vec<usize> = (0..words.len()).filter(|&i| !words[i].is_empty()).collect();
-        let keys: Vec<String> = kept.iter().map(|&i| key(&words[i])).collect();
-        let Some(gone) = first_repair(&keys.iter().map(String::as_str).collect::<Vec<_>>()) else { break };
-        leave_out(words, &kept[gone]);
+        let raw: Vec<&str> = kept.iter().map(|&i| words[i].as_str()).collect();
+        let Some(gone) = first_repair(&raw, own_marks) else { break };
+        let (first, last) = (kept[gone.start], kept[gone.end - 1]);
+        let ended = ends_a_sentence(&words[last]);
+        let opened = opens_with_a_capital(words, first);
+        words[first..=last].iter_mut().for_each(String::clear);
+        settle_capital(words, last, opened, ended);
     }
 }
 
-/// Leaves out neighbouring words (`gone`, in order) and puts right what an engine with punctuation of its own
-/// wrote around them: "So, um, I left" loses both commas, "I left, um." keeps its full stop, and "Um, so" passes
-/// its capital on.
-fn leave_out(words: &mut [String], gone: &[usize]) {
-    let (Some(&first), Some(&last)) = (gone.first(), gone.last()) else { return };
-    let before = (0..first).rev().find(|&i| !words[i].is_empty());
-    let after = (last + 1..words.len()).find(|&i| !words[i].is_empty());
-    let mark = words[last][trimmed(&words[last]).len()..].to_string();
-    let opened = words[first].chars().next().is_some_and(char::is_uppercase) && before.is_none_or(|i| ends_a_sentence(&words[i]));
-    for &i in gone {
-        words[i].clear();
-    }
-    if let Some(i) = before.filter(|&i| !ends_a_sentence(&words[i])) {
-        if ends_a_sentence(&mark) {
-            words[i] = format!("{}{mark}", trimmed(&words[i]));
-        } else if mark == "," && words[i].ends_with(',') {
-            words[i].pop();
+/// A hesitation is said between two words, so an engine's marks around it belong to them: "So, um, I left" loses
+/// both commas, and "I left, um." keeps its full stop.
+fn leave_out_hesitation(words: &mut [String], i: usize) {
+    let before = (0..i).rev().find(|&k| !words[k].is_empty());
+    let after = (i + 1..words.len()).find(|&k| !words[k].is_empty());
+    let mark = words[i][trimmed(&words[i]).len()..].to_string();
+    let opened = opens_with_a_capital(words, i);
+    let mut ended = ends_a_sentence(&mark);
+    words[i].clear();
+    if let Some(k) = before.filter(|&k| !ends_a_sentence(&words[k]) && !key(&words[k]).is_empty()) {
+        // "I went to, um. The shop": no sentence ends with "to".
+        let can_end = !["never", "links"].iter().any(|l| lists().en.has(l, &grammar_key(&words[k]))) && !lists().hi.has("links", &grammar_key(&words[k]));
+        if ended && can_end {
+            words[k] = format!("{}{mark}", trimmed(&words[k]));
+            ended = false;
+        } else if words[k].ends_with(',') && (mark == "," || ended || after.is_none()) {
+            words[k].pop();
         }
     }
-    if let Some(i) = after.filter(|_| opened) {
-        words[i] = crate::ai::romanize::capitalize_first_letter(&words[i]);
+    // "So — um — I left" keeps one dash.
+    if let (Some(b), Some(a)) = (before, after) {
+        if key(&words[b]).is_empty() && key(&words[a]).is_empty() {
+            words[a].clear();
+        }
     }
+    settle_capital(words, i, opened, ended);
+}
+
+fn opens_with_a_capital(words: &[String], first: usize) -> bool {
+    words[first].chars().next().is_some_and(char::is_uppercase)
+        && words[..first].iter().rev().find(|w| !w.is_empty()).is_none_or(|w| ends_a_sentence(w))
+}
+
+/// The capital of the word after the ones left out, `last` being the last of them. It opens the sentence now when they
+/// did (`opened`), and no longer does when it stood after their full stop (`ended`) and none is left before it.
+fn settle_capital(words: &mut [String], last: usize, opened: bool, ended: bool) {
+    let before = words[..last].iter().rev().find(|w| !w.is_empty()).is_none_or(|w| ends_a_sentence(w));
+    let Some(next) = words[last + 1..].iter_mut().find(|w| !w.is_empty()) else { return };
+    if opened {
+        *next = with_capital(next);
+    } else if ended && !before {
+        // Only words that are never names.
+        let k = grammar_key(next);
+        let en = &lists().en;
+        if kind(&key(next)) == Kind::Number || ((en.has("never", &k) || en.has("starters", &k)) && !k.starts_with("i'") && k != "i") {
+            *next = without_capital(next);
+        }
+    }
+}
+
+/// A capital at the start, unless the word has one of its own further on ("iPhone").
+fn with_capital(word: &str) -> String {
+    if word.chars().skip(1).any(char::is_uppercase) { word.to_string() } else { crate::ai::romanize::capitalize_first_letter(word) }
+}
+
+fn without_capital(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_uppercase() && !chars.as_str().chars().any(char::is_uppercase) => format!("{}{}", c.to_ascii_lowercase(), chars.as_str()),
+        _ => word.to_string(),
+    }
+}
+
+/// Whether the word opens or closes a quotation or a bracket.
+fn has_quote(word: &str) -> bool {
+    word.contains(['"', '“', '”', '(', ')', '[', ']']) || word.starts_with(['\'', '‘']) || word.ends_with(['\'', '’'])
+}
+
+/// Whether the speaker broke off after this word, by a mark of the engine's.
+fn breaks_off(word: &str) -> bool {
+    ends_with_mark(word) || word.ends_with(['-', '–', '—'])
 }
 
 fn is_devanagari(c: char) -> bool {
@@ -532,7 +613,7 @@ pub fn by_rules(text: &str, lines: Option<&[TranscriptSegment]>, level: CleanupL
         return None;
     }
     if level == CleanupLevel::Accurate {
-        drop_hesitations_and_repairs(&mut words);
+        drop_hesitations_and_repairs(&mut words, has_own_marks(text));
         if words.iter().all(String::is_empty) {
             return None;
         }
@@ -579,7 +660,8 @@ pub struct Memo<'a> {
 /// * a comma where there is no pause, unless the engine writes its own ([`has_own_marks`]);
 /// * a capital at the start of a sentence (names and "I" have theirs from the rules). An engine with marks of
 ///   its own has set its capitals, except after a full stop added here;
-/// * leaving out one of two repeated words, when `memo` allows it.
+/// * leaving out one of two repeated words, when `memo` allows it. The earlier copy goes, with its marks ("I, I
+///   think", "It was. It was good"): the later one stands before the words that follow, so its marks are right.
 ///
 /// `words` is the whole memo, so that the grammar around a piece's edges is seen. `Err` when the answer is
 /// not a version of these words at all.
@@ -593,7 +675,12 @@ pub fn accept(words: &[String], piece: std::ops::Range<usize>, memo: &Memo, answ
     if given.is_empty() || 2.0 * pairs.len() as f32 / ((given.len() + answered.len()) as f32) < MIN_LIKENESS {
         return Err("the answer is another text");
     }
-    let matched: HashMap<usize, usize> = pairs.into_iter().collect();
+    let mut matched: HashMap<usize, usize> = pairs.into_iter().collect();
+    let mut words = words.to_vec();
+    if memo.drop_repeats {
+        drop_repeats(&mut words, &kept, &given, &mut matched);
+    }
+    let words = &words[..];
     let pauses = pauses(words.len(), memo.lines);
     // The last word before each pause, whatever was left out between them.
     let paused: Option<HashSet<usize>> =
@@ -604,14 +691,10 @@ pub fn accept(words: &[String], piece: std::ops::Range<usize>, memo: &Memo, answ
         range.filter(|&i| !words[i].is_empty()).map(|i| keyed[i].as_str()).collect()
     };
     let mut out = words.to_vec();
-    let mut gone: Vec<usize> = Vec::new();
     // Where the sentence being read began, an earlier piece's included.
     let mut from = (0..piece.start).rposition(|i| ends_a_sentence(&words[i])).map_or(0, |i| i + 1);
     for (g, &i) in kept.iter().enumerate() {
         let Some(&a) = matched.get(&g) else {
-            if memo.drop_repeats && repeated(&given, g, &matched) {
-                gone.push(i);
-            }
             if ends_a_sentence(&out[i]) {
                 from = i + 1;
             }
@@ -645,9 +728,6 @@ pub fn accept(words: &[String], piece: std::ops::Range<usize>, memo: &Memo, answ
             from = i + 1;
         }
     }
-    for i in gone {
-        leave_out(&mut out, &[i]);
-    }
     Ok(out[piece].to_vec())
 }
 
@@ -665,19 +745,55 @@ fn trimmed(word: &str) -> &str {
     word.trim_end_matches(['.', '?', '!', '।', '॥', '…', ',', ';', ':'])
 }
 
-/// Whether the unanswered word `g` is part of a run said twice whose other copy was answered.
-fn repeated(given: &[String], g: usize, matched: &HashMap<usize, usize>) -> bool {
-    (1..=4usize).any(|len| {
-        (g.saturating_sub(len - 1)..=g).any(|from| {
-            let run = from..from + len;
+/// Leaves out what was said twice and answered once: of two neighbouring runs of one to four words the earlier one, and
+/// the later one takes over its part of the answer (`matched`, from given words to answered ones).
+fn drop_repeats(words: &mut [String], kept: &[usize], given: &[String], matched: &mut HashMap<usize, usize>) {
+    let mut g = 0;
+    while g < given.len() {
+        let found = (1..=4usize).find_map(|len| {
             // A number said twice is two digits of a phone number, or "two each": never a repeat.
-            if run.end > given.len() || run.clone().any(|k| matched.contains_key(&k) || kind(&given[k]) == Kind::Number) {
-                return false;
+            let open = |from: usize| (from..from + len).all(|k| !matched.contains_key(&k) && kind(&given[k]) != Kind::Number);
+            let copies = |a: usize, b: usize| b + len <= given.len() && given[a..a + len] == given[b..b + len];
+            let answered = |from: usize| (from..from + len).all(|k| matched.contains_key(&k));
+            if g + len > given.len() || !open(g) {
+                return None;
             }
-            let copy = |at: usize| at + len <= given.len() && given[at..at + len] == given[run.clone()] && (at..at + len).all(|k| matched.contains_key(&k));
-            copy(run.end) || (from >= len && copy(from - len))
-        })
-    })
+            // "अलग अलग", "कौन सी कौन सी": Hindi says such words twice.
+            if len <= 2 && lists().said_twice.contains(&given[g]) {
+                return None;
+            }
+            // (the copy that goes, the copy that stays)
+            if copies(g, g + len) && answered(g + len) {
+                Some((g, g + len, len))
+            } else if g >= len && copies(g - len, g) && answered(g - len) {
+                Some((g - len, g, len))
+            } else {
+                None
+            }
+        });
+        let Some((goes, stays, len)) = found.filter(|&(goes, _, len)| (goes..goes + len).all(|k| !has_quote(&words[kept[k]]))) else {
+            g += 1;
+            continue;
+        };
+        for k in 0..len {
+            if let Some(a) = matched.remove(&(goes + k)) {
+                matched.insert(stays + k, a);
+            }
+        }
+        // The later copy stands where the earlier one did, so it opens a sentence only if that one did.
+        let (was, now) = (&words[kept[goes]], &words[kept[stays]]);
+        let upper = |w: &str| w.chars().next().is_some_and(char::is_uppercase);
+        let letter = grammar_key(now);
+        words[kept[stays]] = match (upper(was), upper(now)) {
+            (true, false) => with_capital(now),
+            (false, true) if letter != "i" && !letter.starts_with("i'") => without_capital(now),
+            _ => now.clone(),
+        };
+        for k in goes..goes + len {
+            words[kept[k]].clear();
+        }
+        g = stays.max(g) + len;
+    }
 }
 
 /// The longest common subsequence of two word lists, as index pairs.
@@ -931,6 +1047,192 @@ mod tests {
         let words = by_rules(said, Some(&lines), CleanupLevel::Accurate).unwrap().words;
         let got = accept(&words, 0..words.len(), &memo(said, Some(&lines)), "We met, at 9 A.M. In Delhi. It was good. nobody called!").unwrap();
         assert_eq!(shown(&got), "We met at 9 a.m. in Delhi, it was good. Nobody called.");
+    }
+
+    /// Review R4, B1: what goes takes its marks along.
+    #[test]
+    fn v0_40_a_correction_leaves_none_of_its_marks() {
+        for (said, kept) in [
+            ("Meet me at 5 o'clock. No. 6 o'clock.", "Meet me at 6 o'clock."),
+            ("I need 13 plates. No, no! 15 plates.", "I need 15 plates."),
+            ("I paid 500 rupees. Sorry! 600 rupees.", "I paid 600 rupees."),
+            ("See you Monday evening? No no. Tuesday evening.", "See you Tuesday evening."),
+            ("मुझे तेरह plates चाहिए। नहीं नहीं। पंद्रह plates चाहिए।", "मुझे पंद्रह plates चाहिए।"),
+            ("Thirteen plates, no no, fifteen plates. Thanks.", "Fifteen plates. Thanks."),
+            ("I said, thirteen plates— no, no— fifteen plates.", "I said, fifteen plates."),
+            ("Okay. Thirteen plates. No. Fifteen plates.", "Okay. Fifteen plates."),
+            ("I need thirteen plates. No. Fifteen plates please.", "I need fifteen plates please."),
+            // Half of the quotation would stay.
+            ("He said \"13 plates, no no, 15 plates.\"", "He said \"13 plates, no no, 15 plates.\""),
+        ] {
+            assert_eq!(rules(said, CleanupLevel::Accurate), kept);
+        }
+    }
+
+    /// Review R4, S1: a missed correction is better than lost words.
+    #[test]
+    fn v0_40_a_no_that_may_be_an_answer_corrects_nothing() {
+        for said in [
+            "Dial 1 for no, 2 for yes, and 3 for maybe.",
+            "One is no, two is yes.",
+            "Five means no, six means maybe.",
+            "5 votes, no, 6 votes yes.",
+            "We have 5 rows no 6 rows.",
+            "He lives at 5 road no. 6 road.",
+            "एक का मतलब नहीं दो का मतलब हाँ",
+            "dial one for no two for yes",
+            "five votes no six votes yes",
+            "एक आदमी नहीं दो आदमी नहीं",
+            "press one if no two if you are not sure",
+            "five means no six means nothing",
+            "एक के लिए नहीं दो के लिए ठीक है",
+            "मैं एक बजे आया नहीं दो बजे आया",
+        ] {
+            assert_eq!(rules(said, CleanupLevel::Accurate).trim_end_matches(['.', '।']), said.trim_end_matches('.'));
+        }
+        for (said, kept) in [
+            ("We need 5 plates, no, 6 plates.", "We need 6 plates."),
+            ("we need five plates no six plates", "we need six plates."),
+            ("कल सुबह दस बजे नहीं ग्यारह बजे मिलते हैं", "कल सुबह ग्यारह बजे मिलते हैं।"),
+        ] {
+            assert_eq!(rules(said, CleanupLevel::Accurate), kept);
+        }
+    }
+
+    #[test]
+    fn v0_40_a_hesitation_leaves_its_neighbours_right() {
+        for (said, kept) in [
+            ("We need the, uh, store. Um. Then we left.", "We need the store. Then we left."),
+            ("I went to, um. The shop was closed.", "I went to the shop was closed."),
+            ("So — um — I left early, um", "So — I left early."),
+            ("Uh, eBay sales are up. He said \"um\" twice.", "eBay sales are up. He said \"um\" twice."),
+        ] {
+            assert_eq!(rules(said, CleanupLevel::Accurate), kept);
+        }
+    }
+
+    /// Review R4, B2: the earlier copy goes, with its marks.
+    #[test]
+    fn v0_40_a_repeat_leaves_no_mark_between_the_copies() {
+        for (said, answer, kept) in [
+            ("I, I think we should go to the office.", "I think we should go to the office.", "I think we should go to the office."),
+            ("I went to the, the shop and bought milk.", "I went to the shop and bought milk.", "I went to the shop and bought milk."),
+            ("We need to, we need to call the bank today.", "We need to call the bank today.", "We need to call the bank today."),
+            ("It was. It was a good day for all of us.", "It was a good day for all of us.", "It was a good day for all of us."),
+            ("Yes, it was. It was a good day for all of us.", "Yes, it was a good day for all of us.", "Yes, it was a good day for all of us."),
+            ("मैं घर। मैं घर जा रहा हूँ अभी शाम को।", "मैं घर जा रहा हूँ अभी शाम को।", "मैं घर जा रहा हूँ अभी शाम को।"),
+            ("I, I, I think we should go. So, so we left early.", "I think we should go. So we left early.", "I think we should go. So we left early."),
+            ("We should call the bank today, today.", "We should call the bank today.", "We should call the bank today."),
+            ("She said \"we met, we met them all\" and then left.", "She said we met them all and then left.", "She said \"we met, we met them all\" and then left."),
+        ] {
+            for lines in [vec![line(said, 0, 3000)], {
+                // A pause between the copies, where the model's full stop could go.
+                let (a, b) = said.split_at(said.find(' ').unwrap());
+                vec![line(a, 0, 900), line(b.trim(), 2000, 5000)]
+            }] {
+                let words = by_rules(said, Some(&lines), CleanupLevel::Accurate).unwrap().words;
+                assert_eq!(shown(&accept(&words, 0..words.len(), &memo(said, Some(&lines)), answer).unwrap()), kept);
+            }
+        }
+        // Without marks of the engine's, and with the rules' full stop on the earlier copy.
+        assert_eq!(accepted("मैं कल दिल्ली जाऊंगा | मैं कल दिल्ली जाऊंगा शाम को", "मैं कल दिल्ली जाऊंगा शाम को।"), "मैं कल दिल्ली जाऊंगा शाम को।");
+    }
+
+    #[test]
+    fn v0_40_a_word_hindi_says_twice_stays_twice() {
+        for (said, answer) in [
+            ("रोम में अलग अलग जगहों पर कई बड़े", "रोम में अलग जगहों पर कई बड़े।"),
+            ("मैं आई आई टी बॉम्बे से बोल रहा हूँ", "मैं आई टी बॉम्बे से बोल रहा हूँ।"),
+            ("बताओ कौन सी कौन सी चीज़ें लानी हैं", "बताओ कौन सी चीज़ें लानी हैं।"),
+            ("जैसे जैसे बारिश बढ़ी सब लोग घर गए", "जैसे बारिश बढ़ी सब लोग घर गए।"),
+        ] {
+            assert_eq!(accepted(said, answer), format!("{said}।"));
+        }
+        // "अ" is how engines write the English "a".
+        assert_eq!(rules("हम टाइप करेंगे दिस इज अ सैंपल", CleanupLevel::Accurate), "हम टाइप करेंगे दिस इज अ सैंपल।");
+    }
+
+    /// Ten thousand made-up memos: the words out are the words in less what may go, and every mark is one the
+    /// engine wrote on that word, a hesitation left behind, a rule put at a pause or the end, or the model
+    /// wrote there.
+    #[test]
+    fn v0_40_no_word_and_no_mark_out_of_nowhere() {
+        const WORDS: &[&str] = &[
+            "we", "need", "five", "six", "plates", "the", "shop", "I", "went", "to", "it", "was", "good", "no", "sorry", "um", "Uh", "for",
+            "मैं", "कल", "घर", "जाऊंगा", "नहीं", "पाँच", "छह", "बजे", "उम्म", "है", "and", "12", "Rahul", "\"so", "then\"", "—",
+        ];
+        const MARKS: &[&str] = &["", "", "", "", ",", ".", "?", "…", "।", "!", ",", "."];
+        let mut seed = 7u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let tail = |w: &str| w[trimmed(w).len()..].to_string();
+        let (mut dropped, mut repeats) = (0, 0);
+        for round in 0..10_000 {
+            let marked = round % 2 == 0;
+            let mut said: Vec<String> = Vec::new();
+            for _ in 0..3 + next(12) {
+                if said.len() > 2 && next(4) == 0 {
+                    let n = 1 + next(4).min(said.len() - 1); // said again, its marks aside
+                    let again: Vec<String> = said[said.len() - n..].iter().map(|w| trimmed(w).to_string()).collect();
+                    said.extend(again);
+                } else {
+                    said.push(WORDS[next(WORDS.len())].to_string());
+                }
+                if marked {
+                    let last = said.last_mut().unwrap();
+                    *last = format!("{}{}", trimmed(last), MARKS[next(MARKS.len())]);
+                }
+            }
+            let text = said.join(" ");
+            let mut lines = Vec::new();
+            let mut at = 0;
+            while at < said.len() {
+                let end = (at + 1 + next(6)).min(said.len());
+                lines.push(line(&said[at..end].join(" "), at as i64 * 1000, end as i64 * 1000 - [0, 900][next(2)]));
+                at = end;
+            }
+            let Some(rules) = by_rules(&text, Some(&lines), CleanupLevel::Accurate).map(|c| c.words) else { continue };
+            // A model that leaves every repeat out and writes marks at random.
+            let mut answer: Vec<String> = Vec::new();
+            for w in rules.iter().filter(|w| !key(w).is_empty()) {
+                answer.push(key(w));
+                for n in 1..=4 {
+                    let l = answer.len();
+                    if l >= 2 * n && answer[l - n..] == answer[l - 2 * n..l - n] {
+                        answer.truncate(l - n);
+                    }
+                }
+            }
+            let answer = answer.iter().map(|w| format!("{w}{}", MARKS[next(MARKS.len())])).collect::<Vec<_>>().join(" ");
+            let out = accept(&rules, 0..rules.len(), &memo(&text, Some(&lines)), &answer).unwrap_or_else(|_| rules.clone());
+            assert_eq!(out.len(), said.len());
+            let at_pause: HashSet<usize> = pauses(said.len(), Some(&lines)).unwrap().into_iter().collect();
+            let kept: Vec<usize> = (0..out.len()).filter(|&i| !out[i].is_empty()).collect();
+            for (n, &i) in kept.iter().enumerate() {
+                assert_eq!(key(&out[i]), key(&said[i]), "{text}");
+                let mark = tail(&out[i]);
+                let following = i + 1..kept.get(n + 1).copied().unwrap_or(out.len());
+                if mark.is_empty() || mark == tail(&said[i]) {
+                    continue;
+                }
+                let hesitation = following.clone().any(|k| lists().hesitations.contains(&key(&said[k])) && tail(&said[k]) == mark);
+                let end = n + 1 == kept.len();
+                let pause = following.clone().chain([following.end]).any(|k| at_pause.contains(&k));
+                let comma = mark == "," && !has_own_marks(&text) && !pause;
+                assert!(hesitation || end || (mark != "," && pause) || comma, "{mark} on {:?} in {:?} from {text}", out[i], shown(&out));
+            }
+            // What went: a hesitation, a second dash, or words whose neighbours say them again or correct them.
+            for i in (0..out.len()).filter(|&i| out[i].is_empty()) {
+                dropped += 1;
+                if !rules[i].is_empty() {
+                    repeats += 1;
+                    assert!(kept.iter().any(|&k| k > i && key(&said[k]) == key(&said[i])), "{:?} of {text}", said[i]);
+                }
+            }
+        }
+        assert!(dropped > 5_000 && repeats > 2_000, "{dropped} {repeats}: the test has to reach the removals");
     }
 
     #[test]

@@ -441,7 +441,7 @@ export default function Notes({
       {/* Sidebar. Hidden, not unmounted, while a side panel needs its room (v0.40), so the
           search and the scroll position are there when the panel closes. */}
       <aside
-        className={narrow && (inspectorOpen || historyOpen) ? "hidden" : "flex"}
+        className={narrow && (inspectorOpen || (historyOpen && selected)) ? "hidden" : "flex"}
         style={{
           width: 288,
           flexShrink: 0,
