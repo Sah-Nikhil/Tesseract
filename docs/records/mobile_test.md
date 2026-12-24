@@ -4349,22 +4349,23 @@ with `0` afterwards). Leave the dialog alone until each row says otherwise. Watc
 
 ## v0.40 — Hindi clean-up on the phone, and SraVaani 1.5 tried in the app
 
-- [ ] A Hindi memo the desktop cleaned up shows the clean text here after a sync, and "As heard" shows
+- [x] (2026-12-25) A Hindi memo the desktop cleaned up shows the clean text here after a sync, and "As heard" shows
   the words as spoken.
 - [ ] Switching "Hindi transcripts in" keeps the clean-up.
 
-**The AI level on the phone** (the user's decision of 2026-12-24; needs an APK built with it, and SraVaani in use). Never on a
-phone yet: checked with recordings on the PC and by tests. The first list is for Balanced.
+**The AI level on the phone** (the user's decision of 2026-12-24; needs an APK built with it, and SraVaani in use). First
+phone run 2026-12-25, with recordings put in as files. The first list is for Balanced.
 
-- [ ] AI setup says "AI level", and its line changes with Fast, Balanced and Accurate and says what is tidied.
-- [ ] Changing only the level, with the same model recommended: nothing downloads, and the next memo follows it.
-- [ ] Fast: a memo reads exactly as heard, and there is no "As heard".
+- [x] (2026-12-25) AI setup says "AI level", and its line changes with Fast, Balanced and Accurate and says what is tidied.
+- [x] (2026-12-25) Changing only the level, with the same model recommended: nothing downloads, and the next memo follows it.
+- [ ] Fast: a memo reads exactly as heard (seen 2026-12-25), and there is no "As heard".
 - [ ] Accurate, desktop off: "umm" and "10 baje, nahi, 11 baje" are gone at once, and "As heard" has them.
-- [ ] Accurate, after a sync with the desktop on: more full stops arrive on their own, a tap on a line still plays it, and
+- [ ] (2026-12-25: seen on an 81 s Hindi and a 15 s English memo with the desktop at Accurate; the tap on a line not tried)
+  Accurate, after a sync with the desktop on: more full stops arrive on their own, a tap on a line still plays it, and
   "As heard" is unchanged. This happens with the desktop at Fast too.
 - [ ] Rename that memo on the phone before syncing: the title and the finished text are both there afterwards.
 - [ ] Edit that memo before the desktop is done: the edit stays.
-- [ ] A memo the phone wrote at Balanced is not changed by a desktop at Accurate.
+- [x] (2026-12-25) A memo the phone wrote at Balanced is not changed by a desktop at Accurate, nor one written at Fast.
 - [ ] An interrupted recording whose Finish fails says so on its card, keeps its audio and lets you record again. (Needs a damaged
   file: tests only so far.) While Finish works, a tap on the mic says to wait.
 
