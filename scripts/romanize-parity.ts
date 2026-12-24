@@ -123,7 +123,7 @@ export const ROMANIZER_GOLD_HASH: Record<number, string> = {
   8: 'dcca4f5c8dd062935e960e631f7bbc824b9c956a22ed41e39a3113e365a1b965',
   // 9 (v0.40): numbers in digits, places and months in their English spelling.
   // The memo shown for an English original with a clean version is in this hash too (v0.40 had not shipped).
-  9: 'a381bb5b4810d428824acf9d810168045349763e7e21c50bf985374df28f6261',
+  9: 'cac370038b114718289f3144c287c3ac9c1d6399b9849d8e4d49b54a0cf5f6a7',
 };
 
 export function goldOutputsHash(): string {
