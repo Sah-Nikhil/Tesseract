@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { folderContents, objectTypeCount, objectTypeLabel, unbrokenCounts } from "./objectTypeLabel";
+import { contentsList, folderContents, objectTypeCount, objectTypeLabel } from "./objectTypeLabel";
 
 describe("v0_34 objectTypeLabel", () => {
   test("v0_34 a stored type reads as a name, never the raw value", () => {
@@ -33,6 +33,6 @@ describe("v0_34 objectTypeLabel", () => {
     const few = folderContents(counts.slice(0, 2), 2);
     expect(few.short).toBe(few.full); // nothing for a tooltip to add
     expect(folderContents([], 2)).toEqual({ short: "", full: "" });
-    expect(unbrokenCounts("1 PDF · 4 Voice memos")).toBe("1\u00a0PDF · 4\u00a0Voice\u00a0memos");
+    expect(contentsList("1 PDF · 4 Voice memos")).toBe("1 PDF\n4 Voice memos");
   });
 });

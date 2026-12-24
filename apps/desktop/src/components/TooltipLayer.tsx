@@ -41,15 +41,15 @@ function readableAsItIs(el: Element): boolean {
 export default function TooltipLayer() {
   const bubbleRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
-  const arrowRef = useRef<HTMLSpanElement>(null);
+  const noteRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    if (!bubbleRef.current || !textRef.current || !arrowRef.current) return;
+    if (!bubbleRef.current || !textRef.current || !noteRef.current) return;
     // Typed consts, because the function declarations below are hoisted and would not
     // see the null check above.
     const bubble: HTMLDivElement = bubbleRef.current;
     const text: HTMLSpanElement = textRef.current;
-    const arrow: HTMLSpanElement = arrowRef.current;
+    const note: HTMLSpanElement = noteRef.current;
 
     /** The element whose title is lifted, and what the title said. */
     let anchor: Element | null = null;
@@ -83,7 +83,10 @@ export default function TooltipLayer() {
       if (title === null) return;
       el.removeAttribute("title");
       lifted = title;
-      text.textContent = title;
+      // A blank line in the title starts a quieter second part.
+      const cut = title.indexOf("\n\n");
+      text.textContent = cut < 0 ? title : title.slice(0, cut);
+      note.textContent = cut < 0 ? "" : title.slice(cut + 2);
       if (labelAdded) el.setAttribute("aria-label", title);
     }
 
@@ -120,12 +123,6 @@ export default function TooltipLayer() {
       bubble.style.left = `${Math.round(p.x)}px`;
       bubble.style.top = `${Math.round(p.y)}px`;
       bubble.dataset.side = p.side;
-      const vertical = p.side === "top" || p.side === "bottom";
-      // The arrow is a 10px square turned 45°, half of it outside the bubble.
-      arrow.style.left = vertical ? `${Math.round(p.arrow - 5)}px` : p.side === "right" ? "-4px" : "";
-      arrow.style.right = !vertical && p.side === "left" ? "-4px" : "";
-      arrow.style.top = vertical ? (p.side === "bottom" ? "-4px" : "") : `${Math.round(p.arrow - 5)}px`;
-      arrow.style.bottom = vertical && p.side === "top" ? "-4px" : "";
       // Follow the anchor while it moves under a still mouse (a canvas easing its view).
       frame = requestAnimationFrame(place);
     }
@@ -206,17 +203,17 @@ export default function TooltipLayer() {
     };
   }, []);
 
-  // Same look as `components/ui/tooltip.tsx` (inverted, 12px, arrow), which nothing uses.
+  // Soft and in the app's own colours, like a menu, not the inverted box of `ui/tooltip.tsx`.
   // Above every dialog and menu (z-50), and never in the mouse's way.
   return createPortal(
     <div
       ref={bubbleRef}
       role="tooltip"
       hidden
-      className="app-tooltip pointer-events-none fixed z-[100] max-w-[280px] animate-in rounded-md bg-foreground px-3 py-1.5 text-sm leading-snug text-balance whitespace-pre-line text-background fade-in-0 zoom-in-95 data-[side=bottom]:origin-top data-[side=left]:origin-right data-[side=right]:origin-left data-[side=top]:origin-bottom motion-reduce:animate-none"
+      className="app-tooltip pointer-events-none fixed z-[100] max-w-[280px] animate-in rounded-xl border border-border bg-popover px-3 py-2 text-sm leading-snug whitespace-pre-line text-popover-foreground shadow-md fade-in-0 zoom-in-95 data-[side=bottom]:origin-top data-[side=left]:origin-right data-[side=right]:origin-left data-[side=top]:origin-bottom motion-reduce:animate-none"
     >
-      <span ref={textRef} />
-      <span ref={arrowRef} aria-hidden className="absolute size-2.5 rotate-45 rounded-[2px] bg-foreground" />
+      <span ref={textRef} className="block text-pretty" />
+      <span ref={noteRef} className="mt-1.5 block text-muted-foreground empty:hidden" />
     </div>,
     document.body,
   );

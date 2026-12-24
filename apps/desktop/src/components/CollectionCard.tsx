@@ -1,6 +1,6 @@
 import { RefreshCw, User as UserIcon } from "lucide-react";
 import type { CollectionSummary } from "@tesseract/shared";
-import { folderContents, unbrokenCounts } from "../lib/objectTypeLabel";
+import { contentsList, folderContents } from "../lib/objectTypeLabel";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -126,7 +126,7 @@ export default function CollectionCard({
             collection.memberCount === 1 ? "" : "s"
           }`}
           // Only what the card doesn't already say: every kind, when some were left out.
-          title={contents.full === contents.short ? undefined : unbrokenCounts(contents.full)}
+          title={contents.full === contents.short ? undefined : contentsList(contents.full)}
         >
           {/* The drawn folder: tab and back panel, two sheets inside, and a frosted front
               that the sheets show through. Hover (and an Object dragged over it) tips the

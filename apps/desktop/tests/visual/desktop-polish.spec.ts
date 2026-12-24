@@ -76,7 +76,7 @@ test("v0_40_4 a folder in the sidebar says what is in it; a card adds only what 
   // "Unfiled" comes first and is no folder, so it has no title.
   const row = page.locator(".folder-row[title]").first();
   await (await row.elementHandle()).hover();
-  await expect(tooltip(page)).toHaveText(/^(Empty|\d+\s.+)\nCreated by (you|Sync)$/);
+  await expect(tooltip(page)).toHaveText(/^(Empty|\d+ [\s\S]+)Created by (you|Sync)$/);
   await page.waitForTimeout(200);
   await expect(page).toHaveScreenshot("polish-folder-tooltip.png");
 

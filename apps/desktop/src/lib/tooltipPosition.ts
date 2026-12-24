@@ -15,16 +15,12 @@ export type TipPlacement = {
   y: number;
   /** The side it ended up on, after any flip. */
   side: TipSide;
-  /** The arrow's centre along the bubble's edge that faces the anchor. */
-  arrow: number;
 };
 
 /** Anchor edge to bubble edge. */
-export const TIP_GAP = 6;
+export const TIP_GAP = 8;
 /** The bubble never comes closer than this to the window edge. */
 export const TIP_MARGIN = 8;
-/** The arrow never comes closer than this to a corner of the bubble. */
-export const TIP_ARROW_INSET = 10;
 
 const OPPOSITE: Record<TipSide, TipSide> = { top: "bottom", bottom: "top", left: "right", right: "left" };
 
@@ -33,7 +29,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Ma
 /**
  * `preferred` wins when the bubble fits there, then the opposite side, then whichever of
  * the two has more room. Along the other axis the bubble centres on the anchor and is
- * pushed back inside the window; the arrow stays over the anchor's centre.
+ * pushed back inside the window.
  */
 export function placeTip(
   anchor: Box,
@@ -62,10 +58,10 @@ export function placeTip(
     const cx = (anchor.left + anchor.right) / 2;
     const x = clamp(cx - size.width / 2, TIP_MARGIN, viewport.width - TIP_MARGIN - size.width);
     const y = side === "bottom" ? anchor.bottom + TIP_GAP : anchor.top - TIP_GAP - size.height;
-    return { x, y, side, arrow: clamp(cx - x, TIP_ARROW_INSET, size.width - TIP_ARROW_INSET) };
+    return { x, y, side };
   }
   const cy = (anchor.top + anchor.bottom) / 2;
   const y = clamp(cy - size.height / 2, TIP_MARGIN, viewport.height - TIP_MARGIN - size.height);
   const x = side === "right" ? anchor.right + TIP_GAP : anchor.left - TIP_GAP - size.width;
-  return { x, y, side, arrow: clamp(cy - y, TIP_ARROW_INSET, size.height - TIP_ARROW_INSET) };
+  return { x, y, side };
 }

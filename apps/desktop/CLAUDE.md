@@ -88,7 +88,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   title only while the mouse rests on the element, so `getByTitle` fails on that one element
   during a hover. `data-tip-side="right"` (or `top`/`left`) on an element or an ancestor picks
   the side. `title=""` opts out. `data-tip-cut` shows it only while the element's text is cut off.
-  A titled element inside another shows the inner title alone (v0.40.4). `components/ui/tooltip.tsx` is only for rich content.
+  A titled element inside another shows the inner title alone, and a blank line in a title starts a quieter
+  second part (v0.40.4). `components/ui/tooltip.tsx` is only for rich content.
 - Fonts: Geist, bundled in `src/assets/fonts/`. No fonts from a CDN.
 - `src/components/ui/sonner.tsx` uses `useResolvedTheme()` instead of `next-themes`. Re-apply
   that if `shadcn add sonner` ever overwrites it.

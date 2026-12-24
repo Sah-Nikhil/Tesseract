@@ -49,7 +49,7 @@ import {
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
 import { titleFor } from "../lib/objectTitle";
-import { folderContents, unbrokenCounts } from "../lib/objectTypeLabel";
+import { contentsList, folderContents } from "../lib/objectTypeLabel";
 import { startFailedMessage, startedMessage } from "../lib/retagRun";
 import { AnimatedInspector } from "../components/Inspector";
 import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
@@ -258,7 +258,7 @@ function FolderTreeItem({
             onDragLeave={onDragLeave}
             onDrop={onDrop}
             data-tip-side="right"
-            title={`${unbrokenCounts(folderContents(c.typeCounts, 0).full) || "Empty"}\n${c.createdBy === "user" ? "Created by you" : "Created by Sync"}`}
+            title={`${contentsList(folderContents(c.typeCounts, 0).full) || "Empty"}\n\n${c.createdBy === "user" ? "Created by you" : "Created by Sync"}`}
           >
             <button
               className="folder-chevron"
