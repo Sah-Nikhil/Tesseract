@@ -4353,8 +4353,18 @@ with `0` afterwards). Leave the dialog alone until each row says otherwise. Watc
   the words as spoken.
 - [ ] Switching "Hindi transcripts in" keeps the clean-up.
 
-**The phone's own clean-up** (the user's decision of 2026-12-24; needs an APK built with it, and SraVaani in use).
-Never on a phone yet: checked with recordings on the PC and by tests.
+**The AI level on the phone** (the user's decision of 2026-12-24; needs an APK built with it, and SraVaani in use). Never on a
+phone yet: checked with recordings on the PC and by tests. The first list is for Balanced.
+
+- [ ] AI setup says "AI level", and its line changes with Fast, Balanced and Accurate and says what is tidied.
+- [ ] Changing only the level, with the same model recommended: nothing downloads, and the next memo follows it.
+- [ ] Fast: a memo reads exactly as heard, and there is no "As heard".
+- [ ] Accurate, desktop off: "umm" and "10 baje, nahi, 11 baje" are gone at once, and "As heard" has them.
+- [ ] Accurate, after a sync with the desktop on: more full stops arrive on their own, a tap on a line still plays it, and
+  "As heard" is unchanged. This happens with the desktop at Fast too.
+- [ ] Rename that memo on the phone before syncing: the title and the finished text are both there afterwards.
+- [ ] Edit that memo before the desktop is done: the edit stays.
+- [ ] A memo the phone wrote at Balanced is not changed by a desktop at Accurate.
 
 - [ ] An English memo starts with a capital, has "I" and known names in capitals and one full stop at its end.
 - [ ] Pause for two seconds in the middle of a sentence, in Hindi ("मुझे लगता है … कि कल बारिश होगी") and in English ("I think
@@ -4363,7 +4373,7 @@ Never on a phone yet: checked with recordings on the PC and by tests.
 - [ ] "As heard" and "Cleaned up" switch on that English memo and on a Hindi one. A tap on a line still plays it.
 - [ ] After a sync the desktop shows the same words, and the phone keeps "As heard".
 - [ ] Edit an English memo and save: the edit stays, "As heard" is gone, and nothing is said about the Hindi script.
-- [ ] A memo transcribed by Whisper or Nemotron is unchanged and has no "As heard".
+- [ ] A memo transcribed by Whisper or Nemotron is unchanged and has no "As heard" below Accurate.
 
 **SraVaani 1.5 in place of Nemotron** (a throwaway test APK, 2026-12-23, Nothing Phone (3a) Pro; the
 recordings were put in as files). Figures: `docs/plans/v0.40-hindi-model-on-the-desktop.md`.

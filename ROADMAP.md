@@ -6793,6 +6793,10 @@ app picks the models. Plan: `docs/plans/v0.40-hindi-model-on-the-desktop.md`; AD
 - [x] **Whisper works from a folder named in another script** (`KNOWN_ISSUES.md` § v0.40).
 - [x] **A pause to think is never a full stop**: SraVaani writes no punctuation, so both apps add only the full stops
       the grammar on both sides supports, plus "I", names and first capitals. Most ends in a long memo stay unmarked.
+- [ ] **One AI level on both apps**: Fast, Balanced and Accurate say which model writes a memo and how much it is tidied, and
+      a memo follows the device that wrote it. At Accurate "umm", repeats and corrected words go, and the desktop's AI
+      model adds full stops at real pauses, to the phone's memos and to Whisper's too. Built and tested on the PC, not
+      tried on devices.
 - [x] **Setup names no model** on the phone, and every "Keep current" is remembered.
 - [x] **One interrupted recording at a time**, and no new one beside it (phone).
 - [x] **One text scale and one spacing rhythm on the desktop** (rem), a smallest window of 800 x 600 with panels that
@@ -6807,4 +6811,4 @@ app picks the models. Plan: `docs/plans/v0.40-hindi-model-on-the-desktop.md`; AD
 - [ ] Work `user_test.md` and `mobile_test.md` § v0.40. Not checked yet: a clean install, the GitHub
       build of the engine, a real PC without AVX2, first run in the real app.
 
-**Suite (2026-12-24):** cargo 1017, bun 1290, jest 1340 (3647).
+**Suite (2026-12-24):** cargo 1034, bun 1304, jest 1341 (3679).

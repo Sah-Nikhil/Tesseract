@@ -5045,9 +5045,15 @@ Any test build made after `bun scripts/build-speech-server.ts` (without the engi
   full stops and capitals; Accurate also drops "umm" and repeats and applies a spoken correction.
 - [ ] A Hindi memo with thinking pauses ("मुझे लगता है … कि", "मैं घर जा रहा हूँ … और फिर"): no full stop at them, at Balanced and at
   Accurate. (2026-12-24: the first rule put one at half of such pauses; changed, not yet seen in the app.)
+- [ ] An English memo at Accurate: "um" and repeated words are gone, Whisper's own full stops, commas and capitals are as
+  before, "As heard" shows all of it, and a tap on a line plays it. Its title appears after that, not before.
+- [ ] The same memo at Balanced: exactly what Whisper wrote, and no "As heard".
+- [ ] A memo the phone transcribed at Accurate is finished here with this desktop at Fast.
+- [ ] Accurate with the AI model missing, then installed: the waiting memos are finished without doing anything.
+- [ ] First run and Settings say what each level does and that the phone has its own.
 - [ ] "As heard" on the memo shows every word as spoken, "Cleaned up" goes back, and Copy copies what
   is shown.
-- [ ] Accurate with the AI model missing: the memo has the Balanced text, nothing is said on it, and
+- [ ] Accurate with the AI model missing: the memo has the rules' text, nothing is said on it, and
   the log has one `[clean-up] fell back:` line.
 - [ ] Close the app while Accurate is working on a memo: it goes on after the next launch.
 - [ ] Edit a memo while Accurate is working on it: the edit stays.
