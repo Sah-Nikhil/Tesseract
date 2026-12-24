@@ -29,6 +29,16 @@ on English. Neither is good at both.
 - **Memos over 30 seconds are decoded in pieces of at most 20,** on both apps, because memory grows with
   length and SraVaani skips words in a long stretch when the voice changes.
 
+## Amendment, 2026-12-24: a pause alone never ends a sentence, and the phone cleans up too
+
+The user's decision: a full stop where someone only paused to think breaks the app, so a missing one is far
+better than a wrong one. A full stop is written at a pause only when the grammar on both sides supports it; in
+doubt there is none. The desktop's first rule put one at 58 of 100 pauses after a word that could end a Hindi
+sentence; the new one at 3.5, and most real ends stay unmarked. The phone runs the same rules (one word
+list, `cleanup-parity.json` keeps the two copies equal) on what a model that writes no punctuation heard, Hindi or
+English, at every slider position. The words as heard are kept for English memos too, in the same column. Figures:
+the plan, § Full stops at thinking pauses.
+
 ## Considered
 
 - **One model for everything.** Qwen3-ASR 1.7B was close on both languages, but it invented a sentence on a

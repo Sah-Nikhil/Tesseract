@@ -5043,6 +5043,8 @@ Any test build made after `bun scripts/build-speech-server.ts` (without the engi
 - [x] Quit: no `speech-server` is left running. (2026-12-23, with no memo in progress)
 - [ ] The same Hindi memo at each level: Fast has every word and no added full stops; Balanced adds
   full stops and capitals; Accurate also drops "umm" and repeats and applies a spoken correction.
+- [ ] A Hindi memo with thinking pauses ("मुझे लगता है … कि", "मैं घर जा रहा हूँ … और फिर"): no full stop at them, at Balanced and at
+  Accurate. (2026-12-24: the first rule put one at half of such pauses; changed, not yet seen in the app.)
 - [ ] "As heard" on the memo shows every word as spoken, "Cleaned up" goes back, and Copy copies what
   is shown.
 - [ ] Accurate with the AI model missing: the memo has the Balanced text, nothing is said on it, and
