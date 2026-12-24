@@ -4365,6 +4365,8 @@ phone yet: checked with recordings on the PC and by tests. The first list is for
 - [ ] Rename that memo on the phone before syncing: the title and the finished text are both there afterwards.
 - [ ] Edit that memo before the desktop is done: the edit stays.
 - [ ] A memo the phone wrote at Balanced is not changed by a desktop at Accurate.
+- [ ] An interrupted recording whose Finish fails says so on its card, keeps its audio and lets you record again. (Needs a damaged
+  file: tests only so far.) While Finish works, a tap on the mic says to wait.
 
 - [ ] An English memo starts with a capital, has "I" and known names in capitals and one full stop at its end.
 - [ ] Pause for two seconds in the middle of a sentence, in Hindi ("मुझे लगता है … कि कल बारिश होगी") and in English ("I think
