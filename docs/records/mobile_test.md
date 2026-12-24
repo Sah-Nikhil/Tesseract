@@ -4353,6 +4353,18 @@ with `0` afterwards). Leave the dialog alone until each row says otherwise. Watc
   the words as spoken.
 - [ ] Switching "Hindi transcripts in" keeps the clean-up.
 
+**The phone's own clean-up** (the user's decision of 2026-12-24; needs an APK built with it, and SraVaani in use).
+Never on a phone yet: checked with recordings on the PC and by tests.
+
+- [ ] An English memo starts with a capital, has "I" and known names in capitals and one full stop at its end.
+- [ ] Pause for two seconds in the middle of a sentence, in Hindi ("मुझे लगता है … कि कल बारिश होगी") and in English ("I think
+  we should go … to the store"): no full stop there.
+- [ ] "मैं कल दिल्ली जाऊंगा", a pause, "मुझे टिकट बुक करनी है": a full stop between them, and a capital after it in Latin.
+- [ ] "As heard" and "Cleaned up" switch on that English memo and on a Hindi one. A tap on a line still plays it.
+- [ ] After a sync the desktop shows the same words, and the phone keeps "As heard".
+- [ ] Edit an English memo and save: the edit stays, "As heard" is gone, and nothing is said about the Hindi script.
+- [ ] A memo transcribed by Whisper or Nemotron is unchanged and has no "As heard".
+
 **SraVaani 1.5 in place of Nemotron** (a throwaway test APK, 2026-12-23, Nothing Phone (3a) Pro; the
 recordings were put in as files). Figures: `docs/plans/v0.40-hindi-model-on-the-desktop.md`.
 
@@ -4391,7 +4403,7 @@ build). Figures: `docs/research/voice-transcription/PHONE_LAB_2026_12.md` § "Sr
 - [ ] AI setup with Hindi alone picks it too. With English alone it picks what it did before.
 - [ ] A phone set up with Nemotron downloads nothing by itself after the update; it shows the card of the next list.
 - [x] The first memo after the switch is transcribed by SraVaani 1.5, and Nemotron's file is deleted after it. (2026-12-24)
-- [ ] Its transcripts have no full stops and no capitals, in Hindi or English; Nemotron wrote both. Open, see `WHATS_LEFT.md`.
+- [ ] Its transcripts have no full stops and no capitals of its own, in Hindi or English; Nemotron wrote both. The phone adds the safe ones (the list above).
 - [ ] Settings → About → Licences shows SraVaani 1.5 with its MIT text and citation.
 
 **"A better voice model is available"** (the user's decisions of 2026-12-24; setup never names a model). Needs a
@@ -4401,7 +4413,7 @@ English and Hindi. The rows ticked with a date were seen with the first wording,
 - [x] (2026-12-24) Settings shows the update on the offline transcription row, and AI setup shows the card with the
   reason, the download size and two buttons. Nothing downloads before a tap.
 - [ ] The words now: Settings "Voice update available"; card "A better voice model is available" ("A newer…" over
-  SraVaani 1.0), "Update" and "Keep current"; status "Downloading voice model · 42%", then "Ready". No model name
+  SraVaani 1.0), "Update" and "Keep current" (2026-12-24: only "Ready" seen, on both screens); status "Downloading voice model · 42%", then "Ready". No model name
   anywhere on the two screens.
 - [ ] "Keep current" removes the card. It stays away after leaving the screen and after a restart, and comes back
   after Apply only if setup still chooses that model.
@@ -4412,10 +4424,10 @@ English and Hindi. The rows ticked with a date were seen with the first wording,
 
 **One interrupted recording at a time** (the user's decision of 2026-12-24).
 
-- [ ] Crash the app while recording and reopen it: one card, and the mic is dimmed. A tap on it says "Resume, finish or
+- [x] (2026-12-24) Crash the app while recording and reopen it: one card, and the mic is dimmed. A tap on it says "Resume, finish or
   discard the interrupted recording first." and records nothing.
-- [ ] After Finish, after Discard, and after Resume and stop, the mic records again.
-- [ ] Two recordings left by an older version show one after the other, the older first.
+- [ ] After Finish, after Discard (both seen 2026-12-24), and after Resume and stop, the mic records again.
+- [x] (2026-12-24) Two recordings left by an older version show one after the other, the older first.
 
 **Long transcripts on the Stream** (the user's request of 2026-12-23).
 
