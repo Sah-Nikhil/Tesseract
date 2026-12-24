@@ -796,6 +796,8 @@ test("v0_40_4 'Review now' on the Sync warning goes to the import, with the fail
   await rail(page, "Inbox");
   await page.evaluate(() => {
     const m = (window as SeedWindow).__tesseract_mock!;
+    // Rust rejects with a plain string.
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
     m.setCommand("run_sync", () => Promise.reject("UNREVIEWED_IMPORTS:1"));
   });
   await page.getByRole("button", { name: "Sync", exact: true }).click();
