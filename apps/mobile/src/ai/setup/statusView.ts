@@ -1,5 +1,8 @@
 // One-tap AI setup: what the status line says, as a pure function of the stored state, the
 // runtime state and what is installed. Shared by the setup screen and Settings.
+//
+// It never names a model (user, 2026-12-24): people chose languages and a level, not a model. The names
+// are under Settings → About → Licences and in the app's log.
 
 import {
   SPEECH_LANGUAGES,
@@ -111,8 +114,6 @@ export interface OfferView {
 const PREFERENCE_NAME: Record<SpeechPreference, string> = { fast: 'Fast', balanced: 'Balanced', accurate: 'Accurate' };
 
 export function speedOfferView(offer: SpeedOffer): OfferView {
-  const current = speechCandidate(offer.activeId)?.label ?? offer.activeId;
-  const offered = speechCandidate(offer.candidateId)?.label ?? offer.candidateId;
   const slower = offer.factor > 1;
   // The card shows rounded seconds; when they read the same, "slower" or "faster" would
   // contradict the numbers (an offer can stand at factor 1 when another model's own memos or a
@@ -127,15 +128,15 @@ export function speedOfferView(offer: SpeedOffer): OfferView {
         ? 'This phone is slower than expected'
         : 'This phone is faster than expected',
     lines: [
-      `Your last ${offer.memos} memos took about ${seconds(offer.current.waitSec)} per minute of audio with ${current} ` +
+      `Your last ${offer.memos} memos took about ${seconds(offer.current.waitSec)} per minute of audio ` +
         `(${WAIT_SOURCE_TEXT['your-memos']}). Setup expected about ${seconds(offer.current.estimateSec)} ` +
         `(${WAIT_SOURCE_TEXT[offer.current.estimateSource]}).`,
-      `${offered} fits ${PREFERENCE_NAME[offer.preference]} better: about ${seconds(offer.offered.waitSec)} per minute ` +
+      `Another voice model fits ${PREFERENCE_NAME[offer.preference]} better: about ${seconds(offer.offered.waitSec)} per minute ` +
         `(${WAIT_SOURCE_TEXT[offer.offered.source]}).${download}`,
       'Nothing changes unless you switch.',
     ],
-    acceptLabel: `Switch to ${offered}`,
-    declineLabel: `Keep ${current}`,
+    acceptLabel: 'Switch',
+    declineLabel: 'Keep current',
   };
 }
 
@@ -147,25 +148,23 @@ function languageList(keys: readonly string[]): string {
 /** v0.40: only what the lab measured is claimed, and no figure that would read as a promise. */
 export function modelOfferView(offer: ModelOffer): OfferView {
   const active = speechCandidate(offer.activeId);
-  const current = active?.label ?? offer.activeId;
-  const offered = speechCandidate(offer.candidateId)?.label ?? offer.candidateId;
   const { why } = offer;
   const reason =
     why.kind === 'newer-version'
-      ? `${offered} is a newer version of ${current}.`
-      : `In our tests, ${offered} got fewer words wrong in ${languageList(why.better)} than ${current}` +
+      ? 'It is a newer version of the one you have.'
+      : `In our tests it got fewer words wrong in ${languageList(why.better)}` +
         `${why.worse.length > 0 ? `, and more in ${languageList(why.worse)}` : ''}.`;
   const bytes = offer.pick.downloadBytes;
   return {
     offer,
-    title: `A ${why.kind === 'newer-version' ? 'newer' : 'better'} speech model is available`,
+    title: `A ${why.kind === 'newer-version' ? 'newer' : 'better'} voice model is available`,
     lines: [
       `${reason} ${bytes > 0 ? `It downloads ${formatBytes(bytes)}.` : 'It is already on this phone.'}`,
       ...(active?.perLineTimings === true && !offer.pick.perLineTimings ? [NO_TIMINGS_LINE] : []),
-      'Nothing changes unless you switch.',
+      'Nothing changes unless you update.',
     ],
-    acceptLabel: `Switch to ${offered}`,
-    declineLabel: `Keep ${current}`,
+    acceptLabel: 'Update',
+    declineLabel: 'Keep current',
   };
 }
 
@@ -174,7 +173,7 @@ function offerView(offer: SetupOffer): OfferView {
 }
 
 export interface SetupStatusView {
-  /** Short state, e.g. "Downloading Whisper small · 42%". */
+  /** Short state, e.g. "Downloading voice model · 42%". */
   headline: string;
   /** Explanations: chosen capabilities, notes from the ranker, errors. */
   lines: string[];
@@ -212,16 +211,15 @@ function seconds(sec: number): string {
 function pickLines(pick: SpeechPick | null): string[] {
   if (!pick) return [];
   if (pick.kind === 'unavailable') return [UNAVAILABLE_LEAD, ...pick.reasons];
-  const label = speechCandidate(pick.candidateId)?.label ?? pick.candidateId;
   const source = pick.waitSource ? ` (${WAIT_SOURCE_TEXT[pick.waitSource]})` : '';
-  const wait = pick.expectedWaitMs !== null ? ` About ${seconds(pick.expectedWaitMs / 1000)} for a one-minute memo${source}.` : '';
+  const wait = pick.expectedWaitMs !== null ? [`A one-minute memo takes about ${seconds(pick.expectedWaitMs / 1000)}${source}.`] : [];
   const timings = pick.perLineTimings ? [] : [NO_TIMINGS_LINE];
-  return [`Transcription: ${label}.${wait}`, ...timings, ...pick.notes];
+  return [...wait, ...timings, ...pick.notes];
 }
 
 function titleLine(t: TitlesDecision | null): string | null {
   if (!t) return null;
-  if (t.include) return 'Titles & summaries: Qwen3 1.7B.';
+  if (t.include) return 'Titles & summaries: written on this phone.';
   switch (t.reason) {
     case 'unmeasured':
       return 'Titles & summaries: not measured on this phone yet. You can still download them below.';
@@ -256,18 +254,18 @@ export function setupStatusView(input: {
   if (t) lines.push(t);
   if (runtime.notice) lines.push(runtime.notice);
   for (const j of state.jobs) {
-    if (j.error) lines.push(`${phoneArtifact(j.artifactId)?.filename ?? j.artifactId}: ${j.error}`);
+    if (j.error) lines.push(`${j.role === 'speech' ? 'Voice model' : 'Titles model'}: ${j.error}`);
   }
 
-  const activeLabel = activeSpeechId ? (speechCandidate(activeSpeechId)?.label ?? activeSpeechId) : null;
-  if (unavailable && activeLabel) lines.push(`${activeLabel} keeps transcribing the memos it can.`);
+  const active = activeSpeechId !== null;
+  if (unavailable && active) lines.push('The model you have keeps transcribing the memos it can.');
   let headline: string;
   let progress: number | null = null;
   if (runtime.phase === 'checking') {
     headline = 'Checking this phone…';
   } else if (runtime.activeArtifactId && runtime.activity) {
     const a = phoneArtifact(runtime.activeArtifactId);
-    const name = a?.id === QWEN3_TITLES.id ? 'Qwen3 1.7B' : (speechCandidate(a?.id)?.label ?? a?.filename ?? '');
+    const name = a?.id === QWEN3_TITLES.id ? 'titles model' : 'voice model';
     if (runtime.activity === 'verifying') {
       headline = `Checking ${name}…`;
     } else {
@@ -283,13 +281,11 @@ export function setupStatusView(input: {
   } else if (unavailable) {
     // Short enough for the Settings row (28 characters).
     headline = 'No model for your languages';
-  } else if (activeLabel && runtime.speedOffer) {
+  } else if (active && runtime.speedOffer) {
     // Short enough for the Settings row, which drops a headline over 28 characters.
-    const offer = runtime.speedOffer;
-    if (offer.kind === 'speed') headline = 'A better model fits';
-    else headline = offer.why.kind === 'newer-version' ? 'A newer model is available' : 'A better model is available';
-  } else if (activeLabel) {
-    headline = `Ready · ${activeLabel}${titlesInstalled ? ' and titles' : ''}`;
+    headline = 'Voice update available';
+  } else if (active) {
+    headline = titlesInstalled ? 'Ready, with titles' : 'Ready';
   } else if (state.onboarding === 'skipped' || state.onboarding === 'pending') {
     headline = 'Not set up. Memos are saved and wait for a model.';
   } else {

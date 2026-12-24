@@ -3268,4 +3268,5 @@ fixed in general in v0.37.2, at the user's decision (rounds 3 and 4, below).
 - **Fix.** `whisper-server` is started in the model's folder and is given only the file name
   (`LlamaServer::started_in`). Checked with the shipped server and model in a folder named in Devanagari:
   the full path failed, the file name alone transcribed an English clip.
-- **Left:** a model file whose own name is in another script. The app's downloads never have such a name.
+- **A model file whose own name is in another script** still cannot be read. Only a file put there by hand can have
+  one; the memo's error now names the file and says to rename it.

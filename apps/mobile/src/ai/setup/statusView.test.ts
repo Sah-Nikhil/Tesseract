@@ -44,7 +44,7 @@ describe('v0_37 setup status line', () => {
       activity: 'downloading',
       staged: { [SMALL]: Math.floor(WHISPER_SMALL_Q5_1.artifact.bytes / 2) },
     });
-    expect(v.headline).toBe('Downloading Whisper small · 50%');
+    expect(v.headline).toBe('Downloading voice model · 50%');
     expect(v.progress).toBeCloseTo(0.5);
     expect(v.remainingBytes).toBe(Math.ceil(WHISPER_SMALL_Q5_1.artifact.bytes / 2) + QWEN3_TITLES.bytes);
   });
@@ -73,7 +73,7 @@ describe('v0_37 setup status line', () => {
   });
 
   it('is ready with the active model, and says when nothing is set up', () => {
-    expect(view(INITIAL_SETUP_STATE, {}, WHISPER_TURBO.id).headline).toBe('Ready · Whisper large-v3-turbo');
+    expect(view(INITIAL_SETUP_STATE, {}, WHISPER_TURBO.id).headline).toBe('Ready');
     expect(view(INITIAL_SETUP_STATE).headline).toContain('Not set up');
   });
 });
@@ -174,15 +174,15 @@ describe('v0_37 speed suggestion copy', () => {
 
   it('labels every wait with where it comes from', () => {
     const v = view(ready(), { speedOffer: offer }, WHISPER_TURBO.id);
-    expect(v.headline).toBe('A better model fits');
+    expect(v.headline).toBe('Voice update available');
     expect(v.headline.length).toBeLessThanOrEqual(28);
     expect(v.offer?.title).toBe('This phone is slower than expected');
     const text = v.offer?.lines.join(' ') ?? '';
-    expect(text).toContain('Your last 4 memos took about 110 s per minute of audio with Whisper large-v3-turbo (measured from your memos)');
+    expect(text).toContain('Your last 4 memos took about 110 s per minute of audio (measured from your memos)');
     expect(text).toContain('Setup expected about 55 s (measured on your phone model)');
-    expect(text).toContain('Whisper small fits Balanced better: about 30 s per minute (estimated from your memos). It downloads 190 MB.');
-    expect(v.offer?.acceptLabel).toBe('Switch to Whisper small');
-    expect(v.offer?.declineLabel).toBe('Keep Whisper large-v3-turbo');
+    expect(text).toContain('Another voice model fits Balanced better: about 30 s per minute (estimated from your memos). It downloads 190 MB.');
+    expect(v.offer?.acceptLabel).toBe('Switch');
+    expect(v.offer?.declineLabel).toBe('Keep current');
     const elsewhere = view(ready(), { speedOffer: { ...offer, factor: 0.5, current: { ...offer.current, estimateSource: 'similar-phones' } } }, WHISPER_TURBO.id);
     expect(elsewhere.offer?.title).toBe('This phone is faster than expected');
     expect(elsewhere.offer?.lines.join(' ')).toContain(`(${WAIT_SOURCE_TEXT['similar-phones']})`);
@@ -198,12 +198,12 @@ describe('v0_37 speed suggestion copy', () => {
 
   it('labels the chosen model’s wait, and shows no card without an offer', () => {
     expect(view(queued(), { speechPick: pick }).lines[0]).toBe(
-      'Transcription: Whisper small. About 30 s for a one-minute memo (estimated from your memos).',
+      'A one-minute memo takes about 30 s (estimated from your memos).',
     );
     expect(view(queued(), { speechPick: { ...pick, waitSource: 'phone-model' } }).lines[0]).toContain('(measured on your phone model)');
     const none = view(ready(), {}, WHISPER_TURBO.id);
     expect(none.offer).toBeNull();
-    expect(none.headline).toBe('Ready · Whisper large-v3-turbo');
+    expect(none.headline).toBe('Ready');
   });
 });
 

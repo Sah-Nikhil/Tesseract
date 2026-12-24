@@ -20,6 +20,7 @@ import { capabilityNeeds, phoneSpeechRuntimes } from './artifacts';
 import { evaluateModelOffer, evaluateOffer, type ModelOffer, type OfferInput } from './modelOffer';
 import { acceptToast, keepOffer } from './offerActions';
 import {
+  declineModelOffer,
   INITIAL_SETUP_STATE,
   parseSetupState,
   resolveSpeech,
@@ -125,8 +126,8 @@ describe('v0_40 a phone set up before SraVaani 1.5 hears about it (invented rows
     expect(o.candidateId).toBe(SRAVAANI_15);
     expect(o.why).toEqual({ kind: 'newer-version' });
     expect(modelOfferView(o).lines).toEqual([
-      'SraVaani 1.5 is a newer version of SraVaani 1.0. It downloads 540 MB.',
-      'Nothing changes unless you switch.',
+      'It is a newer version of the one you have. It downloads 540 MB.',
+      'Nothing changes unless you update.',
     ]);
   });
 
@@ -138,21 +139,21 @@ describe('v0_40 a phone set up before SraVaani 1.5 hears about it (invented rows
     }
   });
 
-  it('v0_40 the card says what was measured, names both models and gives the size', () => {
+  it('v0_40 the card says what was measured, names no model and gives the size', () => {
     const state = using(NEMOTRON, { languages: ['en', 'hi'] });
     const o = offered(evaluateModelOffer(simulated(state)));
     const v = modelOfferView(o);
     expect(v.offer).toBe(o);
-    expect(v.title).toBe('A better speech model is available');
+    expect(v.title).toBe('A better voice model is available');
     expect(v.lines).toEqual([
-      'In our tests, SraVaani 1.5 got fewer words wrong in Indian English and Hindi than Nemotron 3.5 ASR 0.6B. It downloads 540 MB.',
-      'Nothing changes unless you switch.',
+      'In our tests it got fewer words wrong in Indian English and Hindi. It downloads 540 MB.',
+      'Nothing changes unless you update.',
     ]);
-    expect([v.acceptLabel, v.declineLabel]).toEqual(['Switch to SraVaani 1.5', 'Keep Nemotron 3.5 ASR 0.6B']);
+    expect([v.acceptLabel, v.declineLabel]).toEqual(['Update', 'Keep current']);
     expect([v.title, ...v.lines].join(' ')).not.toContain('%');
     // Behind over one language although ahead over both: said, not hidden.
     const mixed = modelOfferView({ ...o, why: { kind: 'fewer-errors', better: ['hi'], worse: ['en'] } });
-    expect(mixed.lines[0]).toContain('got fewer words wrong in Hindi than Nemotron 3.5 ASR 0.6B, and more in English.');
+    expect(mixed.lines[0]).toContain('got fewer words wrong in Hindi, and more in English.');
     // Already here, and losing tap-to-play: both said.
     const other = modelOfferView({ ...o, pick: { ...o.pick, downloadBytes: 0, perLineTimings: false } });
     expect(other.lines[0]).toContain('It is already on this phone.');
@@ -166,7 +167,7 @@ describe('v0_40 a phone set up before SraVaani 1.5 hears about it (invented rows
       phase: 'idle', check: null, speechPick: null, titles: null, activeArtifactId: null, activity: null, staged: {}, waiting: null, notice: null, speedOffer: o,
     } satisfies SetupRuntime;
     const v = setupStatusView({ state, runtime, activeSpeechId: NEMOTRON, titlesInstalled: false });
-    expect(v.headline).toBe('A better model is available');
+    expect(v.headline).toBe('Voice update available');
     expect(v.headline.length).toBeLessThanOrEqual(28);
     expect(v.offer?.offer).toBe(o);
   });
@@ -183,12 +184,12 @@ describe('v0_40 the same card with the phone’s real rows (measured 2026-12-24)
     const line = (state: SetupState) => modelOfferView(offered(evaluateModelOffer(real(state, 'dotprod', chip)))).lines[0];
     for (const preference of SPEECH_PREFERENCES) {
       expect(line(using(NEMOTRON, { preference, languages: ['en', 'hi'] }))).toBe(
-        'In our tests, SraVaani 1.5 got fewer words wrong in Indian English and Hindi than Nemotron 3.5 ASR 0.6B. It downloads 540 MB.',
+        'In our tests it got fewer words wrong in Indian English and Hindi. It downloads 540 MB.',
       );
       expect(line(using(NEMOTRON, { preference, languages: ['hi'] }))).toBe(
-        'In our tests, SraVaani 1.5 got fewer words wrong in Hindi than Nemotron 3.5 ASR 0.6B. It downloads 540 MB.',
+        'In our tests it got fewer words wrong in Hindi. It downloads 540 MB.',
       );
-      expect(line(using(SRAVAANI_10, { preference, languages: ['hi'] }))).toBe('SraVaani 1.5 is a newer version of SraVaani 1.0. It downloads 540 MB.');
+      expect(line(using(SRAVAANI_10, { preference, languages: ['hi'] }))).toBe('It is a newer version of the one you have. It downloads 540 MB.');
     }
   });
 
@@ -196,22 +197,22 @@ describe('v0_40 the same card with the phone’s real rows (measured 2026-12-24)
     // The two English figures come from different recordings; on the American ones 1.5 is far behind.
     const small = offered(evaluateModelOffer(real(using(SMALL, { languages: ['en', 'hi'] }))));
     expect(small.why).toEqual({ kind: 'fewer-errors', better: ['hi'], worse: [] });
-    expect(modelOfferView(small).lines[0]).toContain('got fewer words wrong in Hindi than');
+    expect(modelOfferView(small).lines[0]).toContain('got fewer words wrong in Hindi.');
     const old = offered(evaluateModelOffer(real(using(SRAVAANI_10, { languages: ['en', 'hi'] }))));
     expect(old.why).toEqual({ kind: 'newer-version' });
   });
 
   it('v0_40 "better" is said only with a measured lead; a newer version is called newer', () => {
     const title = (id: string) => modelOfferView(offered(evaluateModelOffer(real(using(id, { languages: ['hi'] }))))).title;
-    expect(title(NEMOTRON)).toBe('A better speech model is available');
-    expect(title(SRAVAANI_10)).toBe('A newer speech model is available');
+    expect(title(NEMOTRON)).toBe('A better voice model is available');
+    expect(title(SRAVAANI_10)).toBe('A newer voice model is available');
     const state = using(SRAVAANI_10, { languages: ['hi'] });
     const runtime = {
       phase: 'idle', check: null, speechPick: null, titles: null, activeArtifactId: null, activity: null, staged: {}, waiting: null, notice: null,
       speedOffer: offered(evaluateModelOffer(real(state))),
     } satisfies SetupRuntime;
     const { headline } = setupStatusView({ state, runtime, activeSpeechId: SRAVAANI_10, titlesInstalled: false });
-    expect(headline).toBe('A newer model is available');
+    expect(headline).toBe('Voice update available');
   });
 
   it('v0_40 nothing is suggested to someone who reads Hindi in Devanagari, where the order turns round', () => {
@@ -396,7 +397,7 @@ describe('v0_40 "Keep …" is remembered', () => {
   const kept = { candidateId: TURBO, appliedAt: 100, declinedAt: 5 };
 
   it('v0_40 not offered again until setup is applied again or another model is the better one', () => {
-    const state = accurateSmall({ modelOfferDeclined: kept });
+    const state = accurateSmall({ modelOffersDeclined: [kept] });
     expect(outcome(evaluateOffer(input(state)))).toBe('declined');
     // New memos do not bring it back.
     expect(outcome(evaluateOffer(input(state, { timings: memos(SMALL, 55, 9) })))).toBe('declined');
@@ -406,8 +407,18 @@ describe('v0_40 "Keep …" is remembered', () => {
     expect(outcome(evaluateOffer(input(state, { measurements: other })))).toBe(`model: ${BASE}`);
   });
 
+  it('v0_40 every "Keep" counts, not only the last, until setup is applied again', () => {
+    const other = { candidateId: BASE, appliedAt: 100, declinedAt: 6 };
+    const both = declineModelOffer(declineModelOffer(accurateSmall(), kept), other);
+    expect(both.modelOffersDeclined).toEqual([kept, other]);
+    expect(outcome(evaluateOffer(input(both)))).toBe('declined');
+    // The same answer twice is one entry; answers from before the last Apply are dropped.
+    expect(declineModelOffer(both, { ...kept, declinedAt: 9 }).modelOffersDeclined).toEqual([other, { ...kept, declinedAt: 9 }]);
+    expect(declineModelOffer(both, { ...kept, appliedAt: 200 }).modelOffersDeclined).toEqual([{ ...kept, appliedAt: 200 }]);
+  });
+
   it('v0_40 it counts for both kinds of card, in both directions', () => {
-    const quick = input(using(SMALL, { modelOfferDeclined: kept }), { timings: memos(SMALL, 20) });
+    const quick = input(using(SMALL, { modelOffersDeclined: [kept] }), { timings: memos(SMALL, 20) });
     expect(outcome(evaluateOffer(quick))).toBe('declined');
     const speedDecline = { ...kept, factor: 0.36, newestMemoAt: 1 };
     expect(outcome(evaluateOffer(input(accurateSmall({ speedOfferDeclined: speedDecline }))))).toBe('declined');
@@ -425,20 +436,20 @@ describe('v0_40 "Keep …" is remembered', () => {
       update: (fn: (s: SetupState) => SetupState) => (state = fn(state)),
     };
     expect(keepOffer({ ...o, candidateId: BASE }, store, 5)).toBe(false);
-    expect(state.modelOfferDeclined).toBeNull();
+    expect(state.modelOffersDeclined).toEqual([]);
     expect(keepOffer(o, store, 5)).toBe(true);
-    expect(state.modelOfferDeclined).toEqual(kept);
+    expect(state.modelOffersDeclined).toEqual([kept]);
     expect(state.speedOfferDeclined).toBeNull();
     expect(runtime.speedOffer).toBeNull();
   });
 
   it('v0_40 stored beside the rest, still version 1; an older or broken record reads as nothing declined', () => {
-    const state = accurateSmall({ modelOfferDeclined: kept });
-    expect(parseSetupState(serialiseSetupState(state)).modelOfferDeclined).toEqual(kept);
-    const read = (modelOfferDeclined: unknown) => parseSetupState(JSON.stringify({ ...state, modelOfferDeclined }));
-    expect(read(undefined)).toEqual({ ...state, modelOfferDeclined: null });
-    for (const junk of ['x', 4, [], { candidateId: 'no-such-model' }, { appliedAt: 100 }]) expect(read(junk).modelOfferDeclined).toBeNull();
-    expect(read({ candidateId: TURBO, appliedAt: 'x' }).modelOfferDeclined).toEqual({ candidateId: TURBO, appliedAt: null, declinedAt: 0 });
+    const state = accurateSmall({ modelOffersDeclined: [kept] });
+    expect(parseSetupState(serialiseSetupState(state)).modelOffersDeclined).toEqual([kept]);
+    const read = (modelOffersDeclined: unknown) => parseSetupState(JSON.stringify({ ...state, modelOffersDeclined }));
+    expect(read(undefined)).toEqual({ ...state, modelOffersDeclined: [] });
+    for (const junk of ['x', 4, [], [{ candidateId: 'no-such-model' }], [{ appliedAt: 100 }, null, 3]]) expect(read(junk).modelOffersDeclined).toEqual([]);
+    expect(read([{ candidateId: TURBO, appliedAt: 'x' }]).modelOffersDeclined).toEqual([{ candidateId: TURBO, appliedAt: null, declinedAt: 0 }]);
   });
 });
 

@@ -40,7 +40,7 @@ import {
   type CapabilityNeeds,
 } from './artifacts';
 
-// Still 1 after `speedOfferDeclined`, `speedCalibration` and `modelOfferDeclined` were added: each is optional and read defensively, so
+// Still 1 after `speedOfferDeclined`, `speedCalibration` and `modelOffersDeclined` were added: each is optional and read defensively, so
 // an older record reads as "nothing declined", and an older build reading a newer record drops
 // only that field. A bump would make an older build discard the whole record (its queue, its
 // active model and the onboarding answer), because `parseSetupState` refuses other versions.
@@ -161,8 +161,8 @@ export interface SetupState {
   /** The last suggestion from the phone's own speed the user declined, or null. A record from
    *  before this field reads as null. */
   speedOfferDeclined: SpeedOfferDecline | null;
-  /** v0.40: the last better model the user turned down, or null. Absent in older records. */
-  modelOfferDeclined: ModelOfferDecline | null;
+  /** v0.40: every better model the user turned down since setup was applied. Absent in older records. */
+  modelOffersDeclined: ModelOfferDecline[];
   /** The memo speeds the last memo-tuned setup used, or null. Absent in older records. */
   speedCalibration: SpeedCalibration | null;
   /** v0.37: why no speech model fits the stored languages and slider, from the last ranking
@@ -198,7 +198,7 @@ export const INITIAL_SETUP_STATE: SetupState = {
   verified: {},
   jobs: [],
   speedOfferDeclined: null,
-  modelOfferDeclined: null,
+  modelOffersDeclined: [],
   speedCalibration: null,
   speechUnavailable: null,
 };
@@ -299,12 +299,10 @@ export function parseSetupState(raw: string | null): SetupState {
     }
   }
 
-  let modelOfferDeclined: ModelOfferDecline | null = null;
-  if (isObj(data.modelOfferDeclined)) {
-    const d = data.modelOfferDeclined;
-    const candidateId = speechIdOrNull(d.candidateId);
-    if (candidateId !== null) modelOfferDeclined = { candidateId, appliedAt: num(d.appliedAt), declinedAt: num(d.declinedAt) ?? 0 };
-  }
+  const modelOffersDeclined = (Array.isArray(data.modelOffersDeclined) ? data.modelOffersDeclined : []).flatMap((d): ModelOfferDecline[] => {
+    const candidateId = isObj(d) ? speechIdOrNull(d.candidateId) : null;
+    return isObj(d) && candidateId !== null ? [{ candidateId, appliedAt: num(d.appliedAt), declinedAt: num(d.declinedAt) ?? 0 }] : [];
+  });
 
   let speedCalibration: SpeedCalibration | null = null;
   if (isObj(data.speedCalibration)) {
@@ -350,7 +348,7 @@ export function parseSetupState(raw: string | null): SetupState {
     verified,
     jobs,
     speedOfferDeclined,
-    modelOfferDeclined,
+    modelOffersDeclined,
     speedCalibration,
     speechUnavailable,
   };
@@ -912,9 +910,11 @@ export function declineSpeedOffer(state: SetupState, decline: SpeedOfferDecline)
   return { ...state, speedOfferDeclined: decline };
 }
 
-/** v0.40: the user turned down a better model (`modelOffer.ts`). Nothing else changes. */
+/** v0.40: the user turned down a better model (`modelOffer.ts`). Nothing else changes. Answers from
+ *  before setup was last applied no longer count and are dropped. */
 export function declineModelOffer(state: SetupState, decline: ModelOfferDecline): SetupState {
-  return { ...state, modelOfferDeclined: decline };
+  const kept = state.modelOffersDeclined.filter((d) => d.appliedAt === decline.appliedAt && d.candidateId !== decline.candidateId);
+  return { ...state, modelOffersDeclined: [...kept, decline] };
 }
 
 /** A memo-tuned setup was applied: keep the memo speeds it used beyond the timing log. */

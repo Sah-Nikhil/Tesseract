@@ -126,7 +126,7 @@ describe('v0_37 a Hindi setup with no model in this build says so, and keeps say
   it('with a model already active, status says it keeps transcribing what it can', () => {
     const v = status(relaunch(onboard(['hi']).state), WHISPER_TURBO.id);
     expect(v.headline).toBe('No model for your languages');
-    expect(v.lines).toContain('Whisper large-v3-turbo keeps transcribing the memos it can.');
+    expect(v.lines).toContain('The model you have keeps transcribing the memos it can.');
   });
 
   it('switching back to English clears it', () => {
@@ -195,7 +195,7 @@ describe('v0_37 a Hindi model whose repo refuses anonymous downloads (401)', () 
     const v = status(relaunch(s));
     expect(v.headline).toBe('A download stopped.');
     expect(v.canRetry).toBe(true);
-    expect(v.lines).toContain(`sravaani-1.5-Q8_0.gguf: ${message}`);
+    expect(v.lines).toContain(`Voice model: ${message}`);
     // Retry puts it back in the queue; nothing else about the setup changed.
     expect(retryJobs(s).jobs[0]).toMatchObject({ status: 'queued', attempts: 0 });
     expect(s.selection?.speechId).toBe(SRAVAANI);
@@ -212,7 +212,7 @@ describe('v0_37 a Hindi model whose repo refuses anonymous downloads (401)', () 
     expect(s.speech.activeId).toBe(WHISPER_TURBO.id);
     expect(resolveSpeech(s, [WHISPER_TURBO.id])).toEqual({ id: WHISPER_TURBO.id, trial: false });
     expect(status(s, WHISPER_TURBO.id).lines).toContain(
-      `sravaani-1.5-Q8_0.gguf: The download server refused the file (HTTP 401). Try again later.`,
+      `Voice model: The download server refused the file (HTTP 401). Try again later.`,
     );
   });
 });
@@ -252,7 +252,7 @@ describe('v0_40 a phone set up before SraVaani 1.5', () => {
       expect(after).toBe(before);
       expect(after.jobs).toEqual([]);
       expect(resolveSpeech(after, [model.id])).toEqual({ id: model.id, trial: false });
-      expect(status(after, model.id).headline).toBe(`Ready · ${model.label}`);
+      expect(status(after, model.id).headline).toBe('Ready');
     }
   });
 

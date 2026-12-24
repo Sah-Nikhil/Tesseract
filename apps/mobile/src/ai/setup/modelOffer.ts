@@ -88,8 +88,8 @@ export function setupPick(
 }
 
 /** Whether "Keep …" was tapped on this model since setup was last applied, on either card. */
-function keptAgainst(candidateId: string, decline: Pick<ModelOfferDecline, 'candidateId' | 'appliedAt'> | null, state: SetupState): boolean {
-  return decline !== null && decline.candidateId === candidateId && decline.appliedAt === (state.selection?.appliedAt ?? null);
+function keptAgainst(candidateId: string, declines: readonly Pick<ModelOfferDecline, 'candidateId' | 'appliedAt'>[], state: SetupState): boolean {
+  return declines.some((d) => d.candidateId === candidateId && d.appliedAt === (state.selection?.appliedAt ?? null));
 }
 
 /**
@@ -117,7 +117,7 @@ export function evaluateModelOffer(
   if (candidateId === activeId) return { kind: 'none', reason: 'same-model' };
   if (candidateId === state.selection.speechId) return { kind: 'none', reason: 'already-chosen' };
   if (state.speech.failedIds.includes(candidateId)) return { kind: 'none', reason: 'failed-before' };
-  if (keptAgainst(candidateId, state.modelOfferDeclined, state) || keptAgainst(candidateId, state.speedOfferDeclined, state)) {
+  if (keptAgainst(candidateId, [...state.modelOffersDeclined, ...(state.speedOfferDeclined ? [state.speedOfferDeclined] : [])], state)) {
     return { kind: 'none', reason: 'declined' };
   }
 
@@ -160,7 +160,7 @@ export function evaluateModelOffer(
 export function evaluateOffer(input: OfferInput): SetupOfferResult {
   const speed = evaluateSpeedOffer(input);
   if (speed.kind === 'offer') {
-    return keptAgainst(speed.offer.candidateId, input.state.modelOfferDeclined, input.state) ? { kind: 'none', reason: 'declined' } : speed;
+    return keptAgainst(speed.offer.candidateId, input.state.modelOffersDeclined, input.state) ? { kind: 'none', reason: 'declined' } : speed;
   }
   return evaluateModelOffer(input);
 }
