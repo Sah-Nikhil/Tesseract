@@ -70,6 +70,21 @@ describe("v0_40 the engine's instruction check", () => {
     // Asking afterwards is too late.
     expect(scan("x64", "copy:", wide, at("cmp         dword ptr [__isa_available],5")).offending.length).toBe(1);
   });
+
+  test("Microsoft's popcount function may use popcnt, but only a caller that asked first may use it", () => {
+    const name = "??$_Unchecked_popcount@_K@std@@YAH_K@Z";
+    const own = [`${name} (int __cdecl std::_Unchecked_popcount<unsigned __int64>(unsigned __int64)):`, at("popcnt      rax,rcx"), at("ret")];
+    const ask = at("cmp         dword ptr [__isa_available],2");
+    const call = at(`call        ${name}`);
+    expect(scan("x64", ...own, "count:", ask, call).offending).toEqual([]);
+    expect(scan("x64", ...own, "count:", call).offending).toEqual([`count: call ${name}`]);
+    expect(scan("x64", ...own, "count:", at(`jmp         ${name}`)).offending.length).toBe(1);
+    // Nothing else newer is excused in there, and a popcnt anywhere else still counts.
+    expect(scan("x64", own[0]!, at("vaddps      ymm0,ymm1,ymm2")).offending.length).toBe(1);
+    expect(scan("x64", "count:", at("popcnt      rax,rcx")).offending.length).toBe(1);
+    // Every processor with AVX2 has popcnt.
+    expect(scan("avx2", ...own, "count:", call).offending).toEqual([]);
+  });
 });
 
 describe("v0_40 what the engine needs on the user's PC", () => {
