@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { SpeechPick } from '@tesseract/shared';
 
 import type { TitlesDecision } from './artifacts';
-import type { SpeedOffer } from './speedTuning';
+import type { SetupOffer } from './modelOffer';
 import { INITIAL_SETUP_STATE, parseSetupState, serialiseSetupState, type SetupState } from './setupState';
 
 // One-tap AI setup: the module-level store behind `setupState.ts`'s pure transitions. A module,
@@ -57,9 +57,9 @@ export interface SetupRuntime {
   waiting: QueueWait | null;
   /** A one-off problem worth showing (setup could not start, etc.). */
   notice: string | null;
-  /** A switch this phone's own memos suggest (plan step 6), until taken or declined. Re-derived
-   *  when a setup screen opens (`refreshSpeedOffer`). */
-  speedOffer: SpeedOffer | null;
+  /** A suggested switch, from this phone's own memos (plan step 6) or to a better model (v0.40),
+   *  until taken or declined. Re-derived when a setup screen opens (`refreshSpeedOffer`). */
+  speedOffer: SetupOffer | null;
 }
 
 const INITIAL_RUNTIME: SetupRuntime = {

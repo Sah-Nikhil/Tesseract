@@ -203,7 +203,7 @@ export default function AiSetupScreen() {
                   disabled={gate.locked}
                   onPress={() => {
                     void acceptSpeedOffer(shownOffer.offer).then((outcome) => {
-                      const message = acceptToast(outcome);
+                      const message = acceptToast(outcome, shownOffer.offer.kind);
                       if (message) showToast(message);
                     });
                   }}

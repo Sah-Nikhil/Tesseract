@@ -4,6 +4,7 @@
 import {
   SPEECH_LANGUAGES,
   speechCandidate,
+  speechLanguageName,
   speechLanguageGapNotes,
   type SpeechLanguage,
   type SpeechPick,
@@ -15,6 +16,7 @@ import {
 import { phoneArtifact, QWEN3_TITLES, type TitlesDecision } from './artifacts';
 import { remainingQueueBytes, speechUnavailableNow, type SetupState } from './setupState';
 import type { QueueWait, SetupRuntime } from './setupStore';
+import type { ModelOffer, SetupOffer } from './modelOffer';
 import type { SpeedOffer } from './speedTuning';
 
 export const PREFERENCE_OPTIONS: { value: SpeechPreference; label: string }[] = [
@@ -94,11 +96,12 @@ const WAIT_TEXT: Record<QueueWait, string> = {
   offline: 'Waiting for a connection.',
 };
 
-/** The suggestion card: a switch the phone's own memos point to (plan step 6). */
-export interface SpeedOfferView {
+/** The suggestion card: a switch the phone's own memos point to (plan step 6), or a better model
+ *  for the user's languages (v0.40). */
+export interface OfferView {
   /** The offer this card is drawn from. The buttons hand exactly this to their handlers, so a
    *  tap acts on the suggestion whose label it showed, never on a newer one in the store. */
-  offer: SpeedOffer;
+  offer: SetupOffer;
   title: string;
   lines: string[];
   acceptLabel: string;
@@ -107,7 +110,7 @@ export interface SpeedOfferView {
 
 const PREFERENCE_NAME: Record<SpeechPreference, string> = { fast: 'Fast', balanced: 'Balanced', accurate: 'Accurate' };
 
-export function speedOfferView(offer: SpeedOffer): SpeedOfferView {
+export function speedOfferView(offer: SpeedOffer): OfferView {
   const current = speechCandidate(offer.activeId)?.label ?? offer.activeId;
   const offered = speechCandidate(offer.candidateId)?.label ?? offer.candidateId;
   const slower = offer.factor > 1;
@@ -136,6 +139,40 @@ export function speedOfferView(offer: SpeedOffer): SpeedOfferView {
   };
 }
 
+function languageList(codes: readonly string[]): string {
+  const names = codes.map(speechLanguageName);
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`;
+}
+
+/** v0.40: only what the lab measured is claimed, and no figure that would read as a promise. */
+export function modelOfferView(offer: ModelOffer): OfferView {
+  const active = speechCandidate(offer.activeId);
+  const current = active?.label ?? offer.activeId;
+  const offered = speechCandidate(offer.candidateId)?.label ?? offer.candidateId;
+  const { why } = offer;
+  const reason =
+    why.kind === 'newer-version'
+      ? `${offered} is a newer version of ${current}.`
+      : `In our tests, ${offered} got fewer words wrong in ${languageList(why.better)} than ${current}` +
+        `${why.worse.length > 0 ? `, and more in ${languageList(why.worse)}` : ''}.`;
+  const bytes = offer.pick.downloadBytes;
+  return {
+    offer,
+    title: 'A better speech model is available',
+    lines: [
+      `${reason} ${bytes > 0 ? `It downloads ${formatBytes(bytes)}.` : 'It is already on this phone.'}`,
+      ...(active?.perLineTimings === true && !offer.pick.perLineTimings ? [NO_TIMINGS_LINE] : []),
+      'Nothing changes unless you switch.',
+    ],
+    acceptLabel: `Switch to ${offered}`,
+    declineLabel: `Keep ${current}`,
+  };
+}
+
+function offerView(offer: SetupOffer): OfferView {
+  return offer.kind === 'speed' ? speedOfferView(offer) : modelOfferView(offer);
+}
+
 export interface SetupStatusView {
   /** Short state, e.g. "Downloading Whisper small · 42%". */
   headline: string;
@@ -148,8 +185,8 @@ export interface SetupStatusView {
   canRetry: boolean;
   /** Wi-Fi-only is what holds the queue. */
   waitingForWifi: boolean;
-  /** A suggested switch from the phone's own speed, or null. */
-  offer: SpeedOfferView | null;
+  /** A suggested switch, or null. */
+  offer: OfferView | null;
 }
 
 /** v0.37.1: why a chosen model is not downloading while the desktop transcribes. A later switch
@@ -248,7 +285,7 @@ export function setupStatusView(input: {
     headline = 'No model for your languages';
   } else if (activeLabel && runtime.speedOffer) {
     // Short enough for the Settings row, which drops a headline over 28 characters.
-    headline = 'A better model fits';
+    headline = runtime.speedOffer.kind === 'speed' ? 'A better model fits' : 'A better model is available';
   } else if (activeLabel) {
     headline = `Ready · ${activeLabel}${titlesInstalled ? ' and titles' : ''}`;
   } else if (state.onboarding === 'skipped' || state.onboarding === 'pending') {
@@ -268,6 +305,6 @@ export function setupStatusView(input: {
     progress,
     canRetry: failed !== undefined,
     waitingForWifi: runtime.waiting === 'wifi' && state.jobs.length > 0,
-    offer: runtime.speedOffer ? speedOfferView(runtime.speedOffer) : null,
+    offer: runtime.speedOffer ? offerView(runtime.speedOffer) : null,
   };
 }

@@ -4382,6 +4382,19 @@ app's memory (TOTAL RSS and TOTAL SWAP). With Nemotron, and again with SraVaani:
   appears.
 - [ ] A long Hindi memo is shown in the chosen script from start to end, and "As heard" has all of it.
 
+**"A better speech model is available"** (the user's decision of 2026-12-24). Needs a phone whose model in use is
+not the one setup would choose now, for example one set up with Nemotron for English and Hindi, once
+SraVaani 1.5's measurements are in the build.
+
+- [ ] Settings shows "A better model is available" on the offline transcription row, and AI setup shows the card
+  with the reason, the download size, "Switch to …" and "Keep …". Nothing downloads before a tap.
+- [ ] "Keep …" removes the card. It stays away after leaving the screen and after a restart, and comes back
+  after Apply only if setup still chooses that model.
+- [ ] "Switch to …" starts the download. A memo recorded meanwhile is transcribed by the old model, and the first
+  memo after the download by the new one.
+- [ ] While a memo is transcribing, "Switch to …" is greyed out with the count above it.
+- [ ] A phone on the model setup recommends, and a phone where only English is chosen, show no card.
+
 **Long transcripts on the Stream** (the user's request of 2026-12-23).
 
 - [ ] A long memo shows about four lines ending in "…" and "Read more"; a short one shows all its words

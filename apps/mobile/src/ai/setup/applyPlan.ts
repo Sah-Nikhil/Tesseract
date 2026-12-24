@@ -23,18 +23,10 @@ import {
 
 import type { PipelineTiming } from '../pipelineTimings';
 import { capabilityNeeds, selectionArtifacts, type CapabilityNeeds, type TitlesDecision } from './artifacts';
+import { evaluateOffer, setupPick, type SetupOffer } from './modelOffer';
 import { applySelection, followMode, recordSpeechAvailability, type SetupState, type SpeedCalibration } from './setupState';
 import type { DeviceCheckSummary, SetupStore } from './setupStore';
-import {
-  confirmSpeedOffer,
-  evaluateSpeedOffer,
-  memoCorrectedPick,
-  memoObservations,
-  sameLanguages,
-  type MemoTunedPick,
-  type SpeedOffer,
-  type SpeedOfferTarget,
-} from './speedTuning';
+import { confirmSpeedOffer, memoObservations, sameLanguages, type MemoTunedPick, type SpeedOfferTarget } from './speedTuning';
 
 export type ApplyRequest =
   /** Continue / Apply from the setup screen. */
@@ -80,7 +72,7 @@ export interface CommitInput {
 export type CommitResult =
   | { kind: 'commit'; state: SetupState; pick: SpeechPick; titles: TitlesDecision; memoTuned: boolean }
   /** The tapped suggestion is no longer the current one. `state` is untouched; show `offer`. */
-  | { kind: 'offer-changed'; offer: SpeedOffer | null };
+  | { kind: 'offer-changed'; offer: SetupOffer | null };
 
 /**
  * The single transition at the commit boundary, run on the state as it is when every await is
@@ -104,10 +96,11 @@ export function commitApply(state: SetupState, input: CommitInput): CommitResult
 
   let preference: SpeechPreference;
   let languages: string[];
-  let tuned: MemoTunedPick | null;
+  let tuned: MemoTunedPick | null = null;
+  let pick: SpeechPick;
   if (req.kind === 'accept') {
     const t = req.target;
-    const fresh = evaluateSpeedOffer({ ...ctx, state, timings });
+    const fresh = evaluateOffer({ ...ctx, state, timings });
     const stillSame =
       t.preference === state.preference &&
       sameLanguages(t.languages, state.languages) &&
@@ -118,14 +111,15 @@ export function commitApply(state: SetupState, input: CommitInput): CommitResult
     if (confirmed.kind === 'changed') return { kind: 'offer-changed', offer: confirmed.offer };
     preference = state.preference;
     languages = [...state.languages];
-    tuned = { pick: confirmed.pick, observations: memoObservations(timings, state) };
+    pick = confirmed.pick;
+    // The figures below are kept either way; only a speed suggestion is worked out from the memos.
+    if (fresh.kind === 'offer' && fresh.offer.kind === 'speed') tuned = { pick, observations: memoObservations(timings, state) };
   } else {
     preference = req.preference;
     languages = parseSpeechLanguages(req.languages);
-    tuned = memoCorrectedPick({ ...ctx, state, timings, preference, languages });
+    ({ pick, tuned } = setupPick({ ...ctx, state, timings, preference, languages }));
   }
 
-  const pick = tuned?.pick ?? rankSpeechModels({ ...ctx, preference, languages });
   const speechId = pick.kind === 'selected' ? pick.candidateId : null;
   const titles = input.titlesFor(pick);
   const applied = applySelection(state, {

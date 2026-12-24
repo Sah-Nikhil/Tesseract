@@ -23,6 +23,7 @@ import {
 } from '@tesseract/shared';
 
 import type { PipelineTiming } from '../pipelineTimings';
+import type { SetupOffer, SetupOfferResult } from './modelOffer';
 import type { MemoSpeedRecord, SetupState, SpeedCalibration, SpeedOfferDecline } from './setupState';
 
 /**
@@ -239,8 +240,9 @@ export function memoCorrectedPick(input: CorrectionInput): MemoTunedPick | null 
   return null;
 }
 
-/** A suggestion to switch, with every wait the copy shows and where each comes from. */
-export interface SpeedOffer {
+/** What every suggested switch carries: this phone's speed (below) or a better model
+ *  (`modelOffer.ts`). */
+export interface OfferBase {
   /** The model suggested, and the one in use now. */
   candidateId: string;
   activeId: string;
@@ -248,6 +250,13 @@ export interface SpeedOffer {
   languages: string[];
   /** `selection.appliedAt` the offer was worked out for; any Apply since makes it stale. */
   appliedAt: number | null;
+  /** The pick behind it, ready for `applySetup`. */
+  pick: Extract<SpeechPick, { kind: 'selected' }>;
+}
+
+/** A suggestion to switch, with every wait the copy shows and where each comes from. */
+export interface SpeedOffer extends OfferBase {
+  kind: 'speed';
   factor: number;
   /** How many memos the measurement is the median of, and when the newest finished. */
   memos: number;
@@ -256,8 +265,6 @@ export interface SpeedOffer {
   current: { waitSec: number; estimateSec: number; estimateSource: 'phone-model' | 'similar-phones' };
   /** The suggested model's wait: scaled from the memos, or its own memos' if it has some. */
   offered: { waitSec: number; source: 'your-memos' | 'scaled-from-memos' };
-  /** The corrected pick, ready for `applySetup`. */
-  pick: Extract<SpeechPick, { kind: 'selected' }>;
 }
 
 export type NoSpeedOfferReason =
@@ -328,6 +335,7 @@ export function evaluateSpeedOffer(
   return {
     kind: 'offer',
     offer: {
+      kind: 'speed',
       candidateId: pick.candidateId,
       activeId,
       preference: state.preference,
@@ -362,13 +370,14 @@ export function declineFor(offer: SpeedOffer, now: number): SpeedOfferDecline {
 }
 
 /** Whether two offers are the same suggestion (the card shown is the one in the store). */
-export function sameOffer(a: SpeedOffer | null, b: SpeedOffer | null): boolean {
+export function sameOffer(a: SetupOffer | null, b: SetupOffer | null): boolean {
   return (
     a !== null &&
     b !== null &&
+    a.kind === b.kind &&
     a.candidateId === b.candidateId &&
     a.activeId === b.activeId &&
-    a.newestMemoAt === b.newestMemoAt &&
+    (a.kind !== 'speed' || b.kind !== 'speed' || a.newestMemoAt === b.newestMemoAt) &&
     a.appliedAt === b.appliedAt &&
     a.preference === b.preference &&
     sameLanguages(a.languages, b.languages)
@@ -384,7 +393,7 @@ export interface SpeedOfferTarget {
   appliedAt: number | null;
 }
 
-export function offerTarget(offer: SpeedOffer): SpeedOfferTarget {
+export function offerTarget(offer: OfferBase): SpeedOfferTarget {
   return {
     candidateId: offer.candidateId,
     activeId: offer.activeId,
@@ -397,7 +406,7 @@ export function offerTarget(offer: SpeedOffer): SpeedOfferTarget {
 export type SpeedOfferConfirmation =
   | { kind: 'apply'; pick: Extract<SpeechPick, { kind: 'selected' }> }
   /** The suggestion is no longer the one tapped: show `offer` (or none) and wait for a new tap. */
-  | { kind: 'changed'; offer: SpeedOffer | null };
+  | { kind: 'changed'; offer: SetupOffer | null };
 
 /**
  * The tap on "Switch to X" is re-checked against a fresh evaluation inside setup's serialized
@@ -405,7 +414,7 @@ export type SpeedOfferConfirmation =
  * languages — is applied, and then exactly X. Anything else (new memos moved it, storage or a
  * download changed eligibility, setup changed) is shown afresh and needs another tap.
  */
-export function confirmSpeedOffer(target: SpeedOfferTarget, fresh: SpeedOfferResult): SpeedOfferConfirmation {
+export function confirmSpeedOffer(target: SpeedOfferTarget, fresh: SetupOfferResult): SpeedOfferConfirmation {
   if (fresh.kind !== 'offer') return { kind: 'changed', offer: null };
   const o = fresh.offer;
   const same =

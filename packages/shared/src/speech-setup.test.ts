@@ -22,6 +22,7 @@ import {
   computeRtfFor,
   languageErrorPct,
   speechErrorKeys,
+  speechModelError,
   speechDecodeLanguage,
   speechLanguageGapNotes,
   TRANSCRIBE_CPP_LAB_BUILD,
@@ -1236,6 +1237,20 @@ describe('v0_40 with Hindi chosen, English is judged on Indian-accented English'
     // Measured on another build: the note says so for each language the model would serve.
     expect(gaps(['en', 'hi'])[0]).toContain('English and Hindi need');
     expect(gaps(['en'])).toEqual([]);
+  });
+
+  it('v0_40 one model’s error is the figure the ranking gives it, per language and overall', () => {
+    for (const languages of [['en'], ['en', 'hi']]) {
+      const p = choose(languages);
+      if (p.kind !== 'selected') throw new Error('no pick');
+      const e = speechModelError(p.candidateId, { profile: PROFILE, languages, candidates: [X, Y], measurements: runs });
+      expect(e?.meanPct).toBe(p.errorPct ?? Number.NaN);
+    }
+    expect(speechModelError('x', { profile: PROFILE, languages: ['en', 'hi'], candidates: [X, Y], measurements: runs })?.byLanguage).toEqual({ en: 6, hi: 9 });
+    // A language nobody measured, or a model measured on another build only: no figure.
+    expect(speechModelError('x', { profile: PROFILE, languages: ['en', 'es'], candidates: [X, Y], measurements: runs })).toBeNull();
+    const elsewhere = runs.map((m) => ({ ...m, runtimeBuild: 'whisper.rn@other' }));
+    expect(speechModelError('x', { profile: PROFILE, languages: ['en'], candidates: [X, Y], measurements: elsewhere })).toBeNull();
   });
 
   it('v0_40 an accent figure follows its language’s hint mode', () => {

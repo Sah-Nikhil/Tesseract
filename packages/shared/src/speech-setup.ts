@@ -981,6 +981,14 @@ export function languageErrorPct(
   return null;
 }
 
+/** The one error a model is ranked on for a language set (`geometricMeanErrorPct` of
+ *  `languageErrorPct`), or null while any chosen language is unmeasured. */
+function meanErrorPct(runs: readonly SpeechMeasurement[], languages: readonly string[], policy: SpeechPolicy): number | null {
+  const errors = languages.map((lang) => languageErrorPct(runs, lang, languages));
+  if (errors.some((e) => e === null)) return null;
+  return geometricMeanErrorPct(errors as number[], policy.errorFloorPct);
+}
+
 /** `xs` without the older releases of a model that is itself in `xs` (`supersedes`). */
 function withoutSuperseded<T extends { c: SpeechCandidate }>(xs: readonly T[]): T[] {
   const older = new Set(xs.flatMap((x) => x.c.supersedes ?? []));
@@ -1337,6 +1345,23 @@ export function rankSpeechModels(input: RankInput): SpeechPick {
   return rankDetailed(input).pick;
 }
 
+/**
+ * What `rankSpeechModels` counts as one model's word error on this phone's builds: per chosen
+ * language, and the mean it compares (`SpeechPick.errorPct`). Null when the model has no counted run
+ * in one of the languages. For comparing the model in use with a pick.
+ */
+export function speechModelError(
+  candidateId: string,
+  input: Pick<RankInput, 'profile' | 'languages' | 'candidates' | 'measurements' | 'policy'>,
+): { meanPct: number; byLanguage: Readonly<Record<string, number>> } | null {
+  const { profile, candidates = SPEECH_CANDIDATES, measurements = SPEECH_MEASUREMENTS, policy = SPEECH_POLICY } = input;
+  const languages = parseSpeechLanguages(input.languages ?? DEFAULT_SPEECH_LANGUAGES);
+  const runs = countedRuns(measurements, candidates, profile.runtimes).filter((m) => m.candidateId === candidateId);
+  const meanPct = meanErrorPct(runs, languages, policy);
+  if (meanPct === null) return null;
+  return { meanPct, byLanguage: Object.fromEntries(languages.map((lang) => [lang, languageErrorPct(runs, lang, languages) ?? 0])) };
+}
+
 /** `rankSpeechModels`, plus the ids that took part in role assignment (measured on this
  *  class, passing, fitting memory, every language measured) — empty when it never got there. */
 function rankDetailed(input: RankInput): { pick: SpeechPick; rankedIds: readonly string[] } {
@@ -1366,11 +1391,7 @@ function rankDetailed(input: RankInput): { pick: SpeechPick; rankedIds: readonly
   const runsOf = (id: string): SpeechMeasurement[] => runs.filter((m) => m.candidateId === id);
   const languageError = (id: string, lang: string): number | null => languageErrorPct(runsOf(id), lang, languages);
   /** Geometric-mean error across the chosen languages; null while any of them is unmeasured. */
-  const meanError = (id: string): number | null => {
-    const errors = languages.map((lang) => languageError(id, lang));
-    if (errors.some((e) => e === null)) return null;
-    return geometricMeanErrorPct(errors as number[], policy.errorFloorPct);
-  };
+  const meanError = (id: string): number | null => meanErrorPct(runsOf(id), languages, policy);
 
   const valid = runs.filter(passesAllRoles);
 

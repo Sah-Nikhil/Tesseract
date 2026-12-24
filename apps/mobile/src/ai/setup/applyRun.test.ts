@@ -11,6 +11,7 @@ import {
 import type { PipelineTiming } from '../pipelineTimings';
 import { runApply, runFollowMode, type ApplyDeps, type ApplyOutcome, type PendingRows } from './applyPlan';
 import { acceptOffer, acceptToast, keepOffer } from './offerActions';
+import { evaluateModelOffer } from './modelOffer';
 import { applySelection, INITIAL_SETUP_STATE, parseSetupState, serialiseSetupState, type SetupState } from './setupState';
 import { createSetupStore, type DeviceCheckSummary } from './setupStore';
 import { evaluateSpeedOffer, type SpeedOffer } from './speedTuning';
@@ -358,5 +359,37 @@ describe('v0_37 a model change waits for an empty transcription queue (ADR-0058,
     expect(h.store.get().jobs).toEqual([]);
     expect(h.st.landed).toEqual([]);
     expect(acceptToast('busy')).toContain('still transcribing');
+  });
+
+  it('v0_40 a better model is held back, retried and applied like any suggestion', async () => {
+    const state: SetupState = { ...activeSmall(), preference: 'accurate' };
+    const h = harness(state, { installed: [SMALL] });
+    await h.store.hydrated();
+    const r = evaluateModelOffer({ state, timings: [], profile: PROFILE, candidates: CANDIDATES, measurements: RUNS });
+    if (r.kind !== 'offer') throw new Error(`expected an offer, got ${r.reason}`);
+    const x = r.offer;
+    const refresh = jest.fn(() => {
+      h.store.patchRuntime({ speedOffer: x });
+      return Promise.resolve();
+    });
+    const tap = () => acceptOffer(x, { store: h.store, apply: (target) => runApply({ kind: 'accept', target }, h.deps), refresh });
+    await refresh();
+
+    h.ctl.busy = 1;
+    expect(await tap()).toBe('busy');
+    h.ctl.busy = 0;
+    h.ctl.device = () => Promise.reject(new Error('probe'));
+    expect(await tap()).toBe('failed');
+    expect(h.store.runtime().speedOffer).toBe(x);
+    expect(h.store.get().selection?.speechId).toBe(SMALL);
+    expect(h.kick).not.toHaveBeenCalled();
+
+    h.ctl.device = () => Promise.resolve({ profile: PROFILE, summary: SUMMARY });
+    expect(await tap()).toBe('applied');
+    expect(h.store.get().selection?.speechId).toBe(TURBO);
+    expect(h.store.get().jobs.map((j) => j.artifactId)).toEqual([TURBO]);
+    expect(h.store.get().speech.activeId).toBe(SMALL);
+    expect(h.store.runtime().speedOffer).toBeNull();
+    expect(h.kick).toHaveBeenCalledTimes(1);
   });
 });

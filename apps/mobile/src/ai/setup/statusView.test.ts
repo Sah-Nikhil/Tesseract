@@ -157,6 +157,7 @@ describe('v0_37 speed suggestion copy', () => {
     notes: [],
   };
   const offer: SpeedOffer = {
+    kind: 'speed',
     candidateId: SMALL,
     activeId: WHISPER_TURBO.id,
     preference: 'balanced',

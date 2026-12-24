@@ -473,7 +473,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
     that writes "television" in Latin was marked wrong for it, and Nemotron came out ahead.
   - **`supersedes`:** an older release stays in the catalog, so SraVaani 1.0 still resolves and runs
     where it is installed, but takes no role where the newer one qualifies.
-  Existing setups keep their model. Apply, or the speed suggestion when it appears, offers 1.5.
+  Existing setups keep their model until the user applies setup or takes a suggestion (next bullets).
   The file is `packages/shared/ai-setup/sravaani-1.5.json`, which the desktop downloads too: change
   the pin only there. The extract test fails on a file whose weights were not measured.
 - **Wait is ranked on the cohort self-tuning measures**: lab speech clips of 15 s or more
@@ -565,6 +565,13 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   records the memo's capture `languages` (`TranscribeDetail.languages`; absent = `['en']`), and
   speeds are learned only from memos of the chosen language set. The log's read merges early
   records (`ai/timingStore.ts`) instead of racing them.
+- **A better model is offered, never installed** (v0.40, `ai/setup/modelOffer.ts`). `evaluateOffer` fills
+  the same card and store slot: the speed suggestion first, else setup's own choice for the stored
+  slider and languages (`setupPick`, the function Apply uses), when it has a lower measured error than
+  the model in use or `supersedes` it. It needs no memos. A phone model nobody
+  measured gets it too, for what setup would choose there. A
+  "Keep" is `modelOfferDeclined` (still version 1) and silences that model on both kinds of card until
+  setup is applied again. The card claims fewer wrong words only where the rows show it.
 - **An existing setup changes only while no memo is transcribing** (v0.37, ADR-0058
   2026-12-10, `ai/setup/changeGate.ts`): slider, languages, Apply and Switch are disabled with
   the live count (`useSpeechChangeGate`) and `runApply` returns `queue-busy`. What counts is

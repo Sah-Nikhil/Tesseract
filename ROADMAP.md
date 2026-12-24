@@ -6794,8 +6794,9 @@ app picks the models. Plan: `docs/plans/v0.40-hindi-model-on-the-desktop.md`; AD
 - [x] Two independent reviews of the desktop; every finding fixed but one, accepted: the engine can stay
       after quitting during a long memo.
 - [ ] **The phone's switch to SraVaani 1.5 for Hindi**: built, waits for its measurements on the phone.
-- [ ] The phone says a better model is available (`WHATS_LEFT.md`).
+- [x] The phone says a better model is available (`modelOffer.ts`), on AI setup and in Settings,
+      wherever setup itself would choose that model. Not seen on a phone yet.
 - [ ] Work `user_test.md` and `mobile_test.md` § v0.40. Not checked yet: a clean install, the GitHub
       build of the engine, a real PC without AVX2, first run in the real app.
 
-**Suite (2026-12-24):** cargo 1012, bun 1236, jest 1303 (3551).
+**Suite (2026-12-24):** cargo 1012, bun 1237, jest 1328 (3577).
