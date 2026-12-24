@@ -1213,10 +1213,10 @@ pub(crate) fn incoming_original(conn: &Connection, input: &IncomingObject) -> Re
         // before the model was done, or before "Transcribe again" at Fast took it away), and an older phone pushes
         // the original without it. Two cases are the phone's to say (review R4, S2), each for its own
         // transcript: this desktop has none (an older version of it dropped the phone's), and an incomplete
-        // transcript, which the model never went over, sent again at another level.
+        // transcript, which the model never went over, sent again at another level (at Fast without one).
         let phones = same.is_some_and(|s| match stored_by.as_deref() {
             None => s.clean.is_none(),
-            Some("mobile_partial") => o.clean.is_some(),
+            Some("mobile_partial") => true,
             _ => false,
         });
         let clean = same.filter(|_| !phones).map_or_else(|| o.clean.clone(), |s| s.clean.clone());

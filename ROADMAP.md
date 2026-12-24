@@ -6814,4 +6814,4 @@ app picks the models. Plan: `docs/plans/v0.40-hindi-model-on-the-desktop.md`; AD
 - [ ] Work `user_test.md` and `mobile_test.md` § v0.40. Not checked yet: a clean install, the GitHub
       build of the engine, a real PC without AVX2, first run in the real app.
 
-**Suite (2026-12-24, after the fourth review):** cargo 1044, bun 1309, jest 1341 (3694).
+**Suite (2026-12-24, after the fourth review):** cargo 1046, bun 1311, jest 1341 (3698).

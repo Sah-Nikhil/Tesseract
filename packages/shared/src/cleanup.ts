@@ -64,6 +64,12 @@ const HESITATIONS = keySet(rules.hesitations);
 const COMMON = keySet(common.words);
 const ANSWERS = keySet(rules.answers);
 const TAKES_AN_ANSWER = keySet(rules.takesAnAnswer);
+const SCALES = keySet(rules.scales);
+const TENS = keySet(rules.tens);
+/** "one" to "nine", what follows "twenty" in one number. */
+const ONES = keySet(rules.englishNumbers.slice(0, 9));
+const POINTS = keySet(rules.points);
+const QUARTERS = keySet(Object.keys(numbers.quarters));
 /** What starts a spoken correction, longest first, so "नहीं नहीं" is not read as two single ones. */
 const CUES = [
   ...rules.strongCues.map((c) => ({ cue: c.split(' ').map(cleanupKey), strong: true })),
@@ -204,18 +210,42 @@ const hasQuote = (w: string) => /["“”()[\]]|^['‘]|['’]$/.test(w);
 /** Whether the speaker broke off after this word, by a mark of the engine's. */
 const breaksOff = (w: string) => endsWithMark(w) || /[-–—]$/.test(w);
 
+const isDigits = (w: string) => /^[0-9]+$/.test(w);
+/** Whether the numbers at `k - 1` and `k` are parts of one, as in "दो सौ" and "twenty five". Not across a mark, and
+ *  not two in digits ("March 3, 5 people"). Null: it can't be told ("three five"). */
+function oneNumber(raw: readonly string[], n: readonly string[], k: number): boolean | null {
+  if (breaksOff(raw[k - 1]) || (isDigits(n[k - 1]) && isDigits(n[k]))) return false;
+  return SCALES.has(n[k - 1]) || SCALES.has(n[k]) || (TENS.has(n[k - 1]) && ONES.has(n[k])) || null;
+}
+
+/** Where the number that ends or goes on at `from` starts, or -1 when it can't be told. */
+function numberStart(raw: readonly string[], n: readonly string[], from: number): number {
+  while (from > 0 && kind(n[from - 1]) === 'number') {
+    const one = oneNumber(raw, n, from);
+    if (one === null) return -1;
+    if (!one) return from;
+    from--;
+  }
+  if (from === 0 || breaksOff(raw[from - 1])) return from;
+  // "साढ़े पाँच" is one number; "5 point 5" and "two hundred and fifty" are left alone.
+  if (QUARTERS.has(n[from - 1])) return from - 1;
+  return POINTS.has(n[from - 1]) || (n[from - 1] === 'and' && SCALES.has(n[from - 2])) ? -1 : from;
+}
+
 /** The words a spoken correction replaces, cue included, as [from, to): "X s, no, Y s" with the same words `s`
  *  said twice loses "X s, no". `raw` are the words as they stand, `ownMarks` whether their engine punctuates.
  *
  *  A plain "no" or "नहीं" is a cue only between two numbers, and only where it can't be an answer. With days
  *  and places it is how one says "not X, but Y"; "1 for no, 2 for yes" has the shape of a correction and is
- *  none. In doubt every word stays: a correction missed is far better than words lost. */
+ *  none; and after a question any "no" is its answer. In doubt every word stays: a correction missed is far better
+ *  than words lost. */
 function firstRepair(raw: readonly string[], ownMarks: boolean): [number, number] | null {
   const n = raw.map(cleanupKey);
   for (let i = 1; i < n.length; i++) {
     for (const { cue, strong } of CUES) {
       const after = i + cue.length;
       if (after >= n.length || !same(n.slice(i, after), cue)) continue;
+      if (/\?["'”’)\]]*$/.test(raw[i - 1])) continue;
       const answers = TAKES_AN_ANSWER.has(n[i - 1]) || hindiVerb(grammarKey(raw[i - 1])) || (isAscii(n[i - 1]) && n[i - 1].endsWith('ed'));
       if (!strong && (answers || (ownMarks && !breaksOff(raw[i - 1])))) continue;
       let best: { same: number; from: number } | null = null;
@@ -229,6 +259,11 @@ function firstRepair(raw: readonly string[], ownMarks: boolean): [number, number
             const y = n.slice(after, after + b);
             if (same(x, y) || x.some((w) => y.includes(w) && kind(w) !== 'number')) continue;
             const one = (w: readonly string[]) => (w.every((k) => kind(k) === kind(w[0])) ? kind(w[0]) : null);
+            const whole = (from: number, to: number) => {
+              for (let k = from + 1; k < to; k++) if (!oneNumber(raw, n, k)) return false;
+              return true;
+            };
+            if (one(x) === 'number' && one(y) === 'number' && !(whole(i - s - a, i - s) && whole(after, after + b))) continue;
             const sameKind = one(x) === one(y) && (one(x) === 'number' || (one(x) === 'day-or-place' && strong));
             const named = strong && a === 1 && b === 1 && s >= 2 && kind(x[0]) === kind(y[0]) && !COMMON.has(x[0]) && !COMMON.has(y[0]);
             if ((sameKind || named) && (best === null || s > best.same)) best = { same: s, from: i - s - a };
@@ -236,8 +271,8 @@ function firstRepair(raw: readonly string[], ownMarks: boolean): [number, number
         }
       }
       if (best) {
-        let from = best.from;
-        while (from > 0 && kind(n[from]) === 'number' && kind(n[from - 1]) === 'number') from--;
+        const from = kind(n[best.from]) === 'number' ? numberStart(raw, n, best.from) : best.from;
+        if (from < 0) continue;
         // Half of a quotation would stay behind.
         if (raw.slice(from, after).some(hasQuote)) continue;
         return [from, after];

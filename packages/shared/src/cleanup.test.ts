@@ -135,7 +135,7 @@ describe('v0_40 the phone tidies by its AI level', () => {
       ["Meet me at 5 o'clock. No. 6 o'clock.", "Meet me at 6 o'clock."],
       ['I need 13 plates. No, no! 15 plates.', 'I need 15 plates.'],
       ['I paid 500 rupees. Sorry! 600 rupees.', 'I paid 600 rupees.'],
-      ['See you Monday evening? No no. Tuesday evening.', 'See you Tuesday evening.'],
+      ['See you Monday evening. No no. Tuesday evening.', 'See you Tuesday evening.'],
       ['मुझे तेरह plates चाहिए। नहीं नहीं। पंद्रह plates चाहिए।', 'मुझे पंद्रह plates चाहिए।'],
       ['Thirteen plates, no no, fifteen plates. Thanks.', 'Fifteen plates. Thanks.'],
       ['Okay. Thirteen plates. No. Fifteen plates.', 'Okay. Fifteen plates.'],
@@ -165,6 +165,43 @@ describe('v0_40 the phone tidies by its AI level', () => {
     expect(accurate('We need 5 plates, no, 6 plates.')).toBe('We need 6 plates.');
     expect(accurate('we need five plates no six plates')).toBe('we need six plates.');
     expect(accurate('कल सुबह दस बजे नहीं ग्यारह बजे मिलते हैं')).toBe('कल सुबह ग्यारह बजे मिलते हैं।');
+  });
+
+  test('v0_40 a correction takes its own number and no other', () => {
+    for (const [heard, kept] of [
+      ['On March 3, 5 people, no, 6 people came.', 'On March 3, 6 people came.'],
+      ['In 2025, 5 people, sorry, 6 people came.', 'In 2025, 6 people came.'],
+      ['कमरा नंबर तीन, पाँच लोग, नहीं, छह लोग थे।', 'कमरा नंबर तीन, छह लोग थे।'],
+      ['Chapter 4, 10 pages, sorry, 12 pages.', 'Chapter 4, 12 pages.'],
+      ['I bought 2 10 rupee notes, no, 20 rupee notes.', 'I bought 2 20 rupee notes.'],
+      ['कुल दो सौ पचास लोग नहीं तीन सौ लोग', 'कुल तीन सौ लोग।'],
+      ['दो हज़ार पाँच सौ रुपये नहीं तीन हज़ार रुपये', 'तीन हज़ार रुपये।'],
+      ['send twenty five plates no thirty plates', 'send thirty plates.'],
+      ['कल साढ़े पाँच बजे नहीं छह बजे', 'कल छह बजे।'],
+    ]) {
+      expect(accurate(heard)).toBe(kept);
+    }
+    // Whether that is one number or two can't be told.
+    for (const heard of [
+      'कमरा नंबर तीन पाँच लोग नहीं छह लोग थे',
+      'it costs 5 point 5 dollars no 6 dollars',
+      'two hundred and fifty plates no three hundred plates',
+      'March 3, 5 people, no, 5 people.',
+    ]) {
+      expect(accurate(heard).replace(/[.।]$/, '')).toBe(heard.replace(/\.$/, ''));
+    }
+  });
+
+  test('v0_40 a question and its answer are no correction', () => {
+    for (const heard of [
+      "Is the meeting at 5 o'clock? No, 6 o'clock.",
+      'Do you need 5 plates? No, 6 plates.',
+      'See you Monday evening? No no. Tuesday evening.',
+      'क्या पाँच लोग आएंगे? नहीं नहीं, छह लोग आएंगे।',
+      'He asked "5 plates?" No, 6 plates.',
+    ]) {
+      expect(accurate(heard)).toBe(heard);
+    }
   });
 
   test('v0_40 a hesitation leaves its neighbours right', () => {

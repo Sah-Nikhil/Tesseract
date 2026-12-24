@@ -703,6 +703,13 @@ mod tests {
         refine(&v, c["answer"].as_str().unwrap());
         upsert_object_core(&v.conn, &push(400, None, &heard(&c))).unwrap();
         assert_eq!(stored(&v).clean.unwrap().words, strings(&c["refined"]));
+
+        // The other way about, at Fast: no clean version, and nothing left waiting (N4).
+        let v = TestVault::new();
+        upsert_object_core(&v.conn, &push(200, Some("mobile_partial"), &heard(&c))).unwrap();
+        upsert_object_core(&v.conn, &push(300, None, &bare)).unwrap();
+        assert_eq!(stored(&v).clean, None);
+        assert!(waiting(&v.conn).unwrap().is_empty());
     }
 
     /// Review R4, M5: a Sync skips the model's pass over a memo but not its titles.

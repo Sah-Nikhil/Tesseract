@@ -69,6 +69,13 @@ struct Lists {
     answers: HashSet<String>,
     takes_an_answer: HashSet<String>,
     said_twice: HashSet<String>,
+    stutters: HashSet<String>,
+    scales: HashSet<String>,
+    tens: HashSet<String>,
+    /// "one" to "nine", what follows "twenty" in one number.
+    ones: HashSet<String>,
+    points: HashSet<String>,
+    quarters: HashSet<String>,
     common: HashSet<String>,
     names: HashMap<String, String>,
     not_speaker: HashSet<String>,
@@ -158,6 +165,12 @@ fn lists() -> &'static Lists {
             answers: keys(&rules["answers"]).into_iter().collect(),
             takes_an_answer: keys(&rules["takesAnAnswer"]).into_iter().collect(),
             said_twice: keys(&rules["saidTwice"]).into_iter().collect(),
+            stutters: keys(&rules["stutters"]).into_iter().collect(),
+            scales: keys(&rules["scales"]).into_iter().collect(),
+            tens: keys(&rules["tens"]).into_iter().collect(),
+            ones: keys(&rules["englishNumbers"]).into_iter().take(9).collect(),
+            points: keys(&rules["points"]).into_iter().collect(),
+            quarters: keys(&numbers["quarters"]).into_iter().collect(),
             common: all_common,
             names,
             not_speaker: keys(&rules["notSpeaker"]).into_iter().collect(),
@@ -186,12 +199,44 @@ fn kind(word: &str) -> Kind {
     }
 }
 
+/// Whether the numbers at `k - 1` and `k` are parts of one, as in "दो सौ" and "twenty five". Not across a mark, and
+/// not two in digits ("March 3, 5 people"). `None`: it can't be told ("three five").
+fn one_number(raw: &[&str], n: &[&str], k: usize) -> Option<bool> {
+    let l = lists();
+    let digits = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit());
+    if breaks_off(raw[k - 1]) || (digits(n[k - 1]) && digits(n[k])) {
+        return Some(false);
+    }
+    (l.scales.contains(n[k - 1]) || l.scales.contains(n[k]) || (l.tens.contains(n[k - 1]) && l.ones.contains(n[k]))).then_some(true)
+}
+
+/// Where the number that ends or goes on at `from` starts, or `None` when it can't be told.
+fn number_start(raw: &[&str], n: &[&str], mut from: usize) -> Option<usize> {
+    let l = lists();
+    while from > 0 && kind(n[from - 1]) == Kind::Number {
+        if !one_number(raw, n, from)? {
+            return Some(from);
+        }
+        from -= 1;
+    }
+    if from == 0 || breaks_off(raw[from - 1]) {
+        return Some(from);
+    }
+    // "साढ़े पाँच" is one number; "5 point 5" and "two hundred and fifty" are left alone.
+    if l.quarters.contains(n[from - 1]) {
+        return Some(from - 1);
+    }
+    let unsure = l.points.contains(n[from - 1]) || (n[from - 1] == "and" && from > 1 && l.scales.contains(n[from - 2]));
+    (!unsure).then_some(from)
+}
+
 /// The words a spoken correction replaces, cue included: "X s, no, Y s" with the same words `s`
 /// said twice loses "X s, no". `raw` are the words as they stand, `own_marks` whether their engine punctuates.
 ///
 /// A plain "no" or "नहीं" is a cue only between two numbers, and only where it can't be an answer. With days and
 /// places it is how one says "not X, but Y"; "1 for no, 2 for yes" has the shape of a correction and is
-/// none. In doubt every word stays: a correction missed is far better than words lost.
+/// none; and after a question any "no" is its answer. In doubt every word stays: a correction missed is far better
+/// than words lost.
 fn first_repair(raw: &[&str], own_marks: bool) -> Option<std::ops::Range<usize>> {
     let l = lists();
     let keyed: Vec<String> = raw.iter().map(|w| key(w)).collect();
@@ -200,6 +245,9 @@ fn first_repair(raw: &[&str], own_marks: bool) -> Option<std::ops::Range<usize>>
         for (cue, strong) in &l.cues {
             let after = i + cue.len();
             if after >= n.len() || n[i..after] != cue[..] {
+                continue;
+            }
+            if raw[i - 1].trim_end_matches(['"', '\'', '”', '’', ')', ']']).ends_with('?') {
                 continue;
             }
             let answers = l.takes_an_answer.contains(n[i - 1])
@@ -224,6 +272,10 @@ fn first_repair(raw: &[&str], own_marks: bool) -> Option<std::ops::Range<usize>>
                             continue;
                         }
                         let one = |w: &[&str]| w.iter().all(|k| kind(k) == kind(w[0])).then(|| kind(w[0]));
+                        let whole = |r: std::ops::Range<usize>| r.skip(1).all(|k| one_number(raw, &n, k) == Some(true));
+                        if one(x) == Some(Kind::Number) && one(y) == Some(Kind::Number) && !(whole(i - s - a..i - s) && whole(after..after + b)) {
+                            continue;
+                        }
                         let same_kind = one(x) == one(y)
                             && match one(x) {
                                 Some(Kind::Number) => true,
@@ -238,10 +290,9 @@ fn first_repair(raw: &[&str], own_marks: bool) -> Option<std::ops::Range<usize>>
                     }
                 }
             }
-            if let Some((_, mut from)) = best {
-                while from > 0 && kind(n[from]) == Kind::Number && kind(n[from - 1]) == Kind::Number {
-                    from -= 1;
-                }
+            if let Some((_, from)) = best {
+                let start = if kind(n[from]) == Kind::Number { number_start(raw, &n, from) } else { Some(from) };
+                let Some(from) = start else { continue };
                 // Half of a quotation would stay behind.
                 if raw[from..after].iter().any(|w| has_quote(w)) {
                     continue;
@@ -745,6 +796,15 @@ fn trimmed(word: &str) -> &str {
     word.trim_end_matches(['.', '?', '!', '।', '॥', '…', ',', ';', ':'])
 }
 
+/// Whether a repeated run may be meant, and so stays: a word Hindi doubles ("चलते चलते", "कौन सी कौन सी"), which can be any
+/// but the small ones people stumble over ("मैं मैं"), or an English one like "very very".
+fn on_purpose(run: &[String]) -> bool {
+    let l = lists();
+    let same = run.iter().all(|w| *w == run[0]);
+    let hindi = |w: &String| is_hindi(w) && !l.stutters.contains(w);
+    (same || run.len() == 2) && (l.said_twice.contains(&run[0]) || run.iter().all(hindi))
+}
+
 /// Leaves out what was said twice and answered once: of two neighbouring runs of one to four words the earlier one, and
 /// the later one takes over its part of the answer (`matched`, from given words to answered ones).
 fn drop_repeats(words: &mut [String], kept: &[usize], given: &[String], matched: &mut HashMap<usize, usize>) {
@@ -758,8 +818,7 @@ fn drop_repeats(words: &mut [String], kept: &[usize], given: &[String], matched:
             if g + len > given.len() || !open(g) {
                 return None;
             }
-            // "अलग अलग", "कौन सी कौन सी": Hindi says such words twice.
-            if len <= 2 && lists().said_twice.contains(&given[g]) {
+            if on_purpose(&given[g..g + len]) {
                 return None;
             }
             // (the copy that goes, the copy that stays)
@@ -1056,7 +1115,7 @@ mod tests {
             ("Meet me at 5 o'clock. No. 6 o'clock.", "Meet me at 6 o'clock."),
             ("I need 13 plates. No, no! 15 plates.", "I need 15 plates."),
             ("I paid 500 rupees. Sorry! 600 rupees.", "I paid 600 rupees."),
-            ("See you Monday evening? No no. Tuesday evening.", "See you Tuesday evening."),
+            ("See you Monday evening. No no. Tuesday evening.", "See you Tuesday evening."),
             ("मुझे तेरह plates चाहिए। नहीं नहीं। पंद्रह plates चाहिए।", "मुझे पंद्रह plates चाहिए।"),
             ("Thirteen plates, no no, fifteen plates. Thanks.", "Fifteen plates. Thanks."),
             ("I said, thirteen plates— no, no— fifteen plates.", "I said, fifteen plates."),
@@ -1099,6 +1158,47 @@ mod tests {
         }
     }
 
+    /// Review R4, N1.
+    #[test]
+    fn v0_40_a_correction_takes_its_own_number_and_no_other() {
+        for (said, kept) in [
+            ("On March 3, 5 people, no, 6 people came.", "On March 3, 6 people came."),
+            ("In 2025, 5 people, sorry, 6 people came.", "In 2025, 6 people came."),
+            ("कमरा नंबर तीन, पाँच लोग, नहीं, छह लोग थे।", "कमरा नंबर तीन, छह लोग थे।"),
+            ("Chapter 4, 10 pages, sorry, 12 pages.", "Chapter 4, 12 pages."),
+            ("I bought 2 10 rupee notes, no, 20 rupee notes.", "I bought 2 20 rupee notes."),
+            ("कुल दो सौ पचास लोग नहीं तीन सौ लोग", "कुल तीन सौ लोग।"),
+            ("दो हज़ार पाँच सौ रुपये नहीं तीन हज़ार रुपये", "तीन हज़ार रुपये।"),
+            ("send twenty five plates no thirty plates", "send thirty plates."),
+            ("कल साढ़े पाँच बजे नहीं छह बजे", "कल छह बजे।"),
+        ] {
+            assert_eq!(rules(said, CleanupLevel::Accurate), kept);
+        }
+        // Whether that is one number or two can't be told.
+        for said in [
+            "कमरा नंबर तीन पाँच लोग नहीं छह लोग थे",
+            "it costs 5 point 5 dollars no 6 dollars",
+            "two hundred and fifty plates no three hundred plates",
+            "March 3, 5 people, no, 5 people.",
+        ] {
+            assert_eq!(rules(said, CleanupLevel::Accurate).trim_end_matches(['.', '।']), said.trim_end_matches('.'));
+        }
+    }
+
+    /// Review R4, N2.
+    #[test]
+    fn v0_40_a_question_and_its_answer_are_no_correction() {
+        for said in [
+            "Is the meeting at 5 o'clock? No, 6 o'clock.",
+            "Do you need 5 plates? No, 6 plates.",
+            "See you Monday evening? No no. Tuesday evening.",
+            "क्या पाँच लोग आएंगे? नहीं नहीं, छह लोग आएंगे।",
+            "He asked \"5 plates?\" No, 6 plates.",
+        ] {
+            assert_eq!(rules(said, CleanupLevel::Accurate), said);
+        }
+    }
+
     #[test]
     fn v0_40_a_hesitation_leaves_its_neighbours_right() {
         for (said, kept) in [
@@ -1121,7 +1221,7 @@ mod tests {
             ("It was. It was a good day for all of us.", "It was a good day for all of us.", "It was a good day for all of us."),
             ("Yes, it was. It was a good day for all of us.", "Yes, it was a good day for all of us.", "Yes, it was a good day for all of us."),
             ("मैं घर। मैं घर जा रहा हूँ अभी शाम को।", "मैं घर जा रहा हूँ अभी शाम को।", "मैं घर जा रहा हूँ अभी शाम को।"),
-            ("I, I, I think we should go. So, so we left early.", "I think we should go. So we left early.", "I think we should go. So we left early."),
+            ("I, I, I think we should go. And, and we left early.", "I think we should go. And we left early.", "I think we should go. And we left early."),
             ("We should call the bank today, today.", "We should call the bank today.", "We should call the bank today."),
             ("She said \"we met, we met them all\" and then left.", "She said we met them all and then left.", "She said \"we met, we met them all\" and then left."),
         ] {
@@ -1145,8 +1245,32 @@ mod tests {
             ("मैं आई आई टी बॉम्बे से बोल रहा हूँ", "मैं आई टी बॉम्बे से बोल रहा हूँ।"),
             ("बताओ कौन सी कौन सी चीज़ें लानी हैं", "बताओ कौन सी चीज़ें लानी हैं।"),
             ("जैसे जैसे बारिश बढ़ी सब लोग घर गए", "जैसे बारिश बढ़ी सब लोग घर गए।"),
+            ("वो चलते चलते थक गया था", "वो चलते थक गया था।"),
+            ("मुझे गरम गरम चाय पीनी है", "मुझे गरम चाय पीनी है।"),
+            ("आपका बहुत बहुत धन्यवाद मेरे भाई", "आपका बहुत धन्यवाद मेरे भाई।"),
+            ("दरवाज़ा धीरे धीरे बंद करना है", "दरवाज़ा धीरे बंद करना है।"),
+            ("मैं कभी कभी वहां जाता हूँ", "मैं कभी वहां जाता हूँ।"),
+            ("बताओ कौन से कौन से रंग लाने हैं", "बताओ कौन से रंग लाने हैं।"),
+            ("हाँ हाँ मैं कल आ जाऊंगा", "हाँ मैं कल आ जाऊंगा।"),
         ] {
             assert_eq!(accepted(said, answer), format!("{said}।"));
+        }
+        for (said, answer) in [
+            ("it was very very good for all of us", "It was very good for all of us."),
+            ("we said bye bye to all of them", "We said bye to all of them."),
+            ("it was so so good to see you", "It was so good to see you."),
+        ] {
+            let kept = crate::ai::romanize::capitalize_first_letter(said);
+            assert_eq!(accepted(said, answer), format!("{kept}."));
+        }
+        // The small words are what people stumble over.
+        for (said, kept) in [
+            ("मैं मैं कल घर जा रहा हूँ", "मैं कल घर जा रहा हूँ।"),
+            ("ये ये बात मुझे नहीं पता", "ये बात मुझे नहीं पता।"),
+            ("वो वो कल तो तो आएगा", "वो कल तो आएगा।"),
+            ("हम इस बारे में बारे में बात करेंगे", "हम इस बारे में बात करेंगे।"),
+        ] {
+            assert_eq!(accepted(said, kept), kept);
         }
         // "अ" is how engines write the English "a".
         assert_eq!(rules("हम टाइप करेंगे दिस इज अ सैंपल", CleanupLevel::Accurate), "हम टाइप करेंगे दिस इज अ सैंपल।");
