@@ -107,6 +107,13 @@ export interface CodeScan {
  */
 const COMPILER_GATE = /\b(?:__isa_available|_Avx2WmemEnabled\w*)\b/;
 
+/**
+ * The bare instruction behind `std::popcount` and `bitset::count`. Microsoft's headers call it only
+ * after reading `__isa_available`, but compilers since MSVC 14.52 can leave it a function of its own,
+ * away from that check. So the check is asked of whoever calls it instead.
+ */
+const CHECKED_BY_CALLER = /\?\?\$_Unchecked_popcount@/;
+
 export class CodeScanner {
   readonly result: CodeScan = { instructions: 0, wide: 0, gated: 0, offending: [] };
   private fn = "?";
@@ -127,11 +134,18 @@ export class CodeScanner {
     this.result.instructions++;
     if (/\bymm\d/.test(text)) this.result.wide++;
     if (COMPILER_GATE.test(text)) this.gate = true;
-    if (!this.reported && beyond(this.cpu, text)) {
+    if (!this.reported && this.needsGate(text)) {
       this.reported = true;
       if (this.gate) this.result.gated++;
       else this.result.offending.push(`${this.fn}: ${text.replace(/\s+/g, " ")}`);
     }
+  }
+
+  private needsGate(text: string): boolean {
+    if (this.cpu !== "x64") return beyond(this.cpu, text);
+    // Any mention outside the function itself: a call, a jump, or its address taken.
+    if (CHECKED_BY_CALLER.test(this.fn)) return !/^popcnt\s/.test(text) && beyond(this.cpu, text);
+    return beyond(this.cpu, text) || CHECKED_BY_CALLER.test(text);
   }
 }
 

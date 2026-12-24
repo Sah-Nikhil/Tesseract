@@ -114,6 +114,8 @@ async function checkInstructions(cpu: EngineCpu, tree: string, dumpbin: string):
   let instructions = 0;
   let wide = 0;
   let gated = 0;
+  // All files before failing: a new compiler tends to change several at once.
+  const bad: string[] = [];
   for (const file of ourCode(tree)) {
     const scan = new CodeScanner(cpu);
     const p = Bun.spawn([dumpbin, "/nologo", "/disasm:nobytes", file], { stdout: "pipe", stderr: "inherit" });
@@ -121,13 +123,12 @@ async function checkInstructions(cpu: EngineCpu, tree: string, dumpbin: string):
     for await (const line of createInterface({ input: Readable.fromWeb(p.stdout as never) })) scan.line(line);
     if ((await p.exited) !== 0) fail(`dumpbin could not read ${file}`);
     const { offending } = scan.result;
-    if (offending.length > 0) {
-      fail(`${engineExe(cpu)} would crash on some PCs; ${file} has instructions beyond ${cpu}:\n  ${offending.slice(0, 20).join("\n  ")}`);
-    }
+    if (offending.length > 0) bad.push(`${file}:\n  ${offending.slice(0, 20).join("\n  ")}`);
     instructions += scan.result.instructions;
     wide += scan.result.wide;
     gated += scan.result.gated;
   }
+  if (bad.length > 0) fail(`${engineExe(cpu)} would crash on some PCs; it has instructions beyond ${cpu} in\n${bad.join("\n")}`);
   if (instructions < 100_000) fail(`only ${instructions} instructions read for ${cpu}; the disassembly was not understood`);
   // The other way round: an "avx2" exe with none of it is only slow, and nobody would notice.
   if (cpu === "avx2" && wide < 1_000) fail(`${engineExe(cpu)} has only ${wide} AVX instructions; the variant's options did not take`);
