@@ -302,9 +302,41 @@ export default function Timeline({
     if (day) setScrolledTo(monthOf(day));
   }, [makeRoom, readDay]);
 
+  /** The heading that stands at the top because its rows go under it, not because it is there by itself. */
+  const stuckHeading = useCallback((): HTMLElement | null => {
+    const day = readDay();
+    const el = day === null ? null : pageRef.current!.querySelector<HTMLElement>(`[data-section="${day}"]`);
+    return el && el.getBoundingClientRect().top < readingLine() - 1 ? el.querySelector("h2") : null;
+  }, [readDay]);
+
+  /**
+   * For the length of a glide the headings travel with their rows. Each one stopping at the top for an
+   * instant, on top of the one before, was a flicker of dates. The day being left fades out; the one
+   * arrived at is at the top already, so it only has to stay there. Returns what ends it.
+   */
+  const letHeadingsTravel = useCallback(
+    (target: Place) => {
+      const page = pageRef.current!;
+      const left = stuckHeading();
+      const same = left?.closest<HTMLElement>("[data-section]")?.dataset.section === target;
+      const fade = same ? undefined : left?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: "forwards" });
+      left?.setAttribute("data-stuck", "");
+      page.dataset.gliding = "";
+      return () => {
+        delete page.dataset.gliding;
+        left?.removeAttribute("data-stuck");
+        fade?.cancel();
+        // Stopped on the way: a heading that was not there has to appear.
+        if (!lessMotion()) stuckHeading()?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150 });
+      };
+    },
+    [stuckHeading],
+  );
+
   const glideTo = useCallback(
     (target: Place) => {
       const page = pageRef.current!;
+      const settle = letHeadingsTravel(target);
       const place = () => {
         const to = placeOf(target) ?? page.scrollTop;
         makeRoom(to, tailRef.current!.offsetHeight);
@@ -313,11 +345,12 @@ export default function Timeline({
       let ended = false;
       const stop = glide(page, place, () => {
         ended = true;
+        settle();
         arrived();
       });
       if (!ended) gliding.current = stop;
     },
-    [arrived, makeRoom, placeOf],
+    [arrived, letHeadingsTravel, makeRoom, placeOf],
   );
 
   useLayoutEffect(() => {
@@ -431,7 +464,7 @@ export default function Timeline({
       onTouchStartCapture={byHand}
       onKeyDownCapture={(e) => SCROLL_KEYS.has(e.key) && byHand(e)}
       // The day's heading stays at the top, so a row reached with Tab has to stop below it.
-      className={cn("h-screen overflow-y-auto px-6 pt-7 pb-12", shownStart === null ? "scroll-pt-10" : "scroll-pt-22")}
+      className={cn("group/page h-screen overflow-y-auto px-6 pt-7 pb-12", shownStart === null ? "scroll-pt-10" : "scroll-pt-22")}
     >
       <div className={cn("mx-auto", narrow ? "max-w-200" : "max-w-250")}>
         {/* Same size and weight as Settings' PageHeader and Insights' title — the
@@ -521,7 +554,7 @@ export default function Timeline({
                     {/* The day being read stays at the top, and its rows go under it. */}
                     <h2
                       className={cn(
-                        "section-label sticky z-10 -mx-2.5 my-0 flex items-baseline gap-2 bg-background px-2.5 py-2",
+                        "section-label sticky z-10 -mx-2.5 group-data-gliding/page:not-data-stuck:static my-0 flex items-baseline gap-2 bg-background px-2.5 py-2",
                         shownStart === null ? "-top-7" : "top-5",
                       )}
                     >

@@ -963,3 +963,47 @@ test("v0_40_4 Back from a Canvas returns to the Timeline", async ({ page }) => {
   await expect(page.locator(".canvas-crumbs")).toContainText("Field notes");
   await expect(page.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
 });
+
+test("v0_40_4 dates travel with their rows during a jump, and stay at the top again after it", async ({ page }) => {
+  await bigTimeline(page);
+  await setScroll(page, 900); // in the middle of a day, so that a date is standing at the top
+  await still(page);
+  await rows(page).first().evaluate((el) => {
+    const list = el.closest(".overflow-y-auto")!;
+    const w = window as unknown as { __stacked: number; __frames: number };
+    w.__stacked = w.__frames = 0;
+    const before = list.scrollTop;
+    const frame = () => {
+      const top = list.getBoundingClientRect().top;
+      if (Math.abs(list.scrollTop - before) > 200) w.__frames++;
+      // The one being left fades out where it stands.
+      for (const h of list.querySelectorAll<HTMLElement>("[data-section] > h2:not([data-stuck])")) {
+        const section = h.parentElement!.getBoundingClientRect().top;
+        const visible = Number(getComputedStyle(h).opacity) > 0.05;
+        // Held back at the top while its own rows are already past it.
+        if (visible && section < top - 1 && h.getBoundingClientRect().top - section > 1 && list.matches("[data-gliding]")) {
+          if (Math.abs(list.scrollTop - before) > 200) w.__stacked++;
+        }
+      }
+      requestAnimationFrame(frame);
+    };
+    frame();
+  });
+  const day = (await days(page, "June 2026").first().getAttribute("data-dot"))!;
+  await days(page, "June 2026").first().click();
+  await still(page);
+  const seen = await page.evaluate(() => {
+    const w = window as unknown as { __stacked: number; __frames: number };
+    return { stacked: w.__stacked, frames: w.__frames };
+  });
+  expect(seen.frames).toBeGreaterThan(10);
+  expect(seen.stacked).toBe(0);
+  expect(Math.abs(await offTop(page, day))).toBeLessThan(1);
+  await expect(page.locator("[data-gliding], [data-stuck]")).toHaveCount(0);
+
+  // Reading on, the date stands at the top as before.
+  await setScroll(page, (await scrollTop(page)) + 120);
+  const heading = (await section(page, day).getByRole("heading").boundingBox())!;
+  expect(Math.abs(heading.y)).toBeLessThan(1);
+  await expect(section(page, day).getByRole("heading")).toHaveCSS("opacity", "1");
+});
