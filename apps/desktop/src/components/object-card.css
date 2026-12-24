@@ -8,8 +8,8 @@
   z-index: 1; /* the same layer as `.box-label`, which it covers */
   width: 240px;
   box-sizing: border-box;
-  background: var(--card);
-  border: 1px solid var(--border);
+  background: var(--canvas-card);
+  border: 1px solid var(--canvas-card-border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-sm);
   overflow: hidden;

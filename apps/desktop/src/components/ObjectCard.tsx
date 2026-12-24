@@ -7,6 +7,7 @@ import type { CanvasObject } from "@tesseract/shared";
 import { summarize } from "../lib/tiptap";
 import { drawingFilesForThumb, liveFileIds, type DrawingFilesMap } from "../lib/drawingFiles";
 import { titleFor } from "../lib/objectTitle";
+import { useResolvedTheme } from "../lib/theme";
 import TypeIcon from "./TypeIcon";
 import "./object-card.css";
 import { objectTypeLabel } from "../lib/objectTypeLabel";
@@ -39,6 +40,9 @@ export function snippetFor(o: CanvasObject): string {
 // v0.39 Part 3: with the drawing's photos, loaded the same way the editor loads them.
 export function DrawingThumb({ content, drawingId }: { content: string | null; drawingId: string }) {
   const [src, setSrc] = useState<string | null>(null);
+  // v0.40.4: the scene keeps its light-theme colours, and Excalidraw flips them on a dark canvas.
+  // Without the same flip here, black strokes vanished into the dark card.
+  const dark = useResolvedTheme() === "dark";
   useEffect(() => {
     let alive = true;
     void (async () => {
@@ -65,7 +69,7 @@ export function DrawingThumb({ content, drawingId }: { content: string | null; d
         const svg = await exportToSvg({
           elements: els,
           // exportBackground:false ⇒ transparent SVG; viewBackgroundColor is inert here
-          appState: { exportBackground: false, viewBackgroundColor: "#ffffff" } as any,
+          appState: { exportBackground: false, viewBackgroundColor: "#ffffff", exportWithDarkMode: dark } as any,
           files: files as any,
         });
         const str = new XMLSerializer().serializeToString(svg);
@@ -77,7 +81,7 @@ export function DrawingThumb({ content, drawingId }: { content: string | null; d
     return () => {
       alive = false;
     };
-  }, [content, drawingId]);
+  }, [content, drawingId, dark]);
   return src ? <img src={src} alt="" /> : <PencilLine size={22} style={{ color: "var(--muted-foreground)" }} />;
 }
 
