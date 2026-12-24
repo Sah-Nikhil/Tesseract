@@ -35,7 +35,7 @@ export default function WikilinkChip({ node, extension }: ReactNodeViewProps) {
         title={trashed ? "In Trash" : undefined}
         style={{
           display: "inline-block",
-          padding: "0 4px",
+          padding: "0 0.25rem",
           borderRadius: 4,
           background: gone ? "var(--secondary)" : "var(--accent-subtle)",
           color: gone ? "var(--muted-foreground)" : "var(--accent-text)",

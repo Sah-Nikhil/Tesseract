@@ -15,7 +15,7 @@ export function LanguagePicker({
   className?: string;
 }) {
   return (
-    <div role="group" aria-label="Languages you speak" className={cn("flex flex-wrap gap-1.5", className)}>
+    <div role="group" aria-label="Languages you speak" className={cn("flex flex-wrap gap-2", className)}>
       {SPEECH_LANGUAGES.map((l) => {
         const on = chosen.includes(l.code);
         const last = on && chosen.length === 1;
@@ -28,11 +28,11 @@ export function LanguagePicker({
             title={last ? "At least one language stays chosen" : undefined}
             onClick={() => !last && onChange(toggleLanguage(chosen, l.code))}
             className={cn(
-              "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-base leading-5",
+              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-base leading-5",
               on ? "border-accent-border bg-accent-subtle text-foreground" : "text-muted-foreground hover:bg-secondary",
             )}
           >
-            {on && <Check size={13} />}
+            {on && <Check size={16} />}
             {l.name}
           </button>
         );

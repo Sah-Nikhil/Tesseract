@@ -43,7 +43,7 @@ export function ApplyButton({ changed, busy, onApply }: { changed: boolean; busy
  * `Insights.tsx` kept its own 14px-radius/12px-padding copy until this landed —
  * there is one card in the app now, and this is it.
  */
-export const settingsCard = "rounded-xl border border-border bg-card px-4 py-3.5";
+export const settingsCard = "rounded-xl border border-border bg-card p-4";
 
 /**
  * Each settings area is its own page. This is the page heading, sitting above that
@@ -53,7 +53,7 @@ export const settingsCard = "rounded-xl border border-border bg-card px-4 py-3.5
  */
 export function PageHeader({ title, description }: { title: string; description?: ReactNode }) {
   return (
-    <header className="mb-5">
+    <header className="mb-6">
       <h1 className="m-0 text-xl font-semibold">{title}</h1>
       {description && (
         <p className="mt-1.5 mb-0 max-w-[620px] text-base leading-[1.55] text-muted-foreground">
@@ -101,9 +101,9 @@ export function SettingsGroup({
   children: ReactNode;
 }) {
   return (
-    <section className={cn("mb-5", className)}>
+    <section className={cn("mb-8", className)}>
       {title && (
-        <h2 className="m-0 mb-2 flex items-center gap-2 text-lg font-semibold">
+        <h2 className="m-0 mb-3 flex items-center gap-2 text-lg font-semibold">
           {title}
           {aside}
         </h2>
@@ -144,13 +144,13 @@ export function SettingRow({
   children?: ReactNode;
 }) {
   return (
-    <div className={cn("px-4 py-2.5", indent && "pl-8", className)}>
-      <div className="flex min-h-7 items-center gap-4">
+    <div className={cn("px-4 py-3", indent && "pl-8", className)}>
+      <div className="flex min-h-7 items-center gap-6">
         <div className={cn("min-w-0 flex-1", disabled && "opacity-60")}>
           <label htmlFor={htmlFor} className="block text-base font-medium">
             {label}
           </label>
-          {hint && <div className="mt-0.5 text-sm text-muted-foreground">{hint}</div>}
+          {hint && <div className="mt-1 text-sm text-pretty text-muted-foreground">{hint}</div>}
         </div>
         {control && <div className="flex shrink-0 items-center gap-2">{control}</div>}
       </div>

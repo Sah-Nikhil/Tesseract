@@ -48,30 +48,30 @@ export default function DrawingReading({
   return (
     <section
       aria-label="What Tesseract read"
-      className="drawing-reading border-b border-border bg-card px-3 py-1.5 text-sm text-card-foreground"
+      className="drawing-reading border-b border-border bg-card px-4 py-2 text-sm text-card-foreground"
     >
       <button
         type="button"
         onClick={expandable ? toggle : undefined}
         aria-expanded={expandable ? open : undefined}
-        className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground"
+        className="inline-flex items-center gap-2 text-muted-foreground hover:text-foreground"
       >
-        {expandable && <Chevron size={13} />}
-        <ScanText size={13} />
+        {expandable && <Chevron size={16} />}
+        <ScanText size={16} />
         <span>What Tesseract read</span>
         {pending && <span>· Not read yet</span>}
         {!pending && failed && <span>· Couldn't read this drawing</span>}
       </button>
       {open && expandable && (
-        <div className="mt-1 flex max-h-[96px] flex-col gap-1 overflow-y-auto pl-[18px]">
+        <div className="mt-1.5 flex max-h-24 flex-col gap-1.5 overflow-y-auto pl-6">
           {tidy.kind === "parts" ? (
             <>
               {tidy.words.length > 0 && (
-                <ul className="flex flex-wrap gap-1" aria-label="Words found">
+                <ul className="flex flex-wrap gap-1.5" aria-label="Words found">
                   {tidy.words.map((w, i) => (
                     <li
                       key={`${i}-${w}`}
-                      className="rounded border border-border bg-muted px-1.5 py-px text-sm text-foreground"
+                      className="rounded border border-border bg-muted px-2 py-0.5 text-sm text-foreground"
                     >
                       {w}
                     </li>

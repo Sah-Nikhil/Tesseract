@@ -9,8 +9,8 @@
 .canvas-card-title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 10px 12px 8px;
+  gap: 0.5rem;
+  padding: 0.75rem 0.75rem 0.5rem;
   font-weight: var(--font-weight-medium);
   font-size: var(--text-base);
   line-height: 18px;
@@ -28,8 +28,8 @@
   object-fit: cover;
 }
 .canvas-card-empty {
-  margin: 0 12px 10px;
-  padding: 14px 0;
+  margin: 0 0.75rem 0.75rem;
+  padding: 0.875rem 0;
   border: 1px dashed var(--border);
   border-radius: calc(var(--radius) - 4px);
   text-align: center;
@@ -40,14 +40,14 @@
 .canvas-card-icons {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 12px 8px;
+  gap: 0.25rem;
+  padding: 0 0.75rem 0.5rem;
 }
 .canvas-card-chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 6px;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
   border-radius: 999px;
   background: var(--muted);
   font-size: var(--text-xs);
@@ -58,7 +58,7 @@
 .canvas-card-titles {
   list-style: none;
   margin: 0;
-  padding: 0 12px 8px;
+  padding: 0 0.75rem 0.5rem;
   font-size: var(--text-sm);
   color: var(--muted-foreground);
 }
@@ -78,13 +78,13 @@
   z-index: 5;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 0.125rem;
   max-width: 40%;
   background: var(--popover);
   border: 1px solid var(--border);
   border-radius: 10px;
   height: 36px;
-  padding: 0 3px;
+  padding: 0 0.1875rem;
   box-shadow: var(--shadow-md);
   font-size: var(--text-sm);
 }
@@ -96,7 +96,7 @@
   border: none;
   background: none;
   height: 28px;
-  padding: 0 7px;
+  padding: 0 0.5rem;
   border-radius: 7px;
   cursor: pointer;
   font-size: var(--text-sm);
@@ -115,7 +115,7 @@
 .canvas-crumbs button.crumb-current {
   color: var(--foreground);
   font-weight: var(--font-weight-medium);
-  padding: 0 7px;
+  padding: 0 0.5rem;
   white-space: nowrap;
   max-width: 200px;
   overflow: hidden;
@@ -135,7 +135,7 @@
 .board-toolbar-like {
   border: 1px solid var(--border);
   background: var(--popover);
-  padding: 6px 12px;
+  padding: 0.375rem 0.75rem;
   border-radius: 6px;
   cursor: pointer;
   font-size: var(--text-sm);
@@ -152,7 +152,7 @@
    ProseMirror instances on one canvas is a real perf question — see the v0.17
    plan's risk table. */
 .inline-note {
-  padding: 10px 12px;
+  padding: 0.625rem 0.75rem;
   min-height: 64px;
   font-size: var(--text-sm);
   line-height: 1.45;
@@ -166,7 +166,7 @@
   min-height: 44px;
 }
 .inline-note .ProseMirror p {
-  margin: 0 0 6px;
+  margin: 0 0 0.375rem;
 }
 .inline-note .ProseMirror ul[data-type="taskList"] {
   list-style: none;
@@ -176,7 +176,7 @@
 .inline-note .ProseMirror ul[data-type="taskList"] li {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: 0.375rem;
 }
 
 /* --- Todo card (D7) --- */
@@ -184,11 +184,11 @@
 .todo-card {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 12px;
+  gap: 0.5rem;
+  padding: 0.75rem;
 }
 .todo-card input[type="checkbox"] {
-  margin-top: 2px;
+  margin-top: 0.125rem;
   cursor: pointer;
   accent-color: var(--primary);
   flex-shrink: 0;

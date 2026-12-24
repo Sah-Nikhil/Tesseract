@@ -106,7 +106,7 @@ const triggerH7 = "data-[size=sm]:h-7 w-full rounded-lg py-0 [&>svg]:size-3.5!";
 // A list row that is itself a target: bleeds into the panel's padding so the
 // highlight reads as full-width, the way the reference sidebars do.
 const listRow =
-  "group/row -mx-2 flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/60";
+  "group/row -mx-2.5 flex items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors hover:bg-accent/60";
 
 function Section({
   title,
@@ -122,11 +122,11 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="space-y-2">
+    <section className="space-y-2.5">
       <div className="flex min-h-6 items-center gap-2">
         <h3 className="text-base font-medium">{title}</h3>
         {count !== undefined && count > 0 && (
-          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-xs font-medium text-muted-foreground tabular-nums">
+          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground tabular-nums">
             {count}
           </span>
         )}
@@ -141,7 +141,7 @@ function Section({
 // two dates' digits in the same columns, which is most of why it reads as a table.
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-3 py-2">
+    <div className="flex items-center justify-between gap-3 px-3 py-2.5">
       <span className="shrink-0 text-sm text-muted-foreground">{label}</span>
       <span className="min-w-0 truncate text-sm font-medium tabular-nums">{children}</span>
     </div>
@@ -244,7 +244,7 @@ function CommentSection({ object, onSaved }: { object: TesseractObject; onSaved:
           // empty rows under a one-line remark. Unsupported in WebKit (so macOS keeps
           // the fixed `rows` + resize handle) — a progressive enhancement, not a
           // dependency.
-          "field-sizing-content min-h-16 w-full resize-y rounded-lg px-2.5 py-2 font-sans",
+          "field-sizing-content min-h-16 w-full resize-y rounded-lg px-3 py-2 font-sans",
           "text-sm leading-relaxed placeholder:text-muted-foreground",
         )}
       />
@@ -379,7 +379,7 @@ function RelRow({
         title={direction === "out" ? "Outgoing" : "Incoming (backlink)"}
         className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"
       >
-        {direction === "out" ? <ArrowUpRight size={12} /> : <ArrowDownLeft size={12} />}
+        {direction === "out" ? <ArrowUpRight size={14} /> : <ArrowDownLeft size={14} />}
       </span>
       <div className="min-w-0 flex-1">
         <button
@@ -401,9 +401,9 @@ function RelRow({
             title="Change relationship type"
             aria-label="Relationship type"
             className={cn(
-              // `data-[size=sm]:h-4` and `[&>svg]:size-2.5!`, not `h-4`/`size-2.5` —
+              // `data-[size=sm]:h-4` and `[&>svg]:size-3!`, not `h-4`/`size-3` —
               // see triggerH7 for why the plain utilities are dropped.
-              "-ml-1 mt-px gap-0.5 rounded-sm px-1 py-0 data-[size=sm]:h-4.5 [&>svg]:size-2.5!",
+              "-ml-1 mt-0.5 gap-1 rounded-sm px-1 py-0 data-[size=sm]:h-4.5 [&>svg]:size-3!",
               "border-transparent bg-transparent text-sm text-muted-foreground shadow-none",
               "transition-colors group-hover/row:border-input hover:text-foreground",
               "dark:bg-transparent dark:hover:bg-transparent",
@@ -588,7 +588,7 @@ export default function Inspector({
           you retype a tag onto the wrong card. */}
       <header className="sticky top-0 z-10 flex items-start gap-2.5 border-b bg-background/95 px-4 py-3 backdrop-blur-sm">
         <span className="mt-px grid size-8 shrink-0 place-items-center rounded-lg border border-accent-border/60 bg-accent-subtle">
-          <TypeIcon type={object.type} size={15} color="var(--accent-text)" />
+          <TypeIcon type={object.type} size={16} color="var(--accent-text)" />
         </span>
         <div className="min-w-0 flex-1">
           {/* Keyed by id: <AnimatedInspector> reuses one mounted Inspector across
@@ -613,7 +613,7 @@ export default function Inspector({
         </Button>
       </header>
 
-      <div className="flex flex-col gap-5 px-4 pt-4 pb-6">
+      <div className="flex flex-col gap-6 px-4 pt-4 pb-8">
         {/* v0.20.5: first, because it explains behaviour the rest of the panel would
             otherwise make look like a mystery — an Object whose embedding failed is
             invisible to Sync entirely (it INNER JOINs object_embeddings_text), so it
@@ -621,10 +621,10 @@ export default function Inspector({
             here. Absent for the overwhelming majority of Objects. */}
         {!!failedJobs.data?.length && (
           <div className={cn(panelCard, "border-warn/40 bg-warn/5 p-3")}>
-            <div className="flex items-center gap-1.5 text-sm font-medium text-warn">
-              <TriangleAlert size={13} /> Background work failed
+            <div className="flex items-center gap-2 text-sm font-medium text-warn">
+              <TriangleAlert size={16} /> Background work failed
             </div>
-            <ul className="m-0 mt-1.5 list-none space-y-1.5 p-0">
+            <ul className="m-0 mt-2 list-none space-y-2 p-0">
               {failedJobs.data.map((j) => (
                 <li key={j.id} className="text-sm leading-[1.45]">
                   <span className="text-muted-foreground">{jobLabel(j.jobType)}: </span>
@@ -632,7 +632,7 @@ export default function Inspector({
                 </li>
               ))}
             </ul>
-            <p className="m-0 mt-1.5 text-sm text-muted-foreground/80">
+            <p className="m-0 mt-2 text-sm text-muted-foreground/80">
               Insights → Background work can retry these.
             </p>
           </div>
@@ -644,8 +644,8 @@ export default function Inspector({
         <div className={cn(panelCard, "divide-y")}>
           <DetailRow label="Created">{fmtDate(object.createdAt)}</DetailRow>
           <DetailRow label="Modified">{fmtDate(object.modifiedAt)}</DetailRow>
-          <div className="flex items-start justify-between gap-3 px-3 py-2.5">
-            <div className="min-w-0 space-y-0.5">
+          <div className="flex items-start justify-between gap-3 px-3 py-3">
+            <div className="min-w-0 space-y-1">
               <div className="text-base font-medium">Pinning</div>
               <p className="text-sm leading-[1.45] text-muted-foreground/80">
                 {pinExplainer}
@@ -687,11 +687,11 @@ export default function Inspector({
 
         <Section title="Tags" count={tags.length}>
           {tags.length > 0 && (
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1.5">
               {tags.map((t) => (
                 <span
                   key={t.id}
-                  className="group/tag inline-flex items-center gap-1 rounded-md border border-accent-border/60 bg-accent-subtle py-0.5 pr-1 pl-2 text-xs font-medium text-accent-text"
+                  className="group/tag inline-flex items-center h-6 gap-1 rounded-md border border-accent-border/60 bg-accent-subtle pr-1 pl-2 text-xs font-medium text-accent-text"
                 >
                   {t.name}
                   <button
@@ -709,19 +709,19 @@ export default function Inspector({
                     // a pill can't hide it. Muted → full on pill hover, so it stays
                     // legible as a target without reading as a row of ✕s.
                     className={cn(
-                      "grid size-3.5 place-items-center rounded-full text-accent-text/50 outline-none",
+                      "grid size-4 place-items-center rounded-full text-accent-text/50 outline-none",
                       "transition-colors group-hover/tag:text-accent-text/80",
                       "hover:bg-accent-border/60 hover:text-accent-text!",
                       "focus-visible:ring-[3px] focus-visible:ring-ring/50",
                     )}
                   >
-                    <X size={10} />
+                    <X size={12} />
                   </button>
                 </span>
               ))}
             </div>
           )}
-          <div className="flex gap-1.5">
+          <div className="flex gap-2">
             <Input
               value={tagInput}
               onChange={(e) => setTagInput(e.target.value)}
@@ -755,7 +755,7 @@ export default function Inspector({
           {/* The picker opens under its own section heading rather than at the bottom
               of the panel, so the verb and its result are in the same place. */}
           {linking && (
-            <div className={cn(panelCard, "space-y-1.5 p-2 shadow-md")}>
+            <div className={cn(panelCard, "space-y-2 p-2 shadow-md")}>
               <Input
                 autoFocus
                 value={linkQuery}
@@ -783,9 +783,9 @@ export default function Inspector({
                       });
                       closeLinker();
                     }}
-                    className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-accent"
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent"
                   >
-                    <TypeIcon type={o.type} size={13} />
+                    <TypeIcon type={o.type} size={16} />
                     <span className="min-w-0 flex-1 truncate text-sm">{objectLabel(o)}</span>
                     <span className="shrink-0 text-sm text-muted-foreground capitalize">
                       {o.type.replace(/_/g, " ")}
@@ -793,7 +793,7 @@ export default function Inspector({
                   </button>
                 ))}
                 {linkResults.length === 0 && (
-                  <div className={cn(emptyNote, "px-1.5 py-1.5")}>
+                  <div className={cn(emptyNote, "px-2 py-1.5")}>
                     {linkQuery ? "No matches." : "Type to search."}
                   </div>
                 )}

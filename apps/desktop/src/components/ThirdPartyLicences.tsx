@@ -65,7 +65,7 @@ export default function ThirdPartyLicences({ onBack }: { onBack: () => void }) {
         description="These components keep their own licences. OR means a choice of licence; AND means both apply."
       />
 
-      <div className="mb-3 flex items-center gap-3">
+      <div className="mb-4 flex items-center gap-3">
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -134,20 +134,20 @@ function LicenceRow({
         onClick={onToggle}
         title={c.licenceName ?? "No licence declared"}
         className={cn(
-          "flex w-full cursor-pointer items-center gap-2.5 border-none px-4 py-2 text-left focus-visible:outline-none",
+          "flex w-full cursor-pointer items-center gap-2.5 border-none px-4 py-2.5 text-left focus-visible:outline-none",
           open
             ? "bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             : "bg-transparent hover:bg-accent focus-visible:bg-accent",
         )}
       >
         <ChevronRight
-          size={14}
+          size={16}
           aria-hidden
           className={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
         />
         <span className="min-w-0 truncate text-base text-foreground">{c.name}</span>
         <span className="shrink-0 font-mono text-sm text-muted-foreground tabular-nums">{c.version}</span>
-        <span className="shrink-0 rounded-sm border border-border px-1.5 py-px text-xs text-muted-foreground">
+        <span className="shrink-0 rounded-sm border border-border px-2 py-0.5 text-xs text-muted-foreground">
           {KIND_LABEL[c.kind]}
         </span>
         <span className="min-w-0 flex-1 truncate text-right font-mono text-sm text-muted-foreground">
@@ -156,7 +156,7 @@ function LicenceRow({
       </button>
 
       {open && (
-        <div id={panel} className="flex flex-col gap-3 px-4 pt-2 pb-3.5 pl-10">
+        <div id={panel} className="flex flex-col gap-3 px-4 pt-2 pb-4 pl-10.5">
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
             <dt className="text-muted-foreground">Licence</dt>
             <dd className="m-0 select-text text-foreground">{c.licenceName ?? "None declared by the package"}</dd>

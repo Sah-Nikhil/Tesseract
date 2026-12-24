@@ -628,7 +628,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inboxId, route.kind]);
 
-  if (vault.isLoading) return <p style={{ padding: 16 }}>Loading…</p>;
+  if (vault.isLoading) return <p className="p-4">Loading…</p>;
   if (!vault.data) return <FirstRun />;
 
   // The drawing editor is a full-screen surface (no rail). v0.17: Back now pops the
@@ -756,7 +756,7 @@ export default function App() {
                 lineHeight: "14px",
                 minWidth: 14,
                 height: 14,
-                padding: "0 3px",
+                padding: "0 0.1875rem",
                 boxShadow: "0 0 0 1.5px var(--background)",
                 textAlign: "center",
               }}

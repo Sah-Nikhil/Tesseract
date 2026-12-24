@@ -88,7 +88,7 @@ export function AiSetupRow({ status, disabled }: { status: AiSetupStatus; disabl
       control={
         complete ? (
           <span className="inline-flex items-center gap-1 text-sm text-success">
-            <Check size={13} /> Installed
+            <Check size={16} /> Installed
           </span>
         ) : running ? (
           <Button
@@ -112,7 +112,7 @@ export function AiSetupRow({ status, disabled }: { status: AiSetupStatus; disabl
         )
       }
     >
-      {running && <Progress value={pct ?? 0} className="mt-2.5" aria-label="AI setup progress" />}
+      {running && <Progress value={pct ?? 0} className="mt-3" aria-label="AI setup progress" />}
     </SettingRow>
   );
 }

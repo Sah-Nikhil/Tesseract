@@ -71,9 +71,9 @@ export function BackgroundWorkPill({ onOpenInsights }: { onOpenInsights: () => v
       {/* The glyph follows the failure, not the count: amber warning whenever anything
           is broken, checklist otherwise. Never a spinner — see the header. */}
       {broken ? (
-        <AlertTriangle size={14} strokeWidth={1.9} style={{ color: "var(--warn)" }} />
+        <AlertTriangle size={16} strokeWidth={1.9} style={{ color: "var(--warn)" }} />
       ) : (
-        <ListChecks size={14} strokeWidth={1.9} />
+        <ListChecks size={16} strokeWidth={1.9} />
       )}
       {/* Amber only on what failed: three jobs in progress aren't a warning. */}
       <span className="board-pill-label">

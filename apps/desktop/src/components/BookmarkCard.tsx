@@ -51,7 +51,7 @@ export default function BookmarkCard({ object: o }: { object: CanvasObject }) {
           alt=""
         />
       )}
-      <div className="px-3 py-2.5">
+      <div className="px-3 pt-3 pb-1.5">
         {/* `wrap-anywhere`: a long un-spaced URL is this card's pre-preview state and
             must not push the fixed-width card open. */}
         <div className="line-clamp-2 text-base leading-[18px] font-medium tracking-[-0.003em] wrap-anywhere">

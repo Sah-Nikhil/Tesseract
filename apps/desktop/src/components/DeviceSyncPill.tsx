@@ -71,7 +71,7 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
           aria-label={`Phone sync: ${state.label}`}
         >
           <Smartphone
-            size={14}
+            size={16}
             strokeWidth={1.9}
             className={cn("device-pill-glyph", state.pulse && "device-pill-glyph-pulse")}
             style={{ color: `var(--${state.tone})` }}
@@ -141,20 +141,20 @@ function DeviceDetail({ device, now }: { device: api.Device; now: number }) {
         <span className="truncate text-base">{device.name}</span>
         <span className="shrink-0 text-sm text-muted-foreground">{device.platform}</span>
       </div>
-      <div className="mt-0.5 text-sm text-muted-foreground">
+      <div className="mt-1 text-sm text-muted-foreground">
         {linkPhrase(link, device, now)}
         {device.connected ? " · connected" : ""}
       </div>
 
       {/* v0.37.1 round 10 (ADR-0059): which device to update, in full. */}
       {link === "paused" && (
-        <div className="mt-2 rounded-md border border-warn/30 bg-warn/10 px-2.5 py-2">
+        <div className="mt-3 rounded-md border border-warn/30 bg-warn/10 px-2.5 py-2">
           <p className="text-sm break-words text-foreground select-text">{device.lastSyncStatus}</p>
         </div>
       )}
 
       {link === "failed" && (
-        <div className="mt-2 rounded-md bg-danger-subtle px-2.5 py-2">
+        <div className="mt-3 rounded-md bg-danger-subtle px-2.5 py-2">
           <div className="text-sm font-medium text-destructive">
             Last error
           </div>
@@ -166,7 +166,7 @@ function DeviceDetail({ device, now }: { device: api.Device; now: number }) {
         </div>
       )}
 
-      <div className="mt-2 flex items-center gap-2">
+      <div className="mt-3 flex items-center gap-2.5">
         <Button
           variant="outline"
           size="xs"
@@ -185,7 +185,7 @@ function DeviceDetail({ device, now }: { device: api.Device; now: number }) {
       {/* `lastSeenAt` is throttled to one write a minute, so it is shown as a
           relative age and never as a precise time — the schema's own header says so.
           It is the weaker signal here and stays last, under the phone's own account. */}
-      <div className="mt-2 text-sm text-muted-foreground">
+      <div className="mt-3 text-sm text-muted-foreground">
         Paired {fmtWhen(device.createdAt)} · last request{" "}
         {device.lastSeenAt === null ? "never" : formatAgo(device.lastSeenAt, now)}
       </div>

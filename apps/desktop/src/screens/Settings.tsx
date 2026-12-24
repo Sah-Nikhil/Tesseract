@@ -191,7 +191,7 @@ function ModelRow({
   };
 
   return (
-    <div className="px-4 py-2.5 text-base">
+    <div className="px-4 py-3 text-base">
       <div className="flex items-center gap-2.5">
         <span className="min-w-0 flex-1">
           {model.label}
@@ -239,7 +239,7 @@ function ModelRow({
       {downloading && (
         <div className="mt-2">
           <ProgressBar pct={pct} />
-          <div className="mt-1 truncate text-xs text-muted-foreground">
+          <div className="mt-1.5 truncate text-xs text-muted-foreground">
             {progress?.file}
             {progress && progress.total > 0
               ? ` — ${fmtMb(progress.downloaded / (1024 * 1024))} / ${fmtMb(progress.total / (1024 * 1024))}`
@@ -732,7 +732,7 @@ function ModelsSection() {
           destructive alert. The transcription engine below is deliberately not:
           it missing means one optional feature is unavailable. */}
       {serverMissing && (
-        <div className={cn(settingsCard, "mb-6 border-destructive bg-danger-subtle text-base")}>
+        <div className={cn(settingsCard, "mb-8 border-destructive bg-danger-subtle text-base")}>
           <div className="flex items-center gap-2.5">
             <TriangleAlert size={15} className="shrink-0 text-destructive" />
             <span className="flex-1">The AI engine isn't installed. Nothing below runs without it.</span>
@@ -845,8 +845,8 @@ function ModelsSection() {
       <SettingsGroup title="Voice memos">
         {speech.data && (
           <SettingRow label="Languages you speak">
-            <LanguagePicker className="mt-1.5" chosen={speech.data.languages} onChange={(l) => void setLanguages(l)} />
-            <p className="mt-2 mb-1 text-sm text-muted-foreground">{speechModelsLine(speech.data.models)}</p>
+            <LanguagePicker className="mt-2" chosen={speech.data.languages} onChange={(l) => void setLanguages(l)} />
+            <p className="mt-3 mb-1 text-sm text-muted-foreground">{speechModelsLine(speech.data.models)}</p>
           </SettingRow>
         )}
         {speech.data?.models.map((m) => {
@@ -1055,7 +1055,7 @@ function TailscaleRow({ tsAddr, checking }: { tsAddr: string | null; checking: b
       }
     >
       {!connected && open && (
-        <ol className="m-0 mt-3 flex list-none flex-col gap-2.5 p-0 text-base">
+        <ol className="m-0 mt-4 flex list-none flex-col gap-3 p-0 text-base">
           {[
             {
               text: "Install Tailscale on this computer and sign in.",
@@ -1067,7 +1067,7 @@ function TailscaleRow({ tsAddr, checking }: { tsAddr: string | null; checking: b
             },
           ].map((s, i) => (
             <li key={s.text} className="flex items-center gap-2.5">
-              <span className="grid size-[22px] shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold">
+              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold">
                 {i + 1}
               </span>
               <span className="flex-1">{s.text}</span>
@@ -1160,7 +1160,7 @@ function DeviceRow({
   };
 
   return (
-    <div className={cn("group/row flex items-center gap-3 py-2.5", divider && "border-b border-border")}>
+    <div className={cn("group/row flex items-center gap-3 py-3", divider && "border-b border-border")}>
       {/* v0.27: the same glyph, in the same colour, as the Inbox pill's — the two
           surfaces answer one question and must not answer it differently.
           Disconnected rows stay grey: the state below is history, not a link. */}
@@ -1203,7 +1203,7 @@ function DeviceRow({
         </div>
       </div>
       {!revoked && !editing && (
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           {/* Rename stays hover-only, exactly as before (the user asked to keep it).
               Disconnect is always visible (v0.30.3 D5): a control that appears only
               on hover is one most people never find, and this is the one they come
@@ -1525,7 +1525,7 @@ function PhoneSyncSection() {
               }
             >
               {pairing && (
-                <div className="mt-3 flex flex-wrap items-start gap-5">
+                <div className="mt-4 flex flex-wrap items-start gap-6">
                   <div
                     className="size-[180px] shrink-0 overflow-hidden rounded-lg border border-border"
                     // qrcode renders the SVG at a fixed 240px (min_dimensions); force it
@@ -1537,7 +1537,7 @@ function PhoneSyncSection() {
                   />
                   <div className="min-w-[220px] flex-1 text-sm">
                     <div className="text-base font-medium">Expires in {fmtCountdown(secondsLeft)}</div>
-                    <div className="mt-0.5 text-muted-foreground">Scan it with the Tesseract phone app.</div>
+                    <div className="mt-1 text-muted-foreground">Scan it with the Tesseract phone app.</div>
                     <details className="mt-3">
                       <summary className="cursor-pointer text-muted-foreground select-none">
                         Connection details
@@ -2002,7 +2002,7 @@ export default function Settings({
   return (
     <div className="flex h-screen min-w-0">
       {/* Settings-local sidebar — distinct from the app's icon rail. */}
-      <nav className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border px-2 pt-[32px] pb-4">
+      <nav className="flex w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border px-2 pt-8 pb-4">
         <h2 className="mx-2.5 mt-0 mb-2 text-sm font-medium text-muted-foreground">
           Settings
         </h2>
@@ -2017,13 +2017,13 @@ export default function Settings({
               // `style.background` directly; `hover:` on the inactive branch is the
               // same effect without React holding the mouse state.
               className={cn(
-                "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md border-none px-2.5 text-left text-base transition-colors duration-100",
+                "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border-none px-2.5 text-left text-base transition-colors duration-100",
                 isActive
                   ? "bg-accent-subtle font-medium text-foreground"
                   : "bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
-              <Icon size={15} />
+              <Icon size={16} className="shrink-0" />
               {n.label}
             </button>
           );
@@ -2034,7 +2034,7 @@ export default function Settings({
           centred in the pane (mx-auto), so a wide window doesn't leave it hugging
           the sidebar with empty space on the right. */}
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <main className="mx-auto max-w-[760px] px-10 pt-7 pb-16">
+        <main className="mx-auto max-w-192 px-6 pt-7 pb-12">
           {active.render()}
         </main>
       </div>
@@ -2058,7 +2058,7 @@ function LearnedSpellingsRow() {
   const rows = spellings.data ?? [];
   return (
     <SettingRow label={LEARNED_SPELLINGS_LABEL} hint={LEARNED_SPELLINGS_HINT}>
-      <div className="mt-2 flex flex-col gap-1" data-testid="learned-spellings">
+      <div className="mt-3 flex flex-col gap-2" data-testid="learned-spellings">
         {rows.length === 0 ? (
           <div className="text-sm text-muted-foreground">{LEARNED_SPELLINGS_EMPTY}</div>
         ) : (

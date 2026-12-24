@@ -94,7 +94,7 @@ export function RetagDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           </DialogDescription>
         </DialogHeader>
 
-        <RadioGroup value={kind} onValueChange={(v) => setKind(v as Kind)} aria-label="What to re-tag" className="gap-2.5 py-1">
+        <RadioGroup value={kind} onValueChange={(v) => setKind(v as Kind)} aria-label="What to re-tag" className="gap-2">
           <label className="flex h-8 items-center gap-2.5 text-base">
             <RadioGroupItem value="everything" aria-label="Everything" />
             Everything

@@ -62,7 +62,7 @@ function MultiSelect<T extends string>({
               {selected.length}
             </Badge>
           )}
-          <ChevronDown className="ml-0.5 size-3.5 opacity-60" />
+          <ChevronDown className="size-3.5 opacity-60" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-56 p-0">
@@ -133,7 +133,7 @@ function DateRangeFilter({
           )}
         >
           {label}
-          <ChevronDown className="ml-0.5 size-3.5 opacity-60" />
+          <ChevronDown className="size-3.5 opacity-60" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto p-0">
@@ -207,7 +207,7 @@ export default function FilterBar({
           onClick={() => onChange({})}
         >
           Clear
-          <X className="size-3.5" />
+          <X />
         </Button>
       )}
     </div>

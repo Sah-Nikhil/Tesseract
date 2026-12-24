@@ -187,7 +187,7 @@
 .ProseMirror th,
 .ProseMirror td {
   border: 1px solid var(--editor-rule);
-  padding: 6px 8px;
+  padding: 0.375rem 0.5rem;
   vertical-align: top;
 }
 .ProseMirror th {
@@ -222,12 +222,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 0.125rem;
   /* The same capsule as the canvas toolbar, so the two read as one family. */
   width: fit-content;
   max-width: 100%;
-  padding: 3px;
-  margin-bottom: 8px;
+  padding: 0.1875rem;
+  margin-bottom: 0.5rem;
   position: sticky;
   top: 0;
   background: var(--popover);
@@ -242,7 +242,7 @@
   align-self: stretch;
   width: 1px;
   background: var(--border);
-  margin: 5px 4px;
+  margin: 0.3125rem 0.25rem;
 }
 
 /* v0.36: the open note reloaded with the phone's text — the changed text glows briefly

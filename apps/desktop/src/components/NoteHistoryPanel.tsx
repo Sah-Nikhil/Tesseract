@@ -34,7 +34,7 @@ function SourceBadge({ source, isDraft }: { source: ObjectVersionSummary["source
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-xs leading-[16px]",
+        "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-px text-xs leading-[16px]",
         source === "restore"
           ? "border-transparent bg-accent-subtle text-accent-text"
           : "border-border text-muted-foreground",
@@ -67,7 +67,7 @@ export function NoteHistoryPanel({
       aria-label="Version history"
       className="flex h-screen w-80 shrink-0 flex-col overflow-hidden border-l bg-background"
     >
-      <header className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
+      <header className="flex items-center h-12 shrink-0 justify-between gap-2 border-b px-4">
         <span className="flex items-center gap-2 text-base font-medium">
           <History className="size-4 text-muted-foreground" aria-hidden />
           Version history
@@ -145,8 +145,8 @@ export function NoteVersionPreview({
   const v = version.data;
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5">
         <span className="flex min-w-0 items-center gap-2 text-sm">
           <History className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           {v ? (
@@ -160,7 +160,7 @@ export function NoteVersionPreview({
             <span className="text-muted-foreground">Loading version…</span>
           )}
         </span>
-        <span className="flex shrink-0 gap-1.5">
+        <span className="flex shrink-0 gap-2">
           <Button variant="outline" size="sm" onClick={onBack} disabled={restoring}>
             Back to current
           </Button>

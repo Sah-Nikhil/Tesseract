@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Trash2, Undo2 } from "lucide-react";
 import type { TesseractObject } from "@tesseract/shared";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { invalidateObjectViews, usePurgeObjectNow, useRestoreObject, useTrash } from "../lib/queries";
 import * as api from "../lib/api";
 import { summarize } from "../lib/tiptap";
@@ -112,10 +113,10 @@ export default function Trash() {
           overflow: "hidden",
         }}
       >
-        <div style={{ padding: "14px 16px 10px" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <h2 style={{ fontSize: "var(--text-xl)", fontWeight: "var(--font-weight-semibold)", margin: 0, display: "flex", alignItems: "center", gap: 7 }}>
-              <Trash2 size={15} /> Trash
+        <div style={{ padding: "1rem 1rem 0.75rem" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+            <h2 style={{ fontSize: "var(--text-xl)", fontWeight: "var(--font-weight-semibold)", margin: 0, display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <Trash2 size={18} /> Trash
             </h2>
             {items.length > 0 && (
               <Button
@@ -130,13 +131,13 @@ export default function Trash() {
               </Button>
             )}
           </div>
-          <p style={{ fontSize: "var(--text-base)", color: "var(--muted-foreground)", margin: "4px 0 0" }}>
+          <p style={{ fontSize: "var(--text-base)", color: "var(--muted-foreground)", margin: "0.25rem 0 0" }}>
             Deleted items stay here for {TRASH_RETENTION_DAYS} days.
           </p>
         </div>
-        <div style={{ flex: 1, overflowY: "auto" }}>
+        <div className="flex-1 overflow-y-auto px-1.5 pb-2">
           {items.length === 0 && (
-            <p style={{ padding: "8px 16px", color: "var(--muted-foreground)", fontSize: "var(--text-base)" }}>Trash is empty.</p>
+            <p style={{ padding: "0.5rem 0.625rem", color: "var(--muted-foreground)", fontSize: "var(--text-base)" }}>Trash is empty.</p>
           )}
           {items.map((o) => (
             // v0.17: a trashed Custom Canvas took its children with it, and
@@ -145,14 +146,10 @@ export default function Trash() {
             <div key={o.id}>
             <div
               onClick={() => setSelectedId(o.id)}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "8px 12px",
-                cursor: "pointer",
-                background: selectedId === o.id ? "var(--accent-subtle)" : "transparent",
-              }}
+              className={cn(
+                "flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2",
+                selectedId === o.id && "bg-accent-subtle",
+              )}
             >
               <span style={{ color: "var(--muted-foreground)", display: "inline-flex" }}>
                 <TypeIcon type={o.type} />
@@ -170,11 +167,11 @@ export default function Trash() {
                 >
                   {titleFor(o)}
                 </div>
-                <div style={{ fontSize: "var(--text-sm)", lineHeight: "var(--text-sm--line-height)", color: "var(--muted-foreground)" }}>
+                <div className="mt-0.5 text-sm text-muted-foreground">
                   Deleted {shortDate(o.deletedAt ?? 0)} · {daysRemainingLabel(o.deletedAt ?? 0)}
                 </div>
               </div>
-              <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+              <div style={{ display: "flex", gap: "0.125rem", flexShrink: 0 }}>
                 <Button
                   variant="ghost"
                   size="icon-xs"
@@ -207,20 +204,20 @@ export default function Trash() {
         </div>
       </aside>
 
-      <main style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 24 }}>
+      <main style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: "1.75rem 1.5rem 3rem" }}>
         {selected ? (
           <div style={{ maxWidth: 640 }}>
-            <div style={{ fontSize: "var(--text-xl)", fontWeight: "var(--font-weight-semibold)", display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ fontSize: "var(--text-xl)", fontWeight: "var(--font-weight-semibold)", display: "flex", alignItems: "center", gap: "0.5rem" }}>
               <TypeIcon type={selected.type} size={18} color="var(--foreground)" /> {titleFor(selected)}
             </div>
-            <div style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)", margin: "6px 0 16px" }}>
+            <div style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)", margin: "0.375rem 0 1.25rem" }}>
               {objectTypeLabel(selected.type)} · Created {fmtDate(selected.createdAt)} · Deleted{" "}
               {fmtDate(selected.deletedAt ?? 0)} · {daysRemainingLabel(selected.deletedAt ?? 0)}
             </div>
             {snippetFor(selected) && (
               <p style={{ whiteSpace: "pre-wrap", fontSize: "var(--text-base)", lineHeight: 1.5 }}>{snippetFor(selected)}</p>
             )}
-            <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+            <div style={{ display: "flex", gap: "0.5rem", marginTop: "1.25rem" }}>
               <Button variant="outline" size="sm" onClick={() => doRestore(selected)}>
                 <Undo2 /> Restore
               </Button>
@@ -233,7 +230,7 @@ export default function Trash() {
                 <Trash2 /> Delete now
               </Button>
             </div>
-            <p style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)", marginTop: 16 }}>
+            <p style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)", marginTop: "1.25rem" }}>
               Read-only preview — restore to edit.
             </p>
           </div>

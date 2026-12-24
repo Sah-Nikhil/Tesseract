@@ -150,7 +150,7 @@ export default function AudioPlayer({
   const cycleSpeed = () => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
 
   return (
-    <div className="flex w-full flex-col gap-1.5">
+    <div className="flex w-full flex-col gap-2">
       <audio
         ref={ref}
         src={convertFileSrc(filePath)}
@@ -180,7 +180,7 @@ export default function AudioPlayer({
 
       {failed ? (
         <div className="flex items-center gap-2 py-0.5 text-sm text-warn">
-          <AlertTriangle size={14} className="shrink-0" /> Couldn&apos;t play this file
+          <AlertTriangle size={16} className="shrink-0" /> Couldn&apos;t play this file
         </div>
       ) : (
       <>
@@ -211,7 +211,7 @@ export default function AudioPlayer({
           onClick={toggle}
           title={playing ? "Pause" : "Play"}
         >
-          {playing ? <Pause size={15} /> : <Play size={15} />}
+          {playing ? <Pause size={16} /> : <Play size={16} />}
         </button>
         <button
           className={cn(apBtn, apBtnHover)}
@@ -224,7 +224,7 @@ export default function AudioPlayer({
 
         {/* flex-1 absorbs the slack, so the transport doesn't reflow as the digits
             change width; tabular-nums stops the digits themselves jittering. */}
-        <span className="ml-1.5 flex-1 truncate text-sm tabular-nums text-muted-foreground">
+        <span className="ml-2 flex-1 truncate text-sm tabular-nums text-muted-foreground">
           {formatDuration(positionMs) ?? "0:00"}
           {totalMs != null && ` / ${formatDuration(totalMs)}`}
         </span>

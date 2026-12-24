@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useNarrow } from "../lib/useNarrow";
 import { toast } from "sonner";
 import { ArrowLeft, Copy, Ear, PanelRight, Pencil, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -107,6 +108,10 @@ export default function MemoView({
   const setView = useSetTranscriptView();
   // v0.31.31 (ADR-0054): the player a tapped line drives, and where it is.
   const player = useRef<AudioPlayerHandle>(null);
+  // v0.40: with the Inspector open in a small window, the title keeps the header and the
+  // date leaves it: the Inspector beside it shows the date.
+  const mainRef = useRef<HTMLElement>(null);
+  const headerNarrow = useNarrow(mainRef, 560);
   const [positionMs, setPositionMs] = useState(0);
   // No line is lit until something has played or a line was clicked.
   const [heard, setHeard] = useState(false);
@@ -127,7 +132,7 @@ export default function MemoView({
 
   if (!memo) {
     return (
-      <div style={{ padding: 16, color: "var(--muted-foreground)" }}>
+      <div style={{ padding: "1rem", color: "var(--muted-foreground)" }}>
         {objectQ.isLoading ? "Loading memo…" : "This memo no longer exists."}
       </div>
     );
@@ -137,10 +142,10 @@ export default function MemoView({
   // screen, or follow a stale route after a purge. Same guard CustomCanvas keeps.
   if (memo.type !== "voice_memo") {
     return (
-      <div style={{ padding: 16, color: "var(--muted-foreground)" }}>
+      <div style={{ padding: "1rem", color: "var(--muted-foreground)" }}>
         This Object is not a voice memo.
         <div>
-          <Button variant="outline" size="sm" onClick={onBack} style={{ marginTop: 8 }}>
+          <Button variant="outline" size="sm" onClick={onBack} className="mt-2">
             <ArrowLeft /> Back
           </Button>
         </div>
@@ -225,24 +230,27 @@ export default function MemoView({
 
   return (
     <div style={{ display: "flex", height: "100vh" }}>
-      <main style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      <main ref={mainRef} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
         <header
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 10,
-            padding: "8px 16px",
+            gap: "0.625rem",
+            height: "3rem",
+            flexShrink: 0,
+            padding: "0 1rem",
             borderBottom: "1px solid var(--border)",
           }}
         >
           <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={onBack} title="Back">
             <ArrowLeft /> Back
           </Button>
-          <TypeIcon type="voice_memo" size={15} color="var(--accent-text)" />
+          <TypeIcon type="voice_memo" size={16} color="var(--accent-text)" />
           <strong
             style={{
               fontSize: "var(--text-lg)",
               fontWeight: "var(--font-weight-medium)",
+              minWidth: 0,
               overflow: "hidden",
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
@@ -250,7 +258,7 @@ export default function MemoView({
           >
             {title}
           </strong>
-          <span style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)", whiteSpace: "nowrap" }}>
+          {!headerNarrow && <span className="text-sm whitespace-nowrap text-muted-foreground">
             {duration && `${duration} · `}
             {new Date(memo.createdAt).toLocaleString(undefined, {
               month: "short",
@@ -259,7 +267,7 @@ export default function MemoView({
               hour: "numeric",
               minute: "2-digit",
             })}
-          </span>
+          </span>}
           <Button
             variant="ghost"
             size="icon-sm"
@@ -267,8 +275,8 @@ export default function MemoView({
             aria-pressed={inspectorOpen}
             style={
               inspectorOpen
-                ? { marginLeft: "auto", color: "var(--accent-text)", background: "var(--accent-subtle)" }
-                : { marginLeft: "auto", color: "var(--muted-foreground)" }
+                ? { flexShrink: 0, marginLeft: "auto", color: "var(--accent-text)", background: "var(--accent-subtle)" }
+                : { flexShrink: 0, marginLeft: "auto", color: "var(--muted-foreground)" }
             }
             onClick={() => {
               setInspectorId(memo.id);
@@ -279,14 +287,14 @@ export default function MemoView({
           </Button>
         </header>
 
-        <div style={{ flex: 1, overflowY: "auto", padding: "28px 24px" }}>
-          <div style={{ maxWidth: 720, margin: "0 auto", display: "flex", flexDirection: "column", gap: 22 }}>
+        <div style={{ flex: 1, overflowY: "auto", padding: "1.75rem 1.5rem 3rem" }}>
+          <div style={{ maxWidth: 720, margin: "0 auto", display: "flex", flexDirection: "column", gap: "1.5rem" }}>
             <div
               style={{
                 border: "1px solid var(--border)",
                 borderRadius: "var(--radius)",
                 background: "var(--card)",
-                padding: 12,
+                padding: "1rem",
               }}
             >
               {audio ? (
@@ -313,7 +321,7 @@ export default function MemoView({
                 own block rather than being prepended to it. */}
             {memo.aiSummary && (
               <div>
-                <div className="section-label" style={{ marginBottom: 6 }}>
+                <div className="section-label" style={{ marginBottom: "0.5rem" }}>
                   Summary
                 </div>
                 <div style={{ fontSize: "var(--text-base)", lineHeight: 1.6 }}>
@@ -328,10 +336,10 @@ export default function MemoView({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  marginBottom: 6,
+                  marginBottom: "0.5rem",
                 }}
               >
-                <span style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                <span style={{ display: "flex", alignItems: "baseline", gap: "0.5rem" }}>
                   <span className="section-label">Transcript</span>
                   {/* v0.37 (ADR-0058, 2026-12-08): the phone's engine stopped early. No title
                       or summary is made from these words until it is transcribed again or
@@ -354,7 +362,7 @@ export default function MemoView({
                   )}
                 </span>
                 {editing ? (
-                  <span style={{ display: "flex", gap: 6 }}>
+                  <span style={{ display: "flex", gap: "0.5rem" }}>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -369,7 +377,7 @@ export default function MemoView({
                   </span>
                 ) : (
                   transcript && (
-                    <span style={{ display: "flex", gap: 6 }}>
+                    <span style={{ display: "flex", gap: "0.5rem" }}>
                       {memo.transcriptBy === "mobile_partial" && (
                         <Button
                           variant="ghost"
@@ -467,7 +475,7 @@ export default function MemoView({
               ) : paragraphs.length > 0 ? (
                 <div ref={transcriptRef} style={{ fontSize: "var(--text-base)", lineHeight: 1.7 }}>
                   {paragraphs.map((p, i) => (
-                    <p key={i} style={{ margin: "0 0 12px" }}>
+                    <p key={i} style={{ margin: "0 0 0.75rem" }}>
                       <Marked text={p} terms={highlight} />
                     </p>
                   ))}
@@ -479,7 +487,7 @@ export default function MemoView({
                 </div>
               )}
               {wrongScript && !editing && (
-                <p className="mt-1 flex items-center gap-2 text-base text-muted-foreground" data-testid="memo-wrong-script">
+                <p className="mt-2 flex items-center gap-2 text-base text-muted-foreground" data-testid="memo-wrong-script">
                   <span>{wrongScript}</span>
                   <Button
                     variant="ghost"
@@ -497,7 +505,7 @@ export default function MemoView({
                 </p>
               )}
               {asks.map((a) => (
-                <p key={a.word} className="mt-1 flex items-center gap-2 text-base" data-testid="memo-spelling-ask">
+                <p key={a.word} className="mt-2 flex items-center gap-2 text-base" data-testid="memo-spelling-ask">
                   <span>{spellingQuestion(a.word, a.latin)}</span>
                   <Button size="sm" disabled={answering} onClick={() => void answerAsk(a, true)}>
                     {SPELLING_YES}
@@ -510,7 +518,7 @@ export default function MemoView({
               {/* v0.37.1 (ADR-0060, 2026-12-10): an edited Hindi transcript no longer follows
                   the Hindi script setting; say so where the user would look for the change. */}
               {offer === "show-original" || offer === "back-to-edit" ? (
-                <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground" data-testid="memo-offer-original">
+                <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground" data-testid="memo-offer-original">
                   <span>{offer === "show-original" ? OFFER_ORIGINAL_NOTE : SHOWING_ORIGINAL_NOTE}</span>
                   <Button
                     variant="ghost"
@@ -523,12 +531,12 @@ export default function MemoView({
                 </p>
               ) : (
                 offer === "frozen" ? (
-                  <p className="mt-1 text-sm text-muted-foreground" data-testid="memo-script-frozen">
+                  <p className="mt-2 text-sm text-muted-foreground" data-testid="memo-script-frozen">
                     {FROZEN_SCRIPT_NOTE}
                   </p>
                 ) : (
                   offer === "stale" && (
-                    <p className="mt-1 text-sm text-muted-foreground" data-testid="memo-original-stale">
+                    <p className="mt-2 text-sm text-muted-foreground" data-testid="memo-original-stale">
                       {STALE_ORIGINAL_NOTE}
                     </p>
                   )

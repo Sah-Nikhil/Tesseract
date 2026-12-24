@@ -93,7 +93,7 @@ export function MemoTimingsBar({ progress, className }: { progress: api.TimingsP
   return (
     <div className={className} title={`${finished} of ${progress.total} memos`}>
       <Progress value={timingsPercent(progress)} aria-label="Finding timings" />
-      <div className="mt-1 text-xs text-muted-foreground tabular-nums">{timingsLabel(progress)}</div>
+      <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">{timingsLabel(progress)}</div>
     </div>
   );
 }
@@ -118,8 +118,8 @@ export function MemoTimingsPanelBlock() {
   const bar = useMemoTimingsBar();
   if (!bar.shown) return null;
   return (
-    <div className={cn(settingsCard, "mb-3")} data-testid="memo-timings-progress">
-      <div className="mb-1.5 flex items-center justify-between gap-2">
+    <div className={cn(settingsCard, "mb-4")} data-testid="memo-timings-progress">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-sm font-medium">Finding memo timings</span>
         {bar.active && <MemoTimingsCancelButton onClick={() => void bar.cancel()} disabled={bar.cancelling} />}
       </div>

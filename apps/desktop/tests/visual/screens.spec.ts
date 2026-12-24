@@ -191,8 +191,8 @@ test("v0_34 a Search card fits a two-line title and a two-line snippet", async (
     return [title, snippet].map((el) => parseFloat(getComputedStyle(el).height));
   });
 
-  // Two whole lines each: `leading-[18px]` and `leading-[17px]`.
-  expect(heights).toEqual([36, 34]);
+  // Two whole lines each: 20px and 18px.
+  expect(heights).toEqual([40, 36]);
 });
 
 test("the keyboard shortcuts sheet", async ({ page }) => {

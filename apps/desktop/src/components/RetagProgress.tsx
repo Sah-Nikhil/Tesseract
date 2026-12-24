@@ -95,7 +95,7 @@ export function RetagBar({ progress, className }: { progress: api.RetagProgress;
   return (
     <div className={className} title={`${finished} of ${progress.total} Objects`}>
       <Progress value={pct} aria-label="Re-tagging" />
-      <div className="mt-1 text-xs text-muted-foreground tabular-nums">{retagLabel(progress)}</div>
+      <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">{retagLabel(progress)}</div>
     </div>
   );
 }
@@ -126,8 +126,8 @@ export function RetagPanelBlock() {
   const bar = useRetagBar();
   if (!bar.shown) return null;
   return (
-    <div className={cn(settingsCard, "mb-3")} data-testid="retag-progress">
-      <div className="mb-1.5 flex items-center justify-between gap-2">
+    <div className={cn(settingsCard, "mb-4")} data-testid="retag-progress">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-sm font-medium">Rebuilding AI tags</span>
         {bar.active && <RetagCancelButton onClick={() => void bar.cancel()} disabled={bar.cancelling} />}
       </div>

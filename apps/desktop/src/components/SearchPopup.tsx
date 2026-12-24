@@ -67,13 +67,13 @@ export default function SearchPopup({
             )}
             {results.map((o) => (
               <CommandItem key={o.id} value={o.id} onSelect={() => onOpenObject(o)}>
-                <TypeIcon type={o.type} size={15} />
+                <TypeIcon type={o.type} size={16} />
                 <span className="truncate">{titleFor(o)}</span>
                 <span className="ml-auto shrink-0 pl-2 text-sm text-muted-foreground">{objectTypeLabel(o.type)}</span>
               </CommandItem>
             ))}
           </CommandList>
-          <div className="flex items-center gap-1.5 border-t px-3.5 py-2 text-sm text-muted-foreground">
+          <div className="flex items-center gap-1.5 border-t px-4 py-2.5 text-sm text-muted-foreground">
             <kbd className="rounded-[4px] border bg-background px-1.5 font-sans text-xs leading-[17px]">↑↓</kbd>
             to move
             <kbd className="ml-2 rounded-[4px] border bg-background px-1.5 font-sans text-xs leading-[17px]">Esc</kbd>

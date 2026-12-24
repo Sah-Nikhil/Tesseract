@@ -30,7 +30,7 @@ export default function CanvasCardBody({
   return (
     <div className="canvas-card">
       <div className="canvas-card-title">
-        <TypeIcon type="custom_canvas" size={14} color="var(--accent-text)" />
+        <TypeIcon type="custom_canvas" size={16} color="var(--accent-text)" />
         <span>{name}</span>
       </div>
 
@@ -51,7 +51,7 @@ export default function CanvasCardBody({
           <div className="canvas-card-icons">
             {preview.typeCounts.map((t) => (
               <span key={t.type} className="canvas-card-chip" title={`${t.count} × ${t.type}`}>
-                <TypeIcon type={t.type} size={12} />
+                <TypeIcon type={t.type} size={14} />
                 {t.count}
               </span>
             ))}
@@ -70,7 +70,7 @@ export default function CanvasCardBody({
           `ObjectCard` draws no type row under a canvas body. */}
       <div className="card-kind">
         {(object.primaryCollectionId ? object.boxPlaced : object.pinned) && <Pin size={11} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
-        <TypeIcon type="custom_canvas" size={13} /> Canvas · {count} item{count === 1 ? "" : "s"}
+        <TypeIcon type="custom_canvas" size={14} /> Canvas · {count} item{count === 1 ? "" : "s"}
       </div>
     </div>
   );

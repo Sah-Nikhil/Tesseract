@@ -28,15 +28,15 @@ export default function ShortcutsHelp({
           <DialogDescription>Change any of these in Settings → Keyboard.</DialogDescription>
         </DialogHeader>
 
-        <div style={{ maxHeight: "60vh", overflowY: "auto", paddingRight: 4 }}>
+        <div style={{ maxHeight: "60vh", overflowY: "auto", paddingRight: "0.25rem" }}>
           {SHORTCUT_GROUPS.map((group) => (
-            <section key={group} style={{ marginBottom: 18 }}>
+            <section key={group} style={{ marginBottom: "1.5rem" }}>
               <h3
                 style={{
                   fontSize: "var(--text-sm)",
                   fontWeight: "var(--font-weight-medium)",
                   color: "var(--muted-foreground)",
-                  margin: "0 0 6px",
+                  margin: "0 0 0.5rem",
                 }}
               >
                 {group}
@@ -48,13 +48,13 @@ export default function ShortcutsHelp({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
-                    gap: 16,
-                    padding: "5px 0",
+                    gap: "1rem",
+                    padding: "0.375rem 0",
                     fontSize: "var(--text-base)",
                   }}
                 >
                   <span>{s.label}</span>
-                  <span style={{ display: "inline-flex", gap: 4, flexShrink: 0 }}>
+                  <span style={{ display: "inline-flex", gap: "0.25rem", flexShrink: 0 }}>
                     {comboParts(keymap[s.id]).map((p, i) => (
                       <Kbd key={`${p}-${i}`}>{p}</Kbd>
                     ))}

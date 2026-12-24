@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   Check,
@@ -56,10 +56,10 @@ import { objectTypeLabel } from "../lib/objectTypeLabel";
 const BOARD_CAP = 50; // D9
 const POOL_CAP = 300; // "complete ranked set" bound (List view), personal-vault scale
 
-const CARD_W = 236;
-const CARD_H = 124; // fits a two-line title, a two-line snippet and the type row
+const CARD_W = 230;
+const CARD_H = 134; // a two-line title (40) and snippet (36), the type row and p-3
 const GAP = 16;
-const COLS = 4;
+const MAX_COLS = 4;
 
 function snippetFor(o: TesseractObject): string {
   if (o.type === "note") return summarize(o.content, o.contentFormat).snippet;
@@ -68,9 +68,13 @@ function snippetFor(o: TesseractObject): string {
 function typeLabel(o: TesseractObject): string {
   return objectTypeLabel(o.type);
 }
-function gridPos(rank: number): { x: number; y: number } {
-  const col = rank % COLS;
-  const row = Math.floor(rank / COLS);
+/** How many cards fit beside each other in a screen this wide (its padding and scrollbar off). */
+function columnsFor(width: number): number {
+  return Math.max(1, Math.min(MAX_COLS, Math.floor((width - 60 + GAP) / (CARD_W + GAP))));
+}
+function gridPos(rank: number, cols: number): { x: number; y: number } {
+  const col = rank % cols;
+  const row = Math.floor(rank / cols);
   return { x: col * (CARD_W + GAP), y: row * (CARD_H + GAP) };
 }
 
@@ -174,6 +178,27 @@ export default function Search({
   const [listSelecting, setListSelecting] = useState(false);
   const showListPicks = view === "board" || listSelecting;
   const [positions, setPositions] = useState<Map<string, { x: number; y: number }>>(new Map());
+  // v0.40: as many columns as the window has room for (always four before, so a small window
+  // cut the third card). A resize lays the cards out again until one has been dragged: from
+  // then on the arrangement is the user's.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const cols = useRef(MAX_COLS);
+  const arranged = useRef(false);
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = columnsFor(el.clientWidth);
+      if (next === cols.current) return;
+      cols.current = next;
+      if (!arranged.current) setPositions((prev) => new Map([...prev.keys()].map((id, i) => [id, gridPos(i, next)])));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -294,7 +319,8 @@ export default function Search({
       setKeywordMatches(r.keywordMatches ?? {});
       setIncluded(new Set(r.results.slice(0, BOARD_CAP).map((o) => o.id)));
       const posMap = new Map<string, { x: number; y: number }>();
-      r.results.slice(0, BOARD_CAP).forEach((o, i) => posMap.set(o.id, gridPos(i)));
+      r.results.slice(0, BOARD_CAP).forEach((o, i) => posMap.set(o.id, gridPos(i, cols.current)));
+      arranged.current = false;
       setPositions(posMap);
       if (trimmed && record) void addHistory.mutateAsync(trimmed).catch(() => {});
     } catch (e) {
@@ -405,6 +431,7 @@ export default function Search({
       if (!d) return;
       const x = d.startX + (e.clientX - d.sx);
       const y = d.startY + (e.clientY - d.sy);
+      arranged.current = true;
       setPositions((prev) => new Map(prev).set(d.id, { x, y }));
     };
     const onUp = () => {
@@ -450,10 +477,10 @@ export default function Search({
   const mode: ResultsMode = searching ? "searching" : hasSearched ? "none" : "idle";
 
   return (
-    <div className="flex h-screen">
+    <div ref={rootRef} className="flex h-screen">
       <div className="flex min-w-0 flex-1 flex-col">
         {/* ---------------------------------------------------------- header */}
-        <header className="border-b px-5 pt-3.5 pb-3">
+        <header className="border-b px-6 pt-4 pb-3">
           <div className="flex items-center gap-2">
             <div ref={searchBoxRef} className="relative min-w-0 flex-1">
               <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -537,7 +564,7 @@ export default function Search({
                         i === historyIndex ? "bg-accent text-accent-foreground" : "text-foreground",
                       )}
                     >
-                      <Clock className="size-3.5 shrink-0 text-muted-foreground" />
+                      <Clock className="size-4 shrink-0 text-muted-foreground" />
                       <span className="truncate">{q}</span>
                     </button>
                   ))}
@@ -563,7 +590,7 @@ export default function Search({
           </div>
 
           {/* filters left, view + filing right */}
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             <FilterBar value={filter} onChange={applyFilter} />
             <div className="ml-auto flex items-center gap-2">
               <ToggleGroup
@@ -576,10 +603,10 @@ export default function Search({
                 aria-label="Result layout"
               >
                 <ToggleGroupItem className={segmentedItem} value="board" aria-label="Board view">
-                  <LayoutGrid className="size-3.5" /> Board
+                  <LayoutGrid /> Board
                 </ToggleGroupItem>
                 <ToggleGroupItem className={segmentedItem} value="list" aria-label="List view">
-                  <List className="size-3.5" /> List
+                  <List /> List
                 </ToggleGroupItem>
               </ToggleGroup>
             </div>
@@ -589,7 +616,7 @@ export default function Search({
           {hasSearched && (
             <div
               aria-live="polite"
-              className="mt-2.5 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
+              className="mt-3 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
             >
               <span>
                 <span className="text-foreground">{results.length}</span>{" "}
@@ -628,7 +655,7 @@ export default function Search({
                   disabled={results.length === 0}
                   title="Choose results to re-tag or file as a Collection"
                 >
-                  <ListChecks className="size-3.5" /> Select
+                  <ListChecks /> Select
                 </Button>
               ) : (
                 <>
@@ -649,7 +676,7 @@ export default function Search({
                     disabled={filingCount === 0}
                     title={`Re-tag these ${filingCount} ${filingCount === 1 ? "result" : "results"}`}
                   >
-                    <Tags className="size-3.5" /> Re-tag these
+                    <Tags /> Re-tag these
                     {filingCount > 0 && (
                       <Badge
                         variant="secondary"
@@ -660,7 +687,7 @@ export default function Search({
                     )}
                   </Button>
                   <Button variant="outline" size="sm" onClick={openSaveDialog} disabled={filingCount === 0}>
-                    <FolderPlus className="size-3.5" /> File as Collection
+                    <FolderPlus /> File as Collection
                     {filingCount > 0 && (
                       <Badge
                         variant="secondary"
@@ -677,8 +704,8 @@ export default function Search({
           )}
 
           {!vectorUsed && results.length > 0 && (
-            <div className="mt-2.5 flex items-start gap-2 rounded-md border border-warn/30 bg-warn/10 px-2.5 py-1.5 text-sm leading-relaxed">
-              <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" />
+            <div className="mt-3 flex items-start gap-2 rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-sm leading-relaxed">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" />
               <span className="text-foreground/85">
                 Keyword results only — no text embedding model is installed, so nothing here is ranked
                 by meaning. Install one under Settings → Models.
@@ -700,8 +727,8 @@ export default function Search({
                 />
               </div>
             ) : (
-              <div className="p-5">
-                <p className="mb-3 text-sm text-muted-foreground">
+              <div className="px-6 pt-4 pb-12">
+                <p className="mb-4 text-sm text-muted-foreground">
                   Drag to arrange · Re-tag and File as Collection use the ticked cards · double-click to open
                 </p>
                 <div
@@ -711,7 +738,7 @@ export default function Search({
                   )}
                 >
                   {board.map((o, i) => {
-                    const p = positions.get(o.id) ?? gridPos(i);
+                    const p = positions.get(o.id) ?? gridPos(i, MAX_COLS);
                     const isIncluded = included.has(o.id);
                     const isDragging = draggingId === o.id;
                     const title = titleFor(o);
@@ -779,14 +806,14 @@ export default function Search({
                           <Check className="size-3" />
                         </button>
 
-                        <span className="line-clamp-2 pr-6 text-base leading-[18px] font-medium">{title}</span>
+                        <span className="line-clamp-2 pr-6 text-base font-medium">{title}</span>
                         {snippetFor(o) && (
-                          <p className="mt-1 mb-0 line-clamp-2 text-sm leading-[17px] text-muted-foreground">
+                          <p className="mt-1 mb-0 line-clamp-2 text-sm text-muted-foreground">
                             {snippetFor(o)}
                           </p>
                         )}
-                        <span className="mt-auto flex items-center gap-[5px] pt-2 text-sm leading-[15px] text-muted-foreground">
-                          <TypeIcon type={o.type} size={13} />
+                        <span className="mt-auto flex items-center gap-1.5 pt-2 text-sm text-muted-foreground">
+                          <TypeIcon type={o.type} size={16} />
                           {typeLabel(o)}
                         </span>
                       </div>
@@ -797,7 +824,7 @@ export default function Search({
             )}
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-4 py-2">
+          <div className="flex-1 overflow-y-auto px-3.5 py-3">
             {results.length === 0 ? (
               <div className="flex h-full items-center justify-center p-6">
                 <ResultsState
@@ -815,7 +842,7 @@ export default function Search({
                   return (
                     <li
                       key={o.id}
-                      className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-secondary/60"
+                      className="flex items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-secondary/60"
                     >
                       {listSelecting && (
                         <input
@@ -829,7 +856,7 @@ export default function Search({
                       <span className="w-7 shrink-0 text-xs tabular-nums text-muted-foreground">
                         #{i + 1}
                       </span>
-                      <TypeIcon type={o.type} size={15} />
+                      <TypeIcon type={o.type} size={16} />
                       {/* While selecting, the row's label ticks it, as Timeline's rows do. */}
                       <button
                         type="button"

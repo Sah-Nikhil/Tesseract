@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ToolbarButton from "../components/ToolbarButton";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -673,18 +674,20 @@ export default function Board({
         toolbar={
           <>
             <span className="tb-label">Add</span>
-            <button onClick={newNote}><FileText size={14} /> Note</button>
-            <button onClick={() => addFilePicker("image")}><Image size={14} /> Image</button>
-            <button onClick={() => addFilePicker("pdf")}><FileType2 size={14} /> PDF</button>
-            <button onClick={addBookmark}><Bookmark size={14} /> Bookmark</button>
-            <button onClick={newDrawing}><PenLine size={14} /> Drawing</button>
-            <button onClick={newCanvas}><LayoutDashboard size={14} /> Canvas</button>
-            <button onClick={newBox}><Square size={14} /> Box</button>
+            <ToolbarButton icon={<FileText size={16} />} label="Note" onClick={newNote} />
+            <ToolbarButton icon={<Image size={16} />} label="Image" onClick={() => addFilePicker("image")} />
+            <ToolbarButton icon={<FileType2 size={16} />} label="PDF" onClick={() => addFilePicker("pdf")} />
+            <ToolbarButton icon={<Bookmark size={16} />} label="Bookmark" onClick={addBookmark} />
+            <ToolbarButton icon={<PenLine size={16} />} label="Drawing" onClick={newDrawing} />
+            <ToolbarButton icon={<LayoutDashboard size={16} />} label="Canvas" onClick={newCanvas} />
+            <ToolbarButton icon={<Square size={16} />} label="Box" onClick={newBox} />
             <span className="tb-sep" />
-            <button onClick={() => void doSync()} disabled={syncing}>
-              <RefreshCw size={14} className={syncing ? "animate-spin" : undefined} />
-              {syncing ? "Syncing…" : "Sync"}
-            </button>
+            <ToolbarButton
+              icon={<RefreshCw size={16} className={syncing ? "animate-spin" : undefined} />}
+              label={syncing ? "Syncing…" : "Sync"}
+              disabled={syncing}
+              onClick={() => void doSync()}
+            />
           </>
         }
         chrome={

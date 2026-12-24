@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { THREE_COLUMNS_MIN, useNarrow } from "../lib/useNarrow";
 import { RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import type {
@@ -62,7 +63,7 @@ const kindLabel: Record<string, string> = {
 // Two of these sit side by side in a duplicate/relationship card, so each takes half
 // the width and truncates rather than wrapping. No box of their own: a hairline between
 // the two is enough, and a card inside a card read as two containers.
-const previewBox = "min-w-0 flex-1 basis-0 border-l border-border pl-3 first:border-l-0 first:pl-0";
+const previewBox = "min-w-0 flex-1 basis-0 border-l border-border pl-4 first:border-l-0 first:pl-0";
 
 function ObjectPreview({ objectId, onNavigate }: { objectId: string; onNavigate: (id: string) => void }) {
   const q = useObject(objectId);
@@ -76,7 +77,7 @@ function ObjectPreview({ objectId, onNavigate }: { objectId: string; onNavigate:
       >
         {objectLabel(o)}
       </div>
-      <div className="mt-0.5 truncate text-sm text-muted-foreground">
+      <div className="mt-1 truncate text-sm text-muted-foreground">
         {snippetOf(o) || "No preview"}
       </div>
       {/* One line in both cells, so sibling cards stay the same height. */}
@@ -102,15 +103,15 @@ function CardShell({
   error: string | null;
 }) {
   return (
-    <div className={cn(settingsCard, "mb-3")}>
-      <div className="mb-2.5 flex h-6 items-center justify-between">
+    <div className={cn(settingsCard, "mb-4")}>
+      <div className="mb-3 flex h-6 items-center justify-between">
         <span className="text-sm font-medium text-muted-foreground">{kindLabel[kind] ?? kind}</span>
         <Button variant="ghost" size="xs" className="-mr-2 font-normal text-muted-foreground" onClick={onDismiss}>
           Dismiss
         </Button>
       </div>
       {children}
-      {error && <div className="mt-1.5 text-sm text-destructive">{error}</div>}
+      {error && <div className="mt-2 text-sm text-destructive">{error}</div>}
     </div>
   );
 }
@@ -135,15 +136,15 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
       onDismiss={() => dismiss.mutate(insight.id)}
       error={approve.isError ? "Couldn't apply — try again." : null}
     >
-      <div className="flex gap-3">
+      <div className="flex gap-4">
         <ObjectPreview objectId={a} onNavigate={onNavigate} />
         <ObjectPreview objectId={b} onNavigate={onNavigate} />
       </div>
-      <div className="mt-2.5 mb-3 text-sm text-muted-foreground" title={`Compared in ${payload.space} space`}>
+      <div className="mt-3 mb-4 text-sm text-muted-foreground" title={`Compared in ${payload.space} space`}>
         {Math.round(payload.similarity * 100)}% similar
       </div>
       {!merging ? (
-        <div className="flex gap-1.5">
+        <div className="flex gap-2">
           <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { action: "link" } })}>
             Link as duplicates
           </Button>
@@ -152,18 +153,18 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
           </Button>
         </div>
       ) : (
-        <div className="rounded-[10px] border border-border p-2">
-          <div className="mb-1.5 text-base">Keep which one?</div>
-          <label className="block text-base">
+        <div className="rounded-[10px] border border-border p-3">
+          <div className="mb-2 text-base">Keep which one?</div>
+          <label className="mb-1 block text-base">
             <input type="radio" checked={survivor === a} onChange={() => setSurvivor(a)} /> <ObjectRadioLabel id={a} />
           </label>
-          <label className="block text-base">
+          <label className="mb-1 block text-base">
             <input type="radio" checked={survivor === b} onChange={() => setSurvivor(b)} /> <ObjectRadioLabel id={b} />
           </label>
-          <div className="my-1.5 text-sm text-warn">
+          <div className="mt-2 mb-3 text-sm text-warn">
             The other object moves to Trash (15 days to restore it if this was a mistake).
           </div>
-          <div className="flex gap-1.5">
+          <div className="flex gap-2">
             <Button
               size="sm"
               onClick={() =>
@@ -202,11 +203,11 @@ function RelationshipCard({ insight, onNavigate }: { insight: Insight; onNavigat
       onDismiss={() => dismiss.mutate(insight.id)}
       error={approve.isError ? "Couldn't apply — try again." : null}
     >
-      <div className="flex gap-3">
+      <div className="flex gap-4">
         <ObjectPreview objectId={payload.from} onNavigate={onNavigate} />
         <ObjectPreview objectId={payload.to} onNavigate={onNavigate} />
       </div>
-      <div className="mt-2.5 mb-3 flex flex-wrap items-center gap-1">
+      <div className="mt-3 mb-4 flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-sm text-muted-foreground">Based on</span>
         {payload.evidence.map((e) => (
           <span
@@ -217,7 +218,7 @@ function RelationshipCard({ insight, onNavigate }: { insight: Insight; onNavigat
           </span>
         ))}
       </div>
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-2">
         <Select value={type} onValueChange={(v) => setType(v as RelationshipType)}>
           <SelectTrigger size="sm" aria-label="Relationship type">
             <SelectValue />
@@ -255,12 +256,12 @@ function TagDuplicateCard({ insight }: { insight: Insight }) {
       error={approve.isError ? "Couldn't apply — try again." : null}
     >
       {[a, b].map((id) => (
-        <label key={id} className="mb-1.5 flex items-center gap-2 text-base">
+        <label key={id} className="mb-2 flex items-center gap-2 text-base">
           <input type="radio" checked={survivor === id} onChange={() => setSurvivor(id)} />
           {nameOf(id)} <span className="text-sm text-muted-foreground">{payload.counts[id] ?? 0} uses</span>
         </label>
       ))}
-      <Button size="sm" className="mt-1.5" onClick={() => approve.mutate({ id: insight.id, options: { survivorId: survivor } })}>
+      <Button size="sm" className="mt-2" onClick={() => approve.mutate({ id: insight.id, options: { survivorId: survivor } })}>
         Merge tags
       </Button>
     </CardShell>
@@ -279,16 +280,16 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
   const remaining = payload.objectIds.length - previewIds.length;
 
   return (
-    <div className={cn(settingsCard, "mb-3")}>
-      <div className="mb-2.5 flex h-6 items-center justify-between">
+    <div className={cn(settingsCard, "mb-4")}>
+      <div className="mb-3 flex h-6 items-center justify-between">
         <span className="text-sm font-medium text-muted-foreground">{kindLabel.import_placement}</span>
       </div>
-      <div className="mb-1.5 text-base">
+      <div className="mb-2 text-base">
         <strong className="font-medium">{payload.objectIds.length}</strong> note{payload.objectIds.length === 1 ? "" : "s"} imported into{" "}
         <strong className="font-medium">{payload.collectionName}</strong>
       </div>
       {previewIds.length > 0 && (
-        <ul className="m-0 mb-3 list-none p-0 text-sm leading-[19px] text-muted-foreground">
+        <ul className="m-0 mb-4 list-none p-0 text-sm leading-[19px] text-muted-foreground">
           {previewIds.map((id) => (
             <li key={id} className="cursor-pointer truncate underline-offset-2 hover:text-foreground hover:underline" onClick={() => onNavigate(id)}>
               <ObjectRadioLabel id={id} />
@@ -297,7 +298,7 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
           {remaining > 0 && <li>and {remaining} more…</li>}
         </ul>
       )}
-      <div className="flex gap-1.5">
+      <div className="flex gap-2">
         <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
           Keep placement (pin)
         </Button>
@@ -306,7 +307,7 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
         </Button>
       </div>
       {approve.isError && (
-        <div className="mt-1.5 text-sm text-destructive">Couldn't apply — try again.</div>
+        <div className="mt-2 text-sm text-destructive">Couldn't apply — try again.</div>
       )}
     </div>
   );
@@ -327,17 +328,17 @@ function CollectionTagCard({ insight, onNavigate }: { insight: Insight; onNaviga
   const count = payload.objectIds.length;
 
   return (
-    <div className={cn(settingsCard, "mb-3")}>
-      <div className="mb-2.5 flex h-6 items-center justify-between">
+    <div className={cn(settingsCard, "mb-4")}>
+      <div className="mb-3 flex h-6 items-center justify-between">
         <span className="text-sm font-medium text-muted-foreground">{kindLabel.collection_tag}</span>
       </div>
-      <div className="mb-1.5 text-base">
+      <div className="mb-2 text-base">
         Sync filed <strong className="font-medium">{count}</strong> item{count === 1 ? "" : "s"} into{" "}
         <strong className="font-medium">{payload.collectionName}</strong>. Tag {count === 1 ? "it" : "them"}{" "}
         <strong className="font-medium">{payload.collectionName.trim().toLowerCase()}</strong>?
       </div>
       {previewIds.length > 0 && (
-        <ul className="m-0 mb-3 list-none p-0 text-sm leading-[19px] text-muted-foreground">
+        <ul className="m-0 mb-4 list-none p-0 text-sm leading-[19px] text-muted-foreground">
           {previewIds.map((id) => (
             <li key={id} className="cursor-pointer truncate underline-offset-2 hover:text-foreground hover:underline" onClick={() => onNavigate(id)}>
               <ObjectRadioLabel id={id} />
@@ -346,7 +347,7 @@ function CollectionTagCard({ insight, onNavigate }: { insight: Insight; onNaviga
           {remaining > 0 && <li>and {remaining} more…</li>}
         </ul>
       )}
-      <div className="flex gap-1.5">
+      <div className="flex gap-2">
         <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
           Add tag
         </Button>
@@ -355,7 +356,7 @@ function CollectionTagCard({ insight, onNavigate }: { insight: Insight; onNaviga
         </Button>
       </div>
       {approve.isError && (
-        <div className="mt-1.5 text-sm text-destructive">Couldn't apply — try again.</div>
+        <div className="mt-2 text-sm text-destructive">Couldn't apply — try again.</div>
       )}
     </div>
   );
@@ -423,6 +424,8 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
   const insightsQ = useInsights();
   const rescan = useRescanInsights();
   const [inspectorId, setInspectorId] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(rootRef, THREE_COLUMNS_MIN);
 
   const involvesObject = (insight: Insight, objectId: string): boolean => {
     if (insight.kind === "duplicate") {
@@ -446,9 +449,9 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
   );
 
   return (
-    <div className="flex h-full">
-      <div className="min-w-0 flex-1 overflow-y-auto px-6 pt-7 pb-6">
-        <div className="mx-auto max-w-[640px]">
+    <div ref={rootRef} className="flex h-full">
+      <div className="min-w-0 flex-1 overflow-y-auto px-6 pt-7 pb-12">
+        <div className="mx-auto max-w-160">
           <div className="mb-1 flex items-center justify-between">
             <h1 className="m-0 text-xl font-semibold">Insights</h1>
             <Button
@@ -469,7 +472,7 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
               {rescan.isPending ? "Scanning…" : "Refresh"}
             </Button>
           </div>
-          <p className="mt-0.5 mb-5 text-base text-muted-foreground">
+          <p className="mt-0 mb-6 text-base text-pretty text-muted-foreground">
             Suggestions only. Nothing changes until you approve one.
           </p>
 
@@ -499,8 +502,9 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
           state, so it belongs adjacent to it — stacking it on top would push an
           already-empty feed further down, which is the bug this phase is fixing.
           D2's measurement: 1100px window − 68px rail − 280px here − 320px Inspector
-          leaves the feed 432px, about 384px of content inside its `p-6`. */}
-      <BackgroundWorkPanel />
+          leaves the feed 432px, about 384px of content inside its `p-6`. Below that the
+          panel leaves while the Inspector is open (v0.40). */}
+      {!(narrow && inspectorId !== null) && <BackgroundWorkPanel />}
       <AnimatedInspector
         open={inspectorId !== null}
         objectId={inspectorId}
