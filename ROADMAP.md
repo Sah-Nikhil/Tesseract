@@ -6832,6 +6832,9 @@ What the user found while trying the v0.40 test build. No plan file: each item i
       the first item, which jumps to a day or a month (`timeline_entries`, `components/TimelineCalendar.tsx`).
 - [x] **PDFs and videos open**, from every screen: the opener plugin's permission named no path, so it refused every file and
       nothing said so (`open_attachment`: documents and media inside the Vault only).
-- [x] **Insights in groups** by kind, one-line rows, the card opened in place (`lib/insightGroups.ts`). A failed answer brings its card back.
-- [x] **Failures by reason**, in plain words, with the original text one click away (`lib/failureReasons.ts`).
+- [x] **Insights is a list and one quiet pair**: every suggestion by name on the left, one on the right as two joined cards, answers as plain
+      words (`components/insights/`). The earlier feed of cards, and a first try with rows and counts, read like chores to the user.
+- [x] **Failures by reason**, in plain words, with the original text one click away (`lib/failureReasons.ts`), behind "7 didn't finish"
+      on Insights. The Inbox's failed pill opens it directly.
+- [x] **Toggles** have a little depth. **A date range** in Search and the Timeline includes its last day.
 - [ ] Work `user_test.md` § v0.40.4: seen in the browser mock only.

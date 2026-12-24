@@ -59,13 +59,13 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
     because Rust reserves their height.
 - **In a narrow window something steps aside; the spacing never shrinks** (v0.40). `useNarrow`
   (`lib/useNarrow.ts`) measures the element, not the window: Notes' list, the Folders tree and Insights'
-  Background work panel leave while a side panel is open, a canvas toolbar drops "Add", then its words
+  list leave while a side panel is open, a canvas toolbar drops "Add", then its words
   (`ToolbarButton` keeps them as name and tooltip), the status pills keep their icon. A new toolbar
   button uses `ToolbarButton`. Check a new screen at 800x500 with the Inspector open
   (`narrow.spec.ts`).
 - **One selected state, `accent-subtle`; one segmented control**, `segmentedGroup` and
   `segmentedItem` from `lib/utils.ts`, on a `ToggleGroup` with `spacing={0.5}`. **One solid
-  `primary` per decision** (a view's main action, or one per Insights card), with `outline` for
+  `primary` per decision** (a view's main action), with `outline` for
   alternatives beside it.
 - **An Object Type on screen goes through `objectTypeLabel`** (`lib/objectTypeLabel.ts`), never the
   stored value.
@@ -133,7 +133,7 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `dist/` that no entry covers fails it (so does anything in
   `resources/bin/` but its README and the two `speech-server` builds).
 - **The job queue is not in Settings and must not come back** (v0.30, ADR-0045). It lives in
-  `components/BackgroundWorkPanel.tsx` on Insights. Only "Rebuild AI tags" and the
+  `components/BackgroundWorkPanel.tsx` on Insights, closed until asked for (v0.40.4). Only "Rebuild AI tags" and the
   failure-notification switch stay in Settings, under AI models → Background work. Every
   message that says where to find failed jobs links there.
 

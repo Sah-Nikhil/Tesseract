@@ -5089,6 +5089,7 @@ Seen in the browser mock with invented data only, until a row is ticked here.
 - [ ] Filter the Timeline to voice memos: counts and dots change with it.
 - [ ] Double-click a PDF and a video on the Inbox and on a Canvas, and click them in the Timeline: each opens in its own program.
   An image opens in the preview, a link in the browser. One whose file is gone says so.
-- [ ] Insights: everything pending fits without scrolling; Review opens the card in place. Link, Merge, Dismiss, "Keep placement" and
-  "Never for these" each work, and the row goes away.
-- [ ] Failed work is grouped by reason; opening one shows the items and the original text; Retry works.
+- [ ] Insights: every kind is in the list at once; a click shows that pair. Link, Merge, "Not the same", Connect, Add tag, Merge tags,
+  "Keep placement" and "Never for these" each work, the name leaves the list and the next one shows.
+- [ ] "7 didn't finish" opens the failures, grouped by reason with the original text; Retry works. The Inbox's failed pill opens it too.
+- [ ] A date range that ends today includes today, in Search and in the Timeline.
