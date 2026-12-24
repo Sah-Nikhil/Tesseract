@@ -88,11 +88,12 @@ test("Timeline", async ({ page }) => {
   await expect(page).toHaveScreenshot("timeline.png");
 });
 
-test("Insights — one card of every kind", async ({ page }) => {
+test("Insights — one group of every kind", async ({ page }) => {
   await open(page);
   await rail(page, "Insights");
   // All five kinds the screen can draw are in the fixture Vault at once: duplicate,
-  // relationship suggestion, duplicate tags, imported placement, Collection tag.
+  // relationship suggestion, duplicate tags, imported placement, Collection tag. Many of
+  // each, and the open cards, are in `insights.spec.ts` (v0.40.4).
   await ready(page, "Possible duplicate");
   await expect(page).toHaveScreenshot("insights.png");
 });
@@ -139,7 +140,9 @@ test("Insights — the feed between the panel and an open Inspector", async ({ p
   // matched the panel, nothing opened, and the shot showed two columns while
   // claiming to show three.
   // `getByText`, not `getByRole`: `ObjectPreview`'s title is an underlined div with
-  // an `onClick`, so it has no role at all.
+  // an `onClick`, so it has no role at all. v0.40.4: the card is behind its group and row.
+  await page.getByRole("button", { name: /^Related notes/ }).click();
+  await page.getByRole("button", { name: /^Review .*llama\.cpp server flags/ }).click();
   await page.getByText("llama.cpp server flags", { exact: true }).first().click();
   await page.waitForTimeout(700);
   await expect(page).toHaveScreenshot("insights-three-columns.png");

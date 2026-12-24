@@ -14,9 +14,9 @@
  * card or counting one in the pending-suggestion total. A labelled panel beside the
  * feed blurs nothing; a job wearing a card's clothes would.
  *
- * The queue readout itself is `JobQueueView`, unchanged and still presentational —
- * it moved here from Settings' Job queue page, which v0.30 deletes (D3). Keeping one
- * component is the point: two homes for one readout is how they drift.
+ * The queue readout itself is `JobQueueView`, still presentational — it moved here from
+ * Settings' Job queue page, which v0.30 deletes (D3). Keeping one component is the point:
+ * two homes for one readout is how they drift.
  */
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -57,10 +57,7 @@ export function BackgroundWorkPanel() {
   return (
     <aside className="w-70 shrink-0 overflow-y-auto border-l border-border px-4 pt-8 pb-6">
       <h3 className="m-0 mb-1.5 text-lg font-semibold">Background work</h3>
-      <p className="m-0 mb-4 text-sm leading-[1.5] text-muted-foreground">
-        Embeddings, titles and captions Tesseract is working through. Insights can only
-        suggest from what has finished.
-      </p>
+      <p className="m-0 mb-4 text-sm text-muted-foreground">Insights only use finished work.</p>
       {/* v0.31.23: a re-tag run, while one is going: its bar and Cancel. */}
       <RetagPanelBlock />
       <MemoTimingsPanelBlock />

@@ -22,10 +22,12 @@ test("v0_40 Insights: the Background work panel gives its room to the Inspector 
   await rail(page, "Insights");
   const panel = page.getByRole("heading", { name: "Background work" });
   await expect(panel).toBeVisible();
+  await page.getByRole("button", { name: /^Related notes/ }).click();
+  await page.getByRole("button", { name: /^Review .*llama\.cpp server flags/ }).click();
   await page.getByText("llama.cpp server flags", { exact: true }).first().click();
   await expect(panel).toHaveCount(0);
-  // The feed's own column: a card, without the page padding around it.
-  const card = page.getByText("Possible duplicate").locator("xpath=ancestor::div[contains(@class,'rounded-xl')][1]");
+  // The feed's own column: a group, without the page padding around it.
+  const card = page.locator("section").filter({ has: page.getByRole("button", { name: /^Possible duplicates/ }) });
   expect((await card.boundingBox())!.width).toBeGreaterThanOrEqual(360);
   await page.getByTitle("Close").first().click();
   await expect(panel).toBeVisible();
