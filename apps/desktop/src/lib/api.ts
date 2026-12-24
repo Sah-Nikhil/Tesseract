@@ -1,6 +1,7 @@
 // The ONLY file that calls `invoke`. One typed wrapper per Tauri command.
 import { invoke } from "@tauri-apps/api/core";
 import { trackNoteWrite } from "./noteWrites";
+import type { TimelineEntry } from "./timelineBuckets";
 import type {
   ApproveInsightOptions,
   Attachment,
@@ -769,6 +770,9 @@ export const runSearch = (query: string, filter: FilterSpec, limit: number) =>
 
 export const listTimeline = (filter: FilterSpec, before: number | null, limit: number) =>
   invoke<TesseractObject[]>("list_timeline", { filter, before, limit });
+
+/** v0.40.4: the creation time and type of every Object under the filter, newest first. */
+export const timelineEntries = (filter: FilterSpec) => invoke<TimelineEntry[]>("timeline_entries", { filter });
 
 export const addSearchHistory = (query: string) => invoke<void>("add_search_history", { query });
 

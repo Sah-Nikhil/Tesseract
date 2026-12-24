@@ -392,6 +392,7 @@ pub fn run() {
             search::quick_search,
             search::run_search,
             search::list_timeline,
+            search::timeline_entries,
             search::add_search_history,
             search::list_search_history,
             vault::get_settings,

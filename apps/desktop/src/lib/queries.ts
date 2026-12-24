@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -665,6 +666,18 @@ export const useTimeline = (filter: FilterSpec, before: number | null, limit: nu
   useQuery({
     queryKey: ["timeline", filter, before, limit],
     queryFn: () => api.listTimeline(filter, before, limit),
+    // v0.40.4: "Load more", a new filter or a jump to a month is a new key. Without the rows
+    // it had, the list went blank for a moment and the page lost its place.
+    placeholderData: keepPreviousData,
+  });
+
+/** v0.40.4: what the Timeline counts its days and months from. Under the `timeline` root, so
+ *  whatever refreshes the rows refreshes the counts. */
+export const useTimelineEntries = (filter: FilterSpec) =>
+  useQuery({
+    queryKey: ["timeline", "entries", filter],
+    queryFn: () => api.timelineEntries(filter),
+    placeholderData: keepPreviousData,
   });
 
 export const useSearchHistory = () =>

@@ -1,0 +1,227 @@
+/**
+ * v0.40.4: how the Timeline groups and counts Objects: the headings over the rows, the month
+ * bars and the calendar of dots.
+ *
+ * Everything is in the viewer's local time, worked out here because SQLite's date functions are
+ * UTC and put a note made just after midnight on the wrong day. Days are stepped with
+ * `new Date(y, m, d)`, never by adding 24 hours: two days a year are 23 or 25 hours long.
+ */
+
+/** One Object, as `timeline_entries` counts it. */
+export interface TimelineEntry {
+  createdAt: number;
+  type: string;
+}
+
+/** A local calendar day, "2026-12-05", and a local month, "2026-12". Both sort as text. */
+export type DayKey = string;
+export type MonthKey = string;
+/** Either of them: somewhere the list can go. */
+export type Place = string;
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const keyOf = (d: Date): DayKey => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+export const dayKey = (ts: number): DayKey => keyOf(new Date(ts));
+export const monthOf = (day: DayKey): MonthKey => day.slice(0, 7);
+
+/** Local midnight at the start of a day, or of a month's first day. */
+export function dateOf(key: Place): Date {
+  const [y, m, d = 1] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/** The first moment after a month: the `before` that lists it from its newest Object. */
+export function monthEnd(month: MonthKey): number {
+  const d = dateOf(month);
+  return new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
+}
+
+// --- The headings over the rows ---------------------------------------------
+
+/** This many days, today included, have a heading of their own; older ones share their month's. */
+const DAYS_WITH_HEADINGS = 7;
+
+export interface Bucket {
+  key: Place;
+  kind: "day" | "month";
+  label: string;
+  month: MonthKey;
+}
+
+export function bucketOf(ts: number, now: Date): Bucket {
+  const day = dayKey(ts);
+  const month = monthOf(day);
+  const daysAgo = (n: number) => keyOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n));
+  const oldestDay = daysAgo(DAYS_WITH_HEADINGS - 1);
+  // A phone whose clock runs ahead can send tomorrow's date; it gets a day heading too.
+  if (day >= oldestDay) {
+    const label =
+      day === daysAgo(0)
+        ? "Today"
+        : day === daysAgo(1)
+          ? "Yesterday"
+          : dateOf(day).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    return { key: day, kind: "day", label, month };
+  }
+  const start = dateOf(month);
+  const name = start.toLocaleDateString(undefined, { month: "long" });
+  // The month the day headings run into: this group holds only what they left of it.
+  if (month === monthOf(oldestDay)) return { key: month, kind: "month", label: `Earlier in ${name}`, month };
+  const thisYear = start.getFullYear() === now.getFullYear();
+  return {
+    key: month,
+    kind: "month",
+    label: thisYear ? name : start.toLocaleDateString(undefined, { month: "long", year: "numeric" }),
+    month,
+  };
+}
+
+/** Rows under their headings, both in the order they came. */
+export function groupRows<T extends { createdAt: number }>(rows: readonly T[], now: Date): { bucket: Bucket; rows: T[] }[] {
+  const groups = new Map<string, { bucket: Bucket; rows: T[] }>();
+  for (const row of rows) {
+    const bucket = bucketOf(row.createdAt, now);
+    const group = groups.get(bucket.key);
+    if (group) group.rows.push(row);
+    else groups.set(bucket.key, { bucket, rows: [row] });
+  }
+  return [...groups.values()];
+}
+
+// --- Counts -----------------------------------------------------------------
+
+export interface DayCount {
+  count: number;
+  /** Most common type first. */
+  types: { type: string; count: number }[];
+}
+
+export interface MonthCount {
+  month: MonthKey;
+  year: number;
+  count: number;
+}
+
+export interface TimelineCounts {
+  total: number;
+  /** Months with something in them, newest first. */
+  months: MonthCount[];
+  days: Map<DayKey, DayCount>;
+  busiestMonth: number;
+  busiestDay: number;
+}
+
+export function countEntries(entries: readonly TimelineEntry[]): TimelineCounts {
+  const byDay = new Map<DayKey, Map<string, number>>();
+  for (const e of entries) {
+    const key = dayKey(e.createdAt);
+    let types = byDay.get(key);
+    if (!types) byDay.set(key, (types = new Map<string, number>()));
+    types.set(e.type, (types.get(e.type) ?? 0) + 1);
+  }
+  const days = new Map<DayKey, DayCount>();
+  const months = new Map<MonthKey, number>();
+  let busiestDay = 0;
+  for (const [key, byType] of byDay) {
+    const types = [...byType]
+      .map(([type, count]) => ({ type, count }))
+      .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
+    const count = types.reduce((n, t) => n + t.count, 0);
+    days.set(key, { count, types });
+    months.set(monthOf(key), (months.get(monthOf(key)) ?? 0) + count);
+    busiestDay = Math.max(busiestDay, count);
+  }
+  return {
+    total: entries.length,
+    months: [...months]
+      .map(([month, count]) => ({ month, year: Number(month.slice(0, 4)), count }))
+      .sort((a, b) => (a.month < b.month ? 1 : -1)),
+    days,
+    busiestMonth: Math.max(0, ...months.values()),
+    busiestDay,
+  };
+}
+
+/** How many Objects each heading stands for, by bucket key: all of them, loaded or not. */
+export function headingCounts(counts: TimelineCounts, now: Date): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [day, { count }] of counts.days) {
+    const { key } = bucketOf(dateOf(day).getTime(), now);
+    out.set(key, (out.get(key) ?? 0) + count);
+  }
+  return out;
+}
+
+/** How many rows a list that starts below `before` needs to reach the end of `target`. */
+export function rowsToReach(entries: readonly TimelineEntry[], before: number | null, target: Place): number {
+  const from = dateOf(target).getTime();
+  return entries.filter((e) => e.createdAt >= from && (before === null || e.createdAt < before)).length;
+}
+
+// --- The calendar of dots ----------------------------------------------------
+
+/** The first day of the week here, 0 = Sunday. Sunday when the browser can't say. */
+export function firstDayOfWeek(locale: string = new Intl.DateTimeFormat().resolvedOptions().locale): number {
+  try {
+    // `getWeekInfo()` in newer engines, `weekInfo` in older ones; TypeScript knows neither.
+    const l = new Intl.Locale(locale) as Intl.Locale & {
+      getWeekInfo?: () => { firstDay: number };
+      weekInfo?: { firstDay: number };
+    };
+    const firstDay = (l.getWeekInfo?.() ?? l.weekInfo)?.firstDay; // 1 = Monday … 7 = Sunday
+    return firstDay === undefined ? 0 : firstDay % 7;
+  } catch {
+    return 0;
+  }
+}
+
+/** A month's days for a grid of seven columns: `null` for each empty place before the first. */
+export function monthGrid(month: MonthKey, weekStart: number): (DayKey | null)[] {
+  const first = dateOf(month);
+  const blanks = (first.getDay() - weekStart + 7) % 7;
+  const length = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  return [
+    ...Array.from({ length: blanks }, () => null),
+    ...Array.from({ length }, (_, i) => `${month}-${pad(i + 1)}`),
+  ];
+}
+
+/** A busiest day smaller than this counts as this, so that one note is never a full dot. */
+const FULL_DOT_MIN = 8;
+
+/**
+ * How strong a day's dot is, 0 (nothing) to 4 (as busy as it gets). Measured against the busiest
+ * day by square root, so one day of importing hundreds of files doesn't fade all the others.
+ */
+export function dotStep(count: number, busiestDay: number): 0 | 1 | 2 | 3 | 4 {
+  if (count <= 0) return 0;
+  const share = Math.sqrt(count / Math.max(busiestDay, FULL_DOT_MIN));
+  return Math.min(4, Math.max(1, Math.round(4 * share))) as 1 | 2 | 3 | 4;
+}
+
+/**
+ * Which day an arrow key goes to, among the days that have something (in date order): left and
+ * right to the next one, up and down by at least a week. `null` for any other key.
+ */
+export function dayForKey(days: readonly DayKey[], from: DayKey, key: string): DayKey | null {
+  const at = days.indexOf(from);
+  if (at < 0) return null;
+  const dayNumber = (d: DayKey) => Number(d.slice(8));
+  switch (key) {
+    case "ArrowRight":
+      return days[at + 1] ?? from;
+    case "ArrowLeft":
+      return days[at - 1] ?? from;
+    case "ArrowDown":
+      return days.find((d) => dayNumber(d) >= dayNumber(from) + 7) ?? from;
+    case "ArrowUp":
+      return [...days].reverse().find((d) => dayNumber(d) <= dayNumber(from) - 7) ?? from;
+    case "Home":
+      return days[0];
+    case "End":
+      return days[days.length - 1];
+    default:
+      return null;
+  }
+}

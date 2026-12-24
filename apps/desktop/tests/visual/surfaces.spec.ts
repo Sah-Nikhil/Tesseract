@@ -84,6 +84,7 @@ test("an empty Vault", async ({ page }) => {
       // idle state — the pill must render nothing at all here.
       mock.setCommand("queue_summary", () => []);
       mock.setCommand("list_timeline", () => []);
+      mock.setCommand("timeline_entries", () => []);
       mock.setCommand("list_collections_with_counts", () => ({
         collections: [],
         unfiledCount: 0,

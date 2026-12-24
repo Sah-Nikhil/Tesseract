@@ -173,7 +173,9 @@ export interface TesseractObject {
   // this is attached on EVERY read path that renders a bookmark (get_object,
   // list_canvas_objects, the sync pull), because cards and the Inspector both show
   // it — see models.rs's note on the bug class that motivated it.
-  extBookmark?: { comment: string | null } | null;
+  // v0.40.4: `pageDescription` and `picturePath` (an absolute path; `convertFileSrc` it) come
+  // only from the desktop's `list_timeline`; the sync pull never sends them.
+  extBookmark?: { comment: string | null; pageDescription?: string | null; picturePath?: string | null } | null;
   // v0.20.2: absolute path to this Object's image attachment, for list rows that
   // draw a thumbnail rather than a type glyph. `image` Objects only, and only on the
   // paths that feed the Folder view (collection members, tag members, timeline) —

@@ -19,7 +19,7 @@
  * `docs/records/user_test.md` is where a claim about the real app gets settled.
  */
 
-import type { NewObject, ObjectPatch } from "@tesseract/shared";
+import type { FilterSpec, NewObject, ObjectPatch, TesseractObject } from "@tesseract/shared";
 import { normalizeDevanagari, parseOriginalColumn, spellingSuggestions } from "@tesseract/shared";
 
 /** v0.37.1 round 6: the mock Vault's learned spellings (newest first). */
@@ -186,6 +186,21 @@ function base64Of(bytes: number[]): string {
 
 const find = (id: string) => objects.find((o) => o.id === id);
 const active = () => objects.filter((o) => o.deletedAt === null);
+
+/** v0.40.4: every Object under a filter, newest first, as `FilterSpec::where_clause` picks them. */
+function timelineRows(f: FilterSpec): TesseractObject[] {
+  const links = active().map((o) =>
+    o.type === "bookmark" || o.type === "website"
+      ? { ...o, extBookmark: { comment: o.extBookmark?.comment ?? null, picturePath: o.attachmentPath } }
+      : o,
+  );
+  return [...links, ...vault.TIMELINE_ARCHIVE]
+    .filter((o) => !f.types?.length || f.types.includes(o.type))
+    .filter((o) => !f.collections?.length || f.collections.includes(o.primaryCollectionId ?? ""))
+    .filter((o) => !f.tags?.length || f.tags.some((t) => vault.OBJECT_TAGS[o.id]?.includes(t)))
+    .filter((o) => o.createdAt >= (f.dateFrom ?? -Infinity) && o.createdAt <= (f.dateTo ?? Infinity))
+    .sort((x, y) => y.createdAt - x.createdAt);
+}
 for (const o of objects) {
   const fp = o.type === "canvas_drawing" ? drawingFingerprint(o.content, o.id) : null;
   if (fp) pictures.set(o.id, fp);
@@ -934,9 +949,13 @@ const COMMANDS: Record<string, Handler> = {
     };
   },
   list_timeline: (a) => {
-    const rows = [...active()].sort((x, y) => y.createdAt - x.createdAt);
-    return rows.slice(0, a.limit as number);
+    const before = a.before as number | null;
+    return timelineRows(a.filter as FilterSpec)
+      .filter((o) => before === null || o.createdAt < before)
+      .slice(0, a.limit as number);
   },
+  timeline_entries: (a) =>
+    timelineRows(a.filter as FilterSpec).map(({ createdAt, type }) => ({ createdAt, type })),
   add_search_history: () => null,
   list_search_history: () => vault.SEARCH_HISTORY,
 
