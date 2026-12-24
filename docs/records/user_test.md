@@ -5053,5 +5053,6 @@ Any test build made after `bun scripts/build-speech-server.ts` (without the engi
   numbers said in a row, and the usual English spelling.
 - [ ] An English memo is still written by Whisper.
 - [ ] A memo of 25 minutes or more finishes, and its line times are right to the end.
+- [ ] Folders: an open folder, a tag and Unfiled have a chevron before the title; it returns to Quick Open.
 - [ ] An AI folder under a path in Devanagari: an English memo is transcribed. (Whisper's server and model
   checked there on 2026-12-24, not the whole app.)

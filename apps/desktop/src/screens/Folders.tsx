@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   Bot,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Folder as FolderIcon,
   Inbox as InboxIcon,
@@ -921,6 +922,11 @@ export default function Folders({
               onClick={() => setSidebarOpen(true)}
             >
               <PanelLeftOpen size={14} />
+            </Button>
+          )}
+          {selection.kind !== "root" && (
+            <Button variant="ghost" size="icon" className="-ml-2 size-7" title="Back" onClick={() => setSelection({ kind: "root" })}>
+              <ChevronLeft size={16} />
             </Button>
           )}
           <strong style={{ fontSize: 14, fontWeight: "var(--font-weight-semibold)", letterSpacing: "-0.005em" }}>{header.title}</strong>
