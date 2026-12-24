@@ -141,7 +141,9 @@ export default function CollectionCard({
         </div>
 
         {/* In words: a row of bare type glyphs and counts took a tooltip to decode. */}
-        <div className="collection-card-chips">{contents.short || "Empty"}</div>
+        <div className="collection-card-chips" title={listed ? contents.full : undefined} data-tip-cut>
+          {contents.short || "Empty"}
+        </div>
       </div>
     </ContextMenuTrigger>
   );

@@ -23,7 +23,7 @@ import {
   headingCounts,
   monthEnd,
   monthOf,
-  rowsToReach,
+  rowsAbove,
   type Bucket,
   type MonthKey,
   type Place,
@@ -272,7 +272,7 @@ export default function Timeline({
     const month = monthOf(target);
     setScrolledTo(month);
     const start = month === counts.months[0]?.month ? null : month;
-    const need = rowsToReach(entries, start === null ? null : monthEnd(start), target) + PAGE_SIZE;
+    const need = rowsAbove(entries, start === null ? null : monthEnd(start), target) + PAGE_SIZE;
     const next = { month: start, pages: Math.ceil(need / PAGE_SIZE) };
     const el = placeOf(page, target);
     if (settled) {

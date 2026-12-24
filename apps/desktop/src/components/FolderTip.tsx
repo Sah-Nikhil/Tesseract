@@ -31,7 +31,11 @@ export default function FolderTip({
   const line = "flex items-center gap-2 leading-6 text-popover-foreground/85";
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      {/* Mouse only, like every tooltip here (ADR-0047). Radix opens on focus too, and a closing
+          context menu gives focus back to the folder. */}
+      <TooltipTrigger asChild onFocus={(e) => e.preventDefault()}>
+        {children}
+      </TooltipTrigger>
       <TooltipContent side={side} sideOffset={8} collisionPadding={8} className="max-w-[260px] px-3.5 py-3">
         <div className="mb-1.5 text-base font-medium break-words">{c.name}</div>
         {c.typeCounts.length === 0 && <div className={line}>Empty</div>}

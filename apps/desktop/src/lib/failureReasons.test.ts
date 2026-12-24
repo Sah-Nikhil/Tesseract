@@ -44,6 +44,16 @@ describe("v0_40_4 a failure's reason in plain words", () => {
     ["fetching the page failed: https://example.com/a returned 404 Not Found", "The web page couldn't be opened"],
     ["fetching the page failed: refusing to preview 127.0.0.1", "The link isn't allowed to be previewed"],
     ["storing the caption failed: database is locked", "The Vault couldn't be read or saved"],
+    ["storing the embedding failed: database is locked", "The Vault couldn't be read or saved"],
+    ["embedding failed: the server sent nothing", "The AI model failed"],
+    [
+      "the generative model failed: error sending request for url (http://127.0.0.1:7422/v1/chat/completions)",
+      "The AI model failed",
+    ],
+    ["error sending request for url (http://127.0.0.1:7422/v1/chat/completions)", "The AI model failed"],
+    ["the generative model failed: error decoding response body", "The AI model failed"],
+    ["fetching the page failed: http://localhost:8080/a returned 404 Not Found", "The web page couldn't be opened"],
+    ["fetching the page failed: error sending request for url (https://example.com/)", "The website couldn't be reached"],
   ];
   for (const [raw, plain] of KNOWN) {
     test(`v0_40_4 ${raw.slice(0, 70)}`, () => expect(label(raw)).toBe(plain));

@@ -153,9 +153,14 @@ export function headingCounts(counts: TimelineCounts, now: Date): Map<string, nu
   return out;
 }
 
-/** How many rows a list that starts below `before` needs to reach the end of `target`. */
-export function rowsToReach(entries: readonly TimelineEntry[], before: number | null, target: Place): number {
-  const from = dateOf(target).getTime();
+/**
+ * How many rows a list that starts below `before` shows above `target`. Not the target's own rows:
+ * a jump to a month with a large import must not load all of it.
+ */
+export function rowsAbove(entries: readonly TimelineEntry[], before: number | null, target: Place): number {
+  const d = dateOf(target);
+  const from =
+    target.length === 7 ? monthEnd(target) : new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
   return entries.filter((e) => e.createdAt >= from && (before === null || e.createdAt < before)).length;
 }
 

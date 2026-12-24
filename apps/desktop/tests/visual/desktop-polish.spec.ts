@@ -98,3 +98,21 @@ test("v0_40_4 a folder in the sidebar says what is in it; a card adds only what 
   await expect(tip).toHaveCount(0);
   await expect(page.locator(".app-tooltip")).toBeHidden();
 });
+
+test("v0_40_4 focus never opens a folder's tooltip: not a closing menu's, not Tab's", async ({ page }) => {
+  await open(page);
+  await rail(page, "Folders");
+  const tip = page.locator("[data-slot=tooltip-content]");
+  await page.locator(".collection-card").filter({ hasText: "Research" }).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename" }).waitFor();
+  await page.mouse.move(700, 650);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toHaveCount(0);
+  await page.waitForTimeout(900);
+  await expect(tip).toHaveCount(0);
+
+  await page.locator(".folder-chevron").first().focus();
+  await page.keyboard.press("Tab");
+  await page.waitForTimeout(700);
+  await expect(tip).toHaveCount(0);
+});

@@ -11,7 +11,7 @@ import {
   headingCounts,
   monthEnd,
   monthGrid,
-  rowsToReach,
+  rowsAbove,
   type TimelineEntry,
 } from "./timelineBuckets";
 
@@ -143,12 +143,14 @@ describe("v0_40_4 Timeline counts", () => {
     expect(countEntries([])).toEqual({ total: 0, months: [], days: new Map(), busiestMonth: 0, busiestDay: 0 });
   });
 
-  test("v0_40_4 a list that starts at a month's end knows how many rows reach a day in it", () => {
+  test("v0_40_4 a list that starts at a month's end knows how many rows come before a day in it", () => {
     expect(dateOf("2026-12").getTime()).toBe(at(2026, 12, 1, 0));
     expect(monthEnd("2026-12")).toBe(at(2027, 1, 1, 0));
-    expect(rowsToReach(entries, monthEnd("2026-12"), "2026-12-02")).toBe(4);
-    expect(rowsToReach(entries, monthEnd("2026-11"), "2026-11-30")).toBe(1);
-    expect(rowsToReach(entries, null, "2026-11")).toBe(6);
+    expect(rowsAbove(entries, monthEnd("2026-12"), "2026-12-02")).toBe(3);
+    expect(rowsAbove(entries, monthEnd("2026-11"), "2026-11-30")).toBe(0);
+    expect(rowsAbove(entries, null, "2026-11")).toBe(5);
+    // A month starts its own list, so a month of thousands asks for one page.
+    expect(rowsAbove(entries, monthEnd("2026-12"), "2026-12")).toBe(0);
   });
 });
 

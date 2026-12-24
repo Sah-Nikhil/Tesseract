@@ -37,6 +37,8 @@ const RULES: [RegExp, string][] = [
   // These two quote someone else's words (what Whisper heard, a page's title), so they go first.
   [/^no speech found/i, "No speech in the recording"],
   [/answered with an error page/i, "The web page couldn't be opened"],
+  // Before the local addresses below, which are how a model server is known.
+  [/^fetching the page failed: https?:\/\/\S+ (returned \d{3}|redirected)/i, "The web page couldn't be opened"],
 
   // Model servers.
   [/\b(model|engine|slot)\b.*\bnot (installed|downloaded)\b/i, "An AI model isn't installed"],
@@ -47,7 +49,7 @@ const RULES: [RegExp, string][] = [
   [/\bnot loaded\b|model was unloaded|(embedder|generative) gone/i, "The AI model wasn't loaded"],
   [/too large to process|input \(\d+ tokens\) is too large/i, "The text is too long for the AI model"],
   [
-    /(llama|whisper|speech)-server|chat completion returned|chat response missing|returned non-JSON|embeddings? response|captioning model failed/i,
+    /(llama|whisper|speech)-server|chat completion returned|chat response missing|returned non-JSON|embeddings? response|(captioning|generative) model failed|https?:\/\/(127\.0\.0\.1|localhost)[:/]/i,
     "The AI model failed",
   ],
 
@@ -64,7 +66,7 @@ const RULES: [RegExp, string][] = [
   ],
   [/no extractable text/i, "No text found in the file"],
   [/image embedding failed/i, "The image couldn't be processed"],
-  [/embedding failed/i, "The AI model failed"],
+  [/^embedding failed/i, "The AI model failed"],
 
   // Link previews.
   [/bookmark (has|have) no URL/i, "The bookmark has no link"],

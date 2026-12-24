@@ -609,6 +609,7 @@ function Feed({
 
   const row = (insight: Insight, kind: GroupKind, alone = false) => (
     <InsightRow
+      key={insight.id}
       insight={insight}
       kind={kind}
       alone={alone}
