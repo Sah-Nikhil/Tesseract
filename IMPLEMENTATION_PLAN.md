@@ -2082,12 +2082,12 @@ optional, desktop-owned object field, ignored by older peers both ways and never
 - **Known gap (open):** the same-millisecond pull-clock gap for every other writer is general
   (`docs/records/KNOWN_ISSUES.md`, 2026-12-21); only this field's writes are floored.
 
-### v0.40.4 — The Timeline's counts, months and days (desktop)
+### v0.40.4 — The Timeline's counts and calendar (desktop)
 
 - **Command (Tauri IPC):** `timeline_entries(filter: FilterSpec) -> { createdAt: number, type: string }[]`,
   newest first: every Object under the filter, with nothing else about it. It uses the same
   `FilterSpec::where_clause` as `list_timeline`, so Trash is left out and both list the same Objects.
-  The Timeline's headings ("Today, 9 items"), month bars and day dots are counted from it, so they
+  The Timeline's headings ("Today, 9 items") and its calendar of day dots are counted from it, so they
   cover the whole filter and not only the rows loaded. No schema change and no HTTP route.
 - **Grouping stays client-side**, in local time (`apps/desktop/src/lib/timelineBuckets.ts`), for the
   reason given under v0.9. The last seven days have a heading each; older Objects are grouped by
@@ -2098,3 +2098,9 @@ optional, desktop-owned object field, ignored by older peers both ways and never
   `{ comment, pageDescription?, picturePath? }`. `picturePath` is the saved preview picture's absolute
   path; it is kept out of `thumbnailPath`, which is for `image` Objects and is drawn by the Folder
   view. The phone's pull is unchanged.
+- **Opening a row** that has no screen of its own (`apps/desktop/src/lib/useOpenOutside.tsx`, shared with
+  the Folder view): an image in the preview, a link through the opener plugin's `open_url`, a PDF or a
+  video through **`open_attachment(object_id)`**. That command (also behind the Inbox and Canvases) opens the
+  Object's first attachment in the computer's own program, only if it is a document or media file inside the
+  Vault. The plugin's `open_path` is no longer allowed to the UI: its permission named no path, so it refused
+  every file.

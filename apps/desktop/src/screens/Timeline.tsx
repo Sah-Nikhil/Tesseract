@@ -7,7 +7,7 @@ import { useFolderOverview, useTimeline, useTimelineEntries } from "../lib/queri
 import { titleFor } from "../lib/objectTitle";
 import { hostOf } from "../components/BookmarkCard";
 import FilterBar from "../components/FilterBar";
-import TimelineMonths from "../components/TimelineMonths";
+import TimelineCalendar from "../components/TimelineCalendar";
 import TypeIcon from "../components/TypeIcon";
 import { useRetagObjects } from "../components/RetagProgress";
 import { Badge } from "@/components/ui/badge";
@@ -29,18 +29,21 @@ import {
   type Place,
 } from "../lib/timelineBuckets";
 import { useNarrow } from "../lib/useNarrow";
+import { opensOutside, useOpenOutside } from "../lib/useOpenOutside";
 
 const PAGE_SIZE = 60;
 
-/** The width of the screen without the rail, below which the months would leave the rows under
- *  about 530px: they step aside, as every side list does in a small window. */
-const MONTHS_MIN = 800;
+/** The width of the screen without the rail, below which the calendar would leave the rows
+ *  under about 520px: it steps aside, as every side list does in a small window. */
+const CALENDAR_MIN = 800;
 
 /** Space left above a row or heading that a jump brings to the top, in px. */
 const JUMP_GAP = 16;
 
-/** The types a click opens. The others have no screen of their own to go to. */
-const OPENS = new Set<string>(["custom_canvas", "note", "canvas_drawing", "voice_memo"]);
+/** The types with a screen of their own. */
+const SCREENS = new Set<string>(["custom_canvas", "note", "canvas_drawing", "voice_memo"]);
+/** Whether a click opens it. A task, a contact or an idea opens nowhere in the app. */
+const opens = (type: string) => SCREENS.has(type) || opensOutside(type);
 
 /** The date under a row, without repeating what its group heading says. */
 function rowWhen(ts: number, bucket: Bucket): string {
@@ -166,7 +169,7 @@ function Row({
 // Timeline (v0.9 D5): peer to Board/Notes/Folders — date-bucketed browsing,
 // filterable by the same Tag/Collection/Type/date chips Search uses (D4/D6).
 //
-// v0.40.4: the headings and the months on the right count everything under the filter
+// v0.40.4: the headings and the calendar on the right count everything under the filter
 // (`timeline_entries`), while the rows load a page at a time. Choosing a month or a day that
 // isn't loaded starts the list at the end of that month instead of loading all that is newer.
 export default function Timeline({
@@ -216,11 +219,13 @@ export default function Timeline({
       return s;
     });
 
+  const { openOutside, lightbox } = useOpenOutside();
   const openObject = (o: TesseractObject) => {
     if (o.type === "custom_canvas") onOpenCanvas(o.id);
     else if (o.type === "note") onOpenNote(o.id);
     else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
     else if (o.type === "voice_memo") onOpenMemo(o.id); // v0.18
+    else openOutside(o);
   };
 
   // The day, not the moment: the app stays open for days, and "Today" has to move on.
@@ -233,7 +238,7 @@ export default function Timeline({
 
   const pageRef = useRef<HTMLDivElement>(null);
   const bannerRef = useRef<HTMLDivElement>(null);
-  const narrow = useNarrow(pageRef, MONTHS_MIN);
+  const narrow = useNarrow(pageRef, CALENDAR_MIN);
   const [scrolledTo, setScrolledTo] = useState<MonthKey | null>(null);
   const currentMonth = scrolledTo ?? groups[0]?.bucket.month ?? null;
   /** A jump waiting for its rows; `to: null` is the top of the list. */
@@ -271,7 +276,7 @@ export default function Timeline({
     if (!page) return;
     const month = monthOf(target);
     setScrolledTo(month);
-    const start = month === counts.months[0]?.month ? null : month;
+    const start = month === counts.months[0] ? null : month;
     const need = rowsAbove(entries, start === null ? null : monthEnd(start), target) + PAGE_SIZE;
     const next = { month: start, pages: Math.ceil(need / PAGE_SIZE) };
     const el = placeOf(page, target);
@@ -295,7 +300,8 @@ export default function Timeline({
 
   const onScroll = () => {
     const page = pageRef.current;
-    if (!page) return;
+    // On the way somewhere else: the rows here are still the old ones.
+    if (!page || pending.current !== null) return;
     if (landedAt.current !== null && Math.abs(page.scrollTop - landedAt.current) < 1) return;
     landedAt.current = null;
     // The month being read is the last one whose heading has passed the top of the page.
@@ -308,7 +314,7 @@ export default function Timeline({
     setScrolledTo(month);
   };
 
-  const showMonths = !narrow && counts.months.length > 0;
+  const showCalendar = !narrow && counts.months.length > 0;
 
   return (
     <div ref={pageRef} onScroll={onScroll} className="h-screen overflow-y-auto px-6 pt-7 pb-12">
@@ -405,7 +411,7 @@ export default function Timeline({
                       o={o}
                       bucket={bucket}
                       folder={o.primaryCollectionId ? folderNames.get(o.primaryCollectionId) : undefined}
-                      onOpen={OPENS.has(o.type) ? () => openObject(o) : undefined}
+                      onOpen={opens(o.type) ? () => openObject(o) : undefined}
                       selecting={selecting}
                       ticked={!unticked.has(o.id)}
                       onTick={() => toggle(o.id)}
@@ -422,14 +428,15 @@ export default function Timeline({
             )}
           </div>
 
-          {showMonths && (
-            <TimelineMonths counts={counts} today={today} current={currentMonth} onJump={jumpTo} />
+          {showCalendar && (
+            <TimelineCalendar counts={counts} today={today} current={currentMonth} onJump={jumpTo} />
           )}
           {!narrow && entriesQ.isError && counts.total === 0 && (
-            <p className="m-0 w-45 shrink-0 text-sm text-muted-foreground">Couldn't load the months.</p>
+            <p className="m-0 w-48 shrink-0 text-sm text-muted-foreground">Couldn't load the calendar.</p>
           )}
         </div>
       </div>
+      {lightbox}
     </div>
   );
 }

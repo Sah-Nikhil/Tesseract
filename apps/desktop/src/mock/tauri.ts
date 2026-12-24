@@ -1040,7 +1040,7 @@ const COMMANDS: Record<string, Handler> = {
   // No `message` / `ask` / `confirm` (v0.30.8): the app never asks through the plugin any
   // more, so a call that comes back lands in `unhandled` and fails the specs that check it.
   "plugin:opener|open_url": () => null,
-  "plugin:opener|open_path": () => null,
+  open_attachment: () => null,
   // Settings → About reads this; unrouted, the pane rendered "Tesseract" with no number.
   "plugin:app|version": () => "0.12.4",
   "plugin:autostart|is_enabled": () => autostartEnabled,

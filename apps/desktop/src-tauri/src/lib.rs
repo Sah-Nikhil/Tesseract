@@ -298,6 +298,7 @@ pub fn run() {
             commands::relationships::reconcile_pending_links,
             commands::attachments::save_attachment,
             commands::attachments::list_attachments,
+            commands::attachments::open_attachment,
             commands::attachments::copy_image_to_clipboard,
             commands::drawings::drawings_needing_picture,
             commands::drawings::drawing_needs_picture,

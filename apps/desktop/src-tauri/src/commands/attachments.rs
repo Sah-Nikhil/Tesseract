@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
 /// A Content-Type without its parameters, lowercased: `audio/ogg; codecs=opus` →
@@ -325,6 +326,46 @@ pub fn list_attachments(state: State<AppState>, object_id: String) -> Result<Vec
     list_for_object_core(conn, &vault, &object_id)
 }
 
+/// What `open_attachment` hands to the system: documents and media, by file extension. Opening is
+/// what a double-click in Explorer does, so a program or a script must never get here, whoever
+/// put it in the Vault (an import, or a paired phone).
+const OPENABLE: [&str; 27] = [
+    "pdf", "mp4", "m4v", "mov", "webm", "mkv", "avi", "mpg", "mpeg", "3gp", "wmv", "mp3", "m4a", "aac", "wav", "ogg",
+    "opus", "flac", "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "avif", "txt",
+];
+
+/// The file `open_attachment` may open for this Object: its first attachment, on disk, inside the
+/// Vault, and of a kind in [`OPENABLE`].
+pub(crate) fn openable_file(conn: &Connection, vault: &Path, object_id: &str) -> Result<PathBuf, String> {
+    let first = list_for_object_core(conn, vault, object_id)?.into_iter().next();
+    let path = PathBuf::from(first.ok_or("its file isn't on this computer")?.file_path);
+    let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !OPENABLE.contains(&kind.as_str()) {
+        return Err("Tesseract doesn't open this kind of file".into());
+    }
+    // Both canonical, so `..` or a link in the stored path can't lead out of the Vault.
+    let real = path.canonicalize().map_err(|_| "its file is missing")?;
+    let root = vault.canonicalize().map_err(|e| e.to_string())?;
+    if !real.is_file() || !real.starts_with(&root) {
+        return Err("its file is not in the Vault".into());
+    }
+    Ok(path)
+}
+
+/// v0.40.4: open an Object's file in the computer's own program for it. The UI used the opener
+/// plugin's `open_path`, whose permission named no paths, so it refused every file: no PDF opened
+/// from the Inbox or a Canvas, and nothing said so. By Object rather than by path, so the UI can't
+/// ask for anything outside the Vault.
+#[tauri::command]
+pub fn open_attachment(app: AppHandle, state: State<AppState>, object_id: String) -> Result<(), String> {
+    let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
+    let path = {
+        let guard = state.db.lock().unwrap();
+        openable_file(guard.as_ref().ok_or("vault not initialized")?, &vault, &object_id)?
+    };
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
 /// Decode an image file on disk to raw RGBA + its dimensions.
 ///
 /// The system clipboard takes uncompressed RGBA on every platform, so *something*
@@ -355,6 +396,38 @@ pub fn copy_image_to_clipboard(app: AppHandle, path: String) -> Result<(), Strin
 mod tests {
     use super::*;
     use crate::test_support::{make_object, TestVault};
+
+    /// v0.40.4: only documents and media, only from inside the Vault, and only when the file is there.
+    #[test]
+    fn v0_40_4_only_the_vaults_own_documents_and_media_are_opened() {
+        let v = TestVault::new();
+        let root = std::env::temp_dir().join(format!("tsr-open-{}", Uuid::now_v7()));
+        let vault = root.join("vault");
+        fs::create_dir_all(vault.join("attachments")).unwrap();
+        let with_file = |stored: &str, on_disk: bool| {
+            let id = make_object(&v.conn, "pdf", "Sample");
+            v.conn
+                .execute(
+                    "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at) VALUES (?1, ?2, ?3, 'x', 1)",
+                    params![Uuid::now_v7().to_string(), id, stored],
+                )
+                .unwrap();
+            if on_disk {
+                fs::write(vault.join(stored), b"x").unwrap();
+            }
+            openable_file(&v.conn, &vault, &id)
+        };
+        assert!(with_file("attachments/a.pdf", true).unwrap().ends_with("a.pdf"));
+        assert!(with_file("attachments/clip.MP4", true).is_ok());
+        for bad in ["attachments/run.exe", "attachments/run.bat", "attachments/link.lnk", "attachments/page.html", "attachments/none"] {
+            assert_eq!(with_file(bad, true).unwrap_err(), "Tesseract doesn't open this kind of file", "{bad}");
+        }
+        assert_eq!(with_file("attachments/gone.pdf", false).unwrap_err(), "its file is missing");
+        assert_eq!(with_file("../outside.pdf", true).unwrap_err(), "its file is not in the Vault");
+        let bare = make_object(&v.conn, "pdf", "No file");
+        assert_eq!(openable_file(&v.conn, &vault, &bare).unwrap_err(), "its file isn't on this computer");
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     /// The clipboard's decode step is the whole reason this isn't
     /// `tauri::image::Image::from_path` — that one is png/ico only (and needs a Cargo

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolbarButton from "../components/ToolbarButton";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -21,6 +21,7 @@ import { pasteToInbox } from "../lib/inbox-paste";
 import { useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
+import { openFailed } from "../lib/useOpenOutside";
 import { confirmAction } from "../lib/confirm";
 import { useFileDrop } from "../lib/use-file-drop";
 import { AnimatedInspector } from "../components/Inspector";
@@ -180,7 +181,7 @@ export default function CustomCanvas({
       else if (o.type === "bookmark" && o.content) await openUrl(o.content);
       else if (o.type === "image" && o.attachmentPath)
         setPreview({ src: convertFileSrc(o.attachmentPath), path: o.attachmentPath });
-      else if (o.attachmentPath) await openPath(o.attachmentPath);
+      else if (o.attachmentPath) await api.openAttachment(o.id).catch((e) => openFailed(o, e));
     },
     [onOpenCanvas, onOpenNote, onOpenDrawing, onOpenMemo],
   );

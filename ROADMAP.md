@@ -6828,8 +6828,10 @@ What the user found while trying the v0.40 test build. No plan file: each item i
 - [x] **Folders say what they hold**: name, then an icon and a count per kind (`FolderTip.tsx`). A folder card shows it only when it left
       something out.
 - [x] **Sync's icon is Orbit**, as decided for the Graph (v0.42).
-- [x] **Timeline**: a preview line, pictures and folder on each row, true counts per day, month bars and a dot calendar that jump
-      (`timeline_entries`, `lib/timelineBuckets.ts`).
+- [x] **Timeline**: a preview line, pictures and folder on each row, true counts per day, and a calendar of dots for every day since
+      the first item, which jumps to a day or a month (`timeline_entries`, `components/TimelineCalendar.tsx`).
+- [x] **PDFs and videos open**, from every screen: the opener plugin's permission named no path, so it refused every file and
+      nothing said so (`open_attachment`: documents and media inside the Vault only).
 - [x] **Insights in groups** by kind, one-line rows, the card opened in place (`lib/insightGroups.ts`). A failed answer brings its card back.
 - [x] **Failures by reason**, in plain words, with the original text one click away (`lib/failureReasons.ts`).
 - [ ] Work `user_test.md` § v0.40.4: seen in the browser mock only.

@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import {
   bucketOf,
+  calendarMonths,
   countEntries,
   dateOf,
   dayForKey,
@@ -10,7 +11,6 @@ import {
   groupRows,
   headingCounts,
   monthEnd,
-  monthGrid,
   rowsAbove,
   type TimelineEntry,
 } from "./timelineBuckets";
@@ -111,13 +111,8 @@ describe("v0_40_4 Timeline counts", () => {
   });
 
   test("v0_40_4 months are newest first, split at local midnight, and two Novembers stay apart", () => {
-    expect(counts.months).toEqual([
-      { month: "2026-12", year: 2026, count: 5 },
-      { month: "2026-11", year: 2026, count: 1 },
-      { month: "2025-11", year: 2025, count: 1 },
-    ]);
+    expect(counts.months).toEqual(["2026-12", "2026-11", "2025-11"]);
     expect(counts.total).toBe(7);
-    expect(counts.busiestMonth).toBe(5);
     expect(counts.busiestDay).toBe(3);
   });
 
@@ -140,7 +135,7 @@ describe("v0_40_4 Timeline counts", () => {
   });
 
   test("v0_40_4 an empty Timeline counts to nothing", () => {
-    expect(countEntries([])).toEqual({ total: 0, months: [], days: new Map(), busiestMonth: 0, busiestDay: 0 });
+    expect(countEntries([])).toEqual({ total: 0, months: [], days: new Map(), busiestDay: 0 });
   });
 
   test("v0_40_4 a list that starts at a month's end knows how many rows come before a day in it", () => {
@@ -155,17 +150,45 @@ describe("v0_40_4 Timeline counts", () => {
 });
 
 describe("v0_40_4 the calendar of dots", () => {
-  test("v0_40_4 a month's days fall under their weekdays, for a Sunday and a Monday start", () => {
-    // December 1, 2026 is a Tuesday.
-    const sunday = monthGrid("2026-12", 0);
-    expect(sunday.indexOf("2026-12-01")).toBe(2);
-    expect(monthGrid("2026-12", 1).indexOf("2026-12-01")).toBe(1);
-    expect(sunday.filter(Boolean)).toHaveLength(31);
-    expect(sunday.at(-1)).toBe("2026-12-31");
-    // A month that starts on the last column, and one with a clock change in it.
-    expect(monthGrid("2026-11", 1).indexOf("2026-11-01")).toBe(6);
-    expect(new Set(monthGrid("2026-11", 0)).size).toBe(30);
-    expect(monthGrid("2028-02", 0).filter(Boolean)).toHaveLength(29);
+  const cells = (newest: string, oldest: string, weekStart = 0) =>
+    calendarMonths(newest, oldest, weekStart).flatMap((m) => m.days);
+
+  test("v0_40_4 every day is there once, a week to a row, under its own weekday", () => {
+    for (const weekStart of [0, 1, 6]) {
+      const all = cells("2026-12-25", "2024-01-31", weekStart);
+      // 2024 from January 31 (a leap year), 2025, and 2026 to December 25.
+      expect(all).toHaveLength(336 + 365 + 359);
+      const newest = new Date(2026, 11, 25);
+      const rowEnd = 6 - ((newest.getDay() - weekStart + 7) % 7);
+      all.forEach(({ day, row, col }, back) => {
+        // Unbroken: a month's end moves nothing.
+        expect(day).toBe(dayKey(new Date(2026, 11, 25 - back, 12).getTime()));
+        expect(col).toBe((dateOf(day).getDay() - weekStart + 7) % 7);
+        expect(row).toBe(Math.floor((back + rowEnd) / 7));
+      });
+    }
+  });
+
+  test("v0_40_4 a month's name is on the row where it begins from the top, shared week or not", () => {
+    // Friday, December 25. December 1 is a Tuesday, so its week also holds the end of November.
+    const months = calendarMonths("2026-12-25", "2026-10-03", 0);
+    expect(months.map((m) => [m.month, m.top, m.bottom, m.nameRow])).toEqual([
+      ["2026-12", 0, 3, 0],
+      ["2026-11", 3, 7, 3],
+      ["2026-10", 8, 12, 8],
+    ]);
+    expect(months[2].days.at(-1)?.day).toBe("2026-10-03");
+  });
+
+  test("v0_40_4 on the first of a month its name doesn't sit on the last month's", () => {
+    // Tuesday, December 1: the same row holds November 29 and 30.
+    const [december, november] = calendarMonths("2026-12-01", "2026-11-02", 0);
+    expect([december.top, november.top]).toEqual([0, 0]);
+    expect([december.nameRow, november.nameRow]).toEqual([0, 1]);
+  });
+
+  test("v0_40_4 a calendar of one day is one dot", () => {
+    expect(cells("2026-12-25", "2026-12-25")).toEqual([{ day: "2026-12-25", row: 0, col: 5 }]);
   });
 
   test("v0_40_4 the week starts where the locale says, and on Sunday when nothing says", () => {
@@ -191,16 +214,20 @@ describe("v0_40_4 the calendar of dots", () => {
     expect(dotStep(60, 400)).toBeGreaterThan(dotStep(5, 400));
   });
 
-  test("v0_40_4 arrow keys go between the days that have something", () => {
-    const days = ["2026-12-01", "2026-12-04", "2026-12-09", "2026-12-25"];
-    const go = (from: string, key: string) => dayForKey(days, from, key)?.slice(8);
-    expect(go("2026-12-04", "ArrowRight")).toBe("09");
-    expect(go("2026-12-04", "ArrowLeft")).toBe("01");
-    expect(go("2026-12-01", "ArrowDown")).toBe("09");
-    expect(go("2026-12-25", "ArrowUp")).toBe("09");
-    expect(go("2026-12-25", "ArrowDown")).toBe("25");
-    expect(go("2026-12-09", "Home")).toBe("01");
-    expect(go("2026-12-09", "End")).toBe("25");
+  test("v0_40_4 arrow keys go between the days that have something, as they lie", () => {
+    const days = ["2026-12-25", "2026-12-09", "2026-12-04", "2026-12-01", "2026-11-26"];
+    const go = (from: string, key: string) => dayForKey(days, from, key)?.slice(5);
+    expect(go("2026-12-04", "ArrowRight")).toBe("12-09");
+    expect(go("2026-12-04", "ArrowLeft")).toBe("12-01");
+    expect(go("2026-12-01", "ArrowLeft")).toBe("11-26");
+    // Older days are further down. The next month is only the next row.
+    expect(go("2026-12-25", "ArrowDown")).toBe("12-09");
+    expect(go("2026-12-04", "ArrowDown")).toBe("11-26");
+    expect(go("2026-11-26", "ArrowUp")).toBe("12-04");
+    expect(go("2026-12-25", "ArrowUp")).toBe("12-25");
+    expect(go("2026-11-26", "ArrowDown")).toBe("11-26");
+    expect(go("2026-12-04", "Home")).toBe("12-25");
+    expect(go("2026-12-04", "End")).toBe("11-26");
     expect(dayForKey(days, "2026-12-04", "Enter")).toBeNull();
   });
 });

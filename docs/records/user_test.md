@@ -5084,8 +5084,11 @@ Seen in the browser mock with invented data only, until a row is ticked here.
 - [ ] Hover a folder card: nothing when it already names everything; the full list when it says "N more".
 - [ ] Dragging folders on Quick Open and dropping an item on a folder still work, and right-click still opens the menu.
 - [ ] Timeline on the real Vault: opens quickly, counts per day are right, pictures show, a missing picture leaves no gap.
-- [ ] Click a month and a day far back: the list starts there, "Back to newest" returns. The open month follows while scrolling.
-- [ ] Filter the Timeline to voice memos: counts, bars and dots all change with it.
+- [ ] Click a month's name and a day far back: the list starts there, "Back to newest" returns. The bright name follows while scrolling.
+- [ ] Point at a day: its box is left of the dots and covers none. Point at a month's name: its lines appear and the others dim.
+- [ ] Filter the Timeline to voice memos: counts and dots change with it.
+- [ ] Double-click a PDF and a video on the Inbox and on a Canvas, and click them in the Timeline: each opens in its own program.
+  An image opens in the preview, a link in the browser. One whose file is gone says so.
 - [ ] Insights: everything pending fits without scrolling; Review opens the card in place. Link, Merge, Dismiss, "Keep placement" and
   "Never for these" each work, and the row goes away.
 - [ ] Failed work is grouped by reason; opening one shows the items and the original text; Retry works.

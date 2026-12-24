@@ -1,6 +1,6 @@
 /**
- * v0.40.4: how the Timeline groups and counts Objects: the headings over the rows, the month
- * bars and the calendar of dots.
+ * v0.40.4: how the Timeline groups and counts Objects: the headings over the rows and the
+ * calendar of dots.
  *
  * Everything is in the viewer's local time, worked out here because SQLite's date functions are
  * UTC and put a note made just after midnight on the wrong day. Days are stepped with
@@ -97,18 +97,11 @@ export interface DayCount {
   types: { type: string; count: number }[];
 }
 
-export interface MonthCount {
-  month: MonthKey;
-  year: number;
-  count: number;
-}
-
 export interface TimelineCounts {
   total: number;
   /** Months with something in them, newest first. */
-  months: MonthCount[];
+  months: MonthKey[];
   days: Map<DayKey, DayCount>;
-  busiestMonth: number;
   busiestDay: number;
 }
 
@@ -121,7 +114,6 @@ export function countEntries(entries: readonly TimelineEntry[]): TimelineCounts 
     types.set(e.type, (types.get(e.type) ?? 0) + 1);
   }
   const days = new Map<DayKey, DayCount>();
-  const months = new Map<MonthKey, number>();
   let busiestDay = 0;
   for (const [key, byType] of byDay) {
     const types = [...byType]
@@ -129,16 +121,12 @@ export function countEntries(entries: readonly TimelineEntry[]): TimelineCounts 
       .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
     const count = types.reduce((n, t) => n + t.count, 0);
     days.set(key, { count, types });
-    months.set(monthOf(key), (months.get(monthOf(key)) ?? 0) + count);
     busiestDay = Math.max(busiestDay, count);
   }
   return {
     total: entries.length,
-    months: [...months]
-      .map(([month, count]) => ({ month, year: Number(month.slice(0, 4)), count }))
-      .sort((a, b) => (a.month < b.month ? 1 : -1)),
+    months: [...new Set([...days.keys()].map(monthOf))].sort().reverse(),
     days,
-    busiestMonth: Math.max(0, ...months.values()),
     busiestDay,
   };
 }
@@ -181,15 +169,42 @@ export function firstDayOfWeek(locale: string = new Intl.DateTimeFormat().resolv
   }
 }
 
-/** A month's days for a grid of seven columns: `null` for each empty place before the first. */
-export function monthGrid(month: MonthKey, weekStart: number): (DayKey | null)[] {
-  const first = dateOf(month);
-  const blanks = (first.getDay() - weekStart + 7) % 7;
-  const length = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  return [
-    ...Array.from({ length: blanks }, () => null),
-    ...Array.from({ length }, (_, i) => `${month}-${pad(i + 1)}`),
-  ];
+export interface CalendarMonth {
+  month: MonthKey;
+  /** The rows from its newest day to its oldest, the first and the last often shared with the
+   *  months beside it. Row 0 is the newest week of the whole calendar. */
+  top: number;
+  bottom: number;
+  /** Where its name goes: its top row, or the one below when the month before has that. */
+  nameRow: number;
+  /** Newest first. Column 0 is the first day of the week. */
+  days: { day: DayKey; row: number; col: number }[];
+}
+
+/**
+ * Every day from `newest` back to `oldest`, newest first, in one unbroken grid with a row per week,
+ * handed out by month.
+ */
+export function calendarMonths(newest: DayKey, oldest: DayKey, weekStart: number): CalendarMonth[] {
+  const out: CalendarMonth[] = [];
+  const end = dateOf(newest);
+  let row = 0;
+  for (let back = 0; ; back++) {
+    const first = new Date(end.getFullYear(), end.getMonth() - back, 1);
+    const month = monthOf(keyOf(first));
+    if (month < monthOf(oldest)) return out;
+    const lastDate = back === 0 ? end.getDate() : new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const firstDate = month === monthOf(oldest) ? Number(oldest.slice(8)) : 1;
+    const days: CalendarMonth["days"] = [];
+    for (let date = lastDate; date >= firstDate; date--) {
+      const col = (first.getDay() + date - 1 - weekStart + 7) % 7;
+      // The last column is the newest day of a week: the row above is full.
+      if (col === 6 && !(back === 0 && date === lastDate)) row++;
+      days.push({ day: `${month}-${pad(date)}`, row, col });
+    }
+    const top = days[0].row;
+    out.push({ month, top, bottom: row, nameRow: Math.max(top, (out.at(-1)?.nameRow ?? -1) + 1), days });
+  }
 }
 
 /** A busiest day smaller than this counts as this, so that one note is never a full dot. */
@@ -206,22 +221,24 @@ export function dotStep(count: number, busiestDay: number): 0 | 1 | 2 | 3 | 4 {
 }
 
 /**
- * Which day an arrow key goes to, among the days that have something (in date order): left and
- * right to the next one, up and down by at least a week. `null` for any other key.
+ * Where an arrow key goes among the days that have something (newest first), as they lie in the
+ * calendar: left and right to the day before and after, down to at least a week earlier, up to at
+ * least a week later, Home to the top. `null` for any other key.
  */
 export function dayForKey(days: readonly DayKey[], from: DayKey, key: string): DayKey | null {
   const at = days.indexOf(from);
   if (at < 0) return null;
-  const dayNumber = (d: DayKey) => Number(d.slice(8));
+  const d = dateOf(from);
+  const weekFrom = (n: number) => keyOf(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
   switch (key) {
     case "ArrowRight":
-      return days[at + 1] ?? from;
-    case "ArrowLeft":
       return days[at - 1] ?? from;
+    case "ArrowLeft":
+      return days[at + 1] ?? from;
     case "ArrowDown":
-      return days.find((d) => dayNumber(d) >= dayNumber(from) + 7) ?? from;
+      return days.find((day) => day <= weekFrom(-7)) ?? from;
     case "ArrowUp":
-      return [...days].reverse().find((d) => dayNumber(d) <= dayNumber(from) - 7) ?? from;
+      return days.filter((day) => day >= weekFrom(7)).at(-1) ?? from;
     case "Home":
       return days[0];
     case "End":
