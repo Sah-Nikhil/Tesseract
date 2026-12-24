@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { cn } from "@/lib/utils";
-import { objectTypeCount } from "../lib/objectTypeLabel";
+import { lessMotion } from "../lib/glide";
 import {
   calendarMonths,
   dateOf,
@@ -8,12 +8,14 @@ import {
   dotStep,
   firstDayOfWeek,
   monthOf,
+  YEAR_GAP,
   type CalendarMonth,
   type DayKey,
   type MonthKey,
   type Place,
   type TimelineCounts,
 } from "../lib/timelineBuckets";
+import DayCard from "./DayCard";
 
 /** From one dot to the next, across and down, and a dot's radius, in px. */
 const PITCH = 15.5;
@@ -26,13 +28,19 @@ const center = (n: number) => (n + 0.5) * PITCH;
 const circle = (col: number, row: number) =>
   `M${center(col) - RADIUS} ${center(row)}a${RADIUS} ${RADIUS} 0 1 0 ${2 * RADIUS} 0a${RADIUS} ${RADIUS} 0 1 0 ${-2 * RADIUS} 0`;
 
+const flatLine = (row: number) => `M0 ${row * PITCH}H${7 * PITCH}`;
+
 /** The line above a month: under the newer month's days, with a step where they share a week. */
-function lineAbove({ days: [{ row, col }] }: CalendarMonth): string {
+function lineAbove({ days: [{ row, col }], newYear }: CalendarMonth): string {
+  if (col === 6 || newYear) return flatLine(row);
   const [top, right] = [row * PITCH, 7 * PITCH];
-  if (col === 6) return `M0 ${top}H${right}`;
   const step = (col + 1) * PITCH;
   return `M0 ${top}H${step - 4}q4 0 4 4V${top + PITCH - 4}q0 4 4 4H${right}`;
 }
+
+/** And the one below it: the older month's, except where the year changes and there is a gap between. */
+const lineBelow = (month: CalendarMonth, older: CalendarMonth) =>
+  older.newYear ? flatLine(month.bottom + 1) : lineAbove(older);
 
 // While a month's name is pointed at or has the keyboard: that month gets its lines, and the others
 // fade. All of it is CSS, so no dot is drawn again.
@@ -48,16 +56,18 @@ const items = (n: number) => `${n.toLocaleString()} ${n === 1 ? "item" : "items"
 const FIRST_DAY: DayKey = "2000-01-01";
 
 // Kept: making a formatter is slow, and years of days need hundreds of names.
-const dayName = {
-  short: new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }),
-  shortYear: new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" }),
-  long: new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }),
-};
+const dayName = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 const monthName = {
   short: new Intl.DateTimeFormat(undefined, { month: "short" }),
-  shortYear: new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" }),
   long: new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }),
 };
+
+/** Where the column is, and what it last came to by itself. The Timeline keeps it for Back. */
+export interface CalendarPlace {
+  top: number;
+  month: MonthKey | null;
+  opened: { day: DayKey } | null;
+}
 
 /**
  * A month's dots, in their places in the whole grid: one drawn shape per strength, and a button
@@ -69,12 +79,15 @@ const MonthDots = memo(function MonthDots({
   counts,
   today,
   tabStop,
+  opened,
 }: {
   days: CalendarMonth["days"];
   counts: TimelineCounts;
   today: DayKey;
   /** The day Tab goes to, when it is one of these. */
   tabStop: DayKey | null;
+  /** The day last opened from the list, when it is one of these. */
+  opened: DayKey | null;
 }) {
   const shapes = DOTS.map(() => "");
   for (const { day, row, col } of days) {
@@ -98,17 +111,18 @@ const MonthDots = memo(function MonthDots({
       {days.map(({ day, row, col }) => {
         const made = counts.days.get(day);
         if (!made) return null;
-        const date = dateOf(day);
-        const name = day.slice(0, 4) === today.slice(0, 4) ? dayName.short : dayName.shortYear;
         return (
           <button
             key={day}
             type="button"
             data-dot={day}
+            data-opened={day === opened || undefined}
             tabIndex={day === tabStop ? 0 : -1}
-            aria-label={`${dayName.long.format(date)}, ${items(made.count)}`}
-            title={[name.format(date), items(made.count), ...made.types.map((t) => objectTypeCount(t.type, t.count))].join("\n")}
-            className="absolute cursor-pointer rounded-full hover:ring-1 hover:ring-primary hover:ring-inset"
+            aria-label={`${dayName.format(dateOf(day))}, ${items(made.count)}`}
+            className={cn(
+              "absolute cursor-pointer rounded-full ring-primary ring-inset",
+              day === opened ? "ring-1" : "hover:ring-1",
+            )}
             style={{ left: col * PITCH, top: row * PITCH, width: PITCH, height: PITCH }}
           />
         );
@@ -119,10 +133,11 @@ const MonthDots = memo(function MonthDots({
 
 /**
  * The calendar beside the Timeline: a dot per day, stronger the more was made that day, from today
- * at the top back to the first Object, in one unbroken grid. A month's name is beside the row where
- * the month begins from the top.
+ * at the top back to the first Object, in a grid that breaks only between years. A month's name is
+ * beside the row where the month begins from the top.
  * Choosing a day or a month takes the list there, and the month being read has the brighter name.
- * Pointing at a month's name shows where the month starts and ends.
+ * Pointing at a month's name shows where the month starts and ends, and pointing at a day what was
+ * made then.
  *
  * Two tab stops, however long it is: one among the month names and one among the days, with arrow
  * keys inside each.
@@ -131,6 +146,8 @@ export default function TimelineCalendar({
   counts,
   today,
   current,
+  opened,
+  place,
   onJump,
 }: {
   /** With at least one day in it. */
@@ -138,6 +155,10 @@ export default function TimelineCalendar({
   today: DayKey;
   /** The month at the top of the list. */
   current: MonthKey | null;
+  /** The day last opened from the list. A new object is a new opening. */
+  opened: { day: DayKey } | null;
+  /** Kept outside, because this column leaves with the Timeline and in a narrow window. */
+  place: RefObject<CalendarPlace>;
   onJump: (target: Place) => void;
 }) {
   const navRef = useRef<HTMLElement>(null);
@@ -153,23 +174,40 @@ export default function TimelineCalendar({
   const dayStop = visited !== null && counts.days.has(visited) ? visited : (busy[0] ?? null);
   const monthStop = months.some((m) => m.month === current) ? current : months[0].month;
 
-  /** Brings the current month into view by scrolling this column alone, but never while the mouse
-   *  or the keyboard is in it: the dots would move away from under the pointer. */
-  const follow = useCallback(() => {
-    const nav = navRef.current;
-    const month = months.find((m) => m.month === current);
-    if (!nav || !month || nav.matches(":hover") || nav.querySelector(":focus-visible")) return;
-    // With some of the months around it, so it isn't pressed against an edge.
-    const top = Math.max(0, (month.top - 3) * PITCH);
-    const bottom = (month.bottom + 4) * PITCH;
+  // The column is the user's. It moves itself at two moments only: when the list goes to another month,
+  // unless the mouse or the keyboard is in the column, and when a row is opened, to its day. New
+  // counts leave it alone, and so does the mouse leaving it.
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    const nav = navRef.current!;
+    // Back where it was, without a glide.
+    const smooth = mounted.current && !lessMotion();
+    if (!mounted.current) nav.scrollTop = place.current.top;
+    mounted.current = true;
+
     // At the top of the page the column starts lower down, and ends below the window.
     const shown = Math.min(nav.clientHeight, window.innerHeight - nav.getBoundingClientRect().top);
-    const to = Math.min(top, Math.max(nav.scrollTop, bottom - shown));
-    if (Math.abs(to - nav.scrollTop) < 1) return;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    nav.scrollTo({ top: to, behavior: still ? "auto" : "smooth" });
-  }, [current, months]);
-  useEffect(follow, [follow]);
+    /** With some of the weeks around them, so they aren't pressed against an edge. */
+    const showRows = (first: number, last: number) => {
+      const top = Math.max(0, (first - 3) * PITCH);
+      const to = Math.min(top, Math.max(nav.scrollTop, (last + 4) * PITCH - shown));
+      if (Math.abs(to - nav.scrollTop) >= 1) nav.scrollTo({ top: to, behavior: smooth ? "smooth" : "auto" });
+    };
+
+    if (place.current.month !== current) {
+      place.current.month = current;
+      const month = months.find((m) => m.month === current);
+      if (month && !nav.matches(":hover") && !nav.querySelector(":focus-visible")) showRows(month.top, month.bottom);
+    }
+    if (place.current.opened !== opened) {
+      place.current.opened = opened;
+      const row = months.flatMap((m) => m.days).find((d) => d.day === opened?.day)?.row;
+      if (row === undefined) return;
+      // Half a row more at the bottom, for the margin above the first.
+      const inView = row * PITCH >= nav.scrollTop && (row + 1.5) * PITCH <= nav.scrollTop + shown;
+      if (!inView) showRows(row, row);
+    }
+  }, [current, opened, months, place]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const { dot, name } = (e.target as HTMLElement).dataset;
@@ -184,7 +222,15 @@ export default function TimelineCalendar({
     }
     if (next === null) return;
     e.preventDefault(); // or the arrow scrolls the page as well
-    navRef.current?.querySelector<HTMLElement>(dot ? `[data-dot="${next}"]` : `[data-name="${next}"]`)?.focus();
+    const nav = navRef.current!;
+    const to = nav.querySelector<HTMLElement>(dot ? `[data-dot="${next}"]` : `[data-name="${next}"]`);
+    if (!to) return;
+    // The browser would scroll the page too, and stop the list on its way somewhere.
+    to.focus({ preventScroll: true });
+    const [box, at] = [nav.getBoundingClientRect(), to.getBoundingClientRect()];
+    const under = at.bottom - Math.min(box.bottom, window.innerHeight);
+    if (at.top < box.top) nav.scrollTop -= box.top - at.top + 2 * PITCH;
+    else if (under > 0) nav.scrollTop += under + 2 * PITCH;
   };
 
   const onClick = (e: React.MouseEvent) => {
@@ -203,63 +249,73 @@ export default function TimelineCalendar({
     <nav
       ref={navRef}
       aria-label="Calendar"
-      data-tip-beside
-      data-tip-side="left"
       onClick={onClick}
       onKeyDown={onKeyDown}
-      onPointerLeave={follow}
-      // After the focus has moved, or the element losing it still counts.
-      onBlur={() => setTimeout(follow, 0)}
-      className="group/calendar sticky top-4 max-h-[calc(100vh-1rem)] w-48 shrink-0 overflow-y-auto [&:not(:hover)::-webkit-scrollbar-thumb]:bg-transparent!"
+      onScroll={(e) => {
+        place.current.top = e.currentTarget.scrollTop;
+      }}
+      className="group/calendar sticky top-4 max-h-[calc(100vh-1rem)] w-48 shrink-0 overflow-y-auto overscroll-contain [&:not(:hover)::-webkit-scrollbar-thumb]:bg-transparent!"
     >
       {/* The margin is room for the ring on today, and at the bottom for the last weeks to be
           scrolled above the window's edge while the page is at its top. */}
       <div className="relative m-1 mb-32" style={{ height: (months[months.length - 1].bottom + 1) * PITCH }}>
         {months.map((m, i) => {
-          const { month, nameRow, days } = m;
+          const { month, top, nameRow, newYear, days } = m;
           const older = months[i + 1];
           const date = dateOf(month);
-          const newYear = month.slice(0, 4) !== (months[i - 1]?.month ?? today).slice(0, 4);
           return (
-            <div
-              key={month}
-              role="group"
-              aria-label={monthName.long.format(date)}
-              data-calendar-month={month}
-              className={cn("group/month", FADE, OTHER_MONTH)}
-            >
-              <button
-                type="button"
-                data-name={month}
-                tabIndex={month === monthStop ? 0 : -1}
-                aria-current={month === current ? "true" : undefined}
+            <Fragment key={month}>
+              {newYear && (
+                <div
+                  aria-hidden
+                  data-year
+                  className="absolute flex items-end pb-1 text-sm font-medium text-foreground"
+                  style={{ left: center(0) - RADIUS, top: (top - YEAR_GAP) * PITCH, height: YEAR_GAP * PITCH }}
+                >
+                  {month.slice(0, 4)}
+                </div>
+              )}
+              <div
+                role="group"
                 aria-label={monthName.long.format(date)}
-                className={cn(
-                  "absolute flex cursor-pointer items-center rounded-sm px-1 text-xs font-medium whitespace-nowrap",
-                  month === current ? "text-foreground" : "text-muted-foreground hover:text-foreground focus-visible:text-foreground",
-                )}
-                style={{ left: 7 * PITCH + 4, top: nameRow * PITCH, height: PITCH }}
+                data-calendar-month={month}
+                className={cn("group/month", FADE, OTHER_MONTH)}
               >
-                {(newYear ? monthName.shortYear : monthName.short).format(date)}
-              </button>
-              <MonthDots
-                days={days}
-                counts={counts}
-                today={today}
-                tabStop={dayStop !== null && monthOf(dayStop) === month ? dayStop : null}
-              />
-              <svg aria-hidden className="pointer-events-none absolute top-0 left-0 size-px overflow-visible">
-                <path
-                  data-lines
-                  d={(i > 0 ? lineAbove(m) : "") + (older ? lineAbove(older) : "")}
-                  strokeWidth={1.2}
-                  className={cn("fill-none stroke-primary/70", FADE, LINES)}
+                <button
+                  type="button"
+                  data-name={month}
+                  tabIndex={month === monthStop ? 0 : -1}
+                  aria-current={month === current ? "true" : undefined}
+                  aria-label={monthName.long.format(date)}
+                  className={cn(
+                    "absolute flex cursor-pointer items-center rounded-sm px-1 text-xs font-medium whitespace-nowrap",
+                    month === current ? "text-foreground" : "text-muted-foreground hover:text-foreground focus-visible:text-foreground",
+                  )}
+                  style={{ left: 7 * PITCH + 4, top: nameRow * PITCH, height: PITCH }}
+                >
+                  {monthName.short.format(date)}
+                </button>
+                <MonthDots
+                  days={days}
+                  counts={counts}
+                  today={today}
+                  tabStop={dayStop !== null && monthOf(dayStop) === month ? dayStop : null}
+                  opened={opened !== null && monthOf(opened.day) === month ? opened.day : null}
                 />
-              </svg>
-            </div>
+                <svg aria-hidden className="pointer-events-none absolute top-0 left-0 size-px overflow-visible">
+                  <path
+                    data-lines
+                    d={(i > 0 ? lineAbove(m) : "") + (older ? lineBelow(m, older) : "")}
+                    strokeWidth={1.2}
+                    className={cn("fill-none stroke-primary/70", FADE, LINES)}
+                  />
+                </svg>
+              </div>
+            </Fragment>
           );
         })}
       </div>
+      <DayCard calendar={navRef} days={counts.days} today={today} />
     </nav>
   );
 }

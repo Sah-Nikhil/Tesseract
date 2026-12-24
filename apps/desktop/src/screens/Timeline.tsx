@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { ArrowUp, Tags } from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
@@ -7,59 +7,64 @@ import { useFolderOverview, useTimeline, useTimelineEntries } from "../lib/queri
 import { titleFor } from "../lib/objectTitle";
 import { hostOf } from "../components/BookmarkCard";
 import FilterBar from "../components/FilterBar";
-import TimelineCalendar from "../components/TimelineCalendar";
+import TimelineCalendar, { type CalendarPlace } from "../components/TimelineCalendar";
 import TypeIcon from "../components/TypeIcon";
 import { useRetagObjects } from "../components/RetagProgress";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { objectTypeLabel } from "../lib/objectTypeLabel";
+import { glide, lessMotion, slideIn } from "../lib/glide";
 import { previewFor } from "../lib/timelineRow";
 import {
   countEntries,
   dateOf,
   dayKey,
+  dayLabel,
   groupRows,
-  headingCounts,
-  monthEnd,
+  listFor,
   monthOf,
-  rowsAbove,
-  type Bucket,
+  PAGE_SIZE,
+  placeEnd,
+  type DayKey,
   type MonthKey,
   type Place,
+  type TimelineList,
 } from "../lib/timelineBuckets";
 import { useNarrow } from "../lib/useNarrow";
 import { opensOutside, useOpenOutside } from "../lib/useOpenOutside";
 
-const PAGE_SIZE = 60;
-
 /** The width of the screen without the rail, below which the calendar would leave the rows
  *  under about 520px: it steps aside, as every side list does in a small window. */
 const CALENDAR_MIN = 800;
-
-/** Space left above a row or heading that a jump brings to the top, in px. */
-const JUMP_GAP = 16;
 
 /** The types with a screen of their own. */
 const SCREENS = new Set<string>(["custom_canvas", "note", "canvas_drawing", "voice_memo"]);
 /** Whether a click opens it. A task, a contact or an idea opens nowhere in the app. */
 const opens = (type: string) => SCREENS.has(type) || opensOutside(type);
 
-/** The date under a row, without repeating what its group heading says. */
-function rowWhen(ts: number, bucket: Bucket): string {
-  const d = new Date(ts);
-  return bucket.kind === "day"
-    ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-    : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+/** Under a row: its day is the heading above it. Kept, because making a formatter is slow. */
+const timeOfDay = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+/** What the Timeline shows, kept on its navigation-stack entry so that Back returns to it. */
+export interface TimelineView {
+  filter: FilterSpec;
+  list: TimelineList;
+  month: MonthKey | null;
+  top: number;
+  /** The row at the top and how far down it was: new rows above it must not move it. */
+  row: { id: string; offset: number } | null;
+  calendar: CalendarPlace;
+  opened: { day: DayKey } | null;
 }
 
-/** Where a day or a month starts among the loaded rows. */
-function placeOf(page: HTMLElement, target: Place): HTMLElement | null {
-  if (target === monthOf(target)) return page.querySelector(`[data-month="${target}"]`);
-  const row = page.querySelector<HTMLElement>(`[data-day="${target}"]`);
-  // The first row under a heading brings the heading with it.
-  return row?.previousElementSibling?.matches("[data-day]") ? row : (row?.closest<HTMLElement>("[data-month]") ?? null);
-}
+/** Something the page does once its rows are there. */
+type Pending =
+  | { kind: "glide"; to: Place }
+  /** In a list that replaces this one; `null` is its top. */
+  | { kind: "arrive"; to: Place | null; from: "above" | "below" }
+  | { kind: "top" }
+  | { kind: "restore"; view: TimelineView };
 
 /** The picture at the end of a row. One that can't be loaded takes no room. */
 function Thumb({ path }: { path: string }) {
@@ -78,9 +83,9 @@ function Thumb({ path }: { path: string }) {
   );
 }
 
-function Row({
+/** Kept as it was until something about it changes: there can be a thousand of them. */
+const Row = memo(function Row({
   o,
-  bucket,
   folder,
   onOpen,
   selecting,
@@ -88,33 +93,33 @@ function Row({
   onTick,
 }: {
   o: TesseractObject;
-  /** The group heading above this row. */
-  bucket: Bucket;
   /** The name of the folder it is filed in. */
   folder: string | undefined;
   /** Absent for a type that has nothing to open. */
-  onOpen: (() => void) | undefined;
+  onOpen: ((o: TesseractObject) => void) | undefined;
   /** Re-tag selection mode: the row shows its checkbox, and a click ticks rather than opens. */
   selecting: boolean;
   /** v0.31.23: whether "Re-tag" includes this row. */
   ticked: boolean;
-  onTick: () => void;
+  onTick: (id: string) => void;
 }) {
   const title = titleFor(o);
   const preview = useMemo(() => previewFor(o), [o]);
   const isLink = o.type === "bookmark" || o.type === "website";
   const picture = o.thumbnailPath ?? o.extBookmark?.picturePath;
   const meta = [
-    rowWhen(o.createdAt, bucket),
+    timeOfDay.format(o.createdAt),
     objectTypeLabel(o.type),
     o.type === "voice_memo" ? formatDuration(o.durationMs) : null,
     // An untitled link is called by its address, which already says the site.
     isLink && title !== o.content ? hostOf(o.content) : null,
   ].filter(Boolean);
-  const onClick = selecting ? onTick : onOpen;
+  const tick = () => onTick(o.id);
+  const onClick = selecting ? tick : onOpen && (() => onOpen(o));
   return (
     <div
       data-day={dayKey(o.createdAt)}
+      data-object={o.id}
       onClick={onClick}
       className={cn("-mx-2.5 flex items-start gap-3 rounded-md px-2.5 py-2", onClick && "cursor-pointer hover:bg-accent")}
     >
@@ -124,7 +129,7 @@ function Row({
         <input
           type="checkbox"
           checked={ticked}
-          onChange={onTick}
+          onChange={tick}
           onClick={(e) => e.stopPropagation()}
           aria-label={`Re-tag ${title}`}
           className="mt-2 size-3.5 shrink-0 cursor-pointer"
@@ -141,7 +146,7 @@ function Row({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onOpen();
+                onOpen(o);
               }}
               className="max-w-full cursor-pointer truncate rounded-sm text-left align-top"
             >
@@ -164,19 +169,21 @@ function Row({
       {picture && <Thumb key={picture} path={picture} />}
     </div>
   );
-}
+});
 
 // Timeline (v0.9 D5): peer to Board/Notes/Folders — date-bucketed browsing,
 // filterable by the same Tag/Collection/Type/date chips Search uses (D4/D6).
 //
 // v0.40.4: the headings and the calendar on the right count everything under the filter
-// (`timeline_entries`), while the rows load a page at a time. Choosing a month or a day that
-// isn't loaded starts the list at the end of that month instead of loading all that is newer.
+// (`timeline_entries`), while the rows load a page at a time. Choosing a month or a day loads the
+// rows on the way and scrolls through them; one with too many on the way starts the list there
+// (`listFor`).
 export default function Timeline({
   onOpenNote,
   onOpenCanvas,
   onOpenDrawing,
   onOpenMemo,
+  view,
 }: {
   onOpenNote: (id: string) => void;
   /** v0.17: open a Custom Canvas found here (ADR-0020). */
@@ -184,13 +191,19 @@ export default function Timeline({
   onOpenDrawing: (id: string) => void;
   /** v0.18: open a Voice Memo's transcript + player. */
   onOpenMemo: (id: string) => void;
+  /** Where to start, if anywhere, and where to leave word for Back. */
+  view: { current: TimelineView | null };
 }) {
-  const [filter, setFilter] = useState<FilterSpec>({});
-  /** Which rows are listed: `pages` of them, from the newest or from the end of `month`. */
-  const [list, setList] = useState<{ month: MonthKey | null; pages: number }>({ month: null, pages: 1 });
-  const before = list.month === null ? null : monthEnd(list.month);
+  const [start] = useState(view.current);
+  const [filter, setFilter] = useState<FilterSpec>(start?.filter ?? {});
+  const [list, setList] = useState<TimelineList>(start?.list ?? { start: null, pages: 1 });
+  const before = list.start === null ? null : placeEnd(list.start);
   const limit = PAGE_SIZE * list.pages;
   const timelineQ = useTimeline(filter, before, limit);
+  const settled = !timelineQ.isPlaceholderData && timelineQ.data !== undefined;
+  /** Where the rows on screen start: the last list's stay up until the next one's arrive. */
+  const [shownStart, setShownStart] = useState(list.start);
+  if ((settled || timelineQ.isError) && shownStart !== list.start) setShownStart(list.start);
   const entriesQ = useTimelineEntries(filter);
   const foldersQ = useFolderOverview();
   // useMemo for a stable reference while loading — see Board.tsx's identical
@@ -211,108 +224,194 @@ export default function Timeline({
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
   const retagObjects = useRetagObjects();
   const retagIds = items.filter((o) => !unticked.has(o.id)).map((o) => o.id);
-  const toggle = (id: string) =>
-    setUnticked((prev) => {
-      const s = new Set(prev);
-      if (s.has(id)) s.delete(id);
-      else s.add(id);
-      return s;
-    });
+  const toggle = useCallback(
+    (id: string) =>
+      setUnticked((prev) => {
+        const s = new Set(prev);
+        if (s.has(id)) s.delete(id);
+        else s.add(id);
+        return s;
+      }),
+    [],
+  );
 
   const { openOutside, lightbox } = useOpenOutside();
-  const openObject = (o: TesseractObject) => {
-    if (o.type === "custom_canvas") onOpenCanvas(o.id);
-    else if (o.type === "note") onOpenNote(o.id);
-    else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
-    else if (o.type === "voice_memo") onOpenMemo(o.id); // v0.18
-    else openOutside(o);
-  };
+  /** The day last opened, ringed in the calendar. A new object each time, so opening the same day
+   *  again finds it again. */
+  const [opened, setOpened] = useState(start?.opened ?? null);
+  /** For the rows, which must not be drawn again because one of these is a new function. */
+  const open = useRef<(o: TesseractObject) => void>(undefined);
+  const openRow = useCallback((o: TesseractObject) => open.current?.(o), []);
 
   // The day, not the moment: the app stays open for days, and "Today" has to move on.
   const today = dayKey(Date.now());
-  const groups = useMemo(() => groupRows(items, dateOf(today)), [items, today]);
+  const groups = useMemo(() => groupRows(items), [items]);
   const counts = useMemo(() => countEntries(entries), [entries]);
-  const headings = useMemo(() => headingCounts(counts, dateOf(today)), [counts, today]);
 
   // --- Where the page is, and going somewhere else ---
 
   const pageRef = useRef<HTMLDivElement>(null);
   const bannerRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const tailRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(pageRef, CALENDAR_MIN);
-  const [scrolledTo, setScrolledTo] = useState<MonthKey | null>(null);
-  const currentMonth = scrolledTo ?? groups[0]?.bucket.month ?? null;
-  /** A jump waiting for its rows; `to: null` is the top of the list. */
-  const pending = useRef<{ to: Place | null } | null>(null);
-  /** Where the last jump left the page. The month near the end of a list can't always reach the
-   *  top, and its own scroll event would then mark a different one. */
-  const landedAt = useRef<number | null>(null);
+  const [scrolledTo, setScrolledTo] = useState<MonthKey | null>(start?.month ?? null);
+  const currentMonth = scrolledTo ?? (groups[0] ? monthOf(groups[0].day) : null);
+  const calendarPlace = useRef<CalendarPlace>(start?.calendar ?? { top: 0, month: null, opened: null });
+  const pending = useRef<Pending | null>(start && { kind: "restore", view: start });
+  /** Ends the glide or the slide that is under way. Until then nothing on the page is where it will be. */
+  const gliding = useRef<(() => void) | null>(null);
 
-  const land = useCallback((target: Place | null) => {
-    const page = pageRef.current;
-    if (!page) return;
-    const el = target === null ? null : placeOf(page, target);
-    // The first group's heading belongs with what is above it: the title and the filters.
-    const first = el !== null && el === page.querySelector("[data-month]");
-    page.scrollTop =
-      !el || first
-        ? 0
-        : page.scrollTop +
-          el.getBoundingClientRect().top -
-          page.getBoundingClientRect().top -
-          (bannerRef.current?.offsetHeight ?? 0) -
-          JUMP_GAP;
-    landedAt.current = page.scrollTop;
+  /** The top of what can be read: under the bar that says where the list starts. */
+  const readingLine = () => pageRef.current!.getBoundingClientRect().top + (bannerRef.current?.offsetHeight ?? 0);
+
+  /** The day whose heading is at the top. */
+  const readDay = useCallback((): DayKey | null => {
+    // Rounding can leave a heading a fraction of a pixel short of the line.
+    const line = readingLine() + 2;
+    let day: DayKey | null = null;
+    for (const el of pageRef.current!.querySelectorAll<HTMLElement>("[data-section]")) {
+      if (day !== null && el.getBoundingClientRect().top > line) break;
+      day = el.dataset.section ?? null;
+    }
+    return day;
   }, []);
 
-  const settled = !timelineQ.isPlaceholderData && timelineQ.data !== undefined;
+  /** Empty room under the last rows, so that the days near the end can reach the top as well. */
+  const makeRoom = useCallback((top: number, atLeast = 0) => {
+    const [page, tail] = [pageRef.current!, tailRef.current!];
+    const above = tail.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop;
+    const under = parseFloat(getComputedStyle(page).paddingBottom);
+    tail.style.height = `${Math.ceil(Math.max(0, atLeast, top + page.clientHeight - under - above))}px`;
+  }, []);
+
+  /** The scroll position that brings a day's heading, or a month's first, exactly to the top. */
+  const placeOf = useCallback((target: Place): number | null => {
+    const page = pageRef.current!;
+    const el = page.querySelector(target === monthOf(target) ? `[data-month="${target}"]` : `[data-section="${target}"]`);
+    if (!el) return null;
+    // What is above the newest day belongs with it: the title and the filters.
+    if (!bannerRef.current && el === page.querySelector("[data-section]")) return 0;
+    return page.scrollTop + el.getBoundingClientRect().top - readingLine();
+  }, []);
+
+  const arrived = useCallback(() => {
+    gliding.current = null;
+    makeRoom(pageRef.current!.scrollTop);
+    const day = readDay();
+    if (day) setScrolledTo(monthOf(day));
+  }, [makeRoom, readDay]);
+
+  const glideTo = useCallback(
+    (target: Place) => {
+      const page = pageRef.current!;
+      const place = () => {
+        const to = placeOf(target) ?? page.scrollTop;
+        makeRoom(to, tailRef.current!.offsetHeight);
+        return to;
+      };
+      let ended = false;
+      const stop = glide(page, place, () => {
+        ended = true;
+        arrived();
+      });
+      if (!ended) gliding.current = stop;
+    },
+    [arrived, makeRoom, placeOf],
+  );
+
   useLayoutEffect(() => {
-    if (!settled || pending.current === null) return;
-    land(pending.current.to);
+    const next = pending.current;
+    if (!settled || next === null) return;
     pending.current = null;
-  }, [settled, groups, land]);
+    if (next.kind === "glide") return glideTo(next.to);
+    const page = pageRef.current!;
+    let top = 0;
+    if (next.kind === "arrive" && next.to !== null) top = placeOf(next.to) ?? 0;
+    if (next.kind === "restore") {
+      const { row } = next.view;
+      const el = row && page.querySelector(`[data-object="${CSS.escape(row.id)}"]`);
+      top = el ? page.scrollTop + el.getBoundingClientRect().top - page.getBoundingClientRect().top - row.offset : next.view.top;
+    }
+    makeRoom(top);
+    page.scrollTop = top;
+    if (next.kind === "arrive" && !lessMotion()) gliding.current = slideIn(rowsRef.current!, next.from, arrived);
+  }, [settled, groups, arrived, glideTo, makeRoom, placeOf]);
 
   const jumpTo = (target: Place) => {
-    const page = pageRef.current;
-    if (!page) return;
-    const month = monthOf(target);
-    setScrolledTo(month);
-    const start = month === counts.months[0] ? null : month;
-    const need = rowsAbove(entries, start === null ? null : monthEnd(start), target) + PAGE_SIZE;
-    const next = { month: start, pages: Math.ceil(need / PAGE_SIZE) };
-    const el = placeOf(page, target);
+    gliding.current?.();
+    const page = pageRef.current!;
+    const reading = readDay();
+    moveTo(monthOf(target));
+    const next = listFor(entries, list, target);
     if (settled) {
       // Loaded, with a screenful of rows under it or nothing more to load: scrolling is enough.
-      const below = el ? page.scrollHeight - page.scrollTop - el.getBoundingClientRect().top : 0;
-      const enough = el !== null && (below >= page.clientHeight || items.length < limit);
-      if (enough || (next.month === list.month && next.pages === list.pages)) {
-        land(target);
+      const at = placeOf(target);
+      const below = at === null ? 0 : page.scrollHeight - tailRef.current!.offsetHeight - at;
+      const enough = at !== null && (below >= page.clientHeight || items.length < limit);
+      if (enough || (next.start === list.start && next.pages === list.pages)) {
+        glideTo(target);
         return;
       }
     }
-    pending.current = { to: target };
+    const from = reading !== null && placeEnd(target) > placeEnd(reading) ? "above" : "below";
+    pending.current = next.start === list.start ? { kind: "glide", to: target } : { kind: "arrive", to: target, from };
     setList(next);
   };
-  const backToNewest = () => {
-    pending.current = { to: null };
-    setScrolledTo(null);
-    setList({ month: null, pages: 1 });
+  const listNewest = (then: Pending) => {
+    gliding.current?.();
+    pending.current = then;
+    moveTo(null);
+    setList({ start: null, pages: 1 });
+  };
+  /** The list reads another month now, and leaves the day that was opened behind. */
+  const moveTo = (month: MonthKey | null) => {
+    if (month !== currentMonth && opened && month !== monthOf(opened.day)) setOpened(null);
+    setScrolledTo(month);
   };
 
   const onScroll = () => {
-    const page = pageRef.current;
-    // On the way somewhere else: the rows here are still the old ones.
-    if (!page || pending.current !== null) return;
-    if (landedAt.current !== null && Math.abs(page.scrollTop - landedAt.current) < 1) return;
-    landedAt.current = null;
-    // The month being read is the last one whose heading has passed the top of the page.
-    const line = page.getBoundingClientRect().top + (bannerRef.current?.offsetHeight ?? 0) + 3 * JUMP_GAP;
-    let month: MonthKey | null = null;
-    for (const el of page.querySelectorAll<HTMLElement>("[data-month]")) {
-      if (month !== null && el.getBoundingClientRect().top > line) break;
-      month = el.dataset.month ?? null;
-    }
-    setScrolledTo(month);
+    // On the way somewhere else: what goes past is not what is being read.
+    if (pending.current !== null || gliding.current !== null) return;
+    const day = readDay();
+    if (day) moveTo(monthOf(day));
   };
+
+  // --- Opening a row, and coming back from it ---
+
+  const leaving = useRef({ filter, list, month: scrolledTo, opened });
+  useLayoutEffect(() => {
+    leaving.current = { filter, list, month: scrolledTo, opened };
+    open.current = (o) => {
+      const now = { day: dayKey(o.createdAt) };
+      setOpened(now);
+      // What opens on a screen of its own takes this one away before it is drawn again.
+      leaving.current.opened = now;
+      if (o.type === "custom_canvas") onOpenCanvas(o.id);
+      else if (o.type === "note") onOpenNote(o.id);
+      else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
+      else if (o.type === "voice_memo") onOpenMemo(o.id); // v0.18
+      else openOutside(o);
+    };
+  });
+  useLayoutEffect(
+    () => () => {
+      const page = pageRef.current;
+      // Left again before its rows were back.
+      if (!page || pending.current?.kind === "restore") return;
+      gliding.current?.();
+      const line = page.getBoundingClientRect().top;
+      const first = [...page.querySelectorAll<HTMLElement>("[data-object]")].find((el) => el.getBoundingClientRect().bottom > line);
+      view.current = {
+        ...leaving.current,
+        top: page.scrollTop,
+        // At the very top, new rows are welcome.
+        row: first && page.scrollTop > 0 ? { id: first.dataset.object!, offset: first.getBoundingClientRect().top - line } : null,
+        calendar: calendarPlace.current,
+      };
+    },
+    [view],
+  );
 
   const showCalendar = !narrow && counts.months.length > 0;
 
@@ -359,23 +458,28 @@ export default function Timeline({
           value={filter}
           onChange={(f) => {
             setFilter(f);
-            backToNewest();
+            listNewest({ kind: "top" });
           }}
         />
 
         <div className="mt-6 flex items-start gap-8">
           <div className="min-w-0 flex-1">
-            {list.month !== null && (
+            {shownStart !== null && (
               <div
                 ref={bannerRef}
                 role="status"
                 // Above the page's own top padding, or rows show through over it.
-                className="sticky -top-7 z-10 mb-2 flex items-center gap-3 bg-background py-2 text-sm text-muted-foreground"
+                className="sticky -top-7 z-20 -mx-2.5 flex h-12 items-center gap-3 bg-background px-2.5 text-sm text-muted-foreground"
               >
                 <span className="flex-1">
-                  {dateOf(list.month).toLocaleDateString(undefined, { month: "long", year: "numeric" })} and earlier
+                  {dateOf(shownStart).toLocaleDateString(undefined, {
+                    month: "long",
+                    day: shownStart === monthOf(shownStart) ? undefined : "numeric",
+                    year: "numeric",
+                  })}{" "}
+                  and earlier
                 </span>
-                <Button variant="outline" size="sm" onClick={backToNewest}>
+                <Button variant="outline" size="sm" onClick={() => listNewest({ kind: "arrive", to: null, from: "above" })}>
                   <ArrowUp /> Back to newest
                 </Button>
               </div>
@@ -393,43 +497,58 @@ export default function Timeline({
             ) : (
               groups.length === 0 && <p className="m-0 text-base text-muted-foreground">Nothing here.</p>
             )}
-            {groups.map(({ bucket, rows }) => {
-              const count = headings.get(bucket.key);
-              return (
-                <section key={bucket.key} data-month={bucket.month} className="mb-6">
-                  <h2 className="section-label m-0 mb-2 flex items-baseline gap-2">
-                    {bucket.label}
-                    {count !== undefined && (
-                      <span className="font-normal text-muted-foreground tabular-nums">
-                        {count.toLocaleString()} {count === 1 ? "item" : "items"}
-                      </span>
-                    )}
-                  </h2>
-                  {rows.map((o) => (
-                    <Row
-                      key={o.id}
-                      o={o}
-                      bucket={bucket}
-                      folder={o.primaryCollectionId ? folderNames.get(o.primaryCollectionId) : undefined}
-                      onOpen={opens(o.type) ? () => openObject(o) : undefined}
-                      selecting={selecting}
-                      ticked={!unticked.has(o.id)}
-                      onTick={() => toggle(o.id)}
-                    />
-                  ))}
-                </section>
-              );
-            })}
+            <div ref={rowsRef}>
+              {groups.map(({ day, rows }) => {
+                const count = counts.days.get(day)?.count;
+                return (
+                  <section key={day} data-section={day} data-month={monthOf(day)} className="mb-4">
+                    {/* The day being read stays at the top, and its rows go under it. */}
+                    <h2
+                      className={cn(
+                        "section-label sticky z-10 -mx-2.5 my-0 flex items-baseline gap-2 bg-background px-2.5 py-2",
+                        shownStart === null ? "-top-7" : "top-5",
+                      )}
+                    >
+                      {dayLabel(day, today)}
+                      {count !== undefined && (
+                        <span className="font-normal text-muted-foreground tabular-nums">
+                          {count.toLocaleString()} {count === 1 ? "item" : "items"}
+                        </span>
+                      )}
+                    </h2>
+                    {rows.map((o) => (
+                      <Row
+                        key={o.id}
+                        o={o}
+                        folder={o.primaryCollectionId ? folderNames.get(o.primaryCollectionId) : undefined}
+                        onOpen={opens(o.type) ? openRow : undefined}
+                        selecting={selecting}
+                        ticked={!unticked.has(o.id)}
+                        onTick={toggle}
+                      />
+                    ))}
+                  </section>
+                );
+              })}
+            </div>
 
             {items.length >= limit && (
               <Button variant="outline" size="sm" onClick={() => setList((l) => ({ ...l, pages: l.pages + 1 }))}>
                 Load more
               </Button>
             )}
+            <div ref={tailRef} />
           </div>
 
           {showCalendar && (
-            <TimelineCalendar counts={counts} today={today} current={currentMonth} onJump={jumpTo} />
+            <TimelineCalendar
+              counts={counts}
+              today={today}
+              current={currentMonth}
+              opened={opened}
+              place={calendarPlace}
+              onJump={jumpTo}
+            />
           )}
           {!narrow && entriesQ.isError && counts.total === 0 && (
             <p className="m-0 w-48 shrink-0 text-sm text-muted-foreground">Couldn't load the calendar.</p>

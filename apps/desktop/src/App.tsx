@@ -47,7 +47,7 @@ import MemoView from "./screens/MemoView";
 import Folders, { type FoldersView } from "./screens/Folders";
 import Insights from "./screens/Insights";
 import Search from "./screens/Search";
-import Timeline from "./screens/Timeline";
+import Timeline, { type TimelineView } from "./screens/Timeline";
 import Settings, { type SettingsPage } from "./screens/Settings";
 import Trash from "./screens/Trash";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -118,7 +118,9 @@ export type Route =
   | { kind: "settings"; page?: SettingsPage }
   | { kind: "trash" }
   | { kind: "search"; query: string }
-  | { kind: "timeline" };
+  // v0.40.4: `view` is filled in by the screen as it leaves, for Back. A box rather than a value: it holds
+  // the scroll position, and a new stack entry per scroll would draw the whole app again.
+  | { kind: "timeline"; view: { current: TimelineView | null } };
 
 export default function App() {
   const qc = useQueryClient();
@@ -414,6 +416,12 @@ export default function App() {
     reset({ kind: "folders" });
     setFoldersKey((k) => k + 1);
   };
+  // v0.40.4: the same for the Timeline, whose view is its filter and its place.
+  const [timelineKey, setTimelineKey] = useState(0);
+  const openTimeline = () => {
+    reset({ kind: "timeline", view: { current: null } });
+    setTimelineKey((k) => k + 1);
+  };
 
   // v0.7 §5.4: Inspector's "Suggestions" row jumps here, filtered to the Object.
   const openInsightsFor = (id: string) => push({ kind: "insights", filterObjectId: id });
@@ -511,7 +519,7 @@ export default function App() {
     "nav.board": () => reset({ kind: "board" }),
     "nav.notes": () => reset({ kind: "notes", noteId: null }),
     "nav.folders": openFoldersRoot,
-    "nav.timeline": () => reset({ kind: "timeline" }),
+    "nav.timeline": openTimeline,
     // Full feed, not a stale filter — same rule as the rail click.
     "nav.insights": () => reset({ kind: "insights", filterObjectId: null }),
     "nav.trash": () => reset({ kind: "trash" }),
@@ -704,7 +712,7 @@ export default function App() {
         </button>
         <button
           className={cn(railButton, railKind === "timeline" ? railButtonActive : railButtonIdle)}
-          onClick={() => reset({ kind: "timeline" })}
+          onClick={openTimeline}
           aria-current={current(railKind === "timeline")}
           title="Timeline"
         >
@@ -864,6 +872,8 @@ export default function App() {
           />
         ) : route.kind === "timeline" ? (
           <Timeline
+            key={timelineKey}
+            view={route.view}
             onOpenNote={openFromNote}
             onOpenCanvas={openCanvas}
             onOpenDrawing={openFromDrawing}

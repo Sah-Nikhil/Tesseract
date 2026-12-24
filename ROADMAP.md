@@ -6828,8 +6828,11 @@ What the user found while trying the v0.40 test build. No plan file: each item i
 - [x] **Folders say what they hold**: name, then an icon and a count per kind (`FolderTip.tsx`). A folder card shows it only when it left
       something out.
 - [x] **Sync's icon is Orbit**, as decided for the Graph (v0.42).
-- [x] **Timeline**: a preview line, pictures and folder on each row, true counts per day, and a calendar of dots for every day since
-      the first item, which jumps to a day or a month (`timeline_entries`, `components/TimelineCalendar.tsx`).
+- [x] **Timeline**: a preview line, pictures and folder on each row, a heading per day with its true count that stays at the top, and a
+      calendar of dots for every day since the first item, with a break between years (`timeline_entries`,
+      `components/TimelineCalendar.tsx`). After the user's first try: a jump scrolls there instead of teleporting (`lib/glide.ts`), the
+      calendar no longer springs back, a day's hover card looks like a folder's, opening a row rings its day, and Back returns to
+      the same rows.
 - [x] **PDFs and videos open** from the Inbox, Canvases and the Timeline (Search and Folders show them in the Inspector): the opener plugin's permission named no path, so it refused every file and
       nothing said so (`open_attachment`: documents and media inside the Vault only).
 - [x] **Insights is a list and one quiet pair**: every suggestion by name on the left, one on the right as two joined cards, answers as plain

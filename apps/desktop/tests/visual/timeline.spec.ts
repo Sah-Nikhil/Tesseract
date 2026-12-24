@@ -1,4 +1,5 @@
-import { expect, open, rail, test, unhandledCommands, type Page } from "./fixtures";
+import type { Locator } from "@playwright/test";
+import { emit, expect, open, rail, test, unhandledCommands, type Page } from "./fixtures";
 
 /**
  * v0.40.4: the Timeline's rows, headings and calendar. The older rows are
@@ -17,9 +18,86 @@ const month = (page: Page, name: string) => calendar(page).getByRole("button", {
 const days = (page: Page, name: string) => calendar(page).getByRole("group", { name }).locator("[data-dot]");
 const banner = (page: Page) => page.getByText(/ and earlier$/);
 
-/** How far below the top of the page something is. */
-const topOf = async (page: Page, selector: string) =>
-  page.evaluate((s) => document.querySelector(s)!.getBoundingClientRect().top, selector);
+/** A day's rows, and everything of a month. */
+const section = (page: Page, day: string) => page.locator(`[data-section="${day}"]`);
+const rows = (page: Page) => page.locator("[data-object]");
+
+/** How far a day is below the line where reading starts: under the bar of a list that starts further back. */
+const offTop = (page: Page, day: string) =>
+  section(page, day).evaluate((el) => {
+    const bar = document.querySelector<HTMLElement>("[role=status]")?.offsetHeight ?? 0;
+    return el.getBoundingClientRect().top - el.closest(".overflow-y-auto")!.getBoundingClientRect().top - bar;
+  });
+const scrollTop = (page: Page) => rows(page).first().evaluate((el) => el.closest(".overflow-y-auto")!.scrollTop);
+const setScroll = (page: Page, top: number) =>
+  rows(page).first().evaluate((el, to) => void (el.closest(".overflow-y-auto")!.scrollTop = to), top);
+/** Waits until the list has stopped. */
+const still = async (page: Page) => {
+  let last = -1;
+  await expect
+    .poll(async () => {
+      const [before, now] = [last, await scrollTop(page)];
+      last = now;
+      return now === before;
+    }, { intervals: [150] })
+    .toBe(true);
+};
+
+/** Notes the scroll position on every frame from here on. `path` stops, and gives the ones that differ. */
+const watchScroll = (page: Page) =>
+  rows(page).first().evaluate((el) => {
+    const list = el.closest(".overflow-y-auto")!;
+    const w = window as unknown as { __path: number[] | null };
+    const path = (w.__path = [list.scrollTop]);
+    const frame = () => {
+      if (w.__path !== path) return;
+      if (list.scrollTop !== path.at(-1)) path.push(list.scrollTop);
+      requestAnimationFrame(frame);
+    };
+    frame();
+  });
+const path = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { __path: number[] | null };
+    const seen = w.__path!;
+    w.__path = null;
+    return seen;
+  });
+/** Seen on the way: many steps, all in one direction, none of them most of the way. */
+const expectGlide = (seen: number[]) => {
+  expect(seen.length).toBeGreaterThan(10);
+  const way = seen.at(-1)! - seen[0];
+  const steps = seen.slice(1).map((y, i) => (y - seen[i]) * Math.sign(way));
+  expect(Math.min(...steps)).toBeGreaterThan(0);
+  expect(Math.max(...steps)).toBeLessThan(Math.abs(way) / 3);
+};
+
+/** A Vault of `perDay` items on each of `days` days back from today, made of the fixtures' own. */
+const bigVault = (page: Page, perDay: number, days: number) =>
+  page.evaluate(
+    ([n, count]) => {
+      type Item = { id: string; createdAt: number; type: string };
+      type Handler = (a: { filter?: object; before?: number | null; limit?: number }) => Item[];
+      const m = (window as unknown as { __tesseract_mock: { getCommand: (c: string) => Handler; setCommand: (c: string, h: Handler) => void } })
+        .__tesseract_mock;
+      const some = m.getCommand("list_timeline")({ filter: {}, before: null, limit: 400 });
+      const all = Array.from({ length: n * count }, (_, i) => ({
+        ...some[i % some.length],
+        id: `big-${i}`,
+        createdAt: Date.now() - Math.floor(i / n) * 86_400_000 - (i % n) * 60_000,
+      }));
+      m.setCommand("list_timeline", (a) => all.filter((o) => a.before == null || o.createdAt < a.before).slice(0, a.limit));
+      m.setCommand("timeline_entries", () => all.map(({ id, createdAt, type }) => ({ id, createdAt, type })));
+    },
+    [perDay, days],
+  );
+const bigTimeline = async (page: Page, perDay = 5, daysBack = 500) => {
+  await open(page);
+  await bigVault(page, perDay, daysBack);
+  await rail(page, "Timeline");
+  await expect(days(page, "September 2026")).toHaveCount(15);
+  await page.waitForTimeout(300);
+};
 
 for (const theme of ["dark", "light"] as const) {
   test.describe(theme, () => {
@@ -30,108 +108,396 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page).toHaveScreenshot(`timeline-top-${theme}.png`);
       await month(page, "August 2026").click();
       await page.mouse.move(400, 400);
-      await page.waitForTimeout(400);
+      await still(page);
       await expect(page).toHaveScreenshot(`timeline-month-${theme}.png`);
       await month(page, "December 2025").click();
       await page.mouse.move(400, 400);
-      await page.waitForTimeout(700);
+      await still(page);
+      await calendar(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
       await expect(page).toHaveScreenshot(`timeline-far-${theme}.png`);
-      await month(page, "October 2025").hover();
+      for (const [name, at] of [["December 2025", "december"], ["January 2026", "january"]]) {
+        await month(page, name).hover();
+        await page.waitForTimeout(300);
+        await expect(page).toHaveScreenshot(`timeline-year-${at}-${theme}.png`);
+      }
+      await days(page, "November 2025").nth(3).hover();
+      await expect(page.getByRole("tooltip")).toBeVisible();
       await page.waitForTimeout(300);
-      await expect(page).toHaveScreenshot(`timeline-far-lines-${theme}.png`);
+      await expect(page).toHaveScreenshot(`timeline-card-${theme}.png`);
       expect(await unhandledCommands(page)).toEqual([]);
     });
   });
 }
 
-test("v0_40_4 a heading counts every item under it, not only the loaded rows", async ({ page }) => {
+test("v0_40_4 every day has a heading that counts all of it, not only the loaded rows", async ({ page }) => {
   await timeline(page);
-  // August has 58 in the archive and one of the fixtures; one page is 60 rows of everything.
-  const august = page.locator('[data-month="2026-08"]');
-  const loaded = await august.locator("[data-day]").count();
-  const said = Number((await august.getByRole("heading").innerText()).match(/(\d+) items/)![1]);
-  expect(said).toBeGreaterThan(loaded);
-  // And the calendar's days add up to it.
-  const labels = await days(page, "August 2026").evaluateAll((all) => all.map((d) => d.getAttribute("aria-label")!));
-  expect(labels.reduce((n, l) => n + Number(l.match(/(\d+) items?$/)![1]), 0)).toBe(said);
+  const said = (el: { innerText: () => Promise<string> }) => el.innerText().then((t) => Number(t.match(/(\d+) items?$/)![1]));
+  // Of the last day only some rows fit on the first page of 60.
+  const last = page.locator("[data-section]").last();
+  const day = (await last.getAttribute("data-section"))!;
+  const total = await said(section(page, day).getByRole("heading"));
+  expect(total).toBeGreaterThan(await section(page, day).locator("[data-object]").count());
   await page.getByRole("button", { name: "Load more" }).click();
-  await expect(august.locator("[data-day]")).toHaveCount(said);
+  await expect(section(page, day).locator("[data-object]")).toHaveCount(total);
+  // One heading per day, and its rows are that day's.
+  const all = await page.locator("[data-section]").evaluateAll((els) =>
+    els.map((el) => ({
+      day: (el as HTMLElement).dataset.section,
+      rows: [...new Set([...el.querySelectorAll<HTMLElement>("[data-day]")].map((r) => r.dataset.day))],
+      heading: el.querySelector("h2")!.innerText,
+    })),
+  );
+  for (const s of all) expect(s.rows).toEqual([s.day]);
+  expect(new Set(all.map((s) => s.day)).size).toBe(all.length);
+  expect(all[0].heading).toMatch(/^Today\s+\d+ items?$/);
+  expect(all.filter((s) => s.day!.startsWith("2026-08"))[0].heading).toMatch(/^[A-Z]\w+day, August \d+\s+\d+ items?$/);
+  // And the calendar says the same.
+  await expect(calendar(page).locator(`[data-dot="${day}"]`)).toHaveAttribute("aria-label", new RegExp(`, ${total} items$`));
 });
 
-test("v0_40_4 a month far back is loaded on its own, and Back to newest returns", async ({ page }) => {
+test("v0_40_4 the day being read stays at the top, and rows go under it", async ({ page }) => {
   await timeline(page);
-  await month(page, "November 2025").click();
-  await expect(banner(page)).toHaveText("November 2025 and earlier");
-  await expect(page.locator("[data-month]").first()).toHaveAttribute("data-month", "2025-11");
-  await expect(month(page, "November 2025")).toHaveAttribute("aria-current", "true");
+  await days(page, "August 2026").first().click();
+  await still(page);
+  await page.mouse.move(400, 400);
+  await page.mouse.wheel(0, 330);
+  await still(page);
+  const top = await page.evaluate(() => {
+    const list = document.querySelector("[data-object]")!.closest(".overflow-y-auto")!.getBoundingClientRect();
+    const el = document.elementFromPoint(list.left + 100, list.top + 4)!;
+    const under = [...document.querySelectorAll<HTMLElement>("[data-day]")].find((r) => r.getBoundingClientRect().bottom > list.top + 2)!;
+    const h = el.closest("h2");
+    return { offset: h && h.getBoundingClientRect().top - list.top, heading: h?.closest<HTMLElement>("[data-section]")?.dataset.section, reading: under.dataset.day, solid: h && getComputedStyle(h).backgroundColor };
+  });
+  expect(top.heading).toBe(top.reading);
+  expect(top.offset).toBe(0);
+  expect(top.solid).not.toMatch(/, 0\)|transparent|\/ 0/);
+  await expect(page).toHaveScreenshot("timeline-sticky.png");
+});
+
+test("v0_40_4 a place beyond the loaded rows is loaded and travelled to, down and up", async ({ page }) => {
+  await timeline(page);
+  // Rows before its first day, all newer than the end of the first page.
+  const dot = days(page, "June 2026").last();
+  const day = (await dot.getAttribute("data-dot"))!;
+  await expect(section(page, day)).toHaveCount(0);
+  await watchScroll(page);
+  await dot.click();
+  await expect(section(page, day)).toHaveCount(1);
+  await still(page);
+  expectGlide(await path(page));
+  expect(Math.abs(await offTop(page, day))).toBeLessThan(1);
+  await expect(section(page, day).getByRole("heading")).toBeInViewport();
+  await expect(month(page, "June 2026")).toHaveAttribute("aria-current", "true");
+  await expect(page).toHaveScreenshot("timeline-day.png");
+  // The list still begins today.
+  await expect(banner(page)).toHaveCount(0);
+  await expect(page.locator("[data-section]").first()).toHaveAttribute("data-section", "2026-09-15");
+
+  // A month's name goes to its newest day, and up is the same.
+  await watchScroll(page);
+  await month(page, "August 2026").click();
+  await still(page);
+  expectGlide((await path(page)));
+  const newest = (await days(page, "August 2026").first().getAttribute("data-dot"))!;
+  expect(Math.abs(await offTop(page, newest))).toBeLessThan(1);
+
+  // The very oldest day reaches the top too, though there is nothing under it.
+  const oldest = calendar(page).locator("[data-dot]").last();
+  const first = (await oldest.getAttribute("data-dot"))!;
+  await oldest.click();
+  await expect(section(page, first)).toHaveCount(1);
+  await still(page);
+  expect(Math.abs(await offTop(page, first))).toBeLessThan(1);
+
+  await watchScroll(page);
+  await calendar(page).locator('[data-dot="2026-09-15"]').evaluate((el) => (el as HTMLElement).click());
+  await still(page);
+  expectGlide(await path(page));
+  expect(await scrollTop(page)).toBe(0);
+});
+
+test("v0_40_4 the month chosen stays marked on the way, and the wheel takes over at once", async ({ page }) => {
+  await timeline(page);
+  await month(page, "January 2026").click();
+  await still(page);
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { __marked: Set<string> }).__marked = new Set());
+    new MutationObserver(() => {
+      for (const el of document.querySelectorAll<HTMLElement>("[data-name][aria-current]")) seen.add(el.dataset.name!);
+    }).observe(document.querySelector("nav[aria-label=Calendar]")!, { subtree: true, attributes: true });
+  });
+  await month(page, "August 2026").evaluate((el) => (el as HTMLElement).click());
+  await still(page);
+  expect(await page.evaluate(() => [...(window as unknown as { __marked: Set<string> }).__marked])).toEqual(["2026-08"]);
+
+  await page.mouse.move(400, 400);
+  const from = await scrollTop(page);
+  await month(page, "January 2026").evaluate((el) => (el as HTMLElement).click());
+  await expect.poll(() => scrollTop(page), { intervals: [20] }).toBeGreaterThan(from + 1000);
+  await page.mouse.wheel(0, -100);
+  await page.waitForTimeout(400);
+  const stopped = await scrollTop(page);
+  await page.waitForTimeout(500);
+  expect(await scrollTop(page)).toBe(stopped);
+  const newest = (await days(page, "January 2026").first().getAttribute("data-dot"))!;
+  expect(await offTop(page, newest)).toBeGreaterThan(500);
+  // A key does the same, but not one that moves about in the calendar.
+  await month(page, "January 2026").focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(100);
+  await page.keyboard.press("ArrowDown");
+  await still(page);
+  expect(Math.abs(await offTop(page, newest))).toBeLessThan(1);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await month(page, "August 2026").evaluate((el) => (el as HTMLElement).click());
+  await expect.poll(() => offTop(page, newest), { intervals: [20] }).toBeGreaterThan(1000);
+  await page.keyboard.press("ArrowDown");
+  await still(page);
+  const august = (await days(page, "August 2026").first().getAttribute("data-dot"))!;
+  expect(await offTop(page, august)).toBeLessThan(-500);
+  // The month where it stopped is the one that is marked.
+  const reading = await page.evaluate(
+    () => [...document.querySelectorAll<HTMLElement>("[data-section]")].filter((s) => s.getBoundingClientRect().top <= 2).at(-1)!.dataset.month,
+  );
+  await expect(calendar(page).locator("[data-name][aria-current]")).toHaveAttribute("data-name", reading!);
+});
+
+test("v0_40_4 with too many rows on the way the list starts there, sliding in", async ({ page }) => {
+  await bigTimeline(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __slides: { from: string; ms: number }[]; __limits: number[] };
+    w.__slides = [];
+    const real = Object.getOwnPropertyDescriptor(Element.prototype, "animate")!.value as (...a: unknown[]) => Animation;
+    Element.prototype.animate = function (frames, options) {
+      if (Array.isArray(frames)) w.__slides.push({ from: String(frames[0].transform), ms: (options as KeyframeAnimationOptions).duration as number });
+      return real.call(this, frames, options);
+    };
+  });
+  const slides = () => page.evaluate(() => (window as unknown as { __slides: { from: string; ms: number }[] }).__slides);
+  await month(page, "December 2025").click();
+  await expect(banner(page)).toHaveText("December 2025 and earlier");
+  await expect(page.locator("[data-section]").first()).toHaveAttribute("data-section", "2025-12-31");
+  await expect(month(page, "December 2025")).toHaveAttribute("aria-current", "true");
+  await expect.poll(() => offTop(page, "2025-12-31")).toBeLessThan(1);
+  expect(await offTop(page, "2025-12-31")).toBeGreaterThan(-1);
+  await expect(rows(page)).toHaveCount(60);
+  expect(await slides()).toEqual([{ from: "translateY(2rem)", ms: 350 }]);
+  await page.waitForTimeout(400);
+  await expect(page).toHaveScreenshot("timeline-start.png");
+
+  // Further down in the same list is travelled to again, under the bar.
+  await watchScroll(page);
+  await calendar(page).locator('[data-dot="2025-11-20"]').evaluate((el) => (el as HTMLElement).click());
+  await expect(section(page, "2025-11-20")).toHaveCount(1);
+  await still(page);
+  expectGlide(await path(page));
+  expect(Math.abs(await offTop(page, "2025-11-20"))).toBeLessThan(1);
+  await expect(banner(page)).toHaveText("December 2025 and earlier");
+
   await page.getByRole("button", { name: "Back to newest" }).click();
   await expect(page.getByRole("heading", { name: /^Today/ })).toBeInViewport();
   await expect(banner(page)).toHaveCount(0);
-  await page.mouse.move(400, 400);
+  expect(await scrollTop(page)).toBe(0);
+  expect((await slides()).slice(1)).toEqual([{ from: "translateY(-2rem)", ms: 350 }]);
   await expect(month(page, "September 2026")).toHaveAttribute("aria-current", "true");
 });
 
-test("v0_40_4 a day's dot takes the list to that day, loaded or not", async ({ page }) => {
-  await timeline(page);
-  // The month's first day is its last row, more than a page below its heading.
-  const dot = days(page, "June 2026").last();
-  const day = (await dot.getAttribute("data-dot"))!;
-  await dot.click();
-  await expect(page.locator(`[data-day="${day}"]`).first()).toBeInViewport();
-  await page.waitForTimeout(300);
-  const top = await topOf(page, `[data-day="${day}"]`);
-  expect(top).toBeGreaterThan(40);
-  expect(top).toBeLessThan(120);
-  await expect(month(page, "June 2026")).toHaveAttribute("aria-current", "true");
-  await expect(page).toHaveScreenshot("timeline-day.png");
+test("v0_40_4 a day deep inside a month of thousands starts its own list", async ({ page }) => {
+  await bigTimeline(page, 200, 40);
+  await calendar(page).locator('[data-dot="2026-08-20"]').click();
+  await expect(banner(page)).toHaveText("August 20, 2026 and earlier");
+  await expect(rows(page)).toHaveCount(60);
+  await expect.poll(async () => Math.abs(await offTop(page, "2026-08-20"))).toBeLessThan(1);
 });
 
-/** Whether all of a month's name can be seen: inside the calendar's own scrolled area and the window. */
-const inView = (page: Page, name: string) =>
-  month(page, name).evaluate((el) => {
-    const box = el.closest("nav")!.getBoundingClientRect();
-    const { top, bottom } = el.getBoundingClientRect();
+/** Whether all of something in the calendar can be seen: inside its own scrolled area and the window. */
+const inView = (el: Locator) =>
+  el.evaluate((e) => {
+    const box = e.closest("nav")!.getBoundingClientRect();
+    const { top, bottom } = e.getBoundingClientRect();
     return top >= box.top && bottom <= Math.min(box.bottom, window.innerHeight);
   });
 const scrollList = (page: Page, key: string) =>
   page.evaluate((k) => document.querySelector(`[data-month="${k}"]`)!.scrollIntoView({ block: "start" }), key);
+const column = (page: Page) => calendar(page).evaluate((el) => el.scrollTop);
+/** What an Object arriving from the phone does. */
+const refetch = (page: Page) => emit(page, "objects-changed", {});
 
-test("v0_40_4 the calendar follows the list, and stays put under the mouse", async ({ page }) => {
+test("v0_40_4 the calendar follows the list when it reaches another month", async ({ page }) => {
   await timeline(page);
-  const position = () => calendar(page).evaluate((el) => el.scrollTop);
-  await month(page, "November 2025").click();
-  await expect(month(page, "November 2025")).toHaveAttribute("aria-current", "true");
-  await page.mouse.move(400, 400);
-  await expect.poll(() => inView(page, "November 2025")).toBe(true);
-  await page.waitForTimeout(500);
-  const far = await position();
-  expect(far).toBeGreaterThan(50);
-
-  // With the mouse in it the name still changes, and nothing moves.
-  await calendar(page).hover();
-  await page.getByRole("button", { name: "Back to newest" }).evaluate((el) => (el as HTMLElement).click());
-  await expect(month(page, "September 2026")).toHaveAttribute("aria-current", "true");
-  await page.waitForTimeout(500);
-  expect(await position()).toBe(far);
-
-  await page.mouse.move(400, 400);
-  await expect.poll(position).toBe(0);
-  await scrollList(page, "2026-08");
-  await expect(month(page, "August 2026")).toHaveAttribute("aria-current", "true");
   // Reading on, with the mouse over the list all the while.
   const more = page.getByRole("button", { name: "Load more" });
-  for (let rows = 60; (await page.locator('[data-month="2025-12"]').count()) === 0; rows += 60) {
+  for (let n = 60; (await page.locator('[data-month="2025-12"]').count()) === 0; n += 60) {
     await more.evaluate((el) => (el as HTMLElement).click());
-    await expect.poll(() => page.locator("[data-day]").count()).toBeGreaterThan(rows);
+    await expect.poll(() => rows(page).count()).toBeGreaterThan(n);
   }
+  await page.mouse.move(400, 400);
+  expect(await column(page)).toBe(0);
   await scrollList(page, "2025-12");
   await expect(month(page, "December 2025")).toHaveAttribute("aria-current", "true");
-  await expect.poll(position).toBeGreaterThan(20);
-  await expect.poll(() => inView(page, "December 2025")).toBe(true);
+  await expect.poll(() => column(page)).toBeGreaterThan(20);
+  await expect.poll(() => inView(month(page, "December 2025"))).toBe(true);
   await expect(calendar(page).locator("[aria-current]")).toHaveCount(1);
+  await scrollList(page, "2026-09");
+  await expect.poll(() => column(page)).toBe(0);
 });
 
-test("v0_40_4 the calendar is one unbroken grid back to the first Object", async ({ page }) => {
+test("v0_40_4 the calendar never goes back by itself: not when the mouse leaves, nor for new counts", async ({ page }) => {
+  await bigTimeline(page);
+  await calendar(page).hover();
+  await page.mouse.wheel(0, 700);
+  await page.waitForTimeout(400);
+  const there = await column(page);
+  expect(there).toBeGreaterThan(400);
+  const add = () =>
+    page.evaluate(() => {
+      type H = (a: object) => { createdAt: number; type: string }[];
+      const m = (window as unknown as { __tesseract_mock: { getCommand: (c: string) => H; setCommand: (c: string, h: H) => void } }).__tesseract_mock;
+      const entries = m.getCommand("timeline_entries");
+      // A day older than all the others as well: the months themselves are new.
+      m.setCommand("timeline_entries", (a) => {
+        const all = entries(a);
+        return [{ createdAt: Date.now(), type: "note" }, ...all, { createdAt: all.at(-1)!.createdAt - 86_400_000, type: "note" }];
+      });
+    });
+  for (const x of [null, 400, null]) {
+    if (x !== null) await page.mouse.move(x, 400);
+    else await calendar(page).hover();
+    for (let i = 0; i < 2; i++) {
+      const before = await calendar(page).locator('[data-dot="2026-09-15"]').getAttribute("aria-label");
+      await add();
+      await refetch(page);
+      await expect(calendar(page).locator('[data-dot="2026-09-15"]')).not.toHaveAttribute("aria-label", before!);
+    }
+    await page.waitForTimeout(600);
+    expect(await column(page)).toBe(there);
+  }
+  // Nor when the keyboard leaves it, once it is where the user put it.
+  await month(page, "September 2026").focus();
+  await page.keyboard.press("ArrowDown");
+  await calendar(page).evaluate((el, top) => (el.scrollTop = top), there);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.waitForTimeout(500);
+  expect(await column(page)).toBe(there);
+  // Its own end doesn't scroll the page.
+  await calendar(page).hover();
+  await calendar(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const listAt = await scrollTop(page);
+  await page.mouse.wheel(0, 900);
+  await page.waitForTimeout(400);
+  expect(await scrollTop(page)).toBe(listAt);
+});
+
+test("v0_40_4 opening a row brings its day into view in the calendar and rings it", async ({ page }) => {
+  await bigTimeline(page);
+  await outside(page);
+  const ringed = calendar(page).locator("[data-opened]");
+  await calendar(page).hover();
+  await page.mouse.wheel(0, 900);
+  await page.waitForTimeout(400);
+  const picture = rows(page).filter({ hasText: "· Image" }).first();
+  await picture.click();
+  await expect(ringed).toHaveAttribute("data-dot", (await picture.getAttribute("data-day"))!);
+  await expect.poll(() => inView(ringed)).toBe(true);
+
+  // The same day again, after the column was moved by hand; and in view already, nothing moves.
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".board-lightbox")).toHaveCount(0, { timeout: 500 });
+  }).toPass();
+  await calendar(page).hover();
+  await page.mouse.wheel(0, 900);
+  await page.waitForTimeout(400);
+  expect(await inView(ringed)).toBe(false);
+  await picture.click();
+  await expect.poll(() => inView(ringed)).toBe(true);
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".board-lightbox")).toHaveCount(0, { timeout: 500 });
+  }).toPass();
+  await page.waitForTimeout(600);
+  // The first week is out of view, and the link's is not.
+  await calendar(page).evaluate((el) => (el.scrollTop = 12));
+  const link = page.locator('[data-section]:not([data-section="2026-09-15"], [data-section="2026-09-14"], [data-section="2026-09-13"]) [data-object]').filter({ hasText: "· Bookmark" }).first();
+  const day = (await link.getAttribute("data-day"))!;
+  await link.click();
+  await expect(ringed).toHaveAttribute("data-dot", day);
+  await page.waitForTimeout(500);
+  expect(await column(page)).toBe(12);
+
+  // Choosing rows to re-tag opens nothing, so it rings nothing.
+  await page.getByRole("button", { name: "Re-tag…" }).click();
+  await section(page, "2026-09-14").locator("[data-object]").first().click();
+  await expect(ringed).toHaveAttribute("data-dot", day);
+  // Reading on into another month leaves it behind.
+  await month(page, "August 2026").click();
+  await expect(ringed).toHaveCount(0);
+});
+
+test("v0_40_4 Back from a note returns to the same rows, filter and calendar, and the rail starts afresh", async ({ page }) => {
+  await timeline(page);
+  await page.getByRole("combobox").filter({ hasText: "Type" }).click();
+  await page.getByRole("option", { name: "note" }).click();
+  await page.keyboard.press("Escape");
+  await month(page, "February 2026").click();
+  await still(page);
+  await page.mouse.move(400, 400);
+  await page.mouse.wheel(0, 150);
+  await still(page);
+  const list = page.locator("[data-object]");
+  const count = await list.count();
+  const visible = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>("[data-object]")]
+        .map((r) => [r.dataset.object, Math.round(r.getBoundingClientRect().top)] as const)
+        .filter(([, top]) => top > -80 && top < window.innerHeight),
+    );
+  const before = await visible();
+  // A place of the user's own, which the calendar would not choose.
+  await calendar(page).evaluate((el) => (el.scrollTop += 10));
+  const at = await column(page);
+  expect(at).toBeGreaterThan(9);
+  const row = page.locator(`[data-object="${before[4][0]}"]`);
+  const day = (await row.getAttribute("data-day"))!;
+  await row.click();
+  await expect(calendar(page)).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as unknown as { __tops: number[] };
+    w.__tops = [];
+    const look = () => {
+      const el = document.querySelector("[data-object]")?.closest(".overflow-y-auto");
+      if (el) w.__tops.push(el.scrollTop);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(calendar(page)).toBeVisible();
+  await page.waitForTimeout(600);
+  await expect(list).toHaveCount(count);
+  expect(await visible()).toEqual(before);
+  // There at once, with nothing moving.
+  expect(new Set(await page.evaluate(() => (window as unknown as { __tops: number[] }).__tops)).size).toBe(1);
+  expect(await column(page)).toBe(at);
+  const ringed = calendar(page).locator("[data-opened]");
+  await expect(ringed).toHaveAttribute("data-dot", day);
+  expect(await inView(ringed)).toBe(true);
+  await expect(page.locator("[data-object]").filter({ hasText: "Voice memo" })).toHaveCount(0);
+  await page.mouse.move(400, 300);
+  await expect(page).toHaveScreenshot("timeline-back.png");
+
+  // Clicked from the Timeline itself, and from elsewhere.
+  for (let i = 0; i < 2; i++) {
+    await rail(page, "Timeline");
+    await expect(page.getByRole("heading", { name: /^Today/ })).toBeInViewport();
+    expect(await scrollTop(page)).toBe(0);
+    await expect(ringed).toHaveCount(0);
+    await rail(page, "Notes");
+  }
+});
+
+test("v0_40_4 the calendar is unbroken inside a year, and breaks clean between two", async ({ page }) => {
   await timeline(page);
   // Every day from today back to the oldest, drawn once, on one pitch.
   const { centers, oldest } = await calendar(page).evaluate((nav) => {
@@ -145,13 +511,33 @@ test("v0_40_4 the calendar is one unbroken grid back to the first Object", async
   expect(new Set(centers).size).toBe(count);
   expect(centers).toHaveLength(count);
   for (const c of centers) for (const n of c.split(",")) expect((Number(n) / 15.5) % 1).toBeCloseTo(0.5, 5);
-  // The year once, where it changes.
-  await expect(calendar(page).getByText(/\d{4}/)).toHaveText(["Dec 2025"]);
+  // A row for every week but the two between the years.
+  const filled = new Set(centers.map((c) => Math.floor(Number(c.split(",")[1]) / 15.5)));
+  const empty = Array.from({ length: Math.max(...filled) }, (_, row) => row).filter((row) => !filled.has(row));
+  expect(empty).toHaveLength(2);
+  expect(empty[1]).toBe(empty[0] + 1);
+  // The year is in that gap, on the dots' own left edge, and nowhere else.
+  await expect(calendar(page).getByText(/\d{4}/)).toHaveText(["2025"]);
+  await expect(calendar(page).locator('[data-name="2025-12"]')).toHaveText("Dec");
+  const at = await calendar(page).evaluate((nav) => {
+    const grid = nav.querySelector("[data-year]")!.parentElement!.getBoundingClientRect();
+    const words = document.createRange();
+    words.selectNodeContents(nav.querySelector("[data-year]")!);
+    const { left, top, bottom } = words.getBoundingClientRect();
+    const lines = (m: string) => nav.querySelector(`[data-calendar-month="${m}"] [data-lines]`)!.getAttribute("d")!;
+    return { left: left - grid.left, top: (top - grid.top) / 15.5, bottom: (bottom - grid.top) / 15.5, january: lines("2026-01"), december: lines("2025-12") };
+  });
+  expect(at.left).toBeCloseTo(15.5 / 2 - 5.5, 0);
+  expect(at.top).toBeGreaterThanOrEqual(empty[0]);
+  expect(at.bottom).toBeLessThanOrEqual(empty[1] + 1);
+  // January ends at a flat line and December begins at one, with the gap between them.
+  expect(at.january).toMatch(new RegExp(`M0 ${empty[0] * 15.5}H108.5$`));
+  expect(at.december).toMatch(new RegExp(`^M0 ${(empty[1] + 1) * 15.5}H108.5M`));
   await expect(calendar(page).locator("[data-today]")).toHaveCount(1);
 });
 
 test("v0_40_4 a scroll while a far month loads doesn't mark another month", async ({ page }) => {
-  await timeline(page);
+  await bigTimeline(page);
   await page.evaluate(() => {
     type Handler = (a: Record<string, unknown>) => unknown;
     const m = (window as unknown as { __tesseract_mock: { getCommand: (c: string) => Handler; setCommand: (c: string, h: Handler) => void } })
@@ -160,7 +546,10 @@ test("v0_40_4 a scroll while a far month loads doesn't mark another month", asyn
     m.setCommand("list_timeline", (a) => new Promise((done) => setTimeout(() => done(list(a)), 600)));
   });
   await month(page, "December 2025").click();
-  await scrollList(page, "2026-08");
+  await setScroll(page, 900);
+  await page.waitForTimeout(150);
+  await expect(banner(page)).toHaveCount(0);
+  expect(await calendar(page).locator("[data-name][aria-current]").getAttribute("data-name")).toBe("2025-12");
   await expect(banner(page)).toHaveText("December 2025 and earlier");
   await expect(page.locator("[data-month]").first()).toHaveAttribute("data-month", "2025-12");
   await page.waitForTimeout(200);
@@ -172,7 +561,8 @@ test("v0_40_4 a month with nothing in it goes to the next older one that has som
   await expect(days(page, "April 2026")).toHaveCount(0);
   await month(page, "April 2026").click();
   await expect(month(page, "March 2026")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByRole("heading", { name: /^March/ })).toBeInViewport();
+  await still(page);
+  await expect(page.locator('[data-month="2026-03"]').first().getByRole("heading")).toBeInViewport();
 });
 
 test("v0_40_4 the calendar is two tab stops, with arrow keys inside each", async ({ page }) => {
@@ -193,9 +583,11 @@ test("v0_40_4 the calendar is two tab stops, with arrow keys inside each", async
   await page.keyboard.press("End");
   const last = (await focused()).dot!;
   expect(last).toMatch(/^2025-/);
+  expect(await inView(calendar(page).locator(`[data-dot="${last}"]`))).toBe(true);
   // Enter goes there, like a click.
   await page.keyboard.press("Enter");
   await expect(page.locator(`[data-day="${last}"]`).first()).toBeInViewport();
+  await still(page);
   // And the calendar is one press of Tab to leave.
   await page.locator(`[data-dot="${last}"]`).focus();
   await page.keyboard.press("Tab");
@@ -205,7 +597,7 @@ test("v0_40_4 the calendar is two tab stops, with arrow keys inside each", async
 
 test("v0_40_4 filters apply to the headings and the dots", async ({ page }) => {
   await timeline(page);
-  const heading = page.locator('[data-month="2026-08"]').getByRole("heading");
+  const heading = page.getByRole("heading", { name: /^Today/ });
   const all = await heading.innerText();
   const busy = await days(page, "August 2026").count();
   await page.getByRole("combobox").filter({ hasText: "Type" }).click();
@@ -214,7 +606,7 @@ test("v0_40_4 filters apply to the headings and the dots", async ({ page }) => {
   await expect(heading).not.toHaveText(all);
   expect(await days(page, "August 2026").count()).toBeLessThan(busy);
   await days(page, "August 2026").first().hover();
-  await expect(page.getByRole("tooltip")).toHaveText(/^\w{3}, Aug \d+\n\d+ items?\n\d+ Voice memos?$/);
+  await expect(page.getByRole("tooltip")).toHaveText(/^\w+day, August \d+\s*\d+ Voice memos?\s*\d+ items?$/);
   await expect(page).toHaveScreenshot("timeline-filtered.png");
 });
 
@@ -267,26 +659,95 @@ test.describe("with less motion", () => {
     });
     expect(fade).toEqual(["none", "none"]);
   });
+
+  test("v0_40_4 a jump is there at once", async ({ page }) => {
+    await timeline(page);
+    await month(page, "August 2026").click();
+    const newest = (await days(page, "August 2026").first().getAttribute("data-dot"))!;
+    expect(Math.abs(await offTop(page, newest))).toBeLessThan(1);
+    // And one that has to load first.
+    await watchScroll(page);
+    await month(page, "January 2026").click();
+    const january = (await days(page, "January 2026").first().getAttribute("data-dot"))!;
+    await expect(section(page, january)).toHaveCount(1);
+    await page.waitForTimeout(200);
+    expect(await path(page)).toHaveLength(2);
+    expect(Math.abs(await offTop(page, january))).toBeLessThan(1);
+  });
 });
 
-test("v0_40_4 a day's tooltip has a line for each kind, the most common first", async ({ page }) => {
+test("v0_40_4 a day's card has its date, a line with an icon for each kind and the total", async ({ page }) => {
   await timeline(page);
-  const labels = await days(page, "June 2026").evaluateAll((all) =>
-    all.map((d) => Number(d.getAttribute("aria-label")!.match(/(\d+) items?$/)![1])),
-  );
-  await days(page, "June 2026").nth(labels.indexOf(Math.max(...labels))).hover();
-  const tip = page.getByRole("tooltip");
-  await expect(tip).toHaveText(/^\w{3}, Jun \d+\n\d+ items(\n\d+ [A-Z][\w ]+){2,}$/);
-  const [, total, ...kinds] = (await tip.innerText()).split("\n");
-  const counts = kinds.map((k) => parseInt(k, 10));
+  const june = days(page, "June 2026");
+  const labels = await june.evaluateAll((all) => all.map((d) => Number(d.getAttribute("aria-label")!.match(/(\d+) items?$/)![1])));
+  const busy = june.nth(labels.indexOf(Math.max(...labels)));
+  await expect(busy).not.toHaveAttribute("title");
+  await busy.hover();
+  const card = page.getByRole("tooltip");
+  await expect(card).toHaveCount(0);
+  await expect(card).toBeVisible();
+  const [title, ...lines] = (await card.innerText()).split("\n").filter(Boolean);
+  expect(title).toMatch(/^\w+day, June \d+$/);
+  const total = lines.pop()!;
+  expect(total).toMatch(/^\d+ items$/);
+  const counts = lines.map((k) => parseInt(k, 10));
+  expect(counts.length).toBeGreaterThan(1);
   expect(counts.reduce((a, b) => a + b, 0)).toBe(parseInt(total, 10));
   expect(counts).toEqual([...counts].sort((a, b) => b - a));
-  // Beside the calendar, never over it.
-  const [bubble, grid] = [(await tip.boundingBox())!, (await calendar(page).boundingBox())!];
-  expect(bubble.x + bubble.width).toBeLessThanOrEqual(grid.x);
-  // Pointing at a day dims nothing and draws no lines.
+  await expect(card.locator("svg")).toHaveCount(counts.length);
+  // Not one run of words: the date is larger and heavier than the lines, and the total is quieter.
+  const look = await card.evaluate((el) =>
+    [...el.firstElementChild!.children].map((c) => {
+      const s = getComputedStyle(c);
+      return { size: parseFloat(s.fontSize), weight: Number(s.fontWeight), color: s.color, line: s.borderTopWidth };
+    }),
+  );
+  expect(look[0].size).toBeGreaterThan(look[1].size);
+  expect(look[0].weight).toBeGreaterThan(look[1].weight);
+  expect(look.at(-1)!.color).not.toBe(look[1].color);
+  expect(look.at(-1)!.line).toBe("1px");
+
+  // Beside the calendar, never over it, and level with the day.
+  await page.waitForTimeout(250);
+  const beside = async (dot: Locator) => {
+    const [box, grid, d] = [(await card.boundingBox())!, (await calendar(page).boundingBox())!, (await dot.boundingBox())!];
+    expect(box.x + box.width).toBeLessThanOrEqual(grid.x);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(720);
+    expect(box.y).toBeLessThanOrEqual(d.y + d.height);
+    expect(box.y + box.height).toBeGreaterThanOrEqual(d.y);
+  };
+  await beside(busy);
   expect(await looks(page)).toEqual({ faded: [], lined: [] });
   await expect(page).toHaveScreenshot("timeline-tooltip.png");
+
+  // At once on the next day, right to the edge of the window.
+  const low = calendar(page).locator("[data-dot]").filter({ visible: true });
+  const last = low.nth(await low.evaluateAll((all) => all.filter((d) => d.getBoundingClientRect().bottom < window.innerHeight).length - 1));
+  await last.hover();
+  await expect(card).not.toContainText(title, { timeout: 200 });
+  await beside(last);
+
+  // Gone on a click, and not back until the mouse goes to another day.
+  await last.click();
+  await expect(card).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(card).toHaveCount(0);
+  await still(page);
+  // On a scroll, and on leaving.
+  await june.first().hover();
+  await expect(card).toBeVisible();
+  await page.mouse.wheel(0, 40);
+  await expect(card).toHaveCount(0);
+  await june.nth(1).hover();
+  await expect(card).toBeVisible();
+  await page.mouse.move(400, 400);
+  await expect(card).toHaveCount(0);
+  // Not for the keyboard.
+  await june.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(500);
+  await expect(card).toHaveCount(0);
 });
 
 /** Records what the app hands to the computer, and lets a test refuse it. */
@@ -417,7 +878,7 @@ test.describe("a small window", () => {
   test("v0_40_4 the calendar steps aside", async ({ page }) => {
     await timeline(page);
     await expect(calendar(page)).toHaveCount(0);
-    const row = (await page.locator("[data-day]").first().boundingBox())!;
+    const row = (await rows(page).first().boundingBox())!;
     expect(row.width).toBeGreaterThan(600);
     await expect(page).toHaveScreenshot("timeline-narrow.png");
   });
@@ -446,6 +907,6 @@ test("v0_40_4 an item without a real date does not stretch the calendar back to 
   });
   await rail(page, "Timeline");
   await expect(calendar(page).getByRole("button", { name: /Sep/ }).first()).toBeVisible();
-  await expect(calendar(page).getByText(/2025/).first()).toBeAttached();
+  await expect(calendar(page).getByText("2025")).toBeAttached();
   await expect(calendar(page).getByText(/19\d\d|200\d/)).toHaveCount(0);
 });

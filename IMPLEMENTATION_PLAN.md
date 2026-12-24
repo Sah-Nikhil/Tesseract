@@ -2090,10 +2090,13 @@ optional, desktop-owned object field, ignored by older peers both ways and never
   The Timeline's headings ("Today, 9 items") and its calendar of day dots are counted from it, so they
   cover the whole filter and not only the rows loaded. No schema change and no HTTP route.
 - **Grouping stays client-side**, in local time (`apps/desktop/src/lib/timelineBuckets.ts`), for the
-  reason given under v0.9. The last seven days have a heading each; older Objects are grouped by
-  month, and the month those days run into is "Earlier in December". "This week" is gone.
-- **`list_timeline`** keeps its arguments. The Timeline now uses `before`: choosing a month that isn't
-  loaded lists from that month's end back. For `bookmark` and `website` rows the answer's
+  reason given under v0.9. Every day has a heading of its own ("Today", "Yesterday", "Tuesday,
+  December 1", with the year when it isn't this one) that stays at the top while its rows are read; a
+  row shows only its time. "This week" and the month groups are gone.
+- **`list_timeline`** keeps its arguments. Choosing a day or a month raises `limit` until the rows on the way are
+  there, and the list scrolls to it. With more than 1,000 rows on the way (`GLIDE_ROWS`) the Timeline uses
+  `before` instead and lists from the end of that month back, or of that day inside a month that is larger still.
+  For `bookmark` and `website` rows the answer's
   `extBookmark` is filled in, with two optional fields only this command sends:
   `{ comment, pageDescription?, picturePath? }`. `picturePath` is the saved preview picture's absolute
   path; it is kept out of `thumbnailPath`, which is for `image` Objects and is drawn by the Folder

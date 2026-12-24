@@ -1,17 +1,20 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import {
-  bucketOf,
   calendarMonths,
   countEntries,
   dateOf,
   dayForKey,
   dayKey,
+  dayLabel,
   dotStep,
   firstDayOfWeek,
   groupRows,
-  headingCounts,
-  monthEnd,
+  GLIDE_ROWS,
+  listFor,
+  PAGE_SIZE,
+  placeEnd,
   rowsAbove,
+  YEAR_GAP,
   type TimelineEntry,
 } from "./timelineBuckets";
 
@@ -31,7 +34,7 @@ const at = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m -
 const entry = (createdAt: number, type = "note"): TimelineEntry => ({ createdAt, type });
 /** Friday. */
 const NOW = new Date(2026, 11, 25, 15, 0);
-const label = (ts: number, now = NOW) => bucketOf(ts, now).label;
+const label = (ts: number, now = NOW) => dayLabel(dayKey(ts), dayKey(now.getTime()));
 
 describe("v0_40_4 Timeline headings", () => {
   test("v0_40_4 a day starts at local midnight, not at UTC's", () => {
@@ -45,28 +48,18 @@ describe("v0_40_4 Timeline headings", () => {
     useZone("Asia/Kolkata");
     const early = at(2026, 12, 25, 0, 30);
     expect(new Date(early).toISOString()).toStartWith("2026-12-24");
-    expect(bucketOf(early, new Date(2026, 11, 25, 9)).label).toBe("Today");
+    expect(label(early, new Date(2026, 11, 25, 9))).toBe("Today");
   });
 
-  test("v0_40_4 a week of days, then months, with the year once it is another one", () => {
+  test("v0_40_4 every day has its own name, with the year once it is another one", () => {
     expect(label(at(2026, 12, 23))).toBe("Wednesday, December 23");
-    expect(bucketOf(at(2026, 12, 19), NOW).kind).toBe("day");
-    expect(bucketOf(at(2026, 12, 18), NOW)).toEqual({
-      key: "2026-12",
-      kind: "month",
-      label: "Earlier in December",
-      month: "2026-12",
-    });
-    expect(label(at(2026, 11, 30))).toBe("November");
-    expect(label(at(2025, 12, 31))).toBe("December 2025");
-  });
-
-  test("v0_40_4 in the first days of January, last year's days are days and its month is what is left", () => {
-    const now = new Date(2027, 0, 2, 9);
-    expect(label(at(2027, 1, 1), now)).toBe("Yesterday");
-    expect(label(at(2026, 12, 31), now)).toBe("Thursday, December 31");
-    expect(label(at(2026, 12, 20), now)).toBe("Earlier in December");
-    expect(label(at(2026, 11, 20), now)).toBe("November 2026");
+    expect(label(at(2026, 12, 1))).toBe("Tuesday, December 1");
+    expect(label(at(2026, 1, 1))).toBe("Thursday, January 1");
+    expect(label(at(2025, 12, 31))).toBe("Wednesday, December 31, 2025");
+    // In the first days of January, yesterday is in another year.
+    const now = new Date(2027, 0, 1, 9);
+    expect(label(at(2026, 12, 31), now)).toBe("Yesterday");
+    expect(label(at(2026, 12, 30), now)).toBe("Wednesday, December 30, 2026");
   });
 
   test("v0_40_4 yesterday is yesterday across a 23-hour and a 25-hour day", () => {
@@ -80,14 +73,15 @@ describe("v0_40_4 Timeline headings", () => {
     expect(label(at(2026, 12, 26))).toBe("Saturday, December 26");
   });
 
-  test("v0_40_4 rows keep their order under one heading each", () => {
+  test("v0_40_4 rows keep their order under their own days", () => {
     const rows = [at(2026, 12, 25, 9), at(2026, 12, 25, 8), at(2026, 12, 2), at(2026, 12, 1), at(2026, 10, 3)].map((t) =>
       entry(t),
     );
-    expect(groupRows(rows, NOW).map((g) => [g.bucket.label, g.rows.map((r) => rows.indexOf(r))])).toEqual([
-      ["Today", [0, 1]],
-      ["Earlier in December", [2, 3]],
-      ["October", [4]],
+    expect(groupRows(rows).map((g) => [g.day, g.rows.map((r) => rows.indexOf(r))])).toEqual([
+      ["2026-12-25", [0, 1]],
+      ["2026-12-02", [2]],
+      ["2026-12-01", [3]],
+      ["2026-10-03", [4]],
     ]);
   });
 });
@@ -127,25 +121,67 @@ describe("v0_40_4 Timeline counts", () => {
     expect(counts.days.has("2026-12-24")).toBe(false);
   });
 
-  test("v0_40_4 a heading counts everything it stands for, and all of it once", () => {
-    const headings = headingCounts(counts, NOW);
-    expect(Object.fromEntries(headings)).toEqual({ "2026-12-25": 3, "2026-12": 2, "2026-11": 1, "2025-11": 1 });
-    // The same buckets the rows are put in.
-    for (const g of groupRows(entries, NOW)) expect(headings.get(g.bucket.key)).toBe(g.rows.length);
-  });
-
   test("v0_40_4 an empty Timeline counts to nothing", () => {
     expect(countEntries([])).toEqual({ total: 0, months: [], days: new Map(), busiestDay: 0 });
   });
 
   test("v0_40_4 a list that starts at a month's end knows how many rows come before a day in it", () => {
     expect(dateOf("2026-12").getTime()).toBe(at(2026, 12, 1, 0));
-    expect(monthEnd("2026-12")).toBe(at(2027, 1, 1, 0));
-    expect(rowsAbove(entries, monthEnd("2026-12"), "2026-12-02")).toBe(3);
-    expect(rowsAbove(entries, monthEnd("2026-11"), "2026-11-30")).toBe(0);
+    expect(placeEnd("2026-12")).toBe(at(2027, 1, 1, 0));
+    expect(placeEnd("2026-12-31")).toBe(at(2027, 1, 1, 0));
+    // A day of 25 hours.
+    expect(placeEnd("2026-11-01")).toBe(at(2026, 11, 2, 0));
+    expect(rowsAbove(entries, placeEnd("2026-12"), "2026-12-02")).toBe(3);
+    expect(rowsAbove(entries, placeEnd("2026-11"), "2026-11-30")).toBe(0);
     expect(rowsAbove(entries, null, "2026-11")).toBe(5);
     // A month starts its own list, so a month of thousands asks for one page.
-    expect(rowsAbove(entries, monthEnd("2026-12"), "2026-12")).toBe(0);
+    expect(rowsAbove(entries, placeEnd("2026-12"), "2026-12")).toBe(0);
+  });
+});
+
+describe("v0_40_4 what a jump lists", () => {
+  /** Newest first: `perDay` items on every day of these months. */
+  const vault = (perDay: number, ...months: string[]) =>
+    months.flatMap((m) => {
+      const { days } = calendarMonths(dayKey(placeEnd(m) - 1), `${m}-01`, 0)[0];
+      return days.flatMap(({ day }) => Array.from({ length: perDay }, () => entry(dateOf(day).getTime() + 3_600_000)));
+    });
+  const top = { start: null, pages: 1 };
+
+  test("v0_40_4 it keeps the list and makes it long enough, never shorter", () => {
+    const all = vault(2, "2026-12", "2026-11", "2026-10"); // 184 rows
+    expect(listFor(all, top, "2026-12-30")).toEqual({ start: null, pages: 2 });
+    // 62 rows of December, then 60 more for November itself.
+    expect(listFor(all, top, "2026-11")).toEqual({ start: null, pages: 3 });
+    expect(listFor(all, { start: null, pages: 7 }, "2026-11")).toEqual({ start: null, pages: 7 });
+  });
+
+  test("v0_40_4 past the limit it starts at the month, and rows that are there are used", () => {
+    const all = vault(20, "2026-12", "2026-11", "2026-10", "2026-09");
+    const above = 20 * (31 + 30);
+    expect(above).toBeGreaterThan(GLIDE_ROWS);
+    expect(listFor(all, top, "2026-10")).toEqual({ start: "2026-10", pages: 1 });
+    expect(listFor(all, top, "2026-10-30")).toEqual({ start: "2026-10", pages: 2 });
+    // Loaded by hand as far as that: nothing to replace.
+    const long = { start: null, pages: Math.ceil(above / PAGE_SIZE) };
+    expect(listFor(all, long, "2026-10")).toEqual({ start: null, pages: Math.ceil((above + PAGE_SIZE) / PAGE_SIZE) });
+    // From a list that starts further back: older days are further down it, newer ones are not in it.
+    const october = { start: "2026-10", pages: 1 };
+    expect(listFor(all, october, "2026-09").start).toBe("2026-10");
+    expect(listFor(all, october, "2026-11")).toEqual({ start: null, pages: 12 });
+  });
+
+  test("v0_40_4 one click never asks for thousands of rows, even inside one month", () => {
+    const all = vault(300, "2026-12", "2026-11"); // an import: 9,300 in December
+    for (const target of ["2026-12", "2026-12-30", "2026-12-02", "2026-11", "2026-11-28", "2026-11-03"]) {
+      const { start, pages } = listFor(all, top, target);
+      expect(pages * PAGE_SIZE).toBeLessThanOrEqual(GLIDE_ROWS + 2 * PAGE_SIZE);
+      // And it does hold the target.
+      expect(rowsAbove(all, start === null ? null : placeEnd(start), target)).toBeLessThan(pages * PAGE_SIZE);
+    }
+    expect(listFor(all, top, "2026-12-02")).toEqual({ start: "2026-12-02", pages: 1 });
+    // The rest of that month is not in a list that starts at one of its days.
+    expect(listFor(all, { start: "2026-12-02", pages: 1 }, "2026-12").start).toBeNull();
   });
 });
 
@@ -161,10 +197,15 @@ describe("v0_40_4 the calendar of dots", () => {
       const newest = new Date(2026, 11, 25);
       const rowEnd = 6 - ((newest.getDay() - weekStart + 7) % 7);
       all.forEach(({ day, row, col }, back) => {
-        // Unbroken: a month's end moves nothing.
         expect(day).toBe(dayKey(new Date(2026, 11, 25 - back, 12).getTime()));
         expect(col).toBe((dateOf(day).getDay() - weekStart + 7) % 7);
-        expect(row).toBe(Math.floor((back + rowEnd) / 7));
+        // Unbroken inside a year: a month's end moves nothing.
+        if (day.startsWith("2026")) expect(row).toBe(Math.floor((back + rowEnd) / 7));
+        const newer = all[back - 1];
+        if (!newer) return;
+        if (newer.day.slice(0, 4) === day.slice(0, 4)) expect(row - newer.row).toBe(col === 6 ? 1 : 0);
+        // The week two years share is split, with empty rows between, whatever its days.
+        else expect(row - newer.row).toBe(1 + YEAR_GAP);
       });
     }
   });
@@ -178,6 +219,18 @@ describe("v0_40_4 the calendar of dots", () => {
       ["2026-10", 8, 12, 8],
     ]);
     expect(months[2].days.at(-1)?.day).toBe("2026-10-03");
+  });
+
+  test("v0_40_4 only the first month down of an older year says so", () => {
+    const months = calendarMonths("2027-01-01", "2024-11-02", 1);
+    expect(months.filter((m) => m.newYear).map((m) => m.month)).toEqual(["2026-12", "2025-12", "2024-12"]);
+    // January 1 alone, two empty rows, then December 31 beside its own name.
+    expect(months.slice(0, 2).map((m) => [m.top, m.bottom, m.nameRow])).toEqual([
+      [0, 0, 0],
+      [3, 7, 3],
+    ]);
+    // A calendar that starts in December has no older year above it.
+    expect(calendarMonths("2026-12-25", "2026-12-01", 0)[0].newYear).toBe(false);
   });
 
   test("v0_40_4 on the first of a month its name doesn't sit on the last month's", () => {

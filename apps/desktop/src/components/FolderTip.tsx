@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
 import { Orbit, User as UserIcon } from "lucide-react";
 import type { CollectionSummary } from "@tesseract/shared";
-import { objectTypeCount } from "../lib/objectTypeLabel";
-import TypeIcon from "./TypeIcon";
+import ContentsCard from "./ContentsCard";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /** Who made a folder. Sync's mark is its own glyph, not sparkles: `createdBy` says the
@@ -28,7 +27,6 @@ export default function FolderTip({
   children: ReactNode;
 }) {
   const origin = ORIGIN[c.createdBy === "user" ? "user" : "sync"];
-  const line = "flex items-center gap-2 leading-6 text-popover-foreground/85";
   return (
     <Tooltip>
       {/* Mouse only, like every tooltip here (ADR-0047). Radix opens on focus too, and a closing
@@ -36,17 +34,10 @@ export default function FolderTip({
       <TooltipTrigger asChild onFocus={(e) => e.preventDefault()}>
         {children}
       </TooltipTrigger>
-      <TooltipContent side={side} sideOffset={8} collisionPadding={8} className="max-w-[260px] px-3.5 py-3">
-        <div className="mb-1.5 text-base font-medium break-words">{c.name}</div>
-        {c.typeCounts.length === 0 && <div className={line}>Empty</div>}
-        {c.typeCounts.map((t) => (
-          <div key={t.type} className={line}>
-            <TypeIcon type={t.type} size={15} /> {objectTypeCount(t.type, t.count)}
-          </div>
-        ))}
-        <div className="mt-2 flex items-center gap-2 border-t border-border pt-2 text-muted-foreground">
+      <TooltipContent side={side} sideOffset={8} collisionPadding={8} className="p-0">
+        <ContentsCard title={c.name} types={c.typeCounts}>
           <origin.Icon size={15} strokeWidth={1.75} className="shrink-0" /> {origin.label}
-        </div>
+        </ContentsCard>
       </TooltipContent>
     </Tooltip>
   );

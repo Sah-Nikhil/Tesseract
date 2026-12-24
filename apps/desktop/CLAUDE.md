@@ -87,10 +87,10 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   draws every one in the app's style (v0.30.9, ADR-0047); nothing needs wrapping. It lifts the
   title only while the mouse rests on the element, so `getByTitle` fails on that one element
   during a hover. `data-tip-side="right"` (or `top`/`left`) on an element or an ancestor picks
-  the side. `title=""` opts out. `data-tip-cut` shows it only while the element's text is cut off. `data-tip-beside` on a container keeps the
-  bubble outside all of it (with side `left` or `right`), so it never covers a grid it explains.
+  the side. `title=""` opts out. `data-tip-cut` shows it only while the element's text is cut off.
   A titled element inside another shows the inner title alone (v0.40.4).
-  `components/ui/tooltip.tsx` is only for rich content (`FolderTip.tsx`: an element with one has no `title`).
+  `components/ui/tooltip.tsx` is only for rich content (`FolderTip.tsx`: an element with one has no `title`). A Timeline day's
+  card (`DayCard.tsx`) stands beside the whole calendar, so it is placed by hand; both show `ContentsCard.tsx`.
 - **Sync's icon is Lucide's `Orbit`** everywhere, never `RefreshCw`, which means refresh or retry.
 - Fonts: Geist, bundled in `src/assets/fonts/`. No fonts from a CDN.
 - `src/components/ui/sonner.tsx` uses `useResolvedTheme()` instead of `next-themes`. Re-apply
@@ -169,7 +169,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   the canvas is off screen, reads the view through a small store rather than props (a pan
   frame must not re-render every card), and never animates.
 - **Navigation is a stack** (`App.tsx`'s `Route[]`). Rail clicks and Alt+1..6 reset it;
-  opening a note, drawing, canvas or memo pushes onto it.
+  opening a note, drawing, canvas or memo pushes onto it. The Timeline leaves its filter, rows and scroll
+  position on its entry (`TimelineView`, v0.40.4), so Back returns to them.
 - **How an Object opens is decided in six places**: `Board.tsx`, `CustomCanvas.tsx`,
   `Timeline.tsx`, `Search.tsx`, `Folders.tsx`, and `App.tsx`'s `openFromPopup` (Ctrl+K). A new
   openable type must be added to all six, before each screen's fallback, or it silently

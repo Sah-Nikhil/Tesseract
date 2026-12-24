@@ -5084,8 +5084,19 @@ Seen in the browser mock with invented data only, until a row is ticked here.
 - [ ] Hover a folder card: nothing when it already names everything; the full list when it says "N more".
 - [ ] Dragging folders on Quick Open and dropping an item on a folder still work, and right-click still opens the menu.
 - [ ] Timeline on the real Vault: opens quickly, counts per day are right, pictures show, a missing picture leaves no gap.
-- [ ] Click a month's name and a day far back: the list starts there, "Back to newest" returns. The bright name follows while scrolling.
-- [ ] Point at a day: its box is left of the dots and covers none. Point at a month's name: its lines appear and the others dim.
+- [ ] Click a day far back, then a month's name, then today: the list visibly scrolls there, down and up, and stops with that day's
+  heading at the very top. Turn the wheel on the way: it stops at once and obeys you.
+- [ ] Scroll slowly through the Timeline: the date you are reading stays at the top, and rows go under it cleanly.
+- [ ] Where the year changes the calendar has a gap with the year in it. Point at December and January: a straight line each.
+- [ ] Scroll down in the calendar, move the mouse out, wait ten seconds, come back: it is where you left it.
+- [ ] Point at a day: a card like a folder's, left of the dots, covering none. It follows from day to day and leaves on a click or scroll.
+  Point at a month's name: its lines appear and the others dim.
+- [ ] Click a picture or a link in the list with the calendar scrolled away: the calendar comes to that day and rings it. The ring leaves
+  when you read on into another month. Ticking rows in "Re-tag…" rings nothing.
+- [ ] Scroll far down, filter to notes, open one, press Back: same filter, same rows, same place in the calendar, that day ringed.
+  The same for a memo, a drawing and a canvas. Clicking Timeline in the rail starts at the top, unfiltered.
+- [ ] With Windows' animation effects off, a jump is there at once.
+- [ ] Only in a Vault with over 1,000 items after the day you pick: the list slides in starting there, and "Back to newest" returns.
 - [ ] Filter the Timeline to voice memos: counts and dots change with it.
 - [ ] Double-click a PDF and a video on the Inbox and on a Canvas, and click them in the Timeline: each opens in its own program.
   An image opens in the preview, a link in the browser. One whose file is gone says so.

@@ -31,62 +31,39 @@ export function dateOf(key: Place): Date {
   return new Date(y, m - 1, d);
 }
 
-/** The first moment after a month: the `before` that lists it from its newest Object. */
-export function monthEnd(month: MonthKey): number {
-  const d = dateOf(month);
-  return new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
+/** The first moment after a day or a month: the `before` that lists it from its newest Object. */
+export function placeEnd(key: Place): number {
+  const d = dateOf(key);
+  const wholeMonth = key === monthOf(key);
+  return new Date(d.getFullYear(), d.getMonth() + (wholeMonth ? 1 : 0), wholeMonth ? 1 : d.getDate() + 1).getTime();
 }
 
 // --- The headings over the rows ---------------------------------------------
 
-/** This many days, today included, have a heading of their own; older ones share their month's. */
-const DAYS_WITH_HEADINGS = 7;
-
-export interface Bucket {
-  key: Place;
-  kind: "day" | "month";
-  label: string;
-  month: MonthKey;
+/** "Tuesday, December 1", with the year when it isn't this one. */
+export function dayTitle(day: DayKey, today: DayKey): string {
+  const year = day.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric";
+  return dateOf(day).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year });
 }
 
-export function bucketOf(ts: number, now: Date): Bucket {
-  const day = dayKey(ts);
-  const month = monthOf(day);
-  const daysAgo = (n: number) => keyOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n));
-  const oldestDay = daysAgo(DAYS_WITH_HEADINGS - 1);
-  // A phone whose clock runs ahead can send tomorrow's date; it gets a day heading too.
-  if (day >= oldestDay) {
-    const label =
-      day === daysAgo(0)
-        ? "Today"
-        : day === daysAgo(1)
-          ? "Yesterday"
-          : dateOf(day).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-    return { key: day, kind: "day", label, month };
-  }
-  const start = dateOf(month);
-  const name = start.toLocaleDateString(undefined, { month: "long" });
-  // The month the day headings run into: this group holds only what they left of it.
-  if (month === monthOf(oldestDay)) return { key: month, kind: "month", label: `Earlier in ${name}`, month };
-  const thisYear = start.getFullYear() === now.getFullYear();
-  return {
-    key: month,
-    kind: "month",
-    label: thisYear ? name : start.toLocaleDateString(undefined, { month: "long", year: "numeric" }),
-    month,
-  };
+/** What a day's heading says. A phone whose clock runs ahead can send tomorrow's date; that one gets its name. */
+export function dayLabel(day: DayKey, today: DayKey): string {
+  if (day === today) return "Today";
+  const t = dateOf(today);
+  if (day === keyOf(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1))) return "Yesterday";
+  return dayTitle(day, today);
 }
 
-/** Rows under their headings, both in the order they came. */
-export function groupRows<T extends { createdAt: number }>(rows: readonly T[], now: Date): { bucket: Bucket; rows: T[] }[] {
-  const groups = new Map<string, { bucket: Bucket; rows: T[] }>();
+/** Rows under their days, both in the order they came. */
+export function groupRows<T extends { createdAt: number }>(rows: readonly T[]): { day: DayKey; rows: T[] }[] {
+  const groups = new Map<DayKey, T[]>();
   for (const row of rows) {
-    const bucket = bucketOf(row.createdAt, now);
-    const group = groups.get(bucket.key);
-    if (group) group.rows.push(row);
-    else groups.set(bucket.key, { bucket, rows: [row] });
+    const day = dayKey(row.createdAt);
+    const group = groups.get(day);
+    if (group) group.push(row);
+    else groups.set(day, [row]);
   }
-  return [...groups.values()];
+  return [...groups].map(([day, of]) => ({ day, rows: of }));
 }
 
 // --- Counts -----------------------------------------------------------------
@@ -131,25 +108,50 @@ export function countEntries(entries: readonly TimelineEntry[]): TimelineCounts 
   };
 }
 
-/** How many Objects each heading stands for, by bucket key: all of them, loaded or not. */
-export function headingCounts(counts: TimelineCounts, now: Date): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const [day, { count }] of counts.days) {
-    const { key } = bucketOf(dateOf(day).getTime(), now);
-    out.set(key, (out.get(key) ?? 0) + count);
-  }
-  return out;
-}
-
 /**
  * How many rows a list that starts below `before` shows above `target`. Not the target's own rows:
  * a jump to a month with a large import must not load all of it.
  */
 export function rowsAbove(entries: readonly TimelineEntry[], before: number | null, target: Place): number {
-  const d = dateOf(target);
-  const from =
-    target.length === 7 ? monthEnd(target) : new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+  const from = placeEnd(target);
   return entries.filter((e) => e.createdAt >= from && (before === null || e.createdAt < before)).length;
+}
+
+// --- Which rows are listed ---------------------------------------------------
+
+export const PAGE_SIZE = 60;
+
+/**
+ * The most rows a jump loads above the place it goes to, so that the list can travel there. Past
+ * this the list starts again at that place. A production build draws 1,000 rows in about 150 ms.
+ */
+export const GLIDE_ROWS = 1000;
+
+/** `pages` of rows, from the newest or from the end of `start`. */
+export interface TimelineList {
+  start: Place | null;
+  pages: number;
+}
+
+/**
+ * The list to show for a jump to `target`: this one, longer if it has to be; or everything from the
+ * newest; or, when both have too many rows above the target, a list that starts at its month, or at
+ * the day itself inside a month of thousands. It always asks for a page of rows below the target.
+ */
+export function listFor(entries: readonly TimelineEntry[], list: TimelineList, target: Place): TimelineList {
+  const pagesFor = (above: number) => Math.ceil((above + PAGE_SIZE) / PAGE_SIZE);
+  const above = (start: Place | null) => rowsAbove(entries, start === null ? null : placeEnd(start), target);
+  if (list.start === null || placeEnd(target) <= placeEnd(list.start)) {
+    const here = above(list.start);
+    // Rows that are already there cost nothing.
+    if (here <= Math.max(GLIDE_ROWS, list.pages * PAGE_SIZE)) {
+      return { start: list.start, pages: Math.max(list.pages, pagesFor(here)) };
+    }
+  }
+  for (const start of [null, monthOf(target)]) {
+    if (above(start) <= GLIDE_ROWS) return { start, pages: pagesFor(above(start)) };
+  }
+  return { start: target, pages: 1 };
 }
 
 // --- The calendar of dots ----------------------------------------------------
@@ -177,13 +179,18 @@ export interface CalendarMonth {
   bottom: number;
   /** Where its name goes: its top row, or the one below when the month before has that. */
   nameRow: number;
+  /** The newest month of an older year: the grid breaks above it, and the year's heading goes there. */
+  newYear: boolean;
   /** Newest first. Column 0 is the first day of the week. */
   days: { day: DayKey; row: number; col: number }[];
 }
 
+/** Empty rows between two years. */
+export const YEAR_GAP = 2;
+
 /**
- * Every day from `newest` back to `oldest`, newest first, in one unbroken grid with a row per week,
- * handed out by month.
+ * Every day from `newest` back to `oldest`, newest first, in a grid with a row per week, handed out by
+ * month. The grid is unbroken inside a year. Between two, the week they share is split and a gap follows.
  */
 export function calendarMonths(newest: DayKey, oldest: DayKey, weekStart: number): CalendarMonth[] {
   const out: CalendarMonth[] = [];
@@ -195,15 +202,17 @@ export function calendarMonths(newest: DayKey, oldest: DayKey, weekStart: number
     if (month < monthOf(oldest)) return out;
     const lastDate = back === 0 ? end.getDate() : new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
     const firstDate = month === monthOf(oldest) ? Number(oldest.slice(8)) : 1;
+    const newYear = back > 0 && first.getMonth() === 11;
+    if (newYear) row += 1 + YEAR_GAP;
     const days: CalendarMonth["days"] = [];
     for (let date = lastDate; date >= firstDate; date--) {
       const col = (first.getDay() + date - 1 - weekStart + 7) % 7;
       // The last column is the newest day of a week: the row above is full.
-      if (col === 6 && !(back === 0 && date === lastDate)) row++;
+      if (col === 6 && !((back === 0 || newYear) && date === lastDate)) row++;
       days.push({ day: `${month}-${pad(date)}`, row, col });
     }
     const top = days[0].row;
-    out.push({ month, top, bottom: row, nameRow: Math.max(top, (out.at(-1)?.nameRow ?? -1) + 1), days });
+    out.push({ month, top, bottom: row, nameRow: Math.max(top, (out.at(-1)?.nameRow ?? -1) + 1), newYear, days });
   }
 }
 
