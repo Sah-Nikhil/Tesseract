@@ -1,6 +1,6 @@
 import { RefreshCw, User as UserIcon } from "lucide-react";
 import type { CollectionSummary } from "@tesseract/shared";
-import { objectTypeCount } from "../lib/objectTypeLabel";
+import { folderContents, unbrokenCounts } from "../lib/objectTypeLabel";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -9,7 +9,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 
-/** How many types a card names before the rest become "N more". */
+/** How many types a card names before the other items become "N more". */
 const MAX_TYPES = 2;
 
 /** Who made the folder. Sync's mark is its own glyph, not sparkles: `createdBy` says the
@@ -89,12 +89,7 @@ export default function CollectionCard({
   onDragEnd?: () => void;
   actions: CollectionCardActions;
 }) {
-  const shown = collection.typeCounts.slice(0, MAX_TYPES);
-  const rest = collection.typeCounts.length - shown.length;
-  const summary = [
-    ...shown.map((t) => objectTypeCount(t.type, t.count)),
-    ...(rest > 0 ? [`${rest} more`] : []),
-  ].join(" · ");
+  const contents = folderContents(collection.typeCounts, MAX_TYPES);
 
   // Same face as the phone's tile (`apps/mobile/src/components/ui/collection-tile.tsx`):
   // the name's initial, and who made the folder in the corner.
@@ -130,11 +125,8 @@ export default function CollectionCard({
           aria-label={`${collection.name}, ${origin.label}, ${collection.memberCount} object${
             collection.memberCount === 1 ? "" : "s"
           }`}
-          title={
-            draggable
-              ? "Click to open · drag to reorder · drop an item here to file it"
-              : "Click to open · drop an item here to file it"
-          }
+          // Only what the card doesn't already say: every kind, when some were left out.
+          title={contents.full === contents.short ? undefined : unbrokenCounts(contents.full)}
         >
           {/* The drawn folder: tab and back panel, two sheets inside, and a frosted front
               that the sheets show through. Hover (and an Object dragged over it) tips the
@@ -152,17 +144,12 @@ export default function CollectionCard({
             </span>
           </span>
 
-          <div className="collection-card-name" title={collection.name}>
+          <div className="collection-card-name" title={collection.name} data-tip-cut>
             {collection.name}
           </div>
 
           {/* In words: a row of bare type glyphs and counts took a tooltip to decode. */}
-          <div
-            className="collection-card-chips"
-            title={`${collection.memberCount} object${collection.memberCount === 1 ? "" : "s"}`}
-          >
-            {summary || "Empty"}
-          </div>
+          <div className="collection-card-chips">{contents.short || "Empty"}</div>
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>

@@ -49,6 +49,7 @@ import {
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
 import { titleFor } from "../lib/objectTitle";
+import { folderContents, unbrokenCounts } from "../lib/objectTypeLabel";
 import { startFailedMessage, startedMessage } from "../lib/retagRun";
 import { AnimatedInspector } from "../components/Inspector";
 import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
@@ -256,6 +257,8 @@ function FolderTreeItem({
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
             onDrop={onDrop}
+            data-tip-side="right"
+            title={`${unbrokenCounts(folderContents(c.typeCounts, 0).full) || "Empty"}\n${c.createdBy === "user" ? "Created by you" : "Created by Sync"}`}
           >
             <button
               className="folder-chevron"
@@ -268,7 +271,7 @@ function FolderTreeItem({
                 isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />
               ) : null}
             </button>
-            <span className="folder-glyph" title={c.createdBy === "user" ? "User-created" : "Sync-created"}>
+            <span className="folder-glyph">
               <FolderIcon size={16} />
             </span>
             <span className="folder-name">{c.name}</span>

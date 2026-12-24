@@ -20,6 +20,10 @@ import { placeTip, type TipSide } from "../lib/tooltipPosition";
  * one, none when moving straight to a neighbour. Hidden by a click, a key, a scroll or
  * the window losing focus, and not shown again until the mouse leaves and comes back.
  *
+ * v0.40.4: the titles of everything around the element are lifted with it. With only the
+ * innermost one gone, the system tooltip showed the next title out, beside ours. An element with
+ * `data-tip-cut` shows its tooltip only while its own text is cut off.
+ *
  * Known limit: if React removes a title *while* it is lifted, React's `removeAttribute`
  * finds nothing to remove, and the old title comes back on leave. Rare, since it needs
  * the title prop to go `undefined` under a resting mouse.
@@ -28,6 +32,11 @@ import { placeTip, type TipSide } from "../lib/tooltipPosition";
 const OPEN_DELAY_MS = 500;
 /** After one tooltip hides, the next opens at once if the mouse arrives within this. */
 const SKIP_DELAY_MS = 300;
+
+/** Marked `data-tip-cut`, and all of its text can be read as it is. */
+function readableAsItIs(el: Element): boolean {
+  return el.hasAttribute("data-tip-cut") && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+}
 
 export default function TooltipLayer() {
   const bubbleRef = useRef<HTMLDivElement>(null);
@@ -46,6 +55,8 @@ export default function TooltipLayer() {
     let anchor: Element | null = null;
     let lifted = "";
     let labelAdded = false;
+    /** Titled elements around the anchor, and what theirs said. */
+    const around = new Map<Element, string>();
     let visible = false;
     /** A click or key under a resting mouse: stay hidden until it moves to something else. */
     let suppressed = false;
@@ -57,7 +68,15 @@ export default function TooltipLayer() {
     // new one too, or the system tooltip gets its chance.
     const watcher = new MutationObserver(() => {
       if (anchor) lift(anchor);
+      for (const el of around.keys()) liftAround(el);
     });
+
+    function liftAround(el: Element) {
+      const title = el.getAttribute("title");
+      if (title === null) return;
+      el.removeAttribute("title");
+      around.set(el, title);
+    }
 
     function lift(el: Element) {
       const title = el.getAttribute("title");
@@ -73,6 +92,8 @@ export default function TooltipLayer() {
       watcher.disconnect();
       anchor.setAttribute("title", lifted);
       if (labelAdded) anchor.removeAttribute("aria-label");
+      for (const [el, title] of around) el.setAttribute("title", title);
+      around.clear();
       anchor = null;
       labelAdded = false;
     }
@@ -110,7 +131,7 @@ export default function TooltipLayer() {
     }
 
     function show() {
-      if (!anchor || suppressed || !lifted.trim()) return;
+      if (!anchor || suppressed || !lifted.trim() || readableAsItIs(anchor)) return;
       visible = true;
       bubble.hidden = false; // measured by `place`, so it has to be laid out first
       place();
@@ -129,6 +150,10 @@ export default function TooltipLayer() {
         !next.textContent?.trim();
       lift(next);
       watcher.observe(next, { attributes: true, attributeFilter: ["title"] });
+      for (let el = next.parentElement?.closest("[title]"); el; el = el.parentElement?.closest("[title]")) {
+        liftAround(el);
+        watcher.observe(el, { attributes: true, attributeFilter: ["title"] });
+      }
       if (performance.now() - hiddenAt < SKIP_DELAY_MS) show();
       else openTimer = window.setTimeout(show, OPEN_DELAY_MS);
     }
