@@ -80,13 +80,13 @@ describe('v0_40 full stops only where the grammar says a sentence ended', () => 
   });
 
   test('v0_40 a transcript cut short gets no full stop at its end', () => {
-    expect(phoneCleanVersion('i will call the', [], { languages: ['en'], complete: false })!.words.join(' ')).toBe('I will call the');
-    expect(phoneCleanVersion('i will call them', [], { languages: ['en'], complete: true })!.words.join(' ')).toBe('I will call them.');
+    expect(phoneCleanVersion('i will call the', [], { languages: ['en'], complete: false, level: 'balanced', unpunctuated: true })!.words.join(' ')).toBe('I will call the');
+    expect(phoneCleanVersion('i will call them', [], { languages: ['en'], complete: true, level: 'balanced', unpunctuated: true })!.words.join(' ')).toBe('I will call them.');
   });
 
   test('v0_40 a memo that may be in another language is left as heard', () => {
-    expect(phoneCleanVersion('मी उद्या येईन', [], { languages: ['mr', 'en'], complete: true })).toBeNull();
-    expect(phoneCleanVersion('मैं कल आऊंगा', [], { languages: ['en', 'hi'], complete: true })).not.toBeNull();
+    expect(phoneCleanVersion('मी उद्या येईन', [], { languages: ['mr', 'en'], complete: true, level: 'balanced', unpunctuated: true })).toBeNull();
+    expect(phoneCleanVersion('मैं कल आऊंगा', [], { languages: ['en', 'hi'], complete: true, level: 'balanced', unpunctuated: true })).not.toBeNull();
   });
 
   test('v0_40 only the speaker is a capital I', () => {
@@ -95,11 +95,47 @@ describe('v0_40 full stops only where the grammar says a sentence ended', () => 
   });
 });
 
+describe('v0_40 the phone tidies by its AI level', () => {
+  const at = (level: 'fast' | 'balanced' | 'accurate', text: string, unpunctuated: boolean, languages = ['en', 'hi']) =>
+    phoneCleanVersion(text, lines(text), { languages, complete: true, level, unpunctuated });
+  const said = 'umm मुझे तेरह plates चाहिए नहीं नहीं पंद्रह plates चाहिए';
+
+  test('v0_40 Fast keeps nothing beside the words, Balanced adds marks, Accurate also drops and asks for the AI', () => {
+    expect(at('fast', said, true)).toBeNull();
+    expect(at('balanced', said, true)).toEqual({ words: [...said.split(' ').slice(0, -1), 'चाहिए।'] });
+    expect(at('accurate', said, true)).toEqual({ words: ['', 'मुझे', '', '', '', '', '', 'पंद्रह', 'plates', 'चाहिए।'], pending: 0 });
+  });
+
+  test('v0_40 a model with punctuation of its own is tidied only at Accurate, and keeps its marks', () => {
+    const text = 'So, um, we met at 9 a.m. in Delhi. It was good.';
+    expect([at('fast', text, false), at('balanced', text, false)]).toEqual([null, null]);
+    const clean = at('accurate', text, false)!;
+    expect(clean).toEqual({ words: ['So', '', 'we', 'met', 'at', '9', 'a.m.', 'in', 'Delhi.', 'It', 'was', 'good.'], pending: 0 });
+    const shown = recognizerTranscript(text, lines(text), 'latin', undefined, clean);
+    expect(shown.text).toBe('So we met at 9 a.m. in Delhi. It was good.');
+    expect(heardTranscript(parseOriginalColumn(shown.original), 'latin', null)).toBe(text);
+  });
+
+  test('v0_40 what an engine wrote around a dropped word is put right', () => {
+    const tidy = (...texts: string[]) => cleanUpTranscript(texts.join(' '), lines(...texts), { accurate: true })!.words.filter(Boolean).join(' ');
+    expect(tidy('Um, so we left.')).toBe('So we left.');
+    expect(tidy('I left early, um. ER was closed.')).toBe('I left early. ER was closed.');
+    expect(tidy('she said "we are together." it is')).toBe('she said "we are together." it is.');
+    // "umm" on either side of the pause does not hide the sentence's end.
+    expect(tidy('मैं कल दिल्ली जाऊंगा umm', 'umm मुझे टिकट बुक करनी है')).toBe('मैं कल दिल्ली जाऊंगा। मुझे टिकट बुक करनी है।');
+    expect(tidy('she said "we are together."', 'he left')).toBe('she said "we are together." he left.');
+  });
+
+  test('v0_40 a memo in another language is left alone at every level', () => {
+    expect([at('balanced', 'um hola', true, ['es']), at('accurate', 'um hola', true, ['en', 'es'])]).toEqual([null, null]);
+  });
+});
+
 describe('v0_40 what the phone stores for a model that writes no punctuation', () => {
   const said = ['we met rahul in delhi', 'i think it went well'];
   const store = (texts: string[], script: 'latin' | 'devanagari' = 'latin') => {
     const text = texts.join(' ');
-    return recognizerTranscript(text, lines(...texts), script, undefined, phoneCleanVersion(text, lines(...texts), { languages: ['en', 'hi'], complete: true }));
+    return recognizerTranscript(text, lines(...texts), script, undefined, phoneCleanVersion(text, lines(...texts), { languages: ['en', 'hi'], complete: true, level: 'balanced', unpunctuated: true }));
   };
 
   test('v0_40 an English memo shows the clean words, keeps the heard ones and its line times', () => {

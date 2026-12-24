@@ -462,11 +462,14 @@ export async function runPipelineQueue(): Promise<void> {
           // text is kept as the memo's original; the memo shows it, and its lines, in the
           // Vault's Hindi script (Latin by default). English is stored as it is, with no original.
           // Round 3: spelt with the user's learned Latin spellings too.
-          // v0.40: a model that writes no punctuation gets the full stops, "I" and names the grammar
-          // supports. The words as heard stay in the original, one tap away on the memo screen.
-          const clean = unpunctuated
-            ? phoneCleanVersion(transcript, segments, { languages: row.speechLanguages, complete: !incomplete })
-            : null
+          // v0.40: tidied as far as the phone's AI level says, the one stored now. The words as heard stay in
+          // the original, one tap away on the memo screen; at Accurate the desktop's AI model finishes it.
+          const clean = phoneCleanVersion(transcript, segments, {
+            languages: row.speechLanguages,
+            complete: !incomplete,
+            level: setupStore.get().preference,
+            unpunctuated: unpunctuated === true,
+          })
           const shown = recognizerTranscript(transcript, segments, await currentHindiScript(), await loadOverrides(db), clean)
           if (incomplete && keepsWavForRerun(row.modeAtCapture, true)) {
             trace(`transcribe ${row.id}: the engine stopped early; saved as incomplete, WAV kept for a re-run`)

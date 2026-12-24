@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   DEFAULT_MEMO_CLEANUP,
+  DESKTOP_LEVEL_SCOPE,
   DEFAULT_SPEECH_LANGUAGES,
   MEMO_CLEANUP_OPTIONS,
   type MemoCleanup,
@@ -244,9 +245,7 @@ export default function FirstRun() {
             <LanguagePicker className="justify-center" chosen={languages} onChange={setLanguages} />
             <div className="mt-3 w-full text-center">
               <h2 className="m-0 text-lg font-semibold">How much AI should run on your voice memos?</h2>
-              <p className="mt-1 mb-0 text-sm text-muted-foreground">
-                For now this changes memos in Hindi, or Hindi mixed with English.
-              </p>
+              <p className="mt-1 mb-0 text-sm text-muted-foreground">{DESKTOP_LEVEL_SCOPE}</p>
             </div>
             <div className="flex w-full flex-col gap-2" role="radiogroup" aria-label="Level of AI">
               {MEMO_CLEANUP_OPTIONS.map((o) => (

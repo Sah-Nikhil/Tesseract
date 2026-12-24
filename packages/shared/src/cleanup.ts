@@ -1,5 +1,6 @@
 /**
- * v0.40 (ADR-0062): full stops, names and "I" for a transcript whose engine writes none (SraVaani).
+ * v0.40 (ADR-0062): tidying a transcript by rules: full stops, names and "I" where the engine writes none
+ * (SraVaani), and at Accurate also "umm" and corrections made while speaking.
  *
  * The user's rule of 2026-12-24: a wrong full stop is far worse than a missing one. People pause to
  * think, so **a pause alone never ends a sentence**: the grammar on both sides of it must say so, and
@@ -11,9 +12,13 @@
  * memo's `transcript_original.clean`, so its lines keep their times and "As heard" still works.
  */
 import rules from '../romanize/hi-cleanup.json';
+import common from '../romanize/hi-common.json';
+import numbers from '../romanize/hi-numbers.json';
 import places from '../romanize/hi-places.json';
 import { normalizeDevanagari } from './devanagari';
+import { capitalizeFirstLetter } from './hindi-script';
 import type { TranscriptSegment } from './schema';
+import type { SpeechPreference } from './speech-setup';
 
 /** A pause this long may end a sentence; the engines' lines break at the same one (`kPauseMs`). */
 const PAUSE_MS = 700;
@@ -52,10 +57,22 @@ function lastIndex<T>(list: readonly T[], is: (item: T, i: number) => boolean): 
   return -1;
 }
 
+const keySet = (...lists: (readonly string[])[]) => new Set(lists.flat().map(cleanupKey));
+const NUMBERS = keySet(Object.keys(numbers.words), Object.keys(numbers.scales), rules.englishNumbers, ['सौ']);
+const DAYS_AND_PLACES = new Set([...keySet(Object.keys(places.places), rules.days), ...NAMES.keys()]);
+const HESITATIONS = keySet(rules.hesitations);
+const COMMON = keySet(common.words);
+/** What starts a spoken correction, longest first, so "नहीं नहीं" is not read as two single ones. */
+const CUES = [
+  ...rules.strongCues.map((c) => ({ cue: c.split(' ').map(cleanupKey), strong: true })),
+  ...rules.weakCues.map((c) => ({ cue: c.split(' ').map(cleanupKey), strong: false })),
+].sort((a, b) => b.cue.length - a.cue.length);
+
 const isDevanagari = (c: string | undefined) => c !== undefined && c >= '\u0900' && c <= '\u097F';
 const isHindi = (key: string) => isDevanagari(key[0]);
 const isAscii = (w: string) => /^[\x00-\x7F]*$/.test(w);
-const endsWithMark = (w: string) => /[.?!।॥…,;:]$/.test(w);
+/** A mark may stand before a closing quote or bracket: `together."`. */
+const endsWithMark = (w: string) => /[.?!।॥…,;:]["'”’)\]]*$/.test(w);
 const stopped = (w: string) => `${w}${isDevanagari(w[w.length - 1]) ? '।' : '.'}`;
 
 /** The word at `i`, or it and the next one, is in the list (which holds words and pairs). */
@@ -173,21 +190,101 @@ function speaker(words: readonly string[], i: number): string | null {
 
 const splitWords = (t: string) => t.split(/\s+/).filter(Boolean);
 
+type Kind = 'number' | 'day-or-place' | 'other';
+const kind = (w: string): Kind =>
+  NUMBERS.has(w) || /^[0-9]+$/.test(w) ? 'number' : DAYS_AND_PLACES.has(w) ? 'day-or-place' : 'other';
+const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((w, i) => w === b[i]);
+
+/** The words a spoken correction replaces, cue included, as [from, to): "X s, no, Y s" with the same words `s`
+ *  said twice loses "X s, no". A plain "नहीं" is a cue only between two numbers: with days and places it is
+ *  how one says "not X, but Y". */
+function firstRepair(n: readonly string[]): [number, number] | null {
+  for (let i = 1; i < n.length; i++) {
+    for (const { cue, strong } of CUES) {
+      const after = i + cue.length;
+      if (after >= n.length || !same(n.slice(i, after), cue)) continue;
+      let best: { same: number; from: number } | null = null;
+      for (let a = 1; a <= 3; a++) {
+        for (let b = 1; b <= 3; b++) {
+          for (let s = 6; s >= 1; s--) {
+            if (i < s + a || after + b + s > n.length || !same(n.slice(i - s, i), n.slice(after + b, after + b + s))) continue;
+            const x = n.slice(i - s - a, i - s);
+            const y = n.slice(after, after + b);
+            if (same(x, y) || x.some((w) => y.includes(w) && kind(w) !== 'number')) continue;
+            const one = (w: readonly string[]) => (w.every((k) => kind(k) === kind(w[0])) ? kind(w[0]) : null);
+            const sameKind = one(x) === one(y) && (one(x) === 'number' || (one(x) === 'day-or-place' && strong));
+            const named = strong && a === 1 && b === 1 && s >= 2 && kind(x[0]) === kind(y[0]) && !COMMON.has(x[0]) && !COMMON.has(y[0]);
+            if ((sameKind || named) && (best === null || s > best.same)) best = { same: s, from: i - s - a };
+          }
+        }
+      }
+      if (best) {
+        let from = best.from;
+        while (from > 0 && kind(n[from]) === 'number' && kind(n[from - 1]) === 'number') from--;
+        return [from, after];
+      }
+    }
+  }
+  return null;
+}
+
+const endsASentence = (w: string) => /[.?!।॥]["'”’)\]]*$/.test(w);
+const MARKS = /[.?!।॥…,;:]+$/;
+
+/** Leaves out neighbouring words (`gone`, in order) and puts right what an engine with punctuation of its own
+ *  wrote around them: "So, um, I left" loses both commas, "I left, um." keeps its full stop, and "Um, so"
+ *  passes its capital on. */
+function leaveOut(words: string[], gone: readonly number[]): void {
+  const first = gone[0];
+  const last = gone[gone.length - 1];
+  const before = lastIndex(words, (w, i) => i < first && w !== '');
+  const after = words.findIndex((w, i) => i > last && w !== '');
+  const mark = MARKS.exec(words[last])?.[0] ?? '';
+  const opened = /^\p{Uppercase}/u.test(words[first]) && (before < 0 || endsASentence(words[before]));
+  for (const i of gone) words[i] = '';
+  if (before >= 0 && !endsASentence(words[before])) {
+    if (endsASentence(mark)) words[before] = words[before].replace(MARKS, '') + mark;
+    else if (mark === ',' && words[before].endsWith(',')) words[before] = words[before].slice(0, -1);
+  }
+  if (after >= 0 && opened) words[after] = capitalizeFirstLetter(words[after]);
+}
+
+/** Accurate's rules: hesitation sounds and corrected words left out (''). */
+function dropHesitationsAndRepairs(words: string[]): void {
+  for (let i = 0; i < words.length; i++) {
+    // "ER" and "UM" are names, not sounds; "Um" opens a sentence.
+    if (HESITATIONS.has(cleanupKey(words[i])) && !/\p{Uppercase}/u.test([...words[i]].slice(1).join(''))) leaveOut(words, [i]);
+  }
+  for (;;) {
+    const kept = words.flatMap((w, i) => (w === '' ? [] : [i]));
+    const gone = firstRepair(kept.map((i) => cleanupKey(words[i])));
+    if (!gone) return;
+    leaveOut(words, kept.slice(...gone));
+  }
+}
+
+/** Whether the engine that wrote `text` punctuates. Its marks and capitals are then left as they are. */
+export function hasOwnMarks(text: string): boolean {
+  return splitWords(text).some((w) => endsASentence(w) || w.endsWith(','));
+}
+
 /**
- * The clean version of what an engine that writes no punctuation heard: one entry per word of `text`,
- * '' for one that joined its neighbour ("chat gpt"). `segments` are the engine's timed lines of the
- * same words; without them there are no pauses, and only the memo's end gets a full stop. The capital
- * after a full stop is added where the transcript is shown (`capitalizeSentences`). `complete` false: the
- * engine stopped early, so the last word ends nothing. Null: no words.
+ * The rules' clean version of a memo: one entry per word of `text`, '' for one left out or joined to its
+ * neighbour ("chat gpt"). `segments` are the engine's timed lines of the same words; without them there are
+ * no pauses, and only the memo's end gets a full stop. The capital after a full stop is added where the
+ * transcript is shown (`capitalizeSentences`). `complete` false: the engine stopped early, so the last word ends
+ * nothing. `accurate`: hesitation sounds and corrected words go too. Null: no words.
  */
 export function cleanUpTranscript(
   text: string,
   segments: readonly TranscriptSegment[] | null | undefined,
-  complete = true,
+  { complete = true, accurate = false }: { complete?: boolean; accurate?: boolean } = {},
 ): { words: string[] } | null {
-  const heard = splitWords(text);
-  if (heard.length === 0) return null;
-  const words = [...heard];
+  const words = splitWords(text);
+  if (accurate) dropHesitationsAndRepairs(words);
+  if (words.every((w) => w === '')) return null;
+  const heard = [...words];
+  const stops = stopsAt(heard, segments ?? []);
   for (let i = 0; i < words.length; i++) {
     const pair = i + 1 < words.length ? twoWordName(words[i], words[i + 1]) : null;
     if (pair) {
@@ -199,7 +296,7 @@ export function cleanUpTranscript(
     if (name && !name.includes(' ')) words[i] = renamed(words[i], name);
     else words[i] = speaker(heard, i) ?? words[i];
   }
-  for (const at of stopsAt(heard, segments ?? [])) {
+  for (const at of stops) {
     const last = lastIndex(words, (w, i) => i < at && w !== '');
     if (last >= 0 && !endsWithMark(words[last])) words[last] = stopped(words[last]);
   }
@@ -208,7 +305,8 @@ export function cleanUpTranscript(
   return { words };
 }
 
-/** How many words come before each full stop the pauses between `segments` allow. */
+/** How many words come before each full stop the pauses between `segments` allow. Words already left out
+ *  ("umm") are not there for the grammar either. */
 function stopsAt(words: readonly string[], segments: readonly TranscriptSegment[]): number[] {
   const counts = segments.map((s) => splitWords(s.text).length);
   // Lines that are not these words can't say where they pause.
@@ -219,25 +317,38 @@ function stopsAt(words: readonly string[], segments: readonly TranscriptSegment[
     at += counts[k];
     if (at > 0 && at < words.length && segments[k + 1].startMs - segments[k].endMs >= PAUSE_MS && pauses[pauses.length - 1] !== at) pauses.push(at);
   }
-  const keyed = words.map(grammarKey);
+  const said = (from: number, to?: number) => words.slice(from, to).filter((w) => w !== '').map(grammarKey);
   const out: number[] = [];
   let from = 0;
   pauses.forEach((p, k) => {
-    from = Math.max(from, lastIndex(words, (w, i) => i < p - 1 && /[.?!।॥]$/.test(w)) + 1);
-    if (!sentenceEndsAt(keyed.slice(from, p), keyed.slice(p, pauses[k + 1]))) return;
+    from = Math.max(from, lastIndex(words, (w, i) => i < p - 1 && endsASentence(w)) + 1);
+    if (!sentenceEndsAt(said(from, p), said(p, pauses[k + 1]))) return;
     out.push(p);
     from = p;
   });
   return out;
 }
 
-/** What the phone's transcribe step keeps beside the words of an engine that writes no punctuation. The
- *  rules know Hindi and English; a memo that may be in another language stays as it was heard. */
+/**
+ * What the phone's transcribe step keeps beside the words, by its AI level (the user's decision of
+ * 2026-12-24: a memo follows the level of the device that wrote it).
+ *
+ * - Fast: nothing, every word as heard.
+ * - Balanced: the rules, for an engine that writes no punctuation (`unpunctuated`).
+ * - Accurate: "umm" and spoken corrections go as well, whatever the engine, and `pending` 0 asks the desktop's
+ *   AI model to finish the memo once it arrives there. Without a desktop, or a model on it, this version stays.
+ *
+ * The rules know Hindi and English; a memo that may be in another language stays as it was heard.
+ */
 export function phoneCleanVersion(
   text: string,
   segments: readonly TranscriptSegment[],
-  memo: { languages: readonly string[]; complete: boolean },
-): { words: string[] } | null {
+  memo: { languages: readonly string[]; complete: boolean; level: SpeechPreference; unpunctuated: boolean },
+): { words: string[]; pending?: number } | null {
+  const accurate = memo.level === 'accurate';
+  if (memo.level === 'fast' || !(accurate || memo.unpunctuated)) return null;
   if (!memo.languages.every((l) => l === 'hi' || l === 'en')) return null;
-  return cleanUpTranscript(text, segments, memo.complete);
+  // `phoneMemosKeepEveryWord`: the one switch for a phone memo's words, read by the desktop too.
+  const clean = cleanUpTranscript(text, segments, { complete: memo.complete, accurate: accurate && !rules.phoneMemosKeepEveryWord });
+  return clean && (accurate ? { ...clean, pending: 0 } : clean);
 }

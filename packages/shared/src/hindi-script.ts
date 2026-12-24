@@ -19,6 +19,7 @@ import rules from '../romanize/hi-latin.json';
 import common from '../romanize/hi-common.json';
 import places from '../romanize/hi-places.json';
 import { CONSONANTS, NUKTA, type Unit, VIRAMA, deleteSchwas, normalizeDevanagari, parse } from './devanagari';
+import { hasOwnMarks } from './cleanup';
 import { latinPhraseAt, loanwordFor, phraseAt } from './romanize-loanwords';
 import { numberAt } from './romanize-numbers';
 import type { TranscriptOriginal, TranscriptSegment } from './schema';
@@ -439,7 +440,9 @@ export function shownTranscript(
   const clean = cleanVersion(original);
   if (clean) {
     const shown = shownTranscript(clean, script, overrides);
-    if (script !== 'latin') return shown;
+    // An English memo by an engine with punctuation of its own has its capitals already, and "9 a.m. we" is
+    // no new sentence.
+    if (script !== 'latin' || (!hasDevanagari(original.text) && hasOwnMarks(original.text))) return shown;
     let start = false;
     const segments = shown.segments?.map((s) => {
       const c = capitalizeSentences(s.text, start);

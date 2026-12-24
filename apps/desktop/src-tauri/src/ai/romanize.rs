@@ -1118,7 +1118,9 @@ impl TranscriptOriginal {
         // v0.40: the clean version when there is one, with a capital after each full stop too.
         if let Some(clean) = self.clean_version() {
             let (text, segments) = clean.shown_with(script, overrides);
-            if script == HindiScript::Devanagari {
+            // An English memo by an engine with punctuation of its own has its capitals already, and "9 a.m. we"
+            // is no new sentence.
+            if script == HindiScript::Devanagari || (!has_devanagari(&self.text) && crate::ai::cleanup::has_own_marks(&self.text)) {
                 return (text, segments);
             }
             let mut start = false;

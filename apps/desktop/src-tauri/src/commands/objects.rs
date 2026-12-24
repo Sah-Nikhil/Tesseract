@@ -1506,8 +1506,13 @@ pub(crate) fn upsert_object_core(
     // v0.35 review (ADR-0055): the push and the Note version it records commit together.
     // A version insert that failed after the content had committed made the phone's retry
     // see unchanged content and skip recording for good.
-    crate::db::in_savepoint(conn, || upsert_object_inner(conn, input))
+    crate::db::in_savepoint(conn, || {
+        let object = upsert_object_inner(conn, input)?;
+        crate::memo_cleanup::serve_again_if_newer(conn, input)?;
+        Ok(object)
+    })
 }
+
 
 fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<TesseractObject, String> {
     // v0.17: the phone's push is the path that most needs this — `IncomingObject`

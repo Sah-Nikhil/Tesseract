@@ -330,8 +330,8 @@ export interface SpeechCandidate {
    *  that has it keeps resolving and running it, but the ranker does not pick it where this one
    *  qualifies too (`withoutSuperseded`). */
   supersedes?: readonly string[];
-  /** v0.40: false for a model that writes no full stops and no capitals. The phone then adds the ones the
-   *  grammar supports (`cleanUpTranscript`). Absent: it writes its own, which are left as they are. */
+  /** v0.40: false for a model that writes no full stops and no capitals. At Balanced the phone then adds the
+   *  ones the grammar supports (`phoneCleanVersion`). Absent: it writes its own, which are left as they are. */
   writesPunctuation?: false;
 }
 

@@ -1,5 +1,6 @@
 {
- "about": "v0.40: the word lists of the memo clean-up (apps/desktop/src-tauri/src/ai/cleanup.rs and packages/shared/src/cleanup.ts). 'hesitations' are sounds, never words. 'strongCues' start a spoken correction; 'weakCues' only between two numbers, days or places. 'stops' says where a full stop may go. 'names' are written this way when the recognizer wrote them in small letters; an 'i' before a word of 'notSpeaker' ('i phone') stays small.",
+ "about": "v0.40: the word lists of the memo clean-up (apps/desktop/src-tauri/src/ai/cleanup.rs and packages/shared/src/cleanup.ts). 'hesitations' are sounds, never words. 'strongCues' start a spoken correction; 'weakCues' only between two numbers, days or places. 'phoneMemosKeepEveryWord': true would give memos the phone transcribed full stops and capitals only, nothing left out, on both apps. 'stops' says where a full stop may go. 'names' are written this way when the recognizer wrote them in small letters; an 'i' before a word of 'notSpeaker' ('i phone') stays small.",
+ "phoneMemosKeepEveryWord": false,
  "hesitations": ["umm", "um", "uh", "uhh", "uhm", "hmm", "hmmm", "mmm", "er", "erm", "उम्म", "उम", "अं", "आं", "अम्म", "हम्म", "उह", "अ"],
  "strongCues": ["नहीं नहीं नहीं", "नहीं नहीं", "अरे नहीं नहीं", "अरे नहीं", "नहीं sorry", "sorry नहीं", "अरे sorry", "सॉरी", "sorry", "sorry sorry", "oh sorry", "मतलब", "no no", "oh no", "no sorry", "sorry no", "wait no", "no wait", "i mean", "actually no", "actually no make that", "no make that", "make that", "rather"],
  "weakCues": ["नहीं", "नही", "no"],

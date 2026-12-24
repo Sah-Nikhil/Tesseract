@@ -320,8 +320,27 @@ export function cleanupParity() {
     { text: 'मैं कल आऊंगा मैं परसों जाऊंगा', segments: [seg(0, 900, 'मैं कल आऊंगा'), seg(1599, 2500, 'मैं परसों जाऊंगा')] },
     { text: 'मैं कल आऊंगा मैं परसों जाऊंगा', segments: [seg(0, 900, 'मैं कल आऊंगा'), seg(1600, 1700, ''), seg(2500, 3500, 'मैं परसों जाऊंगा')] },
     { text: '  ', segments: null },
+    { text: 'umm uh', segments: null },
+    // v0.40, Accurate: hesitations, corrections, and an engine with marks of its own.
+    ...[
+      'मुझे तेरह plates चाहिए नहीं नहीं पंद्रह plates चाहिए',
+      'कल सुबह दस बजे नहीं ग्यारह बजे मिलते हैं',
+      'उसको पाँच सौ रुपये दे देना sorry छह सौ रुपये दे देना',
+      'rohan को message करो नहीं नहीं rahul को message करो',
+      'दो हज़ार रुपये नहीं तीन हज़ार रुपये भेजो उम्म ठीक है',
+      'मुझे तेरह plates चाहिए पंद्रह नहीं',
+      'दिल्ली में बारिश नहीं मुंबई में बारिश है',
+      'सोमवार को meeting है sorry मंगलवार को meeting है',
+      'ये अच्छा है नहीं नहीं बहुत अच्छा है',
+      'So, um, I think we should go. Um, so we left.',
+      'I left early, um. ER was closed, uh, all day… hmm',
+      'I need 13 plates, no no, 15 plates. Uh. We met at 9 a.m. in delhi',
+      'call rohan on monday i mean call rahul on monday',
+      'she said "we are together." um "broken (tooth)."',
+    ].map((text) => ({ text, segments: null })),
+    { text: 'umm मैं कल आऊंगा umm मैं परसों जाऊंगा', segments: [seg(0, 900, 'umm मैं कल आऊंगा umm'), seg(2000, 3000, 'मैं परसों जाऊंगा')] },
   ];
-  const clean = inputs.map((i) => ({ ...i, words: cleanUpTranscript(i.text, i.segments)?.words ?? null }));
+  const clean = inputs.map((i) => ({ ...i, words: cleanUpTranscript(i.text, i.segments)?.words ?? null, accurate: cleanUpTranscript(i.text, i.segments, { accurate: true })?.words ?? null }));
   const impossible = memos.flatMap((m) =>
     m.pauses.map(({ at }) => {
       const [before, after] = [m.words.slice(0, at).map(grammarKey), m.words.slice(at).map(grammarKey)];

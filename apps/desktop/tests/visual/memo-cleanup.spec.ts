@@ -2,7 +2,7 @@ import { emit, expect, open, rail, test, unhandledCommands, type Page } from "./
 
 /**
  * v0.40: setup and Settings ask which languages the user speaks, from which the speech models follow,
- * and the level of AI, which is how much a Hindi memo is cleaned up. A memo's words as heard are one
+ * and the level of AI, which is how much a memo is cleaned up. A memo's words as heard are one
  * click away. What the languages and the levels do is `cargo test v0_40`.
  */
 
@@ -17,7 +17,9 @@ test("v0_40 the level of AI is a Voice memos setting, Balanced by default", asyn
   await trigger.click();
   await page.getByRole("option", { name: "Accurate" }).click();
   await expect(trigger).toHaveText("Accurate");
-  await expect(page.getByText("applies corrections you make while speaking", { exact: false })).toBeVisible();
+  await expect(page.getByText("adds missing full stops with AI. Your phone has its own AI level.", { exact: false })).toBeVisible();
+  await trigger.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: "../../screenshots/desktop/settings-memo-cleanup-accurate.png" });
   expect(await unhandledCommands(page)).toEqual([]);
 });
 
@@ -82,6 +84,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("checkbox")).toHaveCount(8);
       await expect(page.getByRole("checkbox", { checked: true })).toHaveText("English");
       await expect(page.getByRole("radio", { name: /^Balanced/ })).toHaveAttribute("aria-checked", "true");
+      await expect(page.getByText("For memos transcribed on this computer. Your phone has its own AI level.")).toBeVisible();
       await language("English").click(); // the last one stays
       await expect(language("English")).toBeChecked();
       await language("Hindi").click();

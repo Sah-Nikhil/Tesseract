@@ -28,18 +28,6 @@ export const PREFERENCE_OPTIONS: { value: SpeechPreference; label: string }[] = 
   { value: 'accurate', label: 'Accurate' },
 ];
 
-/** The one-line trade-off under the slider. */
-export function preferenceHint(p: SpeechPreference): string {
-  switch (p) {
-    case 'fast':
-      return 'Transcripts arrive soonest; a smaller model may miss more words.';
-    case 'accurate':
-      return 'The most accurate model this phone can run; long memos take longer.';
-    default:
-      return 'The most accurate model that still keeps waits reasonable on this phone.';
-  }
-}
-
 /** The language picker's choices (ADR-0060). */
 export const LANGUAGE_OPTIONS: readonly SpeechLanguage[] = SPEECH_LANGUAGES;
 

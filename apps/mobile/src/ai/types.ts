@@ -43,6 +43,6 @@ export type TranscriptResult = {
    *  saves it with the Incomplete mark and keeps the WAV for a re-run (v0.37.2: never a draft). */
   incomplete?: true
   /** v0.40: the model writes no full stops and no capitals (`SpeechCandidate.writesPunctuation`), so
-   *  the pipeline makes a clean version of the text. */
+   *  the pipeline adds the safe ones at Balanced. */
   unpunctuated?: true
 }
