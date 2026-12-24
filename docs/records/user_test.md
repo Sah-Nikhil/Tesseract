@@ -5073,3 +5073,19 @@ Any test build made after `bun scripts/build-speech-server.ts` (without the engi
 - [ ] Folders: an open folder, a tag and Unfiled have a chevron before the title; it returns to Quick Open.
 - [ ] An AI folder under a path in Devanagari: an English memo is transcribed. (Whisper's server and model
   checked there on 2026-12-24, not the whole app.)
+
+## v0.40.4 — Desktop polish
+
+Seen in the browser mock with invented data only, until a row is ticked here.
+
+- [ ] Inbox, dark and light: cards stand out from their box, and the box from the canvas. A Custom Canvas looks right too.
+- [ ] A drawing with black strokes shows them on its card in dark, and in light after switching the theme. A photo in it keeps its own colours.
+- [ ] Hover a folder in the sidebar: its name, a line per kind, who made it. One tooltip only, never a second one from Windows.
+- [ ] Hover a folder card: nothing when it already names everything; the full list when it says "N more".
+- [ ] Dragging folders on Quick Open and dropping an item on a folder still work, and right-click still opens the menu.
+- [ ] Timeline on the real Vault: opens quickly, counts per day are right, pictures show, a missing picture leaves no gap.
+- [ ] Click a month and a day far back: the list starts there, "Back to newest" returns. The open month follows while scrolling.
+- [ ] Filter the Timeline to voice memos: counts, bars and dots all change with it.
+- [ ] Insights: everything pending fits without scrolling; Review opens the card in place. Link, Merge, Dismiss, "Keep placement" and
+  "Never for these" each work, and the row goes away.
+- [ ] Failed work is grouped by reason; opening one shows the items and the original text; Retry works.

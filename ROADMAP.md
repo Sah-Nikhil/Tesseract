@@ -6815,3 +6815,21 @@ app picks the models. Plan: `docs/plans/v0.40-hindi-model-on-the-desktop.md`; AD
       build of the engine, a real PC without AVX2, first run in the real app.
 
 **Suite (2026-12-24, after the fourth review):** cargo 1046, bun 1311, jest 1341 (3698).
+
+## v0.40.4 — Desktop polish after trying v0.40 (2026-12-25, desktop)
+
+What the user found while trying the v0.40 test build. No plan file: each item is small. v0.40.3 (calmer, taller cards) stays separate.
+
+- [x] **Cards stand clear of their box**: a box is a tray darker than the canvas, a card is lighter with its own edge (tokens
+      `box-fill`, `canvas-card`, `canvas-card-border`), in both themes.
+- [x] **Drawings show on dark cards**: the preview is flipped the way Excalidraw flips its own dark canvas. Black strokes were invisible.
+- [x] **One tooltip at a time**: a titled element inside another showed ours and Windows' together. Tooltips are softer, with no arrow
+      (ADR-0047, changed).
+- [x] **Folders say what they hold**: name, then an icon and a count per kind (`FolderTip.tsx`). A folder card shows it only when it left
+      something out.
+- [x] **Sync's icon is Orbit**, as decided for the Graph (v0.42).
+- [x] **Timeline**: a preview line, pictures and folder on each row, true counts per day, month bars and a dot calendar that jump
+      (`timeline_entries`, `lib/timelineBuckets.ts`).
+- [x] **Insights in groups** by kind, one-line rows, the card opened in place (`lib/insightGroups.ts`). A failed answer brings its card back.
+- [x] **Failures by reason**, in plain words, with the original text one click away (`lib/failureReasons.ts`).
+- [ ] Work `user_test.md` § v0.40.4: seen in the browser mock only.
