@@ -38,20 +38,26 @@
   --font-mono: var(--font-mono);
 }
 
-/* The type scale. Every shadcn part reads `text-sm`, so this one block sets the size of
-   every button, menu item and field: 13px is the app's body size, with 12.5px and 12px
-   below it and 15px and 18px above. Page titles are `text-xl`. */
+/* The type scale, in rem, so that every size follows the root font size (16px). Use these steps,
+   never a pixel size (`text-[13px]`). Every shadcn part reads `text-sm`, so this one block sets
+   the size of every button, menu item and field.
+
+     text-xs    12px  badges, counts, versions
+     text-sm    13px  buttons, menus, fields; the hint under a setting
+     text-base  14px  a setting's name, body text
+     text-lg    15px  the title over a group
+     text-xl    18px  page titles */
 @theme {
-  --text-xs: 12px;
-  --text-xs--line-height: 16px;
-  --text-sm: 13px;
-  --text-sm--line-height: 18px;
-  --text-base: 14px;
-  --text-base--line-height: 20px;
-  --text-lg: 15px;
-  --text-lg--line-height: 20px;
-  --text-xl: 18px;
-  --text-xl--line-height: 24px;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.125rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.25rem;
+  --text-lg: 0.9375rem;
+  --text-lg--line-height: 1.25rem;
+  --text-xl: 1.125rem;
+  --text-xl--line-height: 1.5rem;
 }
 
 /* v0.31.1: a theme switch is instant everywhere. Controls with `transition-all` (every
@@ -109,7 +115,7 @@
     background: var(--background);
     color: var(--foreground);
     font-family: var(--font-ui);
-    font-size: 13px;
+    font-size: var(--text-sm);
     font-weight: var(--font-weight-normal);
     font-kerning: normal;
     text-rendering: optimizeLegibility;
@@ -239,8 +245,8 @@
 /* A section label: sentence case at the size of the secondary text. The weight and the
    quieter colour separate it from the rows under it. */
 .section-label {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
   color: color-mix(in oklch, var(--foreground) 82%, transparent);
   font-weight: var(--font-weight-medium);
 }

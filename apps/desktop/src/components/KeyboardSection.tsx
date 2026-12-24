@@ -54,11 +54,11 @@ function ShortcutRow({
   return (
     <div className="flex items-center gap-3 px-4 py-2.5">
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium">{def.label}</div>
+        <div className="text-base font-medium">{def.label}</div>
         {(def.boardOnly || error) && (
           <div
             className={cn(
-              "mt-0.5 text-[12px]",
+              "mt-0.5 text-sm",
               error ? "text-warn" : "text-muted-foreground",
             )}
           >
@@ -87,7 +87,7 @@ function ShortcutRow({
           title="Click, then press the new combination (Esc to cancel)"
         >
           {capturing ? (
-            <span className="text-[12px] text-accent-text">Press a key…</span>
+            <span className="text-sm text-accent-text">Press a key…</span>
           ) : (
             <ComboDisplay combo={combo} />
           )}
@@ -177,7 +177,7 @@ export default function KeyboardSection() {
     return (
       <div>
         <PageHeader title="Keyboard" />
-        <p className="text-[13px] text-muted-foreground">Loading…</p>
+        <p className="text-base text-muted-foreground">Loading…</p>
       </div>
     );
   }
@@ -219,7 +219,7 @@ export default function KeyboardSection() {
             <RotateCcw size={14} />
             Reset all to defaults
           </Button>
-          <span className="text-[12px] text-muted-foreground">{customCount} changed</span>
+          <span className="text-sm text-muted-foreground">{customCount} changed</span>
         </div>
       )}
     </div>

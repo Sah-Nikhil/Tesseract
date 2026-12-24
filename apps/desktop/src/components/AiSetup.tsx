@@ -87,7 +87,7 @@ export function AiSetupRow({ status, disabled }: { status: AiSetupStatus; disabl
       hint={setupHint(status) ?? undefined}
       control={
         complete ? (
-          <span className="inline-flex items-center gap-1 text-xs text-success">
+          <span className="inline-flex items-center gap-1 text-sm text-success">
             <Check size={13} /> Installed
           </span>
         ) : running ? (
@@ -195,7 +195,7 @@ export function AiSetupOffer({ onOpenSettings }: { onOpenSettings: () => void })
           </DialogDescription>
         </DialogHeader>
         {short && (
-          <p className="m-0 text-[13px] text-destructive">
+          <p className="m-0 text-base text-destructive">
             Needs {fmtBytes(status.neededBytes)} free in the model folder; {fmtBytes(status.freeBytes ?? 0)}{" "}
             available. Free some space or choose another folder in Settings → AI models.
           </p>

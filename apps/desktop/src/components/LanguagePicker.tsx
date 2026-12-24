@@ -28,7 +28,7 @@ export function LanguagePicker({
             title={last ? "At least one language stays chosen" : undefined}
             onClick={() => !last && onChange(toggleLanguage(chosen, l.code))}
             className={cn(
-              "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[13px] leading-5",
+              "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-base leading-5",
               on ? "border-accent-border bg-accent-subtle text-foreground" : "text-muted-foreground hover:bg-secondary",
             )}
           >

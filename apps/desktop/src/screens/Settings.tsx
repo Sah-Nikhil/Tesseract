@@ -191,16 +191,16 @@ function ModelRow({
   };
 
   return (
-    <div className="px-4 py-2.5 text-[13px]">
+    <div className="px-4 py-2.5 text-base">
       <div className="flex items-center gap-2.5">
         <span className="min-w-0 flex-1">
           {model.label}
           <span className="text-muted-foreground"> · {fmtMb(model.sizeMb)}</span>
-          {err && <div className="text-xs text-destructive">{err}</div>}
+          {err && <div className="text-sm text-destructive">{err}</div>}
         </span>
         {model.installed ? (
           <>
-            <span className="inline-flex items-center gap-1 text-xs text-success">
+            <span className="inline-flex items-center gap-1 text-sm text-success">
               <Check size={13} /> Installed
             </span>
             <Button
@@ -216,7 +216,7 @@ function ModelRow({
           </>
         ) : downloading ? (
           <span className="inline-flex items-center gap-1">
-            <span className="text-xs whitespace-nowrap text-muted-foreground">
+            <span className="text-sm whitespace-nowrap text-muted-foreground">
               {pct != null ? `${pct}%` : "…"}
             </span>
             <Button
@@ -239,7 +239,7 @@ function ModelRow({
       {downloading && (
         <div className="mt-2">
           <ProgressBar pct={pct} />
-          <div className="mt-1 truncate text-[11px] text-muted-foreground">
+          <div className="mt-1 truncate text-xs text-muted-foreground">
             {progress?.file}
             {progress && progress.total > 0
               ? ` — ${fmtMb(progress.downloaded / (1024 * 1024))} / ${fmtMb(progress.total / (1024 * 1024))}`
@@ -732,7 +732,7 @@ function ModelsSection() {
           destructive alert. The transcription engine below is deliberately not:
           it missing means one optional feature is unavailable. */}
       {serverMissing && (
-        <div className={cn(settingsCard, "mb-6 border-destructive bg-danger-subtle text-[13px]")}>
+        <div className={cn(settingsCard, "mb-6 border-destructive bg-danger-subtle text-base")}>
           <div className="flex items-center gap-2.5">
             <TriangleAlert size={15} className="shrink-0 text-destructive" />
             <span className="flex-1">The AI engine isn't installed. Nothing below runs without it.</span>
@@ -762,7 +762,7 @@ function ModelsSection() {
       <SettingsGroup title="Setup">
         <SettingRow
           label="Model folder"
-          hint={<span className="font-mono text-[12px] break-all">{status.data?.aiRootDir ?? "…"}</span>}
+          hint={<span className="font-mono text-sm break-all">{status.data?.aiRootDir ?? "…"}</span>}
           control={
             <>
               {!!settings.data?.aiDataDir && (
@@ -783,7 +783,7 @@ function ModelsSection() {
             label="Recommended models"
             control={
               nothingToGet ? (
-                <span className="inline-flex items-center gap-1 text-xs text-success">
+                <span className="inline-flex items-center gap-1 text-sm text-success">
                   <Check size={13} /> Installed
                 </span>
               ) : bulkBusy ? (
@@ -846,7 +846,7 @@ function ModelsSection() {
         {speech.data && (
           <SettingRow label="Languages you speak">
             <LanguagePicker className="mt-1.5" chosen={speech.data.languages} onChange={(l) => void setLanguages(l)} />
-            <p className="mt-2 mb-1 text-[12.5px] leading-[18px] text-muted-foreground">{speechModelsLine(speech.data.models)}</p>
+            <p className="mt-2 mb-1 text-sm text-muted-foreground">{speechModelsLine(speech.data.models)}</p>
           </SettingRow>
         )}
         {speech.data?.models.map((m) => {
@@ -1055,7 +1055,7 @@ function TailscaleRow({ tsAddr, checking }: { tsAddr: string | null; checking: b
       }
     >
       {!connected && open && (
-        <ol className="m-0 mt-3 flex list-none flex-col gap-2.5 p-0 text-[13px]">
+        <ol className="m-0 mt-3 flex list-none flex-col gap-2.5 p-0 text-base">
           {[
             {
               text: "Install Tailscale on this computer and sign in.",
@@ -1067,7 +1067,7 @@ function TailscaleRow({ tsAddr, checking }: { tsAddr: string | null; checking: b
             },
           ].map((s, i) => (
             <li key={s.text} className="flex items-center gap-2.5">
-              <span className="grid size-[22px] shrink-0 place-items-center rounded-full bg-secondary text-[11.5px] font-semibold">
+              <span className="grid size-[22px] shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold">
                 {i + 1}
               </span>
               <span className="flex-1">{s.text}</span>
@@ -1185,18 +1185,18 @@ function DeviceRow({
                 setEditing(false);
               }
             }}
-            className="h-7 text-[13px]"
+            className="h-7 text-base"
           />
         ) : (
           <div
-            className={cn("truncate text-[13px] font-medium", revoked && "font-normal text-muted-foreground line-through")}
+            className={cn("truncate text-base font-medium", revoked && "font-normal text-muted-foreground line-through")}
             onDoubleClick={() => !revoked && setEditing(true)}
             title={revoked ? undefined : "Double-click to rename"}
           >
             {device.name}
           </div>
         )}
-        <div className="text-[12px] text-muted-foreground">
+        <div className="text-sm text-muted-foreground">
           {platformLabel(device.platform)} ·{" "}
           {revoked ? `disconnected ${fmtDay(device.revokedAt, now)}` : deviceStatusLine(link, device, now)}
           {!revoked && device.connected ? " · connected" : ""}
@@ -1425,7 +1425,7 @@ function PhoneSyncSection() {
           <SettingsGroup
             title="Devices"
             aside={
-              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
                 {liveDevices.length} / {cfg.maxDevices}
               </span>
             }
@@ -1475,7 +1475,7 @@ function PhoneSyncSection() {
                 )}
               </div>
             ) : (
-              <p className="m-0 px-4 py-3 text-[13px] text-muted-foreground">No phones connected.</p>
+              <p className="m-0 px-4 py-3 text-base text-muted-foreground">No phones connected.</p>
             )}
 
             <SettingRow
@@ -1535,8 +1535,8 @@ function PhoneSyncSection() {
                       __html: pairing.qrSvg.replace("<svg", '<svg style="display:block;width:100%;height:100%"'),
                     }}
                   />
-                  <div className="min-w-[220px] flex-1 text-xs">
-                    <div className="text-[13px] font-medium">Expires in {fmtCountdown(secondsLeft)}</div>
+                  <div className="min-w-[220px] flex-1 text-sm">
+                    <div className="text-base font-medium">Expires in {fmtCountdown(secondsLeft)}</div>
                     <div className="mt-0.5 text-muted-foreground">Scan it with the Tesseract phone app.</div>
                     <details className="mt-3">
                       <summary className="cursor-pointer text-muted-foreground select-none">
@@ -1710,7 +1710,7 @@ function BackupSection() {
             }
           >
             {!!snapshots.data?.length && (
-              <table className="mt-3 w-full border-collapse text-xs">
+              <table className="mt-3 w-full border-collapse text-sm">
                 <thead>
                   <tr className="text-left text-muted-foreground">
                     <th className="pb-1 font-medium">Snapshot</th>
@@ -1836,7 +1836,7 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
           {busy && (
             <div className="mt-3">
               <ProgressBar pct={pct} />
-              <div className="mt-1.5 text-xs text-muted-foreground">
+              <div className="mt-1.5 text-sm text-muted-foreground">
                 {progress ? IMPORT_PHASE_LABEL[progress.phase] : "Starting…"}
                 {progress && progress.total > 0 ? ` — ${progress.done} / ${progress.total}` : ""}
                 {progress?.currentFile ? ` · ${progress.currentFile}` : ""}
@@ -2003,7 +2003,7 @@ export default function Settings({
     <div className="flex h-screen min-w-0">
       {/* Settings-local sidebar — distinct from the app's icon rail. */}
       <nav className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border px-2 pt-[32px] pb-4">
-        <h2 className="mx-2.5 mt-0 mb-2 text-[12px] leading-4 font-medium text-muted-foreground">
+        <h2 className="mx-2.5 mt-0 mb-2 text-sm font-medium text-muted-foreground">
           Settings
         </h2>
         {NAV.map((n) => {
@@ -2017,7 +2017,7 @@ export default function Settings({
               // `style.background` directly; `hover:` on the inactive branch is the
               // same effect without React holding the mouse state.
               className={cn(
-                "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md border-none px-2.5 text-left text-[13.5px] transition-colors duration-100",
+                "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md border-none px-2.5 text-left text-base transition-colors duration-100",
                 isActive
                   ? "bg-accent-subtle font-medium text-foreground"
                   : "bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -2060,10 +2060,10 @@ function LearnedSpellingsRow() {
     <SettingRow label={LEARNED_SPELLINGS_LABEL} hint={LEARNED_SPELLINGS_HINT}>
       <div className="mt-2 flex flex-col gap-1" data-testid="learned-spellings">
         {rows.length === 0 ? (
-          <div className="text-[12px] text-muted-foreground">{LEARNED_SPELLINGS_EMPTY}</div>
+          <div className="text-sm text-muted-foreground">{LEARNED_SPELLINGS_EMPTY}</div>
         ) : (
           rows.map((s) => (
-            <div key={s.word} className="flex items-center justify-between gap-2 text-[13px]">
+            <div key={s.word} className="flex items-center justify-between gap-2 text-base">
               <span>
                 {s.word} → {s.latin}
               </span>

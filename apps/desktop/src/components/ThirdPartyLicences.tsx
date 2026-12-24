@@ -79,10 +79,10 @@ export default function ThirdPartyLicences({ onBack }: { onBack: () => void }) {
           placeholder="Search components and licences"
           aria-label="Search components and licences"
           disabled={!data}
-          className="h-8 text-[13px]"
+          className="h-8 text-base"
         />
         {data && (
-          <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums" role="status">
+          <span className="shrink-0 text-sm text-muted-foreground tabular-nums" role="status">
             {searching ? `${shown.length} of ${data.components.length}` : `${data.components.length} components`}
           </span>
         )}
@@ -90,13 +90,13 @@ export default function ThirdPartyLicences({ onBack }: { onBack: () => void }) {
 
       <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
         {error ? (
-          <p className="m-0 px-4 py-3 text-[13px] leading-[1.5] text-destructive" role="alert">
+          <p className="m-0 px-4 py-3 text-base leading-[1.5] text-destructive" role="alert">
             {error}
           </p>
         ) : !data ? (
-          <p className="m-0 px-4 py-3 text-[13px] text-muted-foreground">Reading the licence list…</p>
+          <p className="m-0 px-4 py-3 text-base text-muted-foreground">Reading the licence list…</p>
         ) : shown.length === 0 ? (
-          <p className="m-0 px-4 py-3 text-[13px] text-muted-foreground">No component matches “{search.trim()}”.</p>
+          <p className="m-0 px-4 py-3 text-base text-muted-foreground">No component matches “{search.trim()}”.</p>
         ) : (
           shown.map((c) => (
             <LicenceRow
@@ -145,35 +145,35 @@ function LicenceRow({
           aria-hidden
           className={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
         />
-        <span className="min-w-0 truncate text-[13px] text-foreground">{c.name}</span>
-        <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground tabular-nums">{c.version}</span>
-        <span className="shrink-0 rounded-sm border border-border px-1.5 py-px text-[10.5px] text-muted-foreground">
+        <span className="min-w-0 truncate text-base text-foreground">{c.name}</span>
+        <span className="shrink-0 font-mono text-sm text-muted-foreground tabular-nums">{c.version}</span>
+        <span className="shrink-0 rounded-sm border border-border px-1.5 py-px text-xs text-muted-foreground">
           {KIND_LABEL[c.kind]}
         </span>
-        <span className="min-w-0 flex-1 truncate text-right font-mono text-[11.5px] text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate text-right font-mono text-sm text-muted-foreground">
           {c.licence ?? "No licence declared"}
         </span>
       </button>
 
       {open && (
         <div id={panel} className="flex flex-col gap-3 px-4 pt-2 pb-3.5 pl-10">
-          <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12px]">
+          <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
             <dt className="text-muted-foreground">Licence</dt>
             <dd className="m-0 select-text text-foreground">{c.licenceName ?? "None declared by the package"}</dd>
             {c.repository && (
               <>
                 <dt className="text-muted-foreground">Source</dt>
-                <dd className="m-0 font-mono text-[11.5px] break-all text-foreground select-text">{c.repository}</dd>
+                <dd className="m-0 font-mono text-sm break-all text-foreground select-text">{c.repository}</dd>
               </>
             )}
           </dl>
           {c.canonical && (
-            <p className="m-0 text-[12px] leading-[1.5] text-muted-foreground">
+            <p className="m-0 text-sm leading-[1.5] text-muted-foreground">
               This package ships no licence text, so the standard SPDX text is shown.
             </p>
           )}
           {c.texts.length === 0 && (
-            <p className="m-0 text-[12px] leading-[1.5] text-muted-foreground">
+            <p className="m-0 text-sm leading-[1.5] text-muted-foreground">
               No licence text is available for this package.
             </p>
           )}
@@ -182,8 +182,8 @@ function LicenceRow({
             if (!t) return null;
             return (
               <figure key={i} className="m-0 flex flex-col gap-1.5">
-                <figcaption className="font-mono text-[11.5px] text-muted-foreground">{t.name}</figcaption>
-                <pre className="m-0 max-h-64 overflow-auto rounded-md border border-border bg-background p-3 font-mono text-[11.5px] leading-relaxed break-words whitespace-pre-wrap text-foreground select-text">
+                <figcaption className="font-mono text-sm text-muted-foreground">{t.name}</figcaption>
+                <pre className="m-0 max-h-64 overflow-auto rounded-md border border-border bg-background p-3 font-mono text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground select-text">
                   {t.text}
                 </pre>
               </figure>
