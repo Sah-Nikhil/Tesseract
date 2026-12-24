@@ -181,7 +181,9 @@ export default function CustomCanvas({
       else if (o.type === "bookmark" && o.content) await openUrl(o.content);
       else if (o.type === "image" && o.attachmentPath)
         setPreview({ src: convertFileSrc(o.attachmentPath), path: o.attachmentPath });
-      else if (o.attachmentPath) await api.openAttachment(o.id).catch((e) => openFailed(o, e));
+      // Also without a path: see `Board.tsx`.
+      else if (o.attachmentPath || o.type === "pdf" || o.type === "video")
+        await api.openAttachment(o.id).catch((e) => openFailed(o, e));
     },
     [onOpenCanvas, onOpenNote, onOpenDrawing, onOpenMemo],
   );

@@ -434,3 +434,18 @@ test("v0_40_4 the Folder view opens a picture and a link the same way", async ({
   await item("Architecture Decision Records").dblclick();
   await expect.poll(() => opened(page)).toEqual([expect.stringContaining("adr.github.io")]);
 });
+
+test("v0_40_4 an item without a real date does not stretch the calendar back to 1970", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    type H = (a: Record<string, unknown>) => { createdAt: number; type: string }[];
+    const m = (window as unknown as { __tesseract_mock: { setCommand: (c: string, h: H) => void; getCommand: (c: string) => H } })
+      .__tesseract_mock;
+    const entries = m.getCommand("timeline_entries");
+    m.setCommand("timeline_entries", (a) => [...entries(a), { createdAt: 0, type: "note" }]);
+  });
+  await rail(page, "Timeline");
+  await expect(calendar(page).getByRole("button", { name: /Sep/ }).first()).toBeVisible();
+  await expect(calendar(page).getByText(/2025/).first()).toBeAttached();
+  await expect(calendar(page).getByText(/19\d\d|200\d/)).toHaveCount(0);
+});

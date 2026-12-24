@@ -41,6 +41,11 @@ pub(crate) fn ext_for_mime(mime: &str) -> &str {
         "image/svg+xml" => "svg",
         "image/avif" => "avif",
         "application/pdf" => "pdf",
+        // Videos a phone sends. Their subtypes are not file endings Windows knows (v0.40.4).
+        "video/quicktime" => "mov",
+        "video/3gpp" => "3gp",
+        "video/x-matroska" => "mkv",
+        "video/x-msvideo" => "avi",
         // fall back to the subtype (e.g. "image/tiff" -> "tiff")
         _ => mime.rsplit('/').next().unwrap_or("bin"),
     }
@@ -329,15 +334,15 @@ pub fn list_attachments(state: State<AppState>, object_id: String) -> Result<Vec
 /// What `open_attachment` hands to the system: documents and media, by file extension. Opening is
 /// what a double-click in Explorer does, so a program or a script must never get here, whoever
 /// put it in the Vault (an import, or a paired phone).
-const OPENABLE: [&str; 27] = [
-    "pdf", "mp4", "m4v", "mov", "webm", "mkv", "avi", "mpg", "mpeg", "3gp", "wmv", "mp3", "m4a", "aac", "wav", "ogg",
+const OPENABLE: [&str; 28] = [
+    "pdf", "mp4", "m4v", "mov", "webm", "mkv", "avi", "mpg", "mpeg", "3gp", "3gpp", "wmv", "mp3", "m4a", "aac", "wav", "ogg",
     "opus", "flac", "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "avif", "txt",
 ];
 
 /// The file `open_attachment` may open for this Object: its first attachment, on disk, inside the
 /// Vault, and of a kind in [`OPENABLE`].
-pub(crate) fn openable_file(conn: &Connection, vault: &Path, object_id: &str) -> Result<PathBuf, String> {
-    let first = list_for_object_core(conn, vault, object_id)?.into_iter().next();
+fn openable_file(files: Vec<Attachment>, vault: &Path) -> Result<PathBuf, String> {
+    let first = files.into_iter().next();
     let path = PathBuf::from(first.ok_or("its file isn't on this computer")?.file_path);
     let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if !OPENABLE.contains(&kind.as_str()) {
@@ -359,10 +364,12 @@ pub(crate) fn openable_file(conn: &Connection, vault: &Path, object_id: &str) ->
 #[tauri::command]
 pub fn open_attachment(app: AppHandle, state: State<AppState>, object_id: String) -> Result<(), String> {
     let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
-    let path = {
+    let files = {
         let guard = state.db.lock().unwrap();
-        openable_file(guard.as_ref().ok_or("vault not initialized")?, &vault, &object_id)?
+        list_for_object_core(guard.as_ref().ok_or("vault not initialized")?, &vault, &object_id)?
     };
+    // After the lock: a Vault on a drive that has gone away can take long to answer.
+    let path = openable_file(files, &vault)?;
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -415,17 +422,21 @@ mod tests {
             if on_disk {
                 fs::write(vault.join(stored), b"x").unwrap();
             }
-            openable_file(&v.conn, &vault, &id)
+            openable_file(list_for_object_core(&v.conn, &vault, &id).unwrap(), &vault)
         };
         assert!(with_file("attachments/a.pdf", true).unwrap().ends_with("a.pdf"));
         assert!(with_file("attachments/clip.MP4", true).is_ok());
+        // Every kind of video a phone shares gets an ending that opens.
+        for mime in ["video/mp4", "video/webm", "video/quicktime", "video/3gpp", "video/x-matroska", "video/x-msvideo"] {
+            assert!(with_file(&format!("attachments/v.{}", ext_for_mime(mime)), true).is_ok(), "{mime}");
+        }
         for bad in ["attachments/run.exe", "attachments/run.bat", "attachments/link.lnk", "attachments/page.html", "attachments/none"] {
             assert_eq!(with_file(bad, true).unwrap_err(), "Tesseract doesn't open this kind of file", "{bad}");
         }
         assert_eq!(with_file("attachments/gone.pdf", false).unwrap_err(), "its file is missing");
         assert_eq!(with_file("../outside.pdf", true).unwrap_err(), "its file is not in the Vault");
         let bare = make_object(&v.conn, "pdf", "No file");
-        assert_eq!(openable_file(&v.conn, &vault, &bare).unwrap_err(), "its file isn't on this computer");
+        assert_eq!(openable_file(list_for_object_core(&v.conn, &vault, &bare).unwrap(), &vault).unwrap_err(), "its file isn't on this computer");
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -104,7 +104,10 @@ export function SuggestionList({
   const nav = useRef<HTMLElement>(null);
   const row = (id: string) => nav.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`);
   useEffect(() => {
-    row(currentId)?.scrollIntoView({ block: "nearest" });
+    const now = row(currentId);
+    now?.scrollIntoView({ block: "nearest" });
+    // The Left and Right keys move on too; the focus must not stay on a name that is no longer shown.
+    if (now && document.activeElement?.matches("[data-row]") && nav.current?.contains(document.activeElement)) now.focus();
   }, [currentId]);
 
   const onKeyDown = (e: KeyboardEvent) => {

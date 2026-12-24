@@ -1,8 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /**
- * v0.40: when a list beside the content (Notes' list, the Folders tree, Insights' Background
- * work panel) steps aside for an open Inspector or Version history: the width of the screen
+ * v0.40: when a list beside the content (Notes' list, the Folders tree) steps aside for an open Inspector or Version history: the width of the screen
  * without the rail, below which list (288px) + panel (320px) would leave the content under
  * 400px. The spacing stays the same at every width; something leaves instead.
  */

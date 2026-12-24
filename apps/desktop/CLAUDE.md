@@ -173,7 +173,9 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - **How an Object opens is decided in six places**: `Board.tsx`, `CustomCanvas.tsx`,
   `Timeline.tsx`, `Search.tsx`, `Folders.tsx`, and `App.tsx`'s `openFromPopup` (Ctrl+K). A new
   openable type must be added to all six, before each screen's fallback, or it silently
-  opens the wrong way.
+  opens the wrong way. The Timeline and Folders share `lib/useOpenOutside.tsx` for types without a screen of their own.
+- **A file is opened with `api.openAttachment(id)`** (v0.40.4), never the opener plugin's `openPath`, which the UI may not call. Rust
+  opens only the endings in `OPENABLE` (`commands/attachments.rs`), inside the Vault.
 - **The Drawing editor (v0.39, ADR-0057)** is `screens/DrawingEditor.tsx`, a full-screen route
   (no Canvas is mounted behind it). Photos are **stored first, then placed**
   (`lib/drawingPhotos.ts`): Excalidraw's image tool is off, and every photo — dropped, pasted or

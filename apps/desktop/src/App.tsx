@@ -88,6 +88,9 @@ const railLabel = "text-xs leading-[13px] font-medium";
 /** v0.31.1: `aria-current` for a rail entry — colour alone doesn't say it's open. */
 const current = (active: boolean) => (active ? ("page" as const) : undefined);
 
+/** Numbers each request to open a particular part of Insights (`Route.asked`). */
+let insightsAsked = 0;
+
 /**
  * v0.17: routes carry their own parameters, and navigation is a STACK.
  *
@@ -106,8 +109,9 @@ export type Route =
   // Search result matched, when opened from there.
   | { kind: "memo"; memoId: string; highlight?: MatchTerm[] }
   | { kind: "folders"; view?: FoldersView } // v0.31.24: what was open, for Back
-  // `work`: arrive with Background work open, from something that says a job failed (v0.40.4).
-  | { kind: "insights"; filterObjectId: string | null; work?: boolean }
+  // `start`: arrive with Background work open, from something that says a job failed, or on the first
+  // import to review (v0.40.4). `asked` differs each time, so asking again while already there works.
+  | { kind: "insights"; filterObjectId: string | null; start?: "work" | "imports"; asked?: number }
   // v0.27: `page` is optional and defaults to Appearance, so every existing
   // `reset({ kind: "settings" })` — the rail, Alt+5, the failed-jobs toast — keeps
   // behaving exactly as it did.
@@ -380,7 +384,7 @@ export default function App() {
           description: "Insights → Background work has the reason.",
           action: {
             label: "Open",
-            onClick: () => setStack([{ kind: "insights", filterObjectId: null, work: true }]),
+            onClick: () => setStack([{ kind: "insights", filterObjectId: null, start: "work", asked: ++insightsAsked }]),
           },
         },
       );
@@ -416,8 +420,9 @@ export default function App() {
 
   // v0.13 D9: the sync-gate dialog's "Review now" and the import summary dialog's
   // "Review placements" both jump to an unfiltered Insights feed.
-  const openInsights = () => push({ kind: "insights", filterObjectId: null });
-  const openBackgroundWork = () => push({ kind: "insights", filterObjectId: null, work: true });
+  const openInsightsAt = (start: "work" | "imports") =>
+    push({ kind: "insights", filterObjectId: null, start, asked: ++insightsAsked });
+  const openImports = () => openInsightsAt("imports");
 
   // v0.17: these PUSH rather than replace, so Back returns to the surface you came
   // from — the Inbox, a Folder, or a Custom Canvas three levels down. Previously
@@ -803,7 +808,8 @@ export default function App() {
             onOpenCanvas={openCanvas}
             onOpenMemo={openMemo}
             onOpenInsights={openInsightsFor}
-            onNavigateToInsights={openBackgroundWork}
+            onReviewImports={openImports}
+            onOpenBackgroundWork={() => openInsightsAt("work")}
             onOpenPhoneSettings={() => reset({ kind: "settings", page: "sync" })}
           />
         ) : route.kind === "memo" ? (
@@ -841,9 +847,9 @@ export default function App() {
             onNavigateToBoard={() => reset({ kind: "board" })}
           />
         ) : route.kind === "settings" ? (
-          <Settings onNavigateToInsights={openInsights} initialPage={route.page} />
+          <Settings onNavigateToInsights={openImports} initialPage={route.page} />
         ) : route.kind === "insights" ? (
-          <Insights key={route.work ? "work" : "feed"} filterObjectId={route.filterObjectId} startWithWork={route.work} />
+          <Insights key={route.asked ?? "feed"} filterObjectId={route.filterObjectId} start={route.start} />
         ) : route.kind === "trash" ? (
           <Trash />
         ) : route.kind === "folders" ? (

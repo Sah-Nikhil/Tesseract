@@ -1,4 +1,4 @@
-import { expect, open, rail, test, unhandledCommands, type Page } from "./fixtures";
+import { emit, expect, open, rail, test, unhandledCommands, type Page } from "./fixtures";
 
 /**
  * v0.40.4: Insights shows one suggestion at a time, and Background work only when asked for.
@@ -732,7 +732,74 @@ test("v0_40_4 the list names everything, shows the start of every kind, and pick
 });
 
 test("v0_40_4 the list steps aside for one suggestion, and in a narrow window", async ({ page }) => {
-  await seed(page, { duplicate: 1 });
+  await seed(page, { duplicate: 2 });
+  const list = page.getByRole("navigation", { name: "Suggestions" });
+  await expect(list).toBeVisible();
+  await page.setViewportSize({ width: 860, height: 720 });
+  await expect(list).toHaveCount(0);
+  await expect(button(page, "Next suggestion")).toBeVisible();
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await expect(list).toBeVisible();
+  await button(page, "Link them").click();
+  await on(page, "duplicate-1");
+  await expect(list).toHaveCount(0);
+});
+
+test("v0_40_4 leaving a merge half chosen forgets it, and the keys still go on", async ({ page }) => {
+  await seed(page, { duplicate: 3 });
   await on(page, "duplicate-0");
-  await expect(page.getByRole("navigation", { name: "Suggestions" })).toHaveCount(0);
+  const top = async () => (await page.getByText("These two look alike").boundingBox())!.y;
+  const before = await top();
+  await button(page, "Merge").click();
+  await page.locator("[data-row=duplicate-1]").click();
+  await page.locator("[data-row=duplicate-0]").click();
+  await expect(button(page, "Merge")).toBeVisible();
+  expect(Math.abs((await top()) - before)).toBeLessThan(1);
+  await page.keyboard.press("ArrowRight");
+  await on(page, "duplicate-1");
+  // The keyboard is on the name that is shown, not on the one that was clicked.
+  await expect(page.locator("[data-row=duplicate-1]")).toBeFocused();
+});
+
+test("v0_40_4 the failure toast opens Background work every time, also when it was closed here", async ({ page }) => {
+  await seed(page, { duplicate: 2 }, { failures: 7 });
+  for (let i = 0; i < 2; i++) {
+    await emit(page, "tesseract://jobs-failed", { count: 1, notified: false });
+    await page.locator("[data-sonner-toast]").getByRole("button", { name: "Open" }).last().click();
+    await expect(work(page)).toBeVisible();
+    await button(page, "Close Background work").click();
+    await expect(work(page)).toHaveCount(0);
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+  }
+});
+
+test("v0_40_4 an answer that fails late does not take away the pair being read", async ({ page }) => {
+  await seed(page, { duplicate: 3 });
+  await on(page, "duplicate-0");
+  await page.evaluate(() => {
+    const m = (window as SeedWindow).__tesseract_mock!;
+    m.setCommand("approve_insight", () => new Promise((_, no) => setTimeout(() => no(new Error("late")), 900)));
+  });
+  await button(page, "Link them").click();
+  await on(page, "duplicate-1");
+  await page.locator("[data-row=duplicate-2]").click();
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "An answer couldn't be applied." });
+  await expect(toast).toBeVisible();
+  await on(page, "duplicate-2");
+  await toast.getByRole("button", { name: "Show" }).click();
+  await on(page, "duplicate-0");
+  await expect(page.getByRole("alert")).toHaveText("Couldn't apply — try again.");
+});
+
+test("v0_40_4 'Review now' on the Sync warning goes to the import, with the failures closed", async ({ page }) => {
+  await seed(page, { duplicate: 3, imports: 1 }, { failures: 7 });
+  await rail(page, "Inbox");
+  await page.evaluate(() => {
+    const m = (window as SeedWindow).__tesseract_mock!;
+    m.setCommand("run_sync", () => Promise.reject("UNREVIEWED_IMPORTS:1"));
+  });
+  await page.getByRole("button", { name: "Sync", exact: true }).click();
+  await page.getByRole("button", { name: "Review now" }).click();
+  await on(page, "import_placement-0");
+  await expect(work(page)).toHaveCount(0);
 });

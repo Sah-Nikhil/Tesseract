@@ -6830,7 +6830,7 @@ What the user found while trying the v0.40 test build. No plan file: each item i
 - [x] **Sync's icon is Orbit**, as decided for the Graph (v0.42).
 - [x] **Timeline**: a preview line, pictures and folder on each row, true counts per day, and a calendar of dots for every day since
       the first item, which jumps to a day or a month (`timeline_entries`, `components/TimelineCalendar.tsx`).
-- [x] **PDFs and videos open**, from every screen: the opener plugin's permission named no path, so it refused every file and
+- [x] **PDFs and videos open** from the Inbox, Canvases and the Timeline (Search and Folders show them in the Inspector): the opener plugin's permission named no path, so it refused every file and
       nothing said so (`open_attachment`: documents and media inside the Vault only).
 - [x] **Insights is a list and one quiet pair**: every suggestion by name on the left, one on the right as two joined cards, answers as plain
       words (`components/insights/`). The earlier feed of cards, and a first try with rows and counts, read like chores to the user.

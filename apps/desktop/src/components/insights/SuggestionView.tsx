@@ -61,6 +61,8 @@ export function SuggestionView({
   const [choosingId, setChoosingId] = useState<string | null>(null);
   const choosing = choosingId === insight.id;
   const stage = useRef<HTMLDivElement>(null);
+  // Leaving a pair drops a merge that was being chosen: its card starts again without it.
+  useLayoutEffect(() => () => setChoosingId(null), [insight.id]);
 
   // The next suggestion replaces the pressed button, which would drop the keyboard back to the
   // top of the page. It goes to the new suggestion instead, but only if it was in here. Not to an

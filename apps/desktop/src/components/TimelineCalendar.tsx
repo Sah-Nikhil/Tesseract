@@ -43,6 +43,10 @@ const LINES = "opacity-0 group-has-[[data-name]:is(:hover,:focus-visible)]/month
 
 const items = (n: number) => `${n.toLocaleString()} ${n === 1 ? "item" : "items"}`;
 
+/** An item dated before this has lost its date (1970 is a clock at zero). It keeps its row, but one of
+ *  them would stretch the calendar over decades of empty days. */
+const FIRST_DAY: DayKey = "2000-01-01";
+
 // Kept: making a formatter is slow, and years of days need hundreds of names.
 const dayName = {
   short: new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }),
@@ -138,7 +142,10 @@ export default function TimelineCalendar({
 }) {
   const navRef = useRef<HTMLElement>(null);
   /** Days with something in them, newest first. */
-  const busy = useMemo(() => [...counts.days.keys()].filter((d) => d <= today).sort().reverse(), [counts, today]);
+  const busy = useMemo(
+    () => [...counts.days.keys()].filter((d) => d <= today && d >= FIRST_DAY).sort().reverse(),
+    [counts, today],
+  );
   const oldest = busy.at(-1) ?? today;
   const months = useMemo(() => calendarMonths(today, oldest, firstDayOfWeek()), [today, oldest]);
 

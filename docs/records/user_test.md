@@ -5068,8 +5068,8 @@ Any test build made after `bun scripts/build-speech-server.ts` (without the engi
 - [ ] Settings: every page reads comfortably in both themes and nothing wraps badly in a small window.
 - [ ] Every other screen (Inbox cards, a full box, Notes, Folders, Timeline, Search, Insights, Inspector, Trash, dialogs, toasts): text reads comfortably, the same kind of text is the same size, and no card is cut at the bottom of a box.
 - [ ] Spacing: rows, cards, groups and icons have the same calm gaps on every screen, and nothing touches.
-- [ ] The window stops at 800 x 500 (a 1366 x 768 laptop at 125 %). There, with the side panel open: Insights hides "Background work", the Notes list and
-  Folders tree step aside, and the Inbox toolbar shows icons with their names as tooltips. All come back when it closes.
+- [ ] The window stops at 800 x 500 (a 1366 x 768 laptop at 125 %). There, with the side panel open: the Notes list, the
+  Folders tree and Insights' list step aside, and the Inbox toolbar shows icons with their names as tooltips. All come back when it closes.
 - [ ] Folders: an open folder, a tag and Unfiled have a chevron before the title; it returns to Quick Open.
 - [ ] An AI folder under a path in Devanagari: an English memo is transcribed. (Whisper's server and model
   checked there on 2026-12-24, not the whole app.)

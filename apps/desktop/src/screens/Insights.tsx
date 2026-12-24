@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import type { Insight } from "@tesseract/shared";
 import { AnimatedInspector } from "../components/Inspector";
 import { BackgroundWorkPanel } from "../components/BackgroundWorkPanel";
@@ -22,11 +23,13 @@ const LIST_AND_PAIR_MIN = 840;
  */
 function Feed({
   filterObjectId,
+  startWithImports,
   status,
   onOpenObject,
   onShowWork,
 }: {
   filterObjectId: string | null;
+  startWithImports: boolean;
   /** What the background work is doing, in the pair's top right corner. */
   status: ReactNode;
   onOpenObject: (id: string) => void;
@@ -39,7 +42,10 @@ function Feed({
     (useInsights().data ?? []).filter((i) => !filterObjectId || involvesObject(i, filterObjectId)),
   );
 
-  const [at, setAt] = useState<Place>({ id: "", index: 0 });
+  const [at, setAt] = useState<Place>(() => {
+    const index = startWithImports ? insights.findIndex((i) => i.kind === "import_placement") : -1;
+    return index < 0 ? { id: "", index: 0 } : { id: insights[index].id, index };
+  });
   const [failedId, setFailedId] = useState<string | null>(null);
   const place = placeIn(insights, at);
   if (place && (place.id !== at.id || place.index !== at.index)) setAt(place);
@@ -63,7 +69,14 @@ function Feed({
     rootRef.current?.querySelector<HTMLElement>("[data-insight], [data-empty]")?.focus();
   }, [empty]);
 
+  /** Counts every click and key in here, to know whether anything was done since an answer. */
+  const touches = useRef(0);
+  const touched = () => {
+    touches.current++;
+  };
+
   const answered = async (insight: Insight, sent: Promise<unknown>) => {
+    const before = touches.current;
     const index = insights.findIndex((i) => i.id === insight.id);
     answeredHere.current = true;
     setFailedId(null);
@@ -72,8 +85,13 @@ function Feed({
     } catch {
       // The queries hook has put the suggestion back. Show it again, saying why it is still here;
       // and ask for the real list, since what came back is the list from before the answer.
-      setAt({ id: insight.id, index });
-      setFailedId(insight.id);
+      const show = () => {
+        setAt({ id: insight.id, index });
+        setFailedId(insight.id);
+      };
+      // Already on with another one: swapping it away would put the next click on the wrong pair.
+      if (touches.current === before) show();
+      else toast.error("An answer couldn't be applied.", { action: { label: "Show", onClick: show } });
       void qc.invalidateQueries({ queryKey: ["insights"] });
     }
   };
@@ -83,7 +101,7 @@ function Feed({
   const listed = several && !noRoom;
 
   return (
-    <div ref={rootRef} className="flex h-full min-w-0 flex-1">
+    <div ref={rootRef} onPointerDownCapture={touched} onKeyDownCapture={touched} className="flex h-full min-w-0 flex-1">
       {place && listed && (
         <SuggestionList
           insights={insights}
@@ -126,15 +144,15 @@ function Pane({ status, children }: { status: ReactNode; children: ReactNode }) 
  *  Has its own Inspector, like `Board.tsx`, so a card's title opens it in place. */
 export default function Insights({
   filterObjectId = null,
-  startWithWork = false,
+  start,
 }: {
   filterObjectId?: string | null;
-  /** Open Background work at once: the user came from "7 failed". */
-  startWithWork?: boolean;
+  /** With Background work open, for someone who pressed "7 failed"; or on the first import. */
+  start?: "work" | "imports";
 }) {
   const insightsQ = useInsights();
   const [inspectorId, setInspectorId] = useState<string | null>(null);
-  const [workOpen, setWorkOpen] = useState(startWithWork);
+  const [workOpen, setWorkOpen] = useState(start === "work");
   const rootRef = useRef<HTMLDivElement>(null);
   const statusRef = useRef<HTMLButtonElement>(null);
   const narrow = useNarrow(rootRef, THREE_COLUMNS_MIN);
@@ -175,6 +193,7 @@ export default function Insights({
         <Feed
           key={filterObjectId ?? "all"}
           filterObjectId={filterObjectId}
+          startWithImports={start === "imports"}
           status={status}
           onOpenObject={openObject}
           onShowWork={showWork}
