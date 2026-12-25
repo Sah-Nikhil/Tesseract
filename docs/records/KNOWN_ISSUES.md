@@ -3310,3 +3310,18 @@ table. Two things seen there that aren't about the Mac:
 - **An empty drawing gets an invented title and summary** ("Reflections on the drawing process"), because the model is given only the
   word "Drawing".
 - **Two words went missing 29 s into a 40 s memo** ("Also remind"), where Whisper passes from one 30-second window to the next.
+
+## iPhone trial (2026-12-25) — what does not work there
+
+A build for your own phone (`docs/ops/run.md` § "iPhone"), not a release. The first four rows are known from the code; no real
+iPhone has run the app yet. The checks are in `mobile_test.md` § "iPhone trial (macOS port)".
+
+| Issue | Status | Detail |
+|---|---|---|
+| **No speech models on the phone** | ⚪ By plan | Their native module is Android-only and answers "not available". Set Settings → Transcribed by to Desktop, and the computer writes the memos. |
+| **Sharing from other apps into Tesseract** | ⚪ By plan | Android-only. Tesseract isn't in the iPhone's share sheet. |
+| **Attaching files** | ⚪ By plan | Android-only. |
+| **Work while the app is closed** | ⚪ By plan | The background service is Android-only. Open the app to sync. |
+| **The app stops opening after 7 days** | ⚪ Apple's limit | For a free Apple ID. Install it again from Xcode without deleting the app, since deleting it deletes its notes. |
+| **The app was stopped at launch** | ✅ Fixed (commit `4d9dbe6`), 🔍 real iPhone | The iOS 27 SDK needs the UIScene life cycle and Expo 56 doesn't use it. `plugins/withIosSceneLifecycle.ts` adds it; remove the plugin with Expo SDK 58. |
+| **Everything else** | 🔍 Not checked | The simulator only proves that the app launches. |

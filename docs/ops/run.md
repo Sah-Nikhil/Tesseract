@@ -140,20 +140,52 @@ First build compiles the whole native project (several minutes — Gradle + nati
 
 ### iPhone (a trial, on a Mac)
 
-ADR-0011 still parks an iPhone release; this only builds the app for your own phone. It needs full Xcode with its iOS
-component, `brew install cocoapods`, and an Apple ID signed in to Xcode. A free Apple ID signs an app for 7 days.
+ADR-0011 still parks an iPhone release; this only puts the app on your own phone. What to check once it is there:
+`docs/records/mobile_test.md` § "iPhone trial (macOS port)".
 
-```bash
-cd apps/mobile
-bunx expo prebuild --platform ios --no-install   # writes ios/, which is gitignored: never edit it by hand
-cd ios && pod install && open Tesseract.xcworkspace
-```
+**You need** a Mac set up as in § 0b, full Xcode from the App Store with its iOS component (Xcode > Settings >
+Components), `brew install cocoapods`, a cable, and an Apple ID. A free Apple ID is enough, but the app then stops
+opening after 7 days (last step).
 
-In Xcode choose your team under Signing & Capabilities, pick the phone, set the scheme to Release, and press Run. The
-app's id is `com.v3sper.tesseract.dev`; `TESSERACT_IOS_BUNDLE_ID` changes it at prebuild. The iOS 27 SDK stops
-an app that starts without a scene; Expo 56 still does, so `plugins/withIosSceneLifecycle.ts` adds one until SDK 58. Not on an iPhone: speech
-models on the phone (set Settings → Transcribed by to Desktop, and the computer writes the memos), sharing from other apps,
-attaching files, and work while the app is closed. Their native modules are Android-only and answer "not available".
+**The first time:**
+
+1. **Sign in to Xcode.** Xcode > Settings > Apple Accounts, add your Apple ID. Then Manage Certificates > **+** >
+   Apple Development. A certificate appears in the list; close the window.
+2. **Connect the iPhone** to the Mac with the cable and unlock it. Tap **Trust** on the phone and type its passcode.
+3. **Turn on Developer Mode** on the phone: Settings > Privacy & Security > Developer Mode. The phone restarts and asks
+   once more. If the row isn't there, open Xcode with the phone connected and look again.
+4. **Make the Xcode project.** In Terminal, from the repository's folder:
+
+   ```bash
+   cd apps/mobile
+   bunx expo prebuild --platform ios --no-install   # writes ios/, which is gitignored: never edit it by hand
+   cd ios && pod install && open Tesseract.xcworkspace
+   ```
+
+5. **Choose who signs the app.** In Xcode, click Tesseract at the top of the left column, then the Tesseract target, then
+   Signing & Capabilities. Tick "Automatically manage signing" and choose your team (your own name).
+6. **Set it to Release.** Product > Scheme > Edit Scheme > Run > Build Configuration > Release. A Debug build only works
+   while the Mac serves its code.
+7. **Install.** Pick your iPhone in the bar at the top of the window and press Run (⌘R). The first build is slow. If the
+   Mac asks for a password to use the certificate, it is your Mac's own password.
+8. **Trust yourself on the phone.** The first time, the phone refuses to open the app. Go to Settings > General > VPN &
+   Device Management, tap your Apple ID under Developer App, then Trust. The phone needs internet for this.
+9. **Open Tesseract** and allow the camera, the local network and the microphone when it asks for each.
+10. **Pair it.** On the computer, Settings → Phone sync → Show pairing code; scan it with the phone and approve it on the
+    computer. Without Tailscale, turn on "Allow sync over local Wi-Fi" there first.
+11. **Let the computer write the memos.** On the phone, Settings → Transcribed by → Desktop.
+
+**Later:** after a code change, or when the 7 days are over, connect the phone and press Run again (step 7). Repeat step 4
+only if packages or `app.config.ts` changed. **Don't delete the app from the phone to renew it:** iOS deletes its data
+with it, and with that every note that hasn't synced yet.
+
+**For developers:** the app's id is `com.v3sper.tesseract.dev`; `TESSERACT_IOS_BUNDLE_ID` changes it at prebuild. A different id
+is a different app, with its own empty data. The iOS 27 SDK stops an app that starts without a scene; Expo 56 still does,
+so `plugins/withIosSceneLifecycle.ts` adds one until SDK 58.
+
+**Not on an iPhone:** speech models on the phone, sharing from other apps, attaching files, and work while the app is
+closed. Their native modules are Android-only and answer "not available". List: `docs/records/KNOWN_ISSUES.md`
+§ "iPhone trial".
 
 ### Phone sync — Tailscale prerequisite (optional, for syncing away from home)
 

@@ -4453,3 +4453,53 @@ English and Hindi. The rows ticked with a date were seen with the first wording,
 - [ ] A long note with no title is cut the same way, and "Read more" opens the note. A list of many short
   lines stops after four.
 - [ ] A long title (note, link, file) takes one line and is shortened in the middle.
+
+## iPhone trial (macOS port)
+
+A trial on your own iPhone, not a release (ADR-0011). Install it with `docs/ops/run.md` § "iPhone (a trial, on a Mac)", and
+use a test Vault. Write down the iPhone model, its iOS version and the commit. What is known not to work:
+`docs/records/KNOWN_ISSUES.md` § "iPhone trial".
+
+**Nothing here has been checked on a real iPhone. The simulator only proves that the app launches,** and that stays all we
+know until rows below are ticked. Before commit `4d9dbe6` the app was stopped at launch, because the iOS 27 SDK needs the
+UIScene life cycle; `plugins/withIosSceneLifecycle.ts` fixes it. An older build can't be used for this list.
+
+**Install and first start**
+
+- [ ] Xcode installs a Release build on the phone over the cable.
+- [ ] The first open is refused. After Settings > General > VPN & Device Management > Trust, it opens.
+- [ ] It opens past the splash to its first screen, with the cable unplugged and Xcode closed.
+- [ ] The camera question comes when you go to scan the pairing code. After Allow, the camera picture shows.
+- [ ] The local network question comes, and after Allow the phone finds the computer.
+- [ ] The microphone question comes at the first recording, and after Allow it records.
+- [ ] Refuse one of them, then allow it in the phone's Settings: the app says what is missing, and works afterwards.
+
+**Pairing and sync** (same Wi-Fi, "Allow sync over local Wi-Fi" on, or Tailscale on both)
+
+- [ ] Scan the QR code from the desktop's Settings → Phone sync and approve it there: the phone says it is paired.
+- [ ] A note written on the phone appears on the desktop.
+- [ ] A note written on the desktop appears on the phone.
+- [ ] An edit on each side reaches the other, and so does a deletion.
+- [ ] A photo, one taken with the camera and one from the library, reaches the desktop upright and opens there.
+
+**Voice memos** (Settings → Transcribed by → Desktop)
+
+- [ ] Record a memo of about 20 seconds: it plays back on the phone, with sound.
+- [ ] It reaches the desktop, the desktop transcribes it, and the text comes back to the phone.
+- [ ] Start a recording, lock the screen for two minutes while talking, unlock and stop: the length is right and nothing said
+      while it was locked is missing.
+- [ ] A phone call or an alarm during a recording: what was recorded before it is still there.
+
+**Everyday use**
+
+- [ ] Dark mode: switch the phone to dark and back. Every main screen follows, and all text stays readable.
+- [ ] Nothing sits under the notch, the Dynamic Island or the bar at the bottom, and the keyboard doesn't cover the composer.
+- [ ] Close the app from the app switcher and open it again: notes and pairing are still there.
+- [ ] Let the computer sleep for ten minutes, wake it, then reopen the app: it syncs again without pairing again.
+- [ ] Away from home, Wi-Fi off, Tailscale on both: a note syncs both ways over mobile data.
+- [ ] No connection at all: a new note is kept, and is sent once the phone is back online.
+
+**After 7 days** (free Apple ID)
+
+- [ ] The app no longer opens. Press Run in Xcode again, without deleting the app first: it opens, every note is still there,
+      one that had not synced included, and it is still paired.

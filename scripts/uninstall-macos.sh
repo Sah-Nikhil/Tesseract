@@ -2,7 +2,8 @@
 #
 # Remove what the macOS port installed on this Mac. It lists what it finds, then asks about each
 # group; the answer is No unless you type y. Notes are never part of another group: each Vault is
-# asked about on its own, and only the word DELETE removes it.
+# asked about on its own, and only the word DELETE removes it. ~/TesseractReel (the launch video
+# project) and Xcode are only mentioned, never removed.
 #
 #   bash scripts/uninstall-macos.sh --dry-run    show everything it would do, remove nothing
 #   bash scripts/uninstall-macos.sh              ask, then remove
@@ -24,6 +25,7 @@ CUR=""            # scratch for functions that return a path
 FAILED=0
 REMOVED=0
 IDS="com.v3sper.tesseract com.v3sper.tesseract.test"
+BREW_PACKAGES="cmake cocoapods ffmpeg gh node"
 
 VAULTS=()         # folders holding tesseract.db
 AI_DIRS=()        # model folders chosen in Settings, outside the default place
@@ -112,6 +114,7 @@ plain_path() {
 may_remove() {
   local p="$1" kind="${2:-}" parent v
   if ! plain_path "$p"; then warn "Refused, not a path this script may remove: '$p'"; return 1; fi
+  if holds "$p" "$REEL" || holds "$REEL" "$p"; then warn "Refused, the launch video project is there: $p"; return 1; fi
   parent=$(cd "$(/usr/bin/dirname "$p")" 2>/dev/null && pwd -P) || { warn "Refused, can't read the folder around: $p"; return 1; }
   if [ "$kind" = vault ]; then
     # /Volumes/Stick is a whole disk; /Volumes/Stick/Vault is a folder on it.
@@ -283,14 +286,18 @@ EOF
   show "$HOME/Library/Caches/desktop"
   show "$HOME/Library/WebKit/desktop"
   [ -n "$CHECKOUT" ] && show "$CHECKOUT"
+  [ -n "$CHECKOUT" ] && show "$CHECKOUT/tmp/ios-build"
   show "$HOME/.rustup"; show "$HOME/.cargo"; show "$HOME/.bun"
   if [ -n "$BREW" ]; then
-    for p in cmake cocoapods gh node; do
+    for p in $BREW_PACKAGES; do
       "$BREW" list --versions "$p" >/dev/null 2>&1 && { printf '  %-8s %s\n' "Homebrew" "$p"; any=1; }
     done
     [ "$any" = 1 ] || say "  Homebrew $BREW"
   fi
   show "$HOME/.ssh/id_ed25519"
+  exists "$REEL" && printf '  %-8s %s   <- your launch video project, never removed\n' "$(size_of "$REEL")" "$REEL"
+  exists "$XCODE" && printf '  %-8s %s   <- never removed by this script\n' "Xcode" "$XCODE"
+  return 0
 }
 
 app_is_running() {
@@ -490,6 +497,16 @@ unsaved_work() {
   return 0
 }
 
+# The iPhone app's build files, on their own so they can go while the code stays.
+remove_ios_build() {
+  local d="$CHECKOUT/tmp/ios-build"
+  [ -n "$CHECKOUT" ] && exists "$d" || return 0
+  head_ "Build files of the iPhone app"
+  show "$d"
+  say "  No notes in here. The next iPhone build makes them again, and takes longer once."
+  ask "Remove the iPhone build files?" && take "$d"
+}
+
 remove_checkout() {
   local work p whole=0
   [ -n "$CHECKOUT" ] && [ -d "$CHECKOUT" ] || return 0
@@ -561,11 +578,12 @@ remove_bun() {
 remove_brew() {
   local p dir
   [ -n "$BREW" ] || return 0
-  for p in cmake cocoapods gh node; do
+  for p in $BREW_PACKAGES; do
     "$BREW" list --versions "$p" >/dev/null 2>&1 || continue
     head_ "Homebrew: $p"
     warn "Other projects may use it."
     [ "$p" = gh ] && say "  Its GitHub sign-in stays behind; run 'gh auth logout' first to end that too."
+    [ "$p" = ffmpeg ] && exists "$REEL" && say "  The launch video project in $REEL needs it to make the video again."
     ask "Uninstall $p?" || continue
     if [ "$DRY" = 1 ]; then say "  would run: brew uninstall $p"; continue; fi
     if "$BREW" uninstall "$p" </dev/null; then REMOVED=$((REMOVED + 1)); else
@@ -605,6 +623,22 @@ remove_ssh_key() {
   return 0
 }
 
+# Named so nobody forgets them, and left alone.
+mention_kept() {
+  exists "$REEL" || exists "$XCODE" || return 0
+  head_ "Left alone on purpose"
+  if exists "$REEL"; then
+    show "$REEL"
+    say "  Your launch video project, and the only copy of it. Copy it elsewhere before you delete it by hand."
+  fi
+  if exists "$XCODE"; then
+    say "  $XCODE, with its iOS simulator component (about 8 GB more)."
+    say "  To remove them by hand: the iOS component first, in Xcode > Settings > Components, then drag"
+    say "  Xcode to the Trash. Other projects may use both."
+  fi
+  return 0
+}
+
 finish() {
   head_ "Done"
   if [ "$DRY" = 1 ]; then say "Dry run: nothing was removed or changed."; return; fi
@@ -618,7 +652,7 @@ main() {
   case "${1:-}" in
     "") ;;
     --dry-run) DRY=1 ;;
-    -h|--help) /usr/bin/sed -n '3,9p' "$0" | /usr/bin/sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) /usr/bin/sed -n '3,10p' "$0" | /usr/bin/sed 's/^# \{0,1\}//'; exit 0 ;;
     *) say "Unknown option: $1 (only --dry-run)"; exit 2 ;;
   esac
   [ "$#" -le 1 ] || { say "One option at most: --dry-run"; exit 2; }
@@ -649,6 +683,8 @@ main() {
   BREW="${TESSERACT_UNINSTALL_BREW:-$BREW}"
   LAUNCHCTL="${TESSERACT_UNINSTALL_LAUNCHCTL:-$LAUNCHCTL}"
   APP="$APPS/Tesseract.app"
+  XCODE="$APPS/Xcode.app"
+  REEL="$HOME/TesseractReel"
   [ -f "$CHECKOUT/apps/desktop/src-tauri/tauri.conf.json" ] || CHECKOUT=""
 
   # The checkout may go away under this script, so don't stand in it.
@@ -666,12 +702,14 @@ main() {
   remove_ai_dirs
   remove_app_data
   remove_library
+  remove_ios_build
   remove_checkout
   remove_bun_cache
   remove_rust
   remove_bun
   remove_brew
   remove_ssh_key
+  mention_kept
   finish
   [ "$FAILED" = 0 ]
 }
