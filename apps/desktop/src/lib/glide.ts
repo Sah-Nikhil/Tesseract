@@ -1,6 +1,6 @@
 /**
- * v0.40.4: the Timeline's jumps, seen rather than teleported. As in T3 Code, it is the browser's own
- * smooth scrolling, over rows that are really there. It ends with a slight bounce.
+ * v0.40.4: the Timeline's jumps, seen rather than teleported: a real scroll over rows that are really
+ * there, ending like a spring.
  */
 
 export const lessMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -16,77 +16,95 @@ export function forThePage(e: Event): boolean {
 
 /** How far past its place a jump goes before it settles, at most: a short one goes less far. */
 export const BOUNCE_PX = 14;
-const BOUNCE_SHARE = 0.05;
-const SETTLE_MS = 340;
+export const BOUNCE_SHARE = 0.01;
 
-/** Chromium takes 1.5 s at most. This is for an engine without `scrollend`, or one that never sends it. */
-const GIVE_UP_MS = 4000;
+/** The spring at the end: how much it holds back (1 would not bounce) and how quick it is, per second. */
+const DAMPING = 0.76;
+const SPEED = 11;
+const DECAY = DAMPING * SPEED;
+const SWING = SPEED * Math.sqrt(1 - DAMPING ** 2);
+
+/** What is left of the way, `t` seconds after the spring is furthest past, where it is past by 1. */
+const springLeft = (t: number) => -Math.exp(-DECAY * t) * (Math.cos(SWING * t) + (DECAY / SWING) * Math.sin(SWING * t));
+/** Where the travel hands over to the spring: at its fastest, when nothing is pulling at it yet. */
+const HANDOVER = (Math.acos(DAMPING) - Math.PI) / SWING;
+const HANDOVER_LEFT = springLeft(HANDOVER);
+const HANDOVER_SPEED = -Math.exp(-DECAY * HANDOVER) * (SPEED ** 2 / SWING) * Math.sin(SWING * HANDOVER);
+/** By then it is a fraction of a pixel away. */
+const SETTLED = 4 / DECAY;
+
+/**
+ * The movement of a jump over `distance` pixels: what is left of it after `t` seconds, and how long it
+ * takes. It goes `past` the end by that much and comes back. One movement: the travel slows down to the
+ * very speed the spring takes over at, so nowhere on the way does it stop or change speed at once. A
+ * scroll that ends and a bounce that then begins were two movements, with a visible halt between them.
+ */
+export function glideCurve(distance: number, past: number): { left: (t: number) => number; seconds: number } {
+  const travel = Math.min(1.1, 0.3 + 0.008 * Math.sqrt(distance));
+  const way = distance - past * HANDOVER_LEFT;
+  const speed = past * HANDOVER_SPEED * travel;
+  return {
+    seconds: past > 0 ? travel - HANDOVER + SETTLED : travel,
+    left: (t) => {
+      if (t >= travel) return past * springLeft(t - travel + HANDOVER);
+      const u = t / travel;
+      const eased = u ** 3 * (10 - 15 * u + 6 * u ** 2);
+      const arriving = u ** 3 * (-4 + 7 * u - 3 * u ** 2);
+      return distance - way * eased - speed * arriving;
+    },
+  };
+}
 
 /**
  * Scrolls `page` to `place()` and calls `done` when it is there. The place is asked for again on
  * arrival, so a row that changed its height on the way doesn't leave the page beside it. The user's own
  * wheel, touch, press or key stops it where it is. Returns the same stop, which calls `done` too.
  *
- * The scroll itself goes a little too far, so it slows down there without a break, and `rows` then
- * settle back. At the very top there is nothing past it, and no bounce.
+ * At the very top there is nothing past it, and no bounce.
  */
-export function glide(page: HTMLElement, rows: HTMLElement, place: () => number, done: () => void): () => void {
+export function glide(page: HTMLElement, place: () => number, done: () => void): () => void {
   const listening = new AbortController();
-  let timer: number | undefined;
+  let frame = 0;
   let tries = 0;
-  let settling: Animation | undefined;
 
-  const within = (top: number) => Math.max(0, Math.min(top, page.scrollHeight - page.clientHeight));
-  const end = () => {
-    listening.abort();
-    window.clearTimeout(timer);
-    done();
-  };
   const stop = () => {
     if (listening.signal.aborted) return;
-    // Halfway through the bounce, the page takes over what the rows are still off by.
-    const left = settling ? new DOMMatrixReadOnly(getComputedStyle(rows).transform).m42 : 0;
-    if (settling) {
-      settling.onfinish = null;
-      settling.cancel();
-    }
-    page.scrollTo({ top: page.scrollTop - left, behavior: "instant" });
-    end();
-  };
-  /** The page is put in its place and the rows look as if it were not yet: both in one frame. */
-  const settle = (to: number, past: number) => {
-    page.scrollTo({ top: to, behavior: "instant" });
-    settling = rows.animate([{ transform: `translateY(${-past}px)` }, { transform: "none" }], {
-      duration: SETTLE_MS,
-      easing: "cubic-bezier(0.45, 0, 0.25, 1)",
-    });
-    settling.onfinish = end;
+    listening.abort();
+    cancelAnimationFrame(frame);
+    done();
   };
   const go = () => {
-    if (settling) return;
-    window.clearTimeout(timer);
-    const to = within(place());
-    const past = page.scrollTop - to;
-    if (Math.abs(past) < 1) return end();
-    // `tries`: a jump that starts this close still has to scroll.
-    if (tries > 0 && Math.abs(past) <= BOUNCE_PX + 1 && !lessMotion()) return settle(to, past);
-    if (lessMotion() || tries === 3) {
-      page.scrollTo({ top: to, behavior: "instant" });
-      return end();
+    const at = place(); // Makes the room the next line counts with.
+    const end = page.scrollHeight - page.clientHeight;
+    const to = Math.max(0, Math.min(at, end));
+    const from = page.scrollTop;
+    const distance = Math.abs(to - from);
+    if (distance < 1 || lessMotion() || tries === 3) {
+      page.scrollTop = to;
+      return stop();
     }
     tries++;
-    timer = window.setTimeout(() => {
-      tries = 3;
-      go();
-    }, GIVE_UP_MS);
-    page.scrollTo({ top: within(to - Math.sign(past) * Math.min(BOUNCE_PX, Math.abs(past) * BOUNCE_SHARE)), behavior: "smooth" });
+    const way = Math.sign(to - from);
+    const room = way > 0 ? end - to : to;
+    const { left, seconds } = glideCurve(distance, Math.min(BOUNCE_PX, distance * BOUNCE_SHARE, room));
+    let start: number | undefined;
+    const step = (now: number) => {
+      start ??= now;
+      const t = (now - start) / 1000;
+      if (t >= seconds) {
+        page.scrollTop = to;
+        return go();
+      }
+      page.scrollTop = to - way * left(t);
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
   };
 
   const on = { capture: true, passive: true, signal: listening.signal };
   const byHand = (e: Event) => {
     if (forThePage(e)) stop();
   };
-  page.addEventListener("scrollend", (e) => e.target === page && go(), on);
   page.addEventListener("wheel", byHand, on);
   page.addEventListener("touchstart", byHand, on);
   page.addEventListener("pointerdown", byHand, on);
@@ -96,18 +114,13 @@ export function glide(page: HTMLElement, rows: HTMLElement, place: () => number,
 }
 
 /**
- * The entrance of a list that replaced another: it slides in from where the jump was going, with the
- * same bounce. Calls `done` when it stands still. Returns what ends it early.
+ * The entrance of a list that replaced another: it slides in from where the jump was going. Calls
+ * `done` when it stands still. Returns what ends it early.
  */
 export function slideIn(el: HTMLElement, from: "above" | "below", done: () => void): () => void {
-  const way = from === "below" ? 1 : -1;
   const slide = el.animate(
-    [
-      { opacity: 0.2, transform: `translateY(${way * 2}rem)`, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-      { opacity: 1, transform: `translateY(${-way * BOUNCE_PX * 0.6}px)`, offset: 0.5, easing: "cubic-bezier(0.45, 0, 0.25, 1)" },
-      { opacity: 1, transform: "none" },
-    ],
-    { duration: 350 + SETTLE_MS },
+    [{ opacity: 0.2, transform: `translateY(${from === "below" ? "" : "-"}2rem)` }, { opacity: 1, transform: "none" }],
+    { duration: 350, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
   );
   slide.onfinish = done;
   return () => {

@@ -343,7 +343,7 @@ export default function Timeline({
         return to;
       };
       let ended = false;
-      const stop = glide(page, rowsRef.current!, place, () => {
+      const stop = glide(page, place, () => {
         ended = true;
         settle();
         arrived();

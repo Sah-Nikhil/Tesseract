@@ -44,18 +44,15 @@ const still = async (page: Page) => {
     .toBe(true);
 };
 
-/** Notes where the rows are seen on every frame from here on: the scroll position, and what the bounce
- *  adds to it. `path` stops, and gives the ones that differ. */
+/** Notes the scroll position on every frame from here on. `path` stops, and gives the ones that differ. */
 const watchScroll = (page: Page) =>
   rows(page).first().evaluate((el) => {
     const list = el.closest(".overflow-y-auto")!;
     const w = window as unknown as { __path: number[] | null };
-    const moved = el.closest("[data-section]")!.parentElement!;
-    const seen = () => list.scrollTop - new DOMMatrixReadOnly(getComputedStyle(moved).transform).m42;
-    const path = (w.__path = [seen()]);
+    const path = (w.__path = [list.scrollTop]);
     const frame = () => {
       if (w.__path !== path) return;
-      if (seen() !== path.at(-1)) path.push(seen());
+      if (list.scrollTop !== path.at(-1)) path.push(list.scrollTop);
       requestAnimationFrame(frame);
     };
     frame();
@@ -232,35 +229,32 @@ test("v0_40_4 a place beyond the loaded rows is loaded and travelled to, down an
   expect(await scrollTop(page)).toBe(0);
 });
 
-test("v0_40_4 the wheel during the bounce takes over from where the rows are seen", async ({ page }) => {
+test("v0_40_4 the wheel during the bounce stops it where it is", async ({ page }) => {
   await bigTimeline(page);
   const day = (await days(page, "July 2026").first().getAttribute("data-dot"))!;
-  // Every frame: where the rows are, and the wheel as soon as they are on their way back.
-  await rows(page).first().evaluate((el) => {
+  // The wheel turns on the first frame on which the list has gone past the day.
+  await rows(page).first().evaluate((el, target) => {
     const list = el.closest(".overflow-y-auto")!;
-    const moved = el.closest("[data-section]")!.parentElement!;
-    const w = window as unknown as { __caught: { before: number; after: number } | null };
+    const w = window as unknown as { __caught: number | null };
     w.__caught = null;
     const frame = () => {
-      const by = new DOMMatrixReadOnly(getComputedStyle(moved).transform).m42;
-      if (Math.abs(by) > 3 && Math.abs(by) < 10 && list.matches("[data-gliding]")) {
-        const before = list.scrollTop - by;
+      const heading = document.querySelector(`[data-section="${target}"]`);
+      const past = heading ? list.getBoundingClientRect().top - heading.getBoundingClientRect().top : 0;
+      if (past > 3 && past < 15 && list.matches("[data-gliding]")) {
         list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
-        const left = new DOMMatrixReadOnly(getComputedStyle(moved).transform).m42;
-        w.__caught = { before, after: list.scrollTop - left };
+        w.__caught = list.scrollTop;
         return;
       }
       requestAnimationFrame(frame);
     };
     frame();
-  });
+  }, day);
   await days(page, "July 2026").first().click();
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __caught: object | null }).__caught)).not.toBeNull();
-  const { before, after } = (await page.evaluate(() => (window as unknown as { __caught: { before: number; after: number } }).__caught));
-  expect(Math.abs(before - after)).toBeLessThan(1.5);
+  const caught = () => page.evaluate(() => (window as unknown as { __caught: number | null }).__caught);
+  await expect.poll(caught).not.toBeNull();
   await expect(page.locator("[data-gliding]")).toHaveCount(0);
-  expect(Math.abs(await offTop(page, day))).toBeGreaterThan(1);
-  expect(Math.abs(await offTop(page, day))).toBeLessThan(12);
+  await still(page);
+  expect(await scrollTop(page)).toBe(await caught());
 });
 
 test("v0_40_4 the month chosen stays marked on the way, and the wheel takes over at once", async ({ page }) => {
@@ -326,8 +320,8 @@ test("v0_40_4 with too many rows on the way the list starts there, sliding in", 
   await expect(page.locator("[data-section]").first()).toHaveAttribute("data-section", "2025-12-31");
   await expect(month(page, "December 2025")).toHaveAttribute("aria-current", "true");
   await expect(rows(page)).toHaveCount(60);
-  expect(await slides()).toEqual([{ from: "translateY(2rem)", ms: 690 }]);
-  await page.waitForTimeout(750);
+  expect(await slides()).toEqual([{ from: "translateY(2rem)", ms: 350 }]);
+  await page.waitForTimeout(400);
   expect(Math.abs(await offTop(page, "2025-12-31"))).toBeLessThan(1);
   await expect(page).toHaveScreenshot("timeline-start.png");
 
@@ -344,8 +338,7 @@ test("v0_40_4 with too many rows on the way the list starts there, sliding in", 
   await expect(page.getByRole("heading", { name: /^Today/ })).toBeInViewport();
   await expect(banner(page)).toHaveCount(0);
   expect(await scrollTop(page)).toBe(0);
-  // The first was the arrival, the second the bounce after the travel.
-  expect((await slides()).slice(2)).toEqual([{ from: "translateY(-2rem)", ms: 690 }]);
+  expect((await slides()).slice(1)).toEqual([{ from: "translateY(-2rem)", ms: 350 }]);
   await expect(month(page, "September 2026")).toHaveAttribute("aria-current", "true");
 });
 
