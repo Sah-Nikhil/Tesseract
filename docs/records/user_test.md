@@ -5202,6 +5202,9 @@ the browser mock only.
 
 - [ ] Welcome: the logo builds smoothly from the small cube, and the heading follows.
 - [ ] Each demo plays once. Drag a card, write a note, search for a word of your own, Play again.
+- [ ] The Graph demo: it turns, picks the memo and shows four links. Drag it, click a point, Fit all.
+- [ ] "How do you like to work?": Continue waits for a pick. **Map**: the ending runs, then the Graph opens with no flash of the Inbox.
+      Again with **Board**, which opens the Inbox.
 - [ ] The slider follows the mouse, stops at three places, and the sample memo changes with it.
 - [ ] A new Vault: "Open Tesseract" fades, the logo folds up, the cube flies past, and the Inbox appears. No text or toolbar
       shows before that. A click skips it.

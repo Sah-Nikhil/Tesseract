@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { LogoOpening } from "@/components/onboarding/Logo";
 import { DoneStep, MemosStep, ShopStep, StepHeading } from "@/components/onboarding/steps";
+import { ViewStep } from "@/components/onboarding/ViewStep";
 import { Tour, TOUR_PARTS } from "@/components/onboarding/tour/Tour";
 import * as api from "../lib/api";
 import { afterEntering, reducedMotion, setEntering, useEntering } from "../lib/entering";
@@ -40,6 +41,8 @@ export default function FirstRun() {
   const leaving = useEntering() !== null;
   const [step, setStep] = useState(WELCOME);
   const [part, setPart] = useState(0);
+  /** "Make it yours" is two pages: the main view, then the voice memos. */
+  const [memos, setMemos] = useState(false);
   const [given, setGiven] = useState<Answers>(DEFAULT_ANSWERS);
   const [folders, setFolders] = useState<{ vault: string; appData: string } | null>(null);
   const [existing, setExisting] = useState<api.ExistingVault | null>(null);
@@ -96,7 +99,7 @@ export default function FirstRun() {
   useEffect(() => {
     if (step !== WELCOME) main.current?.querySelector<HTMLElement>("[data-step-heading]")?.focus({ preventScroll: true });
     if (main.current) main.current.scrollTop = 0;
-  }, [step]);
+  }, [step, memos]);
 
   const pickFolder = async () => {
     setPicking(true);
@@ -147,7 +150,7 @@ export default function FirstRun() {
     afterEntering(() => result.problems.forEach((p) => toast.error(p)));
     const box = logo.current?.getBoundingClientRect();
     if (box && !reducedMotion()) {
-      setEntering({ phase: "fade", from: { x: box.x + box.width / 2, y: box.y + box.height / 2, h: box.height } });
+      setEntering({ phase: "fade", from: { x: box.x + box.width / 2, y: box.y + box.height / 2, h: box.height }, view: given.mainView ?? "inbox" });
     }
     // Not only the Vault: the app may have read these while it had none.
     for (const key of ["vault", "settings", "speechModels", "aiSetup"]) void qc.invalidateQueries({ queryKey: [key] });
@@ -156,11 +159,14 @@ export default function FirstRun() {
   const next = () => {
     if (step === TOUR && part < TOUR_PARTS.length - 1) return setPart(part + 1);
     if (step === DONE) return void finish();
+    if (step === YOURS && !memos) return setMemos(true);
     if (step === WELCOME) setPart(0);
+    if (step === TOUR) setMemos(false);
     setStep(step + 1);
   };
   const back = () => {
     if (step === TOUR && part > 0) return setPart(part - 1);
+    if (step === YOURS && memos) return setMemos(false);
     if (step === YOURS) setPart(TOUR_PARTS.length - 1);
     setError(null);
     setStep(step - 1);
@@ -172,7 +178,7 @@ export default function FirstRun() {
       // The way in draws its own logo from here on.
       data-leaving={leaving || undefined}
     >
-      <main ref={main} key={step} className="flex min-h-0 flex-1 overflow-y-auto px-8 pt-7">
+      <main ref={main} key={`${step}${step === YOURS && memos}`} className="flex min-h-0 flex-1 overflow-y-auto px-8 pt-7">
         {step === WELCOME && (
           <div className="m-auto flex flex-col items-center gap-7 pb-6">
             <span className="block text-accent-text">
@@ -187,7 +193,8 @@ export default function FirstRun() {
             <Tour part={part} onPart={setPart} />
           </div>
         )}
-        {step === YOURS && (
+        {step === YOURS && !memos && <ViewStep view={given.mainView} onView={(mainView) => setGiven((a) => ({ ...a, mainView }))} />}
+        {step === YOURS && memos && (
           <MemosStep
             answers={answers}
             onLanguages={(l) => setGiven((a) => answer(a, "languages", { languages: l }))}
@@ -241,11 +248,15 @@ export default function FirstRun() {
           </Button>
         )}
         {step === TOUR && (
-          <Button variant="ghost" className="text-muted-foreground" onClick={() => setStep(YOURS)}>
+          <Button variant="ghost" className="text-muted-foreground" onClick={() => {
+              setMemos(false);
+              setStep(YOURS);
+            }}
+          >
             Skip tour
           </Button>
         )}
-        <Button onClick={next} disabled={busy || (step >= SHOP && !ready)}>
+        <Button onClick={next} disabled={busy || (step === YOURS && !given.mainView) || (step >= SHOP && !ready)}>
           {step === DONE ? "Open Tesseract" : "Continue"}
         </Button>
       </footer>

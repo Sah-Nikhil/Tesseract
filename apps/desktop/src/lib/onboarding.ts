@@ -3,13 +3,15 @@
  * everything it calls, so the rules about existing Vaults and failures have tests.
  */
 import { DEFAULT_MEMO_CLEANUP, DEFAULT_SPEECH_LANGUAGES, type MemoCleanup } from "@tesseract/shared";
-import type { ExistingVault, SettingsPatch, SetupEstimate } from "./api";
+import type { ExistingVault, MainView, SettingsPatch, SetupEstimate } from "./api";
 
 export type AiPlace = "vault" | "app" | "own";
 /** The questions that have a default, so that answering one can be told from leaving it. */
 export type Question = "languages" | "level" | "keepRunning" | "aiFolder";
 
 export interface Answers {
+  /** Board is the Inbox, Map the Graph. Nothing is preselected, so it is asked of everyone. */
+  mainView: MainView | null;
   languages: string[];
   level: MemoCleanup;
   keepRunning: boolean;
@@ -21,6 +23,7 @@ export interface Answers {
 }
 
 export const DEFAULT_ANSWERS: Answers = {
+  mainView: null,
   languages: [...DEFAULT_SPEECH_LANGUAGES],
   level: DEFAULT_MEMO_CLEANUP,
   keepRunning: false,
@@ -101,7 +104,7 @@ export interface SetupWork {
   /** The login entry, which belongs to the system (ADR-0026). Null where setup must not touch it. */
   autostart: { isEnabled: () => Promise<boolean>; enable: () => Promise<void>; disable: () => Promise<void> } | null;
   inspectVault: (path: string) => Promise<ExistingVault | null>;
-  chooseVault: (path: string, aiDir: string | null) => Promise<unknown>;
+  chooseVault: (path: string, aiDir: string | null, mainView: MainView | null) => Promise<unknown>;
   saveSettings: (patch: SettingsPatch) => Promise<unknown>;
   startDownload: (() => Promise<unknown>) | null;
 }
@@ -148,7 +151,7 @@ export async function runSetup(
     }
   }
   try {
-    await work.chooseVault(vaultPath, aiDirArgument(answers, vaultPath, existing, appData));
+    await work.chooseVault(vaultPath, aiDirArgument(answers, vaultPath, existing, appData), answers.mainView);
   } catch (e) {
     // The next try may have the switch the other way.
     await undoAutostart?.().catch(() => {});

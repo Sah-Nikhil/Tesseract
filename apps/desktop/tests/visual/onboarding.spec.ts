@@ -3,7 +3,7 @@ import { expect, open, rail, railButton, test, unhandledCommands } from "./fixtu
 
 /** v0.43: first run, the way into the app, and the tour in Settings. */
 
-type Mock = { setCommand: (c: string, h: (a: Record<string, unknown>) => unknown) => void };
+type Mock = { getCommand: (c: string) => ((a: Record<string, unknown>) => unknown) | undefined; setCommand: (c: string, h: (a: Record<string, unknown>) => unknown) => void };
 type Seen = { __calls: [string, Record<string, unknown>][] };
 
 /** An app without a Vault until `choose_vault`. Records what setup does; `existing` is what the chosen folder holds. */
@@ -16,12 +16,20 @@ async function firstRun(page: Page, o: { existing?: unknown; fail?: string; free
       window.clearInterval(install);
       w.__calls = [];
       let made = false;
+      let view: unknown = "inbox";
+      const settings = mock.getCommand("get_settings")!;
+      // As the app does: there are no settings to read before there is a Vault.
+      mock.setCommand("get_settings", (a) => {
+        if (!made) throw new Error("vault not initialized");
+        return { ...(settings(a) as object), mainView: view };
+      });
       mock.setCommand("vault_status", () => made);
       mock.setCommand("inspect_vault", () => o.existing ?? null);
       mock.setCommand("choose_vault", (a) => {
         w.__calls.push(["choose_vault", a]);
         if (o.fail) throw new Error(o.fail);
         made = true;
+        view = a.mainView;
         return null;
       });
       mock.setCommand("update_settings", (a) => void w.__calls.push(["update_settings", a.patch as Record<string, unknown>]));
@@ -39,18 +47,22 @@ const calls = (page: Page) => page.evaluate(() => (window as unknown as Seen).__
 const go = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
 const heading = (page: Page, name: string) => expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
 const shot = (page: Page, name: string) => page.screenshot({ path: `../../screenshots/desktop/onboarding-${name}.png` });
-const toMemos = async (page: Page) => {
+const pick = (page: Page, view: "Board" | "Map") => page.getByRole("radio", { name: view }).check({ force: true });
+const toMemos = async (page: Page, view: "Board" | "Map" = "Board") => {
   await go(page, "Continue");
   await go(page, "Skip tour");
+  await heading(page, "How do you like to work?");
+  await pick(page, view);
+  await go(page, "Continue");
   await heading(page, "How do you talk?");
 };
-const toShop = async (page: Page) => {
-  await toMemos(page);
+const toShop = async (page: Page, view?: "Board" | "Map") => {
+  await toMemos(page, view);
   await go(page, "Continue");
   await heading(page, "Let’s set up shop");
 };
-const toDone = async (page: Page) => {
-  await toShop(page);
+const toDone = async (page: Page, view?: "Board" | "Map") => {
+  await toShop(page, view);
   await go(page, "Continue");
   await heading(page, "You’re all set");
 };
@@ -72,6 +84,15 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("tab", { name: "Search" }).click();
       await expect(page.getByRole("button", { name: "Play again" })).toBeVisible({ timeout: 6000 });
       await shot(page, `4-search-${theme}`);
+      await page.getByRole("tab", { name: "Graph" }).click();
+      await expect(page.getByRole("status")).toContainText("4 linked Objects", { timeout: 6000 });
+      await page.waitForTimeout(1500);
+      await shot(page, `5-graph-${theme}`);
+      await go(page, "Continue");
+      await page.waitForTimeout(900);
+      await pick(page, "Map");
+      await page.waitForTimeout(300);
+      await shot(page, `5-view-${theme}`);
       await go(page, "Continue");
       await page.waitForTimeout(600);
       await shot(page, `5-memos-${theme}`);
@@ -124,6 +145,9 @@ test("v0_43 a new Vault gets every answer, the models inside it, and the downloa
   await go(page, "Back");
   await expect(page.getByRole("checkbox", { name: "Hindi" })).toBeChecked();
   await expect(slider).toHaveAttribute("aria-valuetext", "Accurate");
+  await go(page, "Back");
+  await expect(page.getByRole("radio", { name: "Board" })).toBeChecked();
+  await go(page, "Continue");
   await go(page, "Continue");
   await go(page, "Continue");
   await go(page, "Open Tesseract");
@@ -131,7 +155,7 @@ test("v0_43 a new Vault gets every answer, the models inside it, and the downloa
   await page.mouse.click(300, 300); // skips the rest
   await expect(page.locator("[data-entering]")).toHaveCount(0);
   expect(await calls(page)).toEqual([
-    ["choose_vault", { path: "C:\\Users\\you\\TesseractVault", aiDir: "C:\\Users\\you\\TesseractVault\\ai" }],
+    ["choose_vault", { path: "C:\\Users\\you\\TesseractVault", aiDir: "C:\\Users\\you\\TesseractVault\\ai", mainView: "inbox" }],
     ["update_settings", { speechLanguages: ["en", "hi"], memoCleanup: "accurate", closeToTray: false, startMinimized: false, closeToTrayPromptShown: true }],
     ["start_ai_setup", {}],
   ]);
@@ -145,7 +169,7 @@ test("v0_43 an existing Vault keeps what nobody changed", async ({ page }) => {
   await go(page, "Continue");
   await expect(page.getByRole("switch", { name: "Keep Tesseract always running" })).toBeChecked();
   await go(page, "Open Tesseract");
-  await expect.poll(() => calls(page)).toContainEqual(["choose_vault", { path: "C:\\Users\\you\\TesseractVault", aiDir: null }]);
+  await expect.poll(() => calls(page)).toContainEqual(["choose_vault", { path: "C:\\Users\\you\\TesseractVault", aiDir: null, mainView: "inbox" }]);
   await expect.poll(() => calls(page)).toContainEqual(["update_settings", { closeToTrayPromptShown: true }]);
 });
 
@@ -258,6 +282,65 @@ test("v0_43 the open demo can be reached with Tab before it has a button", async
   await expect(page.getByRole("tabpanel")).toBeFocused();
 });
 
+test("v0_43_1 Map opens on the Graph, and nothing is picked for you", async ({ page }) => {
+  await firstRun(page);
+  await go(page, "Continue");
+  await go(page, "Skip tour");
+  await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(button(page, "Continue")).toBeDisabled();
+  await pick(page, "Board");
+  await page.keyboard.press("ArrowRight"); // by keyboard too
+  await expect(page.getByRole("radio", { name: "Map" })).toBeChecked();
+  await go(page, "Continue");
+  await go(page, "Continue");
+  await go(page, "Continue");
+  // Every screen that appears, however briefly.
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    (window as unknown as { __screens: Set<string> }).__screens = seen;
+    new MutationObserver(() => {
+      if (document.querySelector(".board-toolbar")) seen.add("inbox");
+      if (document.querySelector("[data-testid=graph-screen]")) seen.add("graph");
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await go(page, "Open Tesseract");
+  await expect(page.getByTestId("graph-screen")).toBeAttached();
+  await expect(page.locator("[data-entering=logo]")).toBeVisible();
+  await page.mouse.click(300, 300);
+  await expect(page.locator("[data-entering]")).toHaveCount(0);
+  await expect(page.getByTestId("graph-screen")).toBeVisible();
+  expect(await page.evaluate(() => [...(window as unknown as { __screens: Set<string> }).__screens])).toEqual(["graph"]);
+  expect((await calls(page))[0][1]).toMatchObject({ mainView: "graph" });
+});
+
+test("v0_43_1 the Graph demo turns, picks and lets go", async ({ page }) => {
+  await firstRun(page);
+  await go(page, "Continue");
+  await page.getByRole("tab", { name: "Graph" }).click();
+  const caption = page.getByRole("status");
+  await expect(caption).toContainText("Drag to turn");
+  const box = (await page.getByTestId("tour-graph").boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const look = () => page.getByTestId("tour-graph").locator("canvas").first().evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  await page.mouse.move(x, y);
+  const before = await look();
+  await page.mouse.down();
+  await page.mouse.move(x + 160, y + 40, { steps: 6 });
+  await page.mouse.up();
+  expect(await look()).not.toBe(before);
+  await page.waitForTimeout(3000);
+  await expect(caption).toContainText("Your Vault"); // the script let go
+  await go(page, "Play again");
+  await expect(caption).toContainText("Goa trip", { timeout: 6000 });
+  await go(page, "Fit all");
+  await expect(caption).toContainText("Drag to turn");
+  // The arrow keys take over as well.
+  await go(page, "Play again");
+  await page.getByTestId("tour-graph").locator("canvas").first().press("ArrowRight");
+  await page.waitForTimeout(3000);
+  await expect(caption).toContainText("Your Vault");
+});
+
 test("v0_43 a Vault that can't be made says why and keeps the answers", async ({ page }) => {
   await firstRun(page, { fail: "Access is denied. (os error 5)" });
   await toDone(page);
@@ -339,7 +422,12 @@ test("v0_43 everything fits the smallest window", async ({ page }) => {
   await fits("welcome");
   await go(page, "Continue");
   await fits("tour");
+  await page.getByRole("tab", { name: "Graph" }).click();
+  await fits("tour-graph");
   await go(page, "Skip tour");
+  await pick(page, "Board");
+  await fits("view");
+  await go(page, "Continue");
   await fits("memos");
   await go(page, "Continue");
   await fits("shop");
@@ -365,6 +453,8 @@ test.describe("with reduced motion", () => {
     await go(page, "Continue");
     await expect(page.getByTestId("capture-board").locator(".board-card")).toHaveCount(4, { timeout: 1000 });
     await go(page, "Skip tour");
+    await pick(page, "Map");
+    await go(page, "Continue");
     await go(page, "Continue");
     await go(page, "Continue");
     await go(page, "Open Tesseract");
@@ -386,7 +476,7 @@ test.describe("with a Vault whose main view is the Graph", () => {
   test.use({ mainView: "graph" });
   test("v0_43 the way in ends on the Graph, not the Inbox", async ({ page }) => {
     await firstRun(page, { existing: { aiDir: null, speechLanguages: ["en"], memoCleanup: "balanced", keepRunning: false } });
-    await toDone(page);
+    await toDone(page, "Map");
     await go(page, "Open Tesseract");
     await expect(page.locator("[data-entering=logo]")).toBeVisible();
     await page.keyboard.press("Control+n"); // skips, and does not open the create bar
@@ -404,7 +494,7 @@ test("v0_43 the tour runs again from Settings", async ({ page }) => {
   await page.locator("nav").nth(1).getByRole("button", { name: "About" }).click();
   await go(page, "Start the tour");
   const dialog = page.getByRole("dialog", { name: "See how it works" });
-  await expect(dialog.getByRole("tab")).toHaveCount(3);
+  await expect(dialog.getByRole("tab")).toHaveCount(4);
   await page.waitForTimeout(4200);
   await shot(page, "replay");
   await page.keyboard.press("Escape");

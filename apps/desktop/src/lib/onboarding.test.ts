@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { MARK_INNER, MARK_MIDDLE, MARK_OUTER, MARK_WEB, MEMO_CLEANUP_OPTIONS } from "@tesseract/shared";
 
 import { grown, LOGO_LINES, TWO_CUBES } from "../components/onboarding/logoLines";
-import { findSamples, MEMO_AT, MEMO_CLEAN, MEMO_HEARD, splitMatches } from "../components/onboarding/tour/sample";
+import { findSamples, GRAPH, GRAPH_MEMO, graphPoint, MEMO_AT, MEMO_CLEAN, MEMO_HEARD, splitMatches } from "../components/onboarding/tour/sample";
 import type { ExistingVault, SettingsPatch } from "./api";
 import { aiDirArgument, aiFolder, answer, canDownload, DEFAULT_ANSWERS, effective, lacksRoom, runSetup, settingsFor, type Answers, type SetupWork } from "./onboarding";
 
@@ -65,9 +65,13 @@ describe("v0_43 the order setup works in", () => {
   const run = async (fail: string[], answers: Answers, existing: ExistingVault | null = null, atLogin = false) => {
     const did: string[] = [];
     const aiDirs: (string | null)[] = [];
+    const views: unknown[] = [];
     const step = (name: string) => (...args: unknown[]) => {
       did.push(name + (name === "save" ? `:${Object.keys(args[0] as SettingsPatch).length}` : ""));
-      if (name === "vault") aiDirs.push(args[1] as string | null);
+      if (name === "vault") {
+        aiDirs.push(args[1] as string | null);
+        views.push(args[2]);
+      }
       return fail.includes(name) ? Promise.reject(new Error(name)) : Promise.resolve();
     };
     const work: SetupWork = {
@@ -77,7 +81,7 @@ describe("v0_43 the order setup works in", () => {
       saveSettings: step("save"),
       startDownload: step("download"),
     };
-    return { result: await runSetup(work, answers, VAULT, APP, true), did, aiDirs };
+    return { result: await runSetup(work, answers, VAULT, APP, true), did, aiDirs, views };
   };
   const keep = answer(DEFAULT_ANSWERS, "keepRunning", { keepRunning: true });
 
@@ -98,6 +102,11 @@ describe("v0_43 the order setup works in", () => {
     const after = await run(["download"], keep);
     expect(after.did).toEqual(["autostart", "vault", "save:5", "download"]);
     expect(after.result.ok && after.result.problems.length).toBe(1);
+  });
+
+  test("v0_43_1 the view goes along with the Vault, for an existing one too", async () => {
+    expect((await run([], { ...DEFAULT_ANSWERS, mainView: "graph" })).views).toEqual(["graph"]);
+    expect((await run([], { ...DEFAULT_ANSWERS, mainView: "inbox" }, HINDI)).views).toEqual(["inbox"]);
   });
 
   test("v0_43 nothing is downloaded for languages that were not saved", async () => {
@@ -176,6 +185,17 @@ describe("v0_43 the sample", () => {
     expect(findSamples("  ")).toEqual([]);
     expect(splitMatches("The beach house.", "BEACH (house")).toEqual(["The ", "beach", " ", "house", "."]);
     expect(splitMatches("as is", "a")).toEqual(["as is"]);
+  });
+
+  test("v0_43_1 the sample Graph is whole", () => {
+    const ids = GRAPH.objects.map((o) => o.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const r of GRAPH.relationships) expect(ids.includes(r.fromObjectId) && ids.includes(r.toObjectId)).toBe(true);
+    expect(graphPoint(GRAPH_MEMO)).toEqual({ name: "Goa trip: night train and beach house", links: 4 });
+    expect([graphPoint("collection:c1"), graphPoint("inbox")]).toEqual([
+      { name: "Recipes", links: null },
+      { name: "Inbox", links: null },
+    ]);
   });
 
   test("v0_43 the tour cannot reach the Vault", () => {

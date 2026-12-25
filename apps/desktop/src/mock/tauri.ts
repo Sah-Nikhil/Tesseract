@@ -336,7 +336,10 @@ const spokenLanguages = () => settings.speechLanguages ?? ["en"];
 const COMMANDS: Record<string, Handler> = {
   // --- Vault, objects ---
   vault_status: () => true,
-  choose_vault: (a) => a.path ?? "C:/Vault",
+  choose_vault: (a) => {
+    if (a.mainView) settings = { ...settings, mainView: a.mainView as typeof settings.mainView };
+    return a.path ?? "C:/Vault";
+  },
   inspect_vault: () => null,
   get_settings: () => settings,
   update_settings: (a) => {

@@ -27,6 +27,7 @@ export default function Entering() {
   const entering = useEntering();
   const active = entering !== null;
   const from = entering?.from;
+  const view = entering?.view ?? "inbox";
   const phase = entering?.phase;
   const place = useRef<SVGGElement>(null);
   const lines = useRef<SVGGElement>(null);
@@ -34,8 +35,8 @@ export default function Entering() {
   const ground = useRef<HTMLDivElement>(null);
 
   const reveal = useCallback(() => {
-    if (from) setEntering({ phase: "reveal", from });
-  }, [from]);
+    if (from) setEntering({ phase: "reveal", from, view });
+  }, [from, view]);
 
   useLayoutEffect(() => {
     if (!active || !from) return;
@@ -53,7 +54,7 @@ export default function Entering() {
       if (!covered && ms >= FADE) {
         covered = true;
         // Unless it was skipped before this: a phase never goes back.
-        if (getEntering()?.phase === "fade") setEntering({ phase: "logo", from });
+        if (getEntering()?.phase === "fade") setEntering({ phase: "logo", from, view });
       }
       const t = Math.max(0, ms - FADE);
       const moved = smooth(clamp01(t / MOVE));
@@ -125,7 +126,7 @@ export default function Entering() {
         phase === "reveal" && "pointer-events-none bg-background opacity-0",
       )}
     >
-      <div ref={ground} className="onb-ground absolute inset-0 opacity-0" />
+      <div ref={ground} className={cn("absolute inset-0 opacity-0", view === "graph" ? "bg-background" : "onb-ground")} />
       <svg className="absolute inset-0 size-full" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
         <g ref={place}>
           <LogoLines groupRef={lines} at={1} />
