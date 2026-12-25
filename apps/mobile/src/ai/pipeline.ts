@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system'
 import type { DB } from '@op-engineering/op-sqlite'
+import { Platform } from 'react-native'
 
 import { getDb, nowMs } from '@/db'
 import {
@@ -33,6 +34,7 @@ import {
 } from '@modules/pipeline-service'
 import { decodeToWav, shareLog } from '@modules/share-intent'
 
+import { handQueuedMemosToDesktop } from './desktopHandoff'
 import { moldTranscript } from './molding'
 import { isSpeech } from './speech'
 import {
@@ -267,6 +269,8 @@ export async function runPipelineQueue(): Promise<void> {
   let resumeInMs: number | null = null
   try {
     const db = await getDb()
+    // An iPhone has no speech model: nothing may wait here for one.
+    if (Platform.OS === 'ios') await handQueuedMemosToDesktop(db)
     // One-tap AI setup: the selected model lives in setup's stored state; read it before
     // the first readiness check, or a launch drain would judge by the defaults.
     await setupStore.ready()

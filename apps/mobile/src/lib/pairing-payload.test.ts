@@ -1,6 +1,7 @@
 import {
   classifyProbe,
   isTerminalAuthFailure,
+  NO_LOCAL_NETWORK_STATUS,
   pairFailureMessage,
   parsePairingPayload,
   parseStoredPairing,
@@ -184,6 +185,11 @@ describe('v0_21 pairFailureMessage', () => {
     expect(pairFailureMessage(null)).toContain('Wi-Fi');
     expect(pairFailureMessage({ status: 403 })).not.toContain('Wi-Fi');
     expect(pairFailureMessage({ status: 403 })).toContain('declined');
+  });
+
+  it('ios names the Local Network switch when nothing on the network answered', () => {
+    expect(pairFailureMessage({ status: NO_LOCAL_NETWORK_STATUS })).toContain('Local Network');
+    expect(pairFailureMessage(null)).not.toContain('Local Network');
   });
 
   // 409 covers three refusals the phone cannot tell apart, so the desktop's own

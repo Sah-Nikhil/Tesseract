@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Switch } from 'react-native';
+import { Platform, Switch } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
@@ -89,6 +89,10 @@ function AppearanceSection() {
   );
 }
 
+/** An iPhone runs no speech model (`modeForPlatform`): the desktop transcribes its memos, so
+ *  the choice, the models and the downloads are not shown there. */
+const DESKTOP_ONLY = Platform.OS === 'ios';
+
 // v0.31 (ADR-0048, D3): when something shared from another app leaves the phone.
 // "Right away" starts React Native in the background after each share to send it;
 // "Next open" starts nothing and sends it the next time the app runs.
@@ -130,6 +134,17 @@ function SharingSection() {
 // at all (`desktop` needs neither).
 function TranscribedByRow() {
   const { mode, pending } = useTranscriptionMode();
+
+  if (DESKTOP_ONLY) {
+    return (
+      <GroupRow>
+        <Text variant="body" className="font-medium">Transcribed by the desktop</Text>
+        <Text variant="caption" className="mt-0.5">
+          Memos recorded on this iPhone are transcribed once the desktop is reached.
+        </Text>
+      </GroupRow>
+    );
+  }
 
   return (
     <GroupRow>
@@ -397,12 +412,12 @@ export default function SettingsScreen() {
             {/* v0.37.1 round 6: the spellings learned from corrections, deletable. */}
             <LearnedSpellingsRow />
             {/* One-tap AI setup: the slider, the device check and the install queue. */}
-            <LinkRow
+            {DESKTOP_ONLY ? null : <LinkRow
               label="Offline transcription"
               value={setup.status.headline.length > 28 ? undefined : setup.status.headline}
               onPress={() => router.push('/ai-setup')}
-            />
-            {modelRows.map((row) => (
+            />}
+            {DESKTOP_ONLY ? null : modelRows.map((row) => (
               <ModelFileRow
                 key={row.id}
                 {...row}
@@ -411,7 +426,7 @@ export default function SettingsScreen() {
               />
             ))}
 
-            <GroupRow>
+            {DESKTOP_ONLY ? null : <GroupRow>
               <View className="flex-row items-center justify-between">
                 <Text variant="body" className="flex-1 pr-3 font-medium">
                   Download on Wi-Fi only
@@ -428,10 +443,10 @@ export default function SettingsScreen() {
                   accessibilityLabel="Download on Wi-Fi only"
                 />
               </View>
-            </GroupRow>
+            </GroupRow>}
           </Group>
 
-          <TranscriptionQueueSection />
+          {DESKTOP_ONLY ? null : <TranscriptionQueueSection />}
 
           <AboutSection />
         </ScrollView>
@@ -538,7 +553,8 @@ function AboutSection() {
           <Text variant="body" className="flex-1 pr-3 font-medium">
             Tesseract {version}
           </Text>
-          <Button
+          {/* Updates are APKs; an iPhone build comes from Xcode. */}
+          {Platform.OS === 'ios' ? null : <Button
             label={checking ? 'Checking…' : 'Check for updates'}
             size="sm"
             disabled={checking}
@@ -550,7 +566,7 @@ function AboutSection() {
                 setChecking(false);
               }
             }}
-          />
+          />}
         </View>
       </GroupRow>
       {/* v0.21.2's pipeline timings, which used to be a whole section of this

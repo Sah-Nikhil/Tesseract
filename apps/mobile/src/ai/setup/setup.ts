@@ -1,7 +1,10 @@
 import { parseSpeechLanguages, SPEECH_POLICY, type SpeechPreference } from '@tesseract/shared';
 
+import { Platform } from 'react-native';
+
 import { getDb } from '@/db';
 import { listPipelineQueue, listSpeechQueueRows } from '@/db/queries';
+import { modeForPlatform } from '@/lib/transcription-mode';
 import { currentTranscriptionMode, transcriptionModeStore } from '@/lib/transcription-mode-store';
 import { shareLog } from '@modules/share-intent';
 
@@ -86,7 +89,7 @@ const deps: ApplyDeps = {
   modeReady: async () => {
     await currentTranscriptionMode();
   },
-  modeNow: () => transcriptionModeStore.get().mode,
+  modeNow: () => modeForPlatform(transcriptionModeStore.get().mode, Platform.OS),
   pendingRows,
   speechQueueCount: () => currentSpeechQueueCount().catch(() => 0),
   installedIds,
@@ -164,6 +167,8 @@ export async function skipSetup(): Promise<void> {
 
 /** Whether pairing should show the setup step: never chosen before on this phone. */
 export async function shouldOfferSetupAfterPairing(): Promise<boolean> {
+  // An iPhone has no speech model to offer; the desktop transcribes its memos.
+  if (Platform.OS === 'ios') return false;
   // The real record: the timeout's defaults would offer onboarding again to a phone that
   // already answered it.
   await setupStore.hydrated();

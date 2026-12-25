@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
 import type { TranscriptionMode } from '@tesseract/shared';
 
-import { createTranscriptionModeStore, type ModeState, type TranscriptionModeStore } from './transcription-mode';
+import { createTranscriptionModeStore, modeForPlatform, type ModeState, type TranscriptionModeStore } from './transcription-mode';
 
 // v0.31.11 (ADR-0050): the phone's copy of the transcription mode, kept in AsyncStorage
 // like the theme preference. The rules are `transcription-mode.ts` (pure, tested); this
@@ -31,7 +32,7 @@ export const transcriptionModeStore = createVaultSettingStore<TranscriptionMode,
  */
 export async function currentTranscriptionMode(): Promise<TranscriptionMode> {
   await transcriptionModeStore.ready();
-  return transcriptionModeStore.get().mode;
+  return modeForPlatform(transcriptionModeStore.get().mode, Platform.OS);
 }
 
 /** The mode and whether a change made here is still to reach the desktop. */

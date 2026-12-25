@@ -161,6 +161,16 @@ export function afterSend(state: ModeState, sent: TranscriptionMode, outcome: Se
   return { mode: state.mode, pending: false, changedAt: stored?.changedAt ?? state.changedAt };
 }
 
+/**
+ * The mode this phone acts on. An iPhone has no speech model it can run (`checkDevice` declares
+ * no runtime there), so its memos always go to the desktop: `phone`, the default and what an
+ * Android phone on the same Vault may have chosen, would leave them waiting for a model for
+ * ever. The stored, Vault-wide setting is left alone.
+ */
+export function modeForPlatform(mode: TranscriptionMode, os: string): TranscriptionMode {
+  return os === 'ios' ? 'desktop' : mode;
+}
+
 // --- What a mode makes the phone do with a memo ---
 
 export type CaptureKind =

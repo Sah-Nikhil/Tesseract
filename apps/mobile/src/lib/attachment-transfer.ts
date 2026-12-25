@@ -109,14 +109,14 @@ export type DownloadFailure =
 
 /**
  * The native download rejects on a non-2xx answer with the status only inside its
- * message (`Unable to download a file: response has status: 404`); there is no status
- * field. A message without that sentence is a transfer that got no answer. Should Expo
+ * message (`Unable to download a file: response has status: 404`, without the second colon on
+ * iOS); there is no status field. A message without that sentence is a transfer that got no answer. Should Expo
  * reword it, every failure reads as `no-answer`: the route is dropped and the next
  * request's walk still finds a revoked token, so nothing is unpaired wrongly.
  */
 export function downloadFailure(error: unknown): DownloadFailure {
   const message = error instanceof Error ? error.message : String(error);
-  const match = /response has status: (\d{3})\b/.exec(message);
+  const match = /response has status:? (\d{3})\b/.exec(message);
   if (!match) return { kind: 'no-answer' };
   const status = Number(match[1]);
   return isTerminalAuthFailure(status) ? { kind: 'unauthorized' } : { kind: 'error', status };

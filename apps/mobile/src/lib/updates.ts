@@ -10,7 +10,7 @@
 //
 // This file calls Alert/Linking, so it isn't unit-tested; the pure version-compare
 // logic lives in ./semver.ts, which is.
-import { Alert, Linking } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 import Constants from 'expo-constants';
 
 import { isNewerVersion } from './semver';
@@ -54,6 +54,8 @@ function apkUrl(release: GithubRelease): string {
 // A newer GitHub release offers its APK. A failed lookup cannot establish whether
 // the installed version is current, so it reports an error instead.
 export async function checkForUpdatesManual(): Promise<void> {
+  // Releases carry an APK, which an iPhone cannot install; Settings hides the button there.
+  if (Platform.OS === 'ios') return;
   const release = await latestRelease();
 
   if (!release) {

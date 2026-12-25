@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { AudioStudioModule, useAudioRecorder as useStudioRecorder } from '@siteed/audio-studio'
-import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio'
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync, setIsAudioActiveAsync } from 'expo-audio'
 import { File } from 'expo-file-system'
+import { Platform } from 'react-native'
 
 import { pauseMemoPlayback } from '@/components/ui/memo-player'
 import { notificationAccess } from '@/lib/notifications'
@@ -324,7 +325,9 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
 
     // Only when it can be posted: audio-studio rejects the whole recording with
     // NOTIFICATION_PERMISSION_DENIED if `showNotification` is on without it.
-    const notify = (await notificationAccess()) === 'granted'
+    // Never on iOS: audio-studio would ask for notifications over the start of the recording,
+    // then replace its notification every second. iOS shows its own recording dot.
+    const notify = Platform.OS !== 'ios' && (await notificationAccess()) === 'granted'
 
     // v0.37 (ADR-0058, 2026-12-12): written down before the native start, under a file name
     // of ours, so a kill from here on leaves a record of its files, pid and token. Fix round 1
@@ -351,7 +354,7 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
     silentServiceRef.current = !notify
 
     // v0.31.9: a memo playing through the speaker would be recorded into this one.
-    pauseMemoPlayback()
+    await pauseMemoPlayback()
     try {
       await studio.startRecording({
         // v0.37: `<filename>.wav` and `<filename>.m4a` in the files dir (audio-studio's
@@ -533,6 +536,9 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
 
   const resume = useCallback(async (): Promise<void> => {
     try {
+      // A call or an alarm deactivates the iPhone's audio session, and audio-studio's resume
+      // does not turn it back on.
+      if (Platform.OS === 'ios') await setIsAudioActiveAsync(true).catch(() => undefined)
       await studio.resumeRecording()
     } catch (e) {
       fail(e instanceof Error ? e.message : 'Failed to resume.')

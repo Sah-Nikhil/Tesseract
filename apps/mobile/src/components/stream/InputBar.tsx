@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useAnimatedStyle, useDerivedValue, withTiming } from 'react-native-reanimated';
@@ -12,11 +13,13 @@ import { useTokens } from '@/hooks/use-tokens';
 import { cn } from '@/lib/cn';
 import { glow, withAlpha } from '@/lib/color';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
+import { ATTACH_MAX_FILES } from '@/lib/attach-files';
 import { InterruptedRecordingCard } from './InterruptedRecordingCard';
 import { askForNotificationsIfNeeded } from '@/lib/notifications';
 import { blocksNewRecording, INTERRUPTED_BUSY_TOAST, INTERRUPTED_FIRST_TOAST } from '@/lib/recording-interrupt';
 import { textSelectionColors } from '@/lib/text-selection';
 import { showToast } from '@/lib/toast';
+import { CAMERA_BLOCKED_TOAST } from '@/lib/toast-messages';
 
 export interface InputBarHandlers {
   onSendText: (text: string) => void;
@@ -142,7 +145,11 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
 
   const pickFromCamera = async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) return;
+    if (!perm.granted) {
+      // iOS asks once, ever; after a refusal the button would do nothing, silently.
+      if (Platform.OS === 'ios') showToast(CAMERA_BLOCKED_TOAST);
+      return;
+    }
     const result = await ImagePicker.launchCameraAsync({ quality: 0.8 });
     const asset = result.assets?.[0];
     if (asset) onPickImage(asset.uri, asset.mimeType ?? 'image/jpeg');
@@ -154,6 +161,19 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
     if (attaching) return;
     setAttaching(true);
     try {
+      // The file picker is this app's own Android module. iOS gets its photo picker, which
+      // needs no permission; `Compatible` turns HEIC into the JPEG the desktop can show.
+      if (Platform.OS === 'ios') {
+        const result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsMultipleSelection: true,
+          selectionLimit: ATTACH_MAX_FILES,
+          quality: 0.8,
+          preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+        });
+        for (const asset of result.assets ?? []) onPickImage(asset.uri, asset.mimeType ?? 'image/jpeg');
+        return;
+      }
       await onAttachFiles();
     } finally {
       setAttaching(false);
@@ -331,7 +351,7 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
         hitSlop={hitSlopFor(COMPOSER_H)}
         className="h-[44px] w-[44px] items-center justify-center"
         style={{ opacity: attaching ? 0.5 : 1 }}
-        accessibilityLabel="Attach files"
+        accessibilityLabel={Platform.OS === 'ios' ? 'Attach photos' : 'Attach files'}
       >
         {/* The paperclip is a thin diagonal, so it is drawn a size up to weigh the
             same as the camera beside it. */}

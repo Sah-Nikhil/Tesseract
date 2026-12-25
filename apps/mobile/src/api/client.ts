@@ -1,4 +1,5 @@
 import { File, UploadType, type UploadResult } from 'expo-file-system';
+import { Platform } from 'react-native';
 import Zeroconf, { type ZeroconfService } from 'react-native-zeroconf';
 import type {
   AddTagRequest,
@@ -99,9 +100,11 @@ import {
 import {
   classifyProbe,
   isTerminalAuthFailure,
+  NO_LOCAL_NETWORK_STATUS,
   refusedByAnotherVault,
   type ProbeResult,
 } from '@/lib/pairing-payload';
+import { isTailscaleAddress, waitForLocalNetwork } from '@/lib/local-network';
 import { desktopTakesPartialMark, parseTranscriptionMode, type SendOutcome } from '@/lib/transcription-mode';
 import {
   acceptCompat,
@@ -1257,7 +1260,15 @@ async function uploadAttachment(
   // v0.37.2 (review round 2): the native upload starts only for a current run.
   assertOwner(owner);
   try {
-    answer = await file.upload(url, { httpMethod: 'PUT', uploadType: UploadType.BINARY_CONTENT, headers });
+    answer = await file.upload(url, {
+      httpMethod: 'PUT',
+      uploadType: UploadType.BINARY_CONTENT,
+      headers,
+      // iOS defaults to a background session, which waits for a lost desktop to come back (for
+      // days) instead of failing, and would hold the whole sync run. This one gives up after 60 s
+      // without progress, as Android does.
+      ...(Platform.OS === 'ios' ? { sessionType: 'foreground' as const } : {}),
+    });
   } catch (e) {
     syncTrace(`upload ${id} failed after ${msSince(sentAt)}: ${String(e)}`);
     if (!ownerAllows(owner)) throw new SyncRunSupersededError(); // v0.37.2 (review round 3)
@@ -1393,11 +1404,29 @@ export async function disconnectSelf(generation = getCredentialGeneration(), tim
   }
 }
 
+/** Whether anything answers at `base`; a refusal counts. Sends no code and no token. */
+async function answersAt(base: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ROUTE_CHECK_TIMEOUT_MS);
+  try {
+    await fetch(`${base}/health`, { signal: controller.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function pairWithDesktop(
   addr: string,
   port: number,
   body: PairRequest,
 ): Promise<PairResponse> {
+  if (Platform.OS === 'ios' && !isTailscaleAddress(addr)) {
+    const base = `http://${addr}:${port}`;
+    if (!(await waitForLocalNetwork(() => answersAt(base)))) throw new ApiError(NO_LOCAL_NETWORK_STATUS, null);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 100_000);
   try {

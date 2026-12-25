@@ -108,6 +108,9 @@ describe('v0_31_12 why a download did not finish', () => {
     expect(downloadFailure(rejected('response has status: 401'))).toEqual({ kind: 'unauthorized' });
     expect(downloadFailure(rejected('response has status: 404'))).toEqual({ kind: 'error', status: 404 });
     expect(downloadFailure(rejected('response has status: 500'))).toEqual({ kind: 'error', status: 500 });
+    // iOS words it without the colon (`FileSystemDownload.swift`).
+    expect(downloadFailure(rejected('response has status 404'))).toEqual({ kind: 'error', status: 404 });
+    expect(downloadFailure(rejected('response has status 401'))).toEqual({ kind: 'unauthorized' });
   });
 
   it('v0_31_12 a failure with no status is a transfer that got no answer', () => {

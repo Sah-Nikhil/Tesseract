@@ -16,6 +16,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { ThemePreferenceProvider, useThemeHydrated } from '@/lib/theme-preference';
 import { PairingGate } from '@/components/pairing-gate';
 import { Splash } from '@/components/splash';
+import { ToastHost } from '@/components/ui/toast-host';
 import { sweepMemoPieces } from '@/ai/memoPieceFiles';
 import { runPipelineQueue } from '@/ai/pipeline';
 import { runOrphanAudioSweep } from '@/lib/orphan-audio-sweep';
@@ -198,6 +199,8 @@ export default function RootLayout() {
                   </PairingGate>
                 ) : null}
               </BottomSheetModalProvider>
+              {/* iOS only; after the sheets, so a message shows over an open one. */}
+              <ToastHost />
             </ThemeProvider>
           </QueryClientProvider>
         </ThemePreferenceProvider>

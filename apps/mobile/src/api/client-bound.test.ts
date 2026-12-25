@@ -891,3 +891,37 @@ describe('v0.37.2 round 5: late answers of a superseded run', () => {
     expect((await store.loadPairing())?.vaultId).toBe('vault-reminted');
   });
 });
+
+describe('ios the client calls iOS needs, and Android does not get', () => {
+  const setOS = (os: 'ios' | 'android') => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require('react-native') as typeof import('react-native')).Platform.OS = os;
+  };
+  const BODY = { code: 'c', deviceName: 'phone', platform: 'ios' } as never;
+
+  test.each([
+    ['ios', '192.168.1.5', ['GET /health', 'POST /pair']],
+    ['ios', '100.100.1.5', ['POST /pair']],
+    ['android', '192.168.1.5', ['POST /pair']],
+  ] as const)('ios pairing on %s at %s sends %j', async (os, addr, expected) => {
+    const { sent, client } = setup((url) => (url.endsWith('/health') ? Promise.resolve(json({}, 401)) : undefined));
+    setOS(os);
+    await client.pairWithDesktop(addr, 7414, BODY);
+    expect(sent.map((r) => `${r.method} ${r.url.replace(`http://${addr}:7414`, '')}`)).toEqual(expected);
+    expect(sent.every((r) => r.token === null)).toBe(true);
+  });
+
+  test.each([
+    ['ios', { sessionType: 'foreground' }],
+    ['android', {}],
+  ] as const)('ios an upload on %s adds %j', async (os, extra) => {
+    const { store, client } = setup(() => undefined);
+    setOS(os);
+    await store.savePairing(PAIRING_A);
+    await client.api.putAttachment('f1', 'n1', 'file:///memo.m4a', 'audio/mp4').catch(() => undefined);
+    const [, options] = mockUpload.mock.calls[0] as unknown as [string, Record<string, unknown>];
+    const { headers, httpMethod, uploadType, ...rest } = options;
+    expect(httpMethod).toBe('PUT');
+    expect(rest).toEqual(extra);
+  });
+});

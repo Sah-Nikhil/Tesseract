@@ -23,6 +23,7 @@ import {
   transcriptionModeHint,
   type ModeState,
   type ModeStorage,
+  modeForPlatform,
 } from './transcription-mode';
 
 const MODES: TranscriptionMode[] = ['phone', 'desktop'];
@@ -252,6 +253,15 @@ describe('v0_31_11 what a mode makes the phone do at capture', () => {
     // No compressed copy was made: the recorder hands the WAV back as the memo's audio.
     expect(shouldDiscardWav(captureTranscription('desktop', 'recorded'), wav, wav)).toBe(false);
     expect(shouldDiscardWav(captureTranscription('desktop', 'recorded'), '', m4a)).toBe(false);
+  });
+});
+
+describe('v0_40 an iPhone leaves every memo to the desktop', () => {
+  it('v0_40 whatever the Vault-wide setting says, and only on iOS', () => {
+    expect(modeForPlatform('phone', 'ios')).toBe('desktop');
+    expect(modeForPlatform('desktop', 'ios')).toBe('desktop');
+    expect(modeForPlatform('phone', 'android')).toBe('phone');
+    expect(captureTranscription(modeForPlatform('phone', 'ios'), 'recorded').pendingPipeline).toBeNull();
   });
 });
 

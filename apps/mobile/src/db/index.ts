@@ -1,4 +1,8 @@
 import { open, type DB } from '@op-engineering/op-sqlite';
+import { Paths } from 'expo-file-system';
+import { Platform } from 'react-native';
+
+import { rebaseContainerPaths } from './containerPathsSql';
 import { MIGRATIONS } from './migrations';
 import { runMigrations, type MigrationDb } from './migrationRunner';
 import { awaitTransactionCommit, queueTopLevelWrites } from './queuedWrites';
@@ -53,6 +57,14 @@ async function openDb(): Promise<DB> {
   // `db/mod.rs`, which sets the same pragma for the same reason.
   await db.execute('PRAGMA foreign_keys = ON');
   await runMigrations(db as unknown as MigrationDb, MIGRATIONS);
+  // iOS moves the app's folder on an update. Before anything reads a path: a memo whose WAV looks
+  // missing is given up for good. All columns or none, so a WAV that is also the memo's
+  // attachment stays recognisable as one (`WAV_IS_MEMO_AUDIO_SQL`).
+  if (Platform.OS === 'ios') {
+    await awaitTransactionCommit(db).transaction((tx) =>
+      rebaseContainerPaths((sql, params) => tx.execute(sql, params), Paths.document.uri),
+    );
+  }
   // v0.37.1 round 12 (review of round 11, finding 1): every write made through this connection
   // outside a transaction waits for an open sync transaction instead of joining it, so a sync
   // that fails can never roll back a save the app already reported (`queuedWrites.ts`).

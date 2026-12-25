@@ -131,6 +131,10 @@ export function refusedByAnotherVault(
   return !!refusingVaultId && refusingVaultId !== pairedVaultId;
 }
 
+/** iPhone only: nothing on the local network answered, so the code was never sent. iOS doesn't say
+ *  whether Local Network access is off, so the sentence names it. */
+export const NO_LOCAL_NETWORK_STATUS = 0;
+
 /** A failed `POST /pair`, flattened so this file needs nothing from `api/client`. */
 export interface PairFailure {
   status: number;
@@ -151,6 +155,8 @@ export function pairFailureMessage(failure: PairFailure | null): string {
     return 'Couldn’t reach the desktop. Check that Tesseract is open and that both devices are on Tailscale or the same Wi-Fi.';
   }
   switch (failure.status) {
+    case NO_LOCAL_NETWORK_STATUS:
+      return 'Couldn’t reach the desktop. Check that Tesseract is open there, that both devices are on the same Wi-Fi, and that Local Network is on for Tesseract in the iPhone’s Settings → Privacy & Security.';
     case 401:
       return 'That pairing code isn’t valid any more. Show a fresh one on the desktop and scan again.';
     case 403:

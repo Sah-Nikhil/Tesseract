@@ -1,5 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import { createAudioPlayer, type AudioPlayer, type AudioStatus } from 'expo-audio'
+import { AudioStudioModule } from '@siteed/audio-studio'
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioStatus } from 'expo-audio'
+import { Platform } from 'react-native'
 
 import {
   IDLE_VIEW,
@@ -10,6 +12,9 @@ import {
   tapAction,
   type MemoPlaybackView,
 } from '@/lib/memo-playback'
+import { nativeSessionOpen, type NativeRecorderStatus } from '@/lib/recorder-recovery'
+import { showToast } from '@/lib/toast'
+import { PLAY_WHILE_RECORDING_TOAST } from '@/lib/toast-messages'
 
 /**
  * v0.31.9: the app's one memo player. Every memo control (the Stream's bubbles, the
@@ -23,8 +28,9 @@ import {
  *   (at most `KEPT_POSITIONS_MAX` paused memos keep theirs), so going back resumes.
  * - `warm` loads a memo when a finger lands on its Play, so the decoder and the audio
  *   output are mostly started before the finger lifts. Never while something plays.
- * - Backgrounding pauses and foregrounding resumes on expo-audio's own (the app never
- *   calls `setAudioModeAsync`); a recording pauses playback (`pauseMemoPlayback`).
+ * - Backgrounding pauses and foregrounding resumes on expo-audio's own (the app calls
+ *   `setAudioModeAsync` on iOS only, `routeToSpeaker`); a recording pauses playback
+ *   (`pauseMemoPlayback`).
  */
 
 let player: AudioPlayer | null = null
@@ -122,6 +128,31 @@ export function warmMemo(memoId: string, uri: string | null, durationS: number |
   load(memoId, uri, durationS)
 }
 
+/**
+ * iOS: play through the loudspeaker, also with the ring switch on silent. Without this the
+ * session keeps iOS's default category (silenced by the switch) or, after a recording,
+ * audio-studio's play-and-record one, which plays through the earpiece. False while a
+ * recording is open, when nothing may play: the category change would cut its microphone off,
+ * and so would expo-audio, which closes the whole app's audio session when a memo ends.
+ */
+async function routeToSpeaker(): Promise<boolean> {
+  if (Platform.OS !== 'ios') return true
+  try {
+    if (nativeSessionOpen(AudioStudioModule.status() as NativeRecorderStatus)) {
+      showToast(PLAY_WHILE_RECORDING_TOAST)
+      return false
+    }
+    await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, interruptionMode: 'doNotMix' })
+  } catch {
+    // Playing quietly beats not playing.
+  }
+  return true
+}
+
+/** expo-audio closes iOS's audio session 100 ms after a pause (`deactivateSession`). A recording
+ *  started inside that time would be cut off, so it waits this long first. */
+const IOS_SESSION_CLOSE_MS = 300
+
 /** Play or pause this memo. */
 export async function toggleMemo(memoId: string, uri: string | null, durationS: number | null): Promise<void> {
   if (!uri) return
@@ -144,6 +175,7 @@ export async function toggleMemo(memoId: string, uri: string | null, durationS: 
   // bug: `seekTo` is async and `play()` is not, and replay-from-end could stay silent).
   if (action === 'replay' || pendingSeek > 0) await p.seekTo(pendingSeek)
   pendingSeek = 0
+  if (!(await routeToSpeaker())) return
   live = { ...live, finished: false }
   p.play()
 }
@@ -165,14 +197,17 @@ export async function playMemoFrom(
   const at = Math.max(0, seconds)
   pendingSeek = 0
   await p.seekTo(at)
+  if (!(await routeToSpeaker())) return
   live = { ...live, currentTime: at, finished: false }
   changed(memoId)
   p.play()
 }
 
 /** Stop any memo playing (a recording is starting). Keeps its place. */
-export function pauseMemoPlayback(): void {
-  if (player && live.playing) player.pause()
+export async function pauseMemoPlayback(): Promise<void> {
+  if (!player || !live.playing) return
+  player.pause()
+  if (Platform.OS === 'ios') await new Promise<void>((resolve) => setTimeout(resolve, IOS_SESSION_CLOSE_MS))
 }
 
 function subscribe(memoId: string, listener: () => void): () => void {

@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { Dimensions, Platform } from 'react-native';
+import { Dimensions, Linking, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Device from 'expo-device';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
@@ -225,7 +225,15 @@ export default function PairingScreen() {
           Tesseract needs the camera to scan your desktop&apos;s pairing QR code. It is used
           for nothing else.
         </Text>
-        <Button label="Allow camera access" size="lg" onPress={() => void requestPermission()} />
+        <Button
+          label="Allow camera access"
+          size="lg"
+          onPress={() => {
+            // iOS asks once; after a refusal only its Settings can allow the camera.
+            if (Platform.OS === 'ios' && !permission.canAskAgain) void Linking.openSettings();
+            else void requestPermission();
+          }}
+        />
       </View>
     );
   }

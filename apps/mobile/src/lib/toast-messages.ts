@@ -19,6 +19,12 @@ export const MIC_TOASTS = {
   blocked: 'Allow the microphone in Settings → Apps to record.',
 } as const;
 
+/** iOS: the camera was refused, and only Settings can undo that. */
+export const CAMERA_BLOCKED_TOAST = 'Allow the camera in Settings → Apps → Tesseract.';
+
+/** iOS: a memo cannot play while one is being recorded (`components/ui/memo-player.ts`). */
+export const PLAY_WHILE_RECORDING_TOAST = 'Finish the recording to play this memo.';
+
 /** A native recording the mic button didn't know about (`lib/recorder-recovery.ts`). */
 export const ORPHAN_TOASTS = {
   /** It was stopped and kept as a memo. */
@@ -42,6 +48,8 @@ export const ATTACH_TOASTS = {
 export const FIXED_TOASTS: readonly string[] = [
   MIC_TOASTS.denied,
   MIC_TOASTS.blocked,
+  CAMERA_BLOCKED_TOAST,
+  PLAY_WHILE_RECORDING_TOAST,
   ORPHAN_TOASTS.saved,
   ORPHAN_TOASTS.stuck,
   INTERRUPTED_FIRST_TOAST,
