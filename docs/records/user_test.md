@@ -5111,7 +5111,7 @@ a line says otherwise; a tick means seen on that Mac. Plan: `docs/plans/macos-po
 - [ ] Dock icon → Quit, with the real mouse.
 - [ ] Log out with a note half typed; then the same with Restart.
 - [ ] A save that fails: "Don't quit" keeps the app open, and also stops a log-out.
-- [ ] After quitting while an AI model is loaded, Activity Monitor shows no `llama-server` or `whisper-server`.
+- [x] After quitting while an AI model is loaded, no `llama-server` or `whisper-server` is left. (Process list.)
 
 **Window, Dock and menu bar**
 
@@ -5148,7 +5148,7 @@ a line says otherwise; a tick means seen on that Mac. Plan: `docs/plans/macos-po
 
 - [x] `bun run build:macos` finishes, and `codesign --verify --deep --strict` accepts the app. (24 MB `.dmg`, 66 MB app.)
 - [x] Install from the `.dmg` by dragging into Applications, and open it: no warning, since it was built here. (Copied by command, not dragged.)
-- [ ] The installed app transcribes a memo with the `whisper-server` it carries.
+- [x] The installed app transcribes a memo with the `whisper-server` it carries. (Both memos; the first load took about 15 s.)
 - [ ] Restart the Mac and open it again: Vault, settings and models are there.
 - [x] A second launch while it runs brings the first window forward.
 - [ ] Settings → About → Third-party licences lists whisper.cpp.
