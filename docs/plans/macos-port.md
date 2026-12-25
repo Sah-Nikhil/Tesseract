@@ -1,7 +1,8 @@
 # macOS port: from a fresh MacBook to an installed, working Tesseract
 
 **Status (2026-12-25):** code for steps 1, 3b and 4 written on a Mac (branch `Nishant/macDev`); the
-app has **not been opened on a Mac yet**. See [Progress](#progress-2026-12-25).
+app has **not been opened on a Mac yet**. See [Progress](#progress-2026-12-25). Continuing on another Mac?
+Start with [macos-port-handoff.md](macos-port-handoff.md).
 **Phase number:** none yet. Take the next free one when work starts (v0.40 to v0.43 are already
 claimed by other branches and drafts).
 **ADR:** ADR-0019 needs an amendment (step 1). Take the next free number in `CLAUDE.md` for anything new.
