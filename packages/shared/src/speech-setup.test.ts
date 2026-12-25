@@ -22,6 +22,7 @@ import {
   computeRtfFor,
   languageErrorPct,
   speechErrorKeys,
+  speechModelError,
   speechDecodeLanguage,
   speechLanguageGapNotes,
   TRANSCRIBE_CPP_LAB_BUILD,
@@ -1238,6 +1239,20 @@ describe('v0_40 with Hindi chosen, English is judged on Indian-accented English'
     expect(gaps(['en'])).toEqual([]);
   });
 
+  it('v0_40 one model’s error is the figure the ranking gives it, per language and overall', () => {
+    for (const languages of [['en'], ['en', 'hi']]) {
+      const p = choose(languages);
+      if (p.kind !== 'selected') throw new Error('no pick');
+      const e = speechModelError(p.candidateId, { profile: PROFILE, languages, candidates: [X, Y], measurements: runs });
+      expect(e?.meanPct).toBe(p.errorPct ?? Number.NaN);
+    }
+    expect(speechModelError('x', { profile: PROFILE, languages: ['en', 'hi'], candidates: [X, Y], measurements: runs })?.byLanguage).toEqual({ en: { key: 'en-IN', pct: 6 }, hi: { key: 'hi', pct: 9 } });
+    // A language nobody measured, or a model measured on another build only: no figure.
+    expect(speechModelError('x', { profile: PROFILE, languages: ['en', 'es'], candidates: [X, Y], measurements: runs })).toBeNull();
+    const elsewhere = runs.map((m) => ({ ...m, runtimeBuild: 'whisper.rn@other' }));
+    expect(speechModelError('x', { profile: PROFILE, languages: ['en'], candidates: [X, Y], measurements: elsewhere })).toBeNull();
+  });
+
   it('v0_40 an accent figure follows its language’s hint mode', () => {
     const c = candidate('t', { runtime: 'transcribe.cpp', languageHint: { default: 'none', byLanguage: { en: 'native' } } });
     const m = run('t', 10, { en: 5, 'en-IN': 6, hi: 7 }, { runtime: 'transcribe.cpp', languageHint: 'native' });
@@ -1324,6 +1339,87 @@ describe('v0_40 someone who chose only English keeps the model they had', () => 
         const reasons = now.kind === 'unavailable' ? now.reasons.filter((x) => !x.startsWith(SRAVAANI_15_Q8_0_TC.label)) : [];
         expect(now.kind === 'unavailable' ? { ...now, reasons } : now).toEqual(before);
       }
+    }
+  });
+});
+
+describe('v0_40 with Hindi chosen the phone gets SraVaani 1.5 (measured 2026-12-24)', () => {
+  const PREFS = ['fast', 'balanced', 'accurate'] as const;
+  const phone = (variant: TranscribeCppCpuVariant, over: Partial<SpeechDeviceProfile> = {}): SpeechDeviceProfile => ({
+    ...PHONE_3A_PRO,
+    runtimes: [...PHONE_3A_PRO.runtimes, { runtime: 'transcribe.cpp', build: transcribeCppProductionBuild(variant) }],
+    ...over,
+  });
+  const SRAVAANI_10 = SRAVAANI_10_Q8_0_TC.id;
+  const SRAVAANI_15 = SRAVAANI_15_Q8_0_TC.id;
+
+  it('v0_40 before and after at every slider position, on the measured dotprod build', () => {
+    for (const variant of ['dotprod'] as const) {
+      const row = (languages: string[], measurements?: readonly SpeechMeasurement[]) =>
+        PREFS.map((preference) => id(rankSpeechModels({ preference, profile: phone(variant), languages, ...(measurements ? { measurements } : {}) })));
+      expect(row(['hi'], BEFORE_V040)).toEqual([SRAVAANI_10, SRAVAANI_10, SRAVAANI_10]);
+      expect(row(['hi'])).toEqual([SRAVAANI_15, SRAVAANI_15, SRAVAANI_15]);
+      expect(row(['en', 'hi'], BEFORE_V040)).toEqual([NEMOTRON, NEMOTRON, NEMOTRON]);
+      expect(row(['en', 'hi'])).toEqual([SRAVAANI_15, SRAVAANI_15, SRAVAANI_15]);
+      expect(row(['en'], BEFORE_V040)).toEqual([PARAKEET, SMALL, SMALL]);
+      expect(row(['en'])).toEqual([PARAKEET, SMALL, SMALL]);
+    }
+  });
+
+  it('v0_40 a phone on the armv8 build is offered exactly what it was: SraVaani 1.5 has no row there', () => {
+    const without = SPEECH_CANDIDATES.filter((c) => c.id !== SRAVAANI_15);
+    for (const chip of ['qti:sm7635', 'mediatek:mt6789']) {
+      for (const languages of [['en'], ['hi'], ['en', 'hi'], ['es'], ['en', 'es']]) {
+        for (const preference of PREFS) {
+          const profile = phone('armv8', { chip });
+          const now = rankSpeechModels({ preference, profile, languages });
+          const before = rankSpeechModels({ preference, profile, languages, candidates: without, measurements: BEFORE_V040 });
+          if (now.kind === 'selected' && before.kind === 'selected') {
+            // Hindi is counted in Latin letters now, so only the error figure may differ.
+            expect({ ...now, errorPct: 0 }).toEqual({ ...before, errorPct: 0 });
+          } else expect(now.kind).toBe(before.kind);
+        }
+      }
+    }
+    const refused = rankSpeechModels({ preference: 'balanced', profile: phone('armv8'), languages: ['hi'], candidates: [SRAVAANI_15_Q8_0_TC] });
+    expect(notes(refused)).toContain('SraVaani 1.5 has not been measured on this build of transcribe.cpp yet.');
+  });
+
+  it('v0_40 it wins Balanced on error, not by default, and a phone that has another model is told the same', () => {
+    for (const languages of [['hi'], ['en', 'hi']]) {
+      const p = rankSpeechModels({ preference: 'balanced', profile: phone('dotprod'), languages });
+      // Nemotron is the rival measured on the same clips; SraVaani 1.0 has only the nine short-set ones.
+      const without = SPEECH_CANDIDATES.filter((c) => c.id !== SRAVAANI_15 && c.id !== SRAVAANI_10);
+      const next = rankSpeechModels({ preference: 'balanced', profile: phone('dotprod'), languages, candidates: without });
+      if (p.kind !== 'selected' || next.kind !== 'selected') throw new Error('expected picks');
+      expect(p).toMatchObject({ basis: 'measured', roleFallback: false, overBudget: false, perLineTimings: true });
+      expect(p.errorPct ?? 99).toBeLessThan(next.errorPct ?? 0);
+      for (const installed of [NEMOTRON, SRAVAANI_10]) {
+        expect(id(rankSpeechModels({ preference: 'balanced', profile: phone('dotprod', { installedIds: [installed] }), languages }))).toBe(SRAVAANI_15);
+      }
+    }
+  });
+
+  it('v0_40 plain English is over the limit, and only the accent rule lets it serve English and Hindi', () => {
+    const m = SPEECH_MEASUREMENTS.filter((x) => x.candidateId === SRAVAANI_15);
+    expect(m.map((x) => x.runtimeBuild)).toEqual([transcribeCppProductionBuild('dotprod')]);
+    for (const x of m) {
+      expect(x.werPctByLanguage.en).toBeGreaterThan(SPEECH_POLICY.maxLanguageErrorPct);
+      expect(x.werPctByLanguage['en-IN']).toBeLessThan(SPEECH_POLICY.maxLanguageErrorPct);
+      expect(x.inventsWordsOnSilence).toBe(false);
+    }
+    const plain = SPEECH_MEASUREMENTS.map((x) => {
+      const { 'en-IN': _accent, ...rest } = x.werPctByLanguage;
+      return { ...x, werPctByLanguage: rest };
+    });
+    expect(id(rankSpeechModels({ preference: 'balanced', profile: phone('dotprod'), languages: ['en', 'hi'], measurements: plain }))).toBe(NEMOTRON);
+  });
+
+  it('v0_40 a phone model nobody measured gets it too when its memory fits', () => {
+    for (const languages of [['hi'], ['en', 'hi']]) {
+      const p = rankSpeechModels({ preference: 'balanced', profile: phone('dotprod', { chip: 'mediatek:mt6789' }), languages });
+      expect(id(p)).toBe(SRAVAANI_15);
+      expect(p.kind === 'selected' && p.basis).toBe('measured-elsewhere');
     }
   });
 });

@@ -34,7 +34,7 @@ function SourceBadge({ source, isDraft }: { source: ObjectVersionSummary["source
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[11px] leading-[16px]",
+        "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-px text-xs leading-[16px]",
         source === "restore"
           ? "border-transparent bg-accent-subtle text-accent-text"
           : "border-border text-muted-foreground",
@@ -67,8 +67,8 @@ export function NoteHistoryPanel({
       aria-label="Version history"
       className="flex h-screen w-80 shrink-0 flex-col overflow-hidden border-l bg-background"
     >
-      <header className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
-        <span className="flex items-center gap-2 text-[13px] font-medium">
+      <header className="flex items-center h-12 shrink-0 justify-between gap-2 border-b px-4">
+        <span className="flex items-center gap-2 text-base font-medium">
           <History className="size-4 text-muted-foreground" aria-hidden />
           Version history
           {list.length > 0 && <span className="font-normal text-muted-foreground">{list.length}</span>}
@@ -79,15 +79,15 @@ export function NoteHistoryPanel({
       </header>
 
       <div className="flex-1 overflow-x-hidden overflow-y-auto p-1.5">
-        {versions.isLoading && <p className="p-3 text-[12.5px] text-muted-foreground">Loading…</p>}
+        {versions.isLoading && <p className="p-3 text-base text-muted-foreground">Loading…</p>}
         {versions.isError && (
-          <p className="p-3 text-[12.5px] text-destructive">Couldn't load this note's history: {String(versions.error)}</p>
+          <p className="p-3 text-base text-destructive">Couldn't load this note's history: {String(versions.error)}</p>
         )}
         {versions.isSuccess && list.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
             <History className="size-6 text-muted-foreground" aria-hidden />
-            <p className="m-0 text-[13px] font-medium">No earlier versions yet</p>
-            <p className="m-0 text-[12.5px] leading-[1.5] text-muted-foreground">
+            <p className="m-0 text-base font-medium">No earlier versions yet</p>
+            <p className="m-0 text-sm leading-[1.5] text-muted-foreground">
               A version is kept every 5 minutes while you edit, and when you leave the note. History starts with
               this update; earlier edits can't be recovered.
             </p>
@@ -107,10 +107,10 @@ export function NoteHistoryPanel({
               )}
             >
               <span className="flex w-full items-center justify-between gap-2">
-                <span className="text-[13px] font-medium">{versionTime(v.createdAt, now)}</span>
+                <span className="text-base font-medium">{versionTime(v.createdAt, now)}</span>
                 <SourceBadge source={v.source} isDraft={v.isDraft} />
               </span>
-              <span className="flex w-full items-center justify-between gap-2 text-[12px] text-muted-foreground">
+              <span className="flex w-full items-center justify-between gap-2 text-sm text-muted-foreground">
                 <span className="min-w-0 truncate">{v.title || "Untitled"}</span>
                 <span className="shrink-0">{versionSize(v.byteLen)}</span>
               </span>
@@ -145,9 +145,9 @@ export function NoteVersionPreview({
   const v = version.data;
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
-        <span className="flex min-w-0 items-center gap-2 text-[12.5px]">
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5">
+        <span className="flex min-w-0 items-center gap-2 text-sm">
           <History className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           {v ? (
             <>
@@ -160,7 +160,7 @@ export function NoteVersionPreview({
             <span className="text-muted-foreground">Loading version…</span>
           )}
         </span>
-        <span className="flex shrink-0 gap-1.5">
+        <span className="flex shrink-0 gap-2">
           <Button variant="outline" size="sm" onClick={onBack} disabled={restoring}>
             Back to current
           </Button>
@@ -170,7 +170,7 @@ export function NoteVersionPreview({
         </span>
       </div>
       {version.isError && (
-        <p className="text-[12.5px] text-destructive">Couldn't load this version: {String(version.error)}</p>
+        <p className="text-base text-destructive">Couldn't load this version: {String(version.error)}</p>
       )}
       {v && attachments.isLoading === false && (
         <ReadOnlyDoc key={v.id} version={v} attachments={attachments.data ?? []} />

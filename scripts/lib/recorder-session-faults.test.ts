@@ -603,3 +603,65 @@ describe("v0_37 fix round 1: should-fix 1–7", () => {
     expect(store.has(path)).toBe(true);
   });
 });
+
+describe("v0_40 one interrupted recording at a time, and no new one beside it", () => {
+  const refused = "Resume, finish or discard the interrupted recording first.";
+
+  test("v0_40 a new recording is refused while one waits, and nothing changes", async () => {
+    const first = await recordAndDie();
+    await S.settleRecorder(closed);
+    const before = new Map(store);
+    native.tokens = [];
+    await expect(S.beginRecording(null, freshId(), true)).rejects.toThrow(refused);
+    expect(native.tokens).toEqual([]);
+    expect(store).toEqual(before);
+    expect(S.listInterrupted().map((c) => c.id)).toEqual([first.session.id]);
+  });
+
+  test("v0_40 also one found only at that tap: it gets its card instead of a second recording", async () => {
+    const first = await recordAndDie(); // killed; no settle has run since
+    await expect(S.beginRecording(null, freshId(), true)).rejects.toThrow(refused);
+    expect(state().active).toBeNull();
+    expect(S.listInterrupted().map((c) => c.id)).toEqual([first.session.id]);
+    expect(store.has(`${FILES}/${first.stem}.wav`)).toBe(true);
+  });
+
+  test("v0_40 Resume, Finish and Discard each open the way again", async () => {
+    const resumed = await recordAndDie();
+    await S.settleRecorder(closed);
+    expect((await S.beginRecording(resumed.session.id, freshId(), true))!.session.id).toBe(resumed.session.id);
+
+    store.clear();
+    const finished = await recordAndDie();
+    await S.settleRecorder(closed);
+    await S.startFinishInterrupted(finished.session.id);
+    // Being saved: decided already.
+    await deliver(finished.session.id);
+    expect(await S.beginRecording(null, freshId(), true)).not.toBeNull();
+
+    store.clear();
+    const discarded = await recordAndDie();
+    await S.settleRecorder(closed);
+    await S.discardInterrupted(discarded.session.id, async () => false);
+    expect(await S.beginRecording(null, freshId(), true)).not.toBeNull();
+  });
+
+  test("v0_40 several left by an older version come one after another, oldest first", async () => {
+    put(`${FILES}/${crypto.randomUUID()}.wav`, wav(1400), 9_000);
+    put(`${FILES}/${crypto.randomUUID()}.wav`, wav(1200), 5_000);
+    const { cards } = await S.settleRecorder(closed);
+    expect(cards.map((c) => c.durationMs)).toEqual([1200, 1400]);
+    await S.discardInterrupted(cards[0]!.id, async () => false);
+    await expect(S.beginRecording(null, freshId(), true)).rejects.toThrow(refused);
+    await S.discardInterrupted(cards[1]!.id, async () => false);
+    expect(await S.beginRecording(null, freshId(), true)).not.toBeNull();
+  });
+
+  test("v0_40 the Stream shows one card, and the mic says why it starts nothing", () => {
+    const bar = readFileSync(join(import.meta.dir, "../../apps/mobile/src/components/stream/InputBar.tsx"), "utf8");
+    expect(bar).toContain("recorder.interrupted.slice(0, 1).map(");
+    const mic = bar.slice(bar.indexOf("if (micWaits) {"), bar.indexOf(".then(() => recorder.start())"));
+    expect(mic).toContain("showToast(INTERRUPTED_FIRST_TOAST);");
+    expect(mic).toContain("return;");
+  });
+});

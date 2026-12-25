@@ -87,7 +87,7 @@ export default function TextPromptDialog({
             aria-invalid={error ? true : undefined}
           />
           {error && (
-            <p role="alert" className="text-[12px] text-destructive">
+            <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
           )}

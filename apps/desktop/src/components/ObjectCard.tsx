@@ -115,7 +115,7 @@ export default function ObjectCard({
         {(o.primaryCollectionId ? o.boxPlaced : o.pinned) && (
           <Pin size={11} style={{ flexShrink: 0, color: "var(--accent-text)" }} />
         )}
-        <TypeIcon type={o.type} size={13} /> {objectTypeLabel(o.type)}
+        <TypeIcon type={o.type} size={14} /> {objectTypeLabel(o.type)}
         {/* v0.16.1: voice memos only — formatDuration is null for every
             other type, so the meta row is unchanged elsewhere. */}
         {formatDuration(o.durationMs) && <span>· {formatDuration(o.durationMs)}</span>}

@@ -20,7 +20,7 @@ export default function TrashCanvasChildren({ objectId }: { objectId: string }) 
   const children = childrenQ.data ?? [];
 
   return (
-    <div style={{ paddingLeft: 28 }}>
+    <div style={{ paddingLeft: "2.375rem" }}>
       <button
         onClick={(e) => {
           e.stopPropagation();
@@ -29,23 +29,23 @@ export default function TrashCanvasChildren({ objectId }: { objectId: string }) 
         style={{
           display: "inline-flex",
           alignItems: "center",
-          gap: 4,
+          gap: "0.25rem",
           border: "none",
           background: "none",
-          padding: "2px 0 6px",
+          padding: "0.125rem 0 0.5rem",
           cursor: "pointer",
-          fontSize: 11,
+          fontSize: "var(--text-sm)",
           color: "var(--muted-foreground)",
         }}
       >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
         {open
           ? `Hide contents${childrenQ.isFetching ? "…" : ` (${children.length})`}`
           : "Show what went with it"}
       </button>
 
       {open && !childrenQ.isFetching && children.length === 0 && (
-        <div style={{ fontSize: 11, color: "var(--muted-foreground)", paddingBottom: 6 }}>
+        <div style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)", paddingBottom: "0.5rem" }}>
           This canvas was empty.
         </div>
       )}
@@ -57,13 +57,13 @@ export default function TrashCanvasChildren({ objectId }: { objectId: string }) 
             style={{
               display: "flex",
               alignItems: "center",
-              gap: 6,
-              padding: "3px 0",
-              fontSize: 12,
+              gap: "0.5rem",
+              padding: "0.25rem 0",
+              fontSize: "var(--text-sm)",
               color: "var(--muted-foreground)",
             }}
           >
-            <TypeIcon type={c.type} size={12} />
+            <TypeIcon type={c.type} size={16} />
             <span
               style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
             >

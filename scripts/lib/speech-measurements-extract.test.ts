@@ -15,6 +15,7 @@ import {
   SPEECH_CANDIDATES,
   SPEECH_MEASUREMENTS,
   TRANSCRIBE_CPP_LAB_BUILD,
+  transcribeCppProductionBuild,
   WHISPER_RN_BUILD,
   type SpeechMeasurement,
 } from "../../packages/shared/src/speech-setup";
@@ -44,6 +45,8 @@ interface Clip {
   /** Lab-11 on: the hint mode the clip ran with, and the exact hint string sent (null = none). */
   languageHint?: string;
   hintSent?: string | null;
+  /** 2026-12-23 on, transcribe.cpp: how many pieces the clip was cut into (1 = whole). */
+  pieces?: number;
 }
 interface Run {
   file: string;
@@ -56,7 +59,7 @@ interface Row {
   runtimeBuild: string;
   /** Production transcribe.cpp rows: the language-hint mode, also part of the key (2026-12-10). */
   languageHint?: string;
-  scored: Run & { meta: string; metaSha256: string; chip: string; ramGb: number };
+  scored: Run & { meta: string; metaSha256: string; chip: string; ramGb: number; maxWholeSeconds?: number; maxPieceSeconds?: number };
   speedRuns: Run[];
   /** A larger clip set, for word error only (2026-12-23: Hindi and Indian-accented English). */
   accuracy?: Run & { metaSha256: string; chip: string; ramGb: number; modelSha256: string; fixtures: { split: string; sha256: string } };
@@ -67,6 +70,8 @@ interface Extract {
   rules: { fullWindowMinSeconds: number };
   scorer: { sha256: string };
   rows: Row[];
+  /** Production rows from before the app cut memos into pieces: history, ranked by nothing. */
+  supersededRows?: Row[];
   /** Measured models with no catalog candidate, recorded by the same rules and read by nothing
    *  that ranks. Empty since SraVaani 1.0 was hosted and catalogued (2026-12-09). */
   uncataloguedRows: (Row & { labModelId: string; derived: { werPctByLanguage: Record<string, number>; silenceWords: number } })[];
@@ -234,6 +239,62 @@ describe("v0_37 SPEECH_MEASUREMENTS match the checked-in lab extract", () => {
       expect(r.scored.clips.reduce((a, c) => a + (c.silenceWords ?? 0), 0)).toBe(0);
     }
     expect(new Set(rows.map((r) => r.runtimeBuild)).size).toBe(2);
+  });
+
+  // v0.40: the two models that compete for Hindi, on the same larger clip set.
+  test("v0_40 Nemotron and SraVaani 1.5 have an accuracy run on the dotprod build, over the same clips", () => {
+    const rows = shippedRows.filter((r) => r.accuracy);
+    expect(rows.map((r) => r.candidateId).sort()).toEqual(["tc-nemotron-3.5-asr-streaming-0.6b-q8_0", "tc-sravaani-1.5-q8_0"]);
+    expect(rows.every((r) => r.runtimeBuild === transcribeCppProductionBuild("dotprod"))).toBe(true);
+    const names = (r: Row) => (r.accuracy?.clips ?? []).map((c) => c.clip).sort();
+    for (const r of rows) {
+      const a = r.accuracy;
+      if (!a) throw new Error("no accuracy run");
+      expect(names(r)).toEqual(names(rows[0] as Row));
+      expect(a.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(a.metaSha256).toMatch(/^[0-9a-f]{64}$/);
+      expect({ chip: a.chip, ramGb: a.ramGb }).toEqual({ chip: r.scored.chip, ramGb: r.scored.ramGb });
+      // Every clip ran to its end on the build the row names, and only word error is read from it.
+      expect(a.clips.every((c) => timed(c) && c.runtimeBuild === r.runtimeBuild)).toBe(true);
+      expect(a.clips.filter((c) => c.group === "hi")).toHaveLength(105);
+      expect(a.clips.filter((c) => c.group === "en-IN")).toHaveLength(100);
+      expect(new Set(a.clips.map((c) => c.group)).size).toBe(2);
+      const m = SPEECH_MEASUREMENTS.find((x) => key(x) === key(r));
+      expect(m?.source).toContain(a.file.split("/").slice(-2).join("/").replace(".json", ""));
+      expect(Object.keys(m?.werPctByLanguage ?? {})).toEqual(expect.arrayContaining(["en", "en-IN", "hi"]));
+    }
+  });
+
+  test("v0_40 the SraVaani 1.5 row was measured on the pinned file", () => {
+    const pinned = SPEECH_CANDIDATES.find((c) => c.id === "tc-sravaani-1.5-q8_0")?.artifact.sha256;
+    const measured = shippedRows.filter((r) => r.candidateId === "tc-sravaani-1.5-q8_0").map((r) => r.accuracy?.modelSha256);
+    expect(measured).toEqual([pinned]);
+  });
+
+  test("v0_40 the rows of 2026-12-24 were cut where the app cuts, and the Nemotron row they replace ranks nothing", () => {
+    const app = readFileSync(join(ROOT, "apps/mobile/src/ai/memoPieces.ts"), "utf8");
+    const constant = (name: string) => Number(new RegExp(`export const ${name} = (\\d+);`).exec(app)?.[1]);
+    const [whole, piece] = [constant("MAX_WHOLE_SECS"), constant("MAX_PIECE_SECS")];
+    // Other lengths are another path: measure again, then change the rows.
+    const cut = shippedRows.filter((r) => r.accuracy);
+    expect(cut).toHaveLength(2);
+    for (const r of cut) {
+      for (const run of runsOf(r)) {
+        for (const c of run.clips) expect((c.pieces ?? 0) > 1).toBe((c.audioSeconds ?? 0) > whole);
+      }
+      expect([r.scored.maxWholeSeconds, r.scored.maxPieceSeconds]).toEqual([whole, piece]);
+      expect(SPEECH_MEASUREMENTS.find((m) => key(m) === key(r))?.decode).toContain(`a clip over ${whole} s in pieces of at most ${piece} s`);
+    }
+    // The other production rows are lab-10's, on whole clips, and do not claim otherwise.
+    const whole10 = shippedRows.filter((r) => isTranscribeCppProductionBuild(r.runtimeBuild) && !r.accuracy);
+    expect(whole10).toHaveLength(3);
+    for (const r of whole10) expect(SPEECH_MEASUREMENTS.find((m) => key(m) === key(r))?.decode).not.toContain("in pieces");
+    const older = extract.supersededRows ?? [];
+    expect(older.map(key)).toEqual([`tc-nemotron-3.5-asr-streaming-0.6b-q8_0 @ ${transcribeCppProductionBuild("dotprod")} # hint=none`]);
+    for (const r of older) {
+      expect(SPEECH_MEASUREMENTS.some((m) => m.source.includes(r.scored.file))).toBe(false);
+      expect(r.scored.clips.some((c) => c.pieces !== undefined)).toBe(false);
+    }
   });
 
   test("v0_37 the build rule: production transcribe.cpp builds are accepted, overrides and foreign builds are not", () => {

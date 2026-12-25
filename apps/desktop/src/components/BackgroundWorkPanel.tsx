@@ -55,9 +55,9 @@ export function BackgroundWorkPanel() {
   };
 
   return (
-    <aside className="w-[280px] shrink-0 overflow-y-auto border-l border-border px-4 pt-[31px] pb-4">
-      <h3 className="m-0 mb-1 text-[13px] font-medium">Background work</h3>
-      <p className="m-0 mb-4 text-[12px] leading-[1.5] text-muted-foreground">
+    <aside className="w-70 shrink-0 overflow-y-auto border-l border-border px-4 pt-8 pb-6">
+      <h3 className="m-0 mb-1.5 text-lg font-semibold">Background work</h3>
+      <p className="m-0 mb-4 text-sm leading-[1.5] text-muted-foreground">
         Embeddings, titles and captions Tesseract is working through. Insights can only
         suggest from what has finished.
       </p>

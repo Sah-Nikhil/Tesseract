@@ -59,7 +59,7 @@ function Zone({
 }) {
   return (
     <section>
-      <h4 className={cn("m-0 flex items-center gap-1.5 text-[12.5px] font-medium", tone)}>
+      <h4 className={cn("m-0 flex items-center gap-2 text-base font-medium", tone)}>
         {icon}
         <span>{title}</span>
         <span className="ml-auto tabular-nums text-muted-foreground">{count}</span>
@@ -80,7 +80,7 @@ function Line({
   muted?: boolean;
 }) {
   return (
-    <li className="flex items-baseline gap-3 text-[12.5px]">
+    <li className="flex items-baseline gap-3 text-base">
       <span className={cn("min-w-0 flex-1 truncate", muted && "text-muted-foreground")}>
         {label}
       </span>
@@ -106,19 +106,19 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
         {nothingActive ? (
           // Not "Nothing queued" — that was the old empty state and it read as though
           // the feature were switched off. This says the work is finished.
-          <p className="m-0 text-[13px] text-muted-foreground">
+          <p className="m-0 text-base text-muted-foreground">
             Everything is up to date. New work appears here as it is queued.
           </p>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-5">
             {!!running.length && (
               <Zone
-                icon={<Loader2 size={13} className="animate-spin" />}
+                icon={<Loader2 size={16} className="animate-spin" />}
                 title="Running"
                 count={sum("running")}
                 tone="text-accent-text"
               >
-                <ul className="m-0 mt-1.5 list-none space-y-1 p-0">
+                <ul className="m-0 mt-2 list-none space-y-1.5 p-0">
                   {running.map((r) => (
                     <Line key={r.jobType} label={jobLabel(r.jobType)} count={r.count} />
                   ))}
@@ -127,8 +127,8 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
             )}
 
             {!!waiting.length && (
-              <Zone icon={<Clock size={13} />} title="Waiting" count={sum("pending")}>
-                <ul className="m-0 mt-1.5 list-none space-y-1 p-0">
+              <Zone icon={<Clock size={16} />} title="Waiting" count={sum("pending")}>
+                <ul className="m-0 mt-2 list-none space-y-1.5 p-0">
                   {waiting.map((r) => (
                     <Line key={r.jobType} label={jobLabel(r.jobType)} count={r.count} muted />
                   ))}
@@ -141,18 +141,18 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
                 described in two places, once as a bare count and once with its reason. */}
             {(!!failed.length || failedCount > 0) && (
               <Zone
-                icon={<AlertTriangle size={13} />}
+                icon={<AlertTriangle size={16} />}
                 title="Failed"
                 count={failedCount || failed.length}
                 tone="text-warn"
               >
-                <p className="m-0 mt-1 text-[12px] leading-[1.45] text-muted-foreground">
+                <p className="m-0 mt-1.5 text-sm leading-[1.45] text-pretty text-muted-foreground">
                   These gave up after repeated attempts. Tesseract retries them once
                   automatically the next time it starts.
                 </p>
-                <ul className="m-0 mt-2 list-none space-y-2 p-0">
+                <ul className="m-0 mt-3 list-none space-y-3 p-0">
                   {failed.map((j) => (
-                    <li key={j.id} className="text-[12.5px]">
+                    <li key={j.id} className="text-base">
                       <div className="flex items-baseline gap-2">
                         <span className="min-w-0 flex-1 truncate font-medium">
                           {jobLabel(j.jobType)}
@@ -162,7 +162,7 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
                             drains failed" is the question this answers. Date-only
                             would have quietly dropped that. */}
                         {j.lastFailedAt && (
-                          <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
+                          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                             {new Date(j.lastFailedAt).toLocaleString(undefined, {
                               month: "short",
                               day: "numeric",
@@ -178,13 +178,13 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
                           panel — the Object's name, the one thing that says *which*
                           image failed, was the part that gave way. */}
                       {j.objectTitle && (
-                        <div className="truncate text-[12px] text-muted-foreground">
+                        <div className="truncate text-sm text-muted-foreground">
                           {j.objectTitle}
                         </div>
                       )}
                       {/* A pre-v0.20.5 failure genuinely has no recorded reason. Say
                           that rather than inventing one. */}
-                      <p className="m-0 mt-0.5 text-[12px] leading-[1.45] break-words text-warn first-letter:uppercase">
+                      <p className="m-0 mt-0.5 text-sm leading-[1.45] break-words text-warn first-letter:uppercase">
                         {j.lastError ??
                           "Reason not recorded — this job failed before Tesseract kept them."}
                       </p>
@@ -196,7 +196,7 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
                   size="sm"
                   onClick={onRetry}
                   disabled={retrying}
-                  className="mt-2.5"
+                  className="mt-3"
                 >
                   <RefreshCw /> {retrying ? "Retrying…" : "Retry failed jobs"}
                 </Button>
@@ -206,16 +206,16 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
         )}
 
         {!!done.length && (
-          <div className="mt-4 border-t border-border pt-3.5">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] font-medium">
-              <CheckCircle2 size={13} /> Completed
+          <div className="mt-5 border-t border-border pt-4">
+            <div className="mb-2 flex items-center gap-2 text-base font-medium">
+              <CheckCircle2 size={16} /> Completed
               <span className="ml-auto font-normal tabular-nums text-muted-foreground">{sum("done")}</span>
             </div>
-            <ul className="m-0 list-none space-y-1 p-0">
+            <ul className="m-0 list-none space-y-1.5 p-0">
               {done.map((r) => (
                 <li
                   key={r.jobType}
-                  className="flex items-baseline gap-3 text-[12.5px] text-muted-foreground"
+                  className="flex items-baseline gap-3 text-base text-muted-foreground"
                 >
                   <span className="min-w-0 flex-1 truncate">{jobLabel(r.jobType)}</span>
                   <span className="shrink-0 tabular-nums">{r.count}</span>

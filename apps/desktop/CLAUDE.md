@@ -38,11 +38,31 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 
 ## Components and styling
 
-- **Type, weight and radius have one home each** (v0.34). `text-sm` is 13px through `@theme` in
-  `styles/global.css`. Weights are by role: `font-medium` and `font-semibold`, or
+- **Type, weight and radius have one home each** (v0.34). The text sizes are rem steps in `@theme` in
+  `styles/global.css` (v0.40), and every screen uses them: `text-*`, or `var(--text-*)` in plain CSS
+  and inline styles. A pixel size fails `scripts/lib/desktop-text-scale.test.ts`. The same role gets the
+  same step on every screen: page title `text-xl`; the title of a group, panel, dialog or open Object
+  `text-lg`; a row, card or Object title, body text, choices and "Loading…"/empty messages `text-base`;
+  secondary lines, buttons, menus, fields, toolbars, tooltips and toasts `text-sm`; badges, counts,
+  chips, keys, progress captions and rail captions `text-xs`. Weights are by role: `font-medium` and `font-semibold`, or
   `var(--font-weight-medium)` in plain CSS and inline styles, never a number. They differ per
   theme on purpose, because light text on a dark ground reads a step heavier. Radius: 6px controls
   and rows, 8px cards and menus, 10px floating toolbars, 12px panels and dialogs.
+- **One spacing rhythm, the same at every width** (v0.40, after T3 Code's own). Padding, margins and
+  gaps are rem steps; pixels fail `scripts/lib/desktop-spacing.test.ts`. By role:
+  - Page `px-6 pt-7 pb-12`; header bar 3rem high. Setting row `px-4 py-3`, name to hint `mt-1`, text to
+    control `gap-6`; group title `mb-3`, group to group `mb-8`.
+  - List row `px-2.5 py-2 gap-2.5`, title to second line `mt-0.5`; section label `mb-2`, section to
+    section `mb-6`. Nav and tree rows 2rem high, `px-2.5 gap-2`, 4px apart in Settings, 2px in the tree.
+  - Card `p-4`, cards `mb-4`; buttons side by side `gap-2`; dialog `p-6 gap-5`; chip `px-2`.
+  - An icon is 16px beside 13–15px text and 14px beside 12px text. Canvas cards are the exception: 14px,
+    because Rust reserves their height.
+- **In a narrow window something steps aside; the spacing never shrinks** (v0.40). `useNarrow`
+  (`lib/useNarrow.ts`) measures the element, not the window: Notes' list, the Folders tree and Insights'
+  Background work panel leave while a side panel is open, a canvas toolbar drops "Add", then its words
+  (`ToolbarButton` keeps them as name and tooltip), the status pills keep their icon. A new toolbar
+  button uses `ToolbarButton`. Check a new screen at 800x600 with the Inspector open
+  (`narrow.spec.ts`).
 - **One selected state, `accent-subtle`; one segmented control**, `segmentedGroup` and
   `segmentedItem` from `lib/utils.ts`, on a `ToggleGroup` with `spacing={0.5}`. **One solid
   `primary` per decision** (a view's main action, or one per Insights card), with `outline` for
@@ -61,8 +81,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   converted files an inline `style` should only hold computed values.
 - **Hover and active/selected styles must be separate `cn()` branches**, never layered —
   Tailwind sorts `hover:` last and silently flips which one wins.
-- **An inline `fontSize` becomes `text-[Npx]`, never `text-xs`/`text-sm`** — those carry a
-  line-height the app doesn't otherwise set.
+- **A `text-*` step sets a line height too; `var(--text-*)` sets only the size.** Where the height is
+  measured (Canvas cards, Search's 124px cards), set the line height in px beside it.
 - **Tooltips: write `title=`.** `components/TooltipLayer.tsx` (mounted once in `main.tsx`)
   draws every one in the app's style (v0.30.9, ADR-0047); nothing needs wrapping. It lifts the
   title only while the mouse rests on the element, so `getByTitle` fails on that one element
@@ -184,7 +204,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   make them match.
 - **A card's height is a Rust constant, `nominal_card_h`.** Rust can't see the CSS, so if you
   change a card's markup (`object-card.css`, `canvas-card.css`, `BookmarkCard.tsx`), update
-  that constant too, or boxes clip their cards with every test still green.
+  that constant too, or boxes clip their cards with every Rust test still green (`board.spec.ts`
+  fills four cards and compares, v0.40).
 - **Right-click on a box** opens `components/BoxContextMenu.tsx`: Rename, Tidy up now, Lock
   arrangement. Delete and Merge live in Folders on purpose. A locked box (`layout_locked`,
   ADR-0038) is not arranged automatically, but "Tidy up now" still works on it.

@@ -330,7 +330,14 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
     // of ours, so a kill from here on leaves a record of its files, pid and token. Fix round 1
     // (review B5): a failed write throws here and nothing starts; a resumed recording stays
     // on its card.
-    const begun = await beginRecording(resumeId, makeClientId(), nativeKnownClosed())
+    let begun: Awaited<ReturnType<typeof beginRecording>>
+    try {
+      begun = await beginRecording(resumeId, makeClientId(), nativeKnownClosed())
+    } catch (e) {
+      // v0.40: refused because one is waiting, perhaps one it only just found: show its card.
+      refreshInterrupted()
+      throw e
+    }
     if (!begun) {
       refreshInterrupted()
       fail('That recording is no longer there.')

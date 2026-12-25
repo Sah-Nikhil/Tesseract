@@ -94,12 +94,12 @@ export function RetagDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           </DialogDescription>
         </DialogHeader>
 
-        <RadioGroup value={kind} onValueChange={(v) => setKind(v as Kind)} aria-label="What to re-tag" className="gap-2.5 py-1">
-          <label className="flex h-8 items-center gap-2.5 text-[13px]">
+        <RadioGroup value={kind} onValueChange={(v) => setKind(v as Kind)} aria-label="What to re-tag" className="gap-2">
+          <label className="flex h-8 items-center gap-2.5 text-base">
             <RadioGroupItem value="everything" aria-label="Everything" />
             Everything
           </label>
-          <label className="flex h-8 items-center gap-2.5 text-[13px]">
+          <label className="flex h-8 items-center gap-2.5 text-base">
             <RadioGroupItem value="createdWithinDays" aria-label="Created in the last N days" />
             Created in the last
             <Input
@@ -109,11 +109,11 @@ export function RetagDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               onChange={(e) => setDays(e.target.value)}
               onFocus={() => setKind("createdWithinDays")}
               aria-label="Days"
-              className="h-7 w-16 text-[13px]"
+              className="h-7 w-16"
             />
             days
           </label>
-          <label className="flex h-8 items-center gap-2.5 text-[13px]">
+          <label className="flex h-8 items-center gap-2.5 text-base">
             <RadioGroupItem value="lastChanged" aria-label="The last N changed" />
             The last
             <Input
@@ -123,11 +123,11 @@ export function RetagDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               onChange={(e) => setCount(e.target.value)}
               onFocus={() => setKind("lastChanged")}
               aria-label="How many"
-              className="h-7 w-16 text-[13px]"
+              className="h-7 w-16"
             />
             changed
           </label>
-          <label className="flex h-8 items-center gap-2.5 text-[13px]">
+          <label className="flex h-8 items-center gap-2.5 text-base">
             <RadioGroupItem value="collection" aria-label="One Collection" />
             One Collection
             <Select
@@ -152,7 +152,7 @@ export function RetagDialog({ open, onOpenChange }: { open: boolean; onOpenChang
         </RadioGroup>
 
         <DialogFooter className="items-center sm:justify-between">
-          <span className="text-[12px] text-muted-foreground tabular-nums" aria-live="polite" data-testid="retag-estimate">
+          <span className="text-sm text-muted-foreground tabular-nums" aria-live="polite" data-testid="retag-estimate">
             {line}
           </span>
           <div className="flex gap-2">

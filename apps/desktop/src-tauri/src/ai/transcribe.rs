@@ -41,6 +41,8 @@ pub struct MemoDecode {
 /// One transcription slot.
 pub struct Transcriber {
     server: LlamaServer,
+    /// The model's file name, for [`start_error`].
+    model_name: String,
     client: reqwest::Client,
     /// What decodes Hindi instead of Whisper ([`crate::ai::hindi_engine`]); `None` until its model
     /// is downloaded. Set by [`Transcriber::use_hindi_engine`].
@@ -104,9 +106,20 @@ pub fn whisper_args(model_path: &std::path::Path) -> Vec<String> {
     ]
 }
 
+/// v0.40: why whisper-server did not start. Its model's own file name goes through Windows' code page
+/// too, so a file put there by hand under a name in another script is never found; the way out is said
+/// then. The app's own downloads have plain names.
+fn start_error(model_name: &str, error: String) -> String {
+    if model_name.is_ascii() {
+        return error;
+    }
+    format!("Whisper can't read the letters in its model's file name, \"{model_name}\". Rename the file using only English letters and numbers, then try again. ({error})")
+}
+
 impl Transcriber {
     pub fn new(server_bin: PathBuf, model_path: PathBuf) -> Self {
         Self {
+            model_name: model_path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
             server: LlamaServer::with_probe(
                 server_bin,
                 whisper_args(&model_path),
@@ -303,7 +316,7 @@ impl Transcriber {
         if pcm.samples.is_empty() {
             return Err("the recording decoded to no audio".to_string());
         }
-        let base = self.server.endpoint().await?;
+        let base = self.server.endpoint().await.map_err(|e| start_error(&self.model_name, e))?;
         self.server.touch().await;
 
         let wav = crate::ai::audio::to_wav_16bit_mono(pcm);
@@ -716,6 +729,13 @@ mod tests {
             joined.contains("-mc 0"),
             "max-context must be 0 or long memos degenerate: {joined}"
         );
+    }
+
+    #[test]
+    fn v0_40_a_model_file_named_in_another_script_says_what_to_do() {
+        let e = start_error("मॉडल.bin", "exit code: 3".into());
+        assert!(e.contains("Rename the file") && e.contains("मॉडल.bin") && e.contains("exit code: 3"), "{e}");
+        assert_eq!(start_error("ggml-large-v3-turbo-q5_0.bin", "exit code: 3".into()), "exit code: 3");
     }
 
     /// v0.31.33 (ADR-0054, amended 2026-10-12): the transcript request is the one from

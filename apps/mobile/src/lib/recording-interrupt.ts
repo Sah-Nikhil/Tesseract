@@ -507,6 +507,10 @@ export function interruptedLabel(durationMs: number): string {
   return `Recording interrupted at ${formatDuration(durationMs) ?? '0:00'}`;
 }
 
+/** v0.40 (user, 2026-12-24): one interrupted recording at a time, and no new one beside it. Said when
+ *  the mic is tapped while one waits. */
+export const INTERRUPTED_FIRST_TOAST = 'Resume, finish or discard the interrupted recording first.';
+
 /** The toast when the X on a resumed recording dropped only the new part. */
 export const RESUMED_PART_DISCARDED_TOAST = 'Discarded the new part. The earlier recording is still below.';
 

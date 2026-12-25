@@ -5,9 +5,10 @@
 // a refresh may have replaced the suggestion between the render and the tap.
 
 import type { ApplyOutcome } from './applyPlan';
-import { declineSpeedOffer } from './setupState';
+import type { SetupOffer } from './modelOffer';
+import { declineModelOffer, declineSpeedOffer } from './setupState';
 import type { SetupStore } from './setupStore';
-import { declineFor, offerTarget, sameOffer, type SpeedOffer, type SpeedOfferTarget } from './speedTuning';
+import { declineFor, offerTarget, sameOffer, type SpeedOfferTarget } from './speedTuning';
 
 export type AcceptOutcome = 'applied' | 'changed' | 'gone' | 'failed' | 'busy';
 
@@ -24,7 +25,7 @@ export interface AcceptDeps {
  * shows the new suggestion or none. `failed` (the device check or a write threw): the suggestion
  * is worked out again, so the card comes back if it still holds and the user can retry.
  */
-export async function acceptOffer(rendered: SpeedOffer, deps: AcceptDeps): Promise<AcceptOutcome> {
+export async function acceptOffer(rendered: SetupOffer, deps: AcceptDeps): Promise<AcceptOutcome> {
   const target = offerTarget(rendered);
   if (sameOffer(deps.store.runtime().speedOffer, rendered)) deps.store.patchRuntime({ speedOffer: null });
   const outcome = await deps.apply(target);
@@ -48,23 +49,28 @@ export async function acceptOffer(rendered: SpeedOffer, deps: AcceptDeps): Promi
  * arrive, so recording a stale card would hide the newer one. Returns whether it was recorded.
  */
 export function keepOffer(
-  rendered: SpeedOffer,
+  rendered: SetupOffer,
   store: Pick<SetupStore, 'runtime' | 'patchRuntime' | 'update'>,
   now: number,
 ): boolean {
   if (!sameOffer(store.runtime().speedOffer, rendered)) return false;
   store.patchRuntime({ speedOffer: null });
-  store.update((s) => declineSpeedOffer(s, declineFor(rendered, now)));
+  store.update((s) =>
+    rendered.kind === 'speed'
+      ? declineSpeedOffer(s, declineFor(rendered, now))
+      : declineModelOffer(s, { candidateId: rendered.candidateId, appliedAt: rendered.appliedAt, declinedAt: now }),
+  );
   return true;
 }
 
-/** The toast after a Switch tap, or null when the screen itself shows the result. */
-export function acceptToast(outcome: AcceptOutcome): string | null {
+/** The toast after a Switch tap, or null when the screen itself shows the result. Only a speed
+ *  suggestion comes from the memos. */
+export function acceptToast(outcome: AcceptOutcome, kind: SetupOffer['kind'] = 'speed'): string | null {
   switch (outcome) {
     case 'changed':
-      return 'Your latest memos changed the suggestion. Check it and tap again.';
+      return `${kind === 'speed' ? 'Your latest memos changed the suggestion.' : 'The suggestion has changed.'} Check it and tap again.`;
     case 'gone':
-      return 'Your latest memos no longer suggest a change.';
+      return kind === 'speed' ? 'Your latest memos no longer suggest a change.' : 'That suggestion no longer applies.';
     case 'failed':
       return 'The switch could not start. The suggestion is checked again; tap it to retry.';
     case 'busy':

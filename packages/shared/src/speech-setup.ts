@@ -422,8 +422,8 @@ export const PARAKEET_TDT_V3_Q8_0_WRN: SpeechCandidate = {
 
 /**
  * Nemotron 3.5 ASR streaming 0.6B Q8_0 on transcribe.cpp, from T3 Code's catalog (Handy's GGUF,
- * pinned in the lab as `tc:nemotron-3.5-asr-streaming-0.6b-q8_0`). The only measured pair under
- * the error cap in both English and Hindi with clean silence. The phone build ships the
+ * pinned in the lab as `tc:nemotron-3.5-asr-streaming-0.6b-q8_0`). The English + Hindi pick until
+ * SraVaani 1.5, and still that on the armv8 build. The phone build ships the
  * production transcribe.cpp module since plan step 4. Its first rows were measured on the lab-only
  * module (`TRANSCRIBE_CPP_LAB_BUILD`); since 2026-12-09 (lab-10) each production CPU variant has
  * its own row, and a phone counts only the row of the variant it loads (any other build is
@@ -456,9 +456,8 @@ export const NEMOTRON_35_STREAMING_Q8_0_TC: SpeechCandidate = {
  * SraVaani 1.0 Q8_0 on transcribe.cpp (v0.37, hosted 2026-12-09): ARTPARK-IISc's FastConformer TDT
  * for Indian languages (MIT), converted to transcribe.cpp's GGUF and hosted by us at
  * `V3SPER/sravaani-1.0-gguf`, pinned to one commit; size and hash are that commit's LFS pointer
- * and the lab's `tc:sravaani-1.0-q8_0` file. **The repo is private until the copyright line on its
- * card is settled** (WHATS_LEFT.md): until then the anonymous download gets 401 and setup's
- * download-failure path applies (the job retries and says why; nothing else changes).
+ * and the lab's `tc:sravaani-1.0-q8_0` file. Superseded by SraVaani 1.5, and kept for phones that
+ * have it and for the armv8 build, where 1.5 is not measured yet.
  *
  * Languages are the card's (Hindi, English and other Indian languages), of those setup offers.
  * English is a capability only: its measured error (29.7% on FLEURS) is over the 20% cap, so the
@@ -649,6 +648,8 @@ const LAB_RECORD = 'docs/research/voice-transcription/PHONE_LAB_2026_12.md#2-res
  *  `scripts/lib/speech-measurements-extract.test.ts` recomputes the rows from it. */
 const LAB_EXTRACT = 'docs/research/voice-transcription/phone-lab-2026-12-rows.json';
 const LAB10_RECORD = 'docs/research/voice-transcription/PHONE_LAB_2026_12.md#production-build-lab-10-2026-12-09';
+const LAB_2026_12_23_RECORD = 'docs/research/voice-transcription/PHONE_LAB_2026_12.md#sravaani-15-against-nemotron-2026-12-24';
+const LAB_SAMPLES_2026_12_23 = `${LAB_SAMPLES}; word error in Hindi and Indian-accented English: 105 FLEURS Hindi and 100 CMU ARCTIC clips`;
 /**
  * The decode a production transcribe.cpp row ran, including its language-hint mode, so the label
  * says which hint the figures belong to (the row's `languageHint` is what the ranker checks).
@@ -664,6 +665,7 @@ const TCPP_PRODUCTION_DECODE = (variant: TranscribeCppCpuVariant, hint: Transcri
     : hint === 'native'
       ? "transcribe languageHint=native: language=<clip language in the GGUF's general.languages spelling>"
       : 'transcribe languageHint=none: no language') +
+  (lab10 ? '' : '; a clip over 30 s in pieces of at most 20 s') +
   '; word-grouped lines; CPU';
 const WRN_WHISPER_DECODE =
   'runWhisper: language=<clip language> translate=false temperature=0 greedy audioCtx=audioCtxFor(wavSeconds) ' +
@@ -674,24 +676,25 @@ const WRN_WHISPER_DECODE =
  * one Nothing Phone (3a) Pro, scored by `tmp/ai-setup-benchmark/score.py`; the inputs are
  * checked in as `LAB_EXTRACT`, and its `rules` are the exact derivation:
  *
- * - **Word error** per language: speech WER for the FLEURS `en` and `hi` groups only (the
- *   Hinglish `hi-mixed` group is scored against Devanagari references, which is not what
- *   `mixedHiEnWerPct` means, so that stays null). Hindi is counted in Latin letters, as the app
+ * - **Word error** per language: speech WER for the FLEURS `en` and `hi` groups, and `en-IN` (CMU
+ *   ARCTIC, Indian speakers) where a row has the larger clip set of 2026-12-24, which then gives its
+ *   Hindi too. The Hinglish `hi-mixed` group is left out (it is scored against Devanagari
+ *   references, which is not what `mixedHiEnWerPct` means, so that stays null). Hindi is counted in Latin letters, as the app
  *   shows it, since v0.40: in Devanagari a model that writes an English word in Latin letters is
- *   marked wrong for it. No pick changed with it.
+ *   marked wrong for it.
  * - **Silence**: any word invented on the seven non-speech clips (after the app's own `isSpeech`
  *   filter) sets `inventsWordsOnSilence`. Whisper large-v3-turbo wrote "Thank you." on both
  *   digital silences.
  * - **Speed** on the cohort self-tuning measures (full window, at least 15 s of audio): per run,
  *   compute ÷ audio over the speech clips of 15 s or more, per language group and pooled; then
- *   the median over runs — the three cool speed-session runs for the finalists (Parakeet,
- *   Nemotron, turbo), the scored run alone for the others. Load: per run the median over the
+ *   the median over runs — three for the finalists (Parakeet, turbo, both SraVaanis, Nemotron's
+ *   lab-10 row), the scored run alone for the others. Load: per run the median over the
  *   clips that ran, then the median over runs.
  * - **Peak**: the scored run's highest VmHWM.
  * - **passes**: no role floor beyond the error cap and the silence rule has been set yet (plan,
  *   "Ranking rules"), so both roles are true for a run that completed every clip of its
  *   languages without an error, a hang or a too-slow skip — all five lab rows did, and so did
- *   every lab-10 run of the production transcribe.cpp module (no partial decode either).
+ *   every run of the production transcribe.cpp module (no partial decode either).
  */
 export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
   {
@@ -790,33 +793,39 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
       `${LAB_EXTRACT}: scored runs/results-1796609839137.json (2026-12-07); speed runs-speed/results-1796522750660, ` +
       '-1796581914174, -1796588005145 (2026-12-06)',
   },
-  // The production transcribe.cpp module (lab-10 APK, 2026-12-09), one row per CPU variant: a
-  // phone counts only the row of the variant it loads. Three rounds of dotprod → armv8 → i8mm;
-  // round 1 is each variant's scored run, all three are its speed runs. Every run finished all
-  // 34 clips with no error and no partial decode, and every clip names this exact build. The
-  // i8mm build was removed from the app on 2026-12-10 (slower than dotprod, same transcripts), so
-  // its rows stay in the extract as history and are not listed here.
+  // The production transcribe.cpp module, one row per CPU variant: a phone counts only the row of the
+  // variant it loads. Nemotron and SraVaani 1.5 were measured side by side on the dotprod build on
+  // 2026-12-23 and 24 (a lab APK of the app's own sources; the engine libraries have lab-10's machine
+  // code and differ only in the build folder's name, which is compiled in as text). Clips over 30 s ran
+  // in pieces, as memos do since v0.40. Round 1 is the scored run and every round a speed run: three
+  // for SraVaani 1.5, one for Nemotron. Hindi and `en-IN` error come from one larger set (105 and 100
+  // clips), the same for both: nine Hindi clips are too few to rank close models. Nemotron's dotprod
+  // row of 2026-12-09, on whole clips, is the extract's `supersededRows`.
   {
     candidateId: 'tc-nemotron-3.5-asr-streaming-0.6b-q8_0',
     ...LAB_PHONE_3A_PRO,
     runtime: 'transcribe.cpp',
     runtimeBuild: transcribeCppProductionBuild('dotprod'),
-    decode: TCPP_PRODUCTION_DECODE('dotprod', 'none', true),
+    decode: TCPP_PRODUCTION_DECODE('dotprod', 'none'),
     languageHint: 'none',
-    samples: LAB_SAMPLES,
-    coldLoadMs: 334,
-    computeRtfFull: 0.237,
-    computeRtfFullByLanguage: { en: 0.228, hi: 0.252 },
-    peakRssBytes: 1_761_472_512,
-    werPctByLanguage: { en: 19.2, hi: 8.4 },
+    samples: LAB_SAMPLES_2026_12_23,
+    coldLoadMs: 330,
+    computeRtfFull: 0.221,
+    computeRtfFullByLanguage: { en: 0.2, hi: 0.245 },
+    peakRssBytes: 1_710_174_208,
+    werPctByLanguage: { en: 19.5, 'en-IN': 11.1, hi: 10.8 },
     inventsWordsOnSilence: false,
     mixedHiEnWerPct: null,
     passes: { draft: true, final: true },
-    record: LAB10_RECORD,
+    record: LAB_2026_12_23_RECORD,
     source:
-      `${LAB_EXTRACT}: scored runs-speed-tcpp10/dotprod-1/results-1796768612361.json (2026-12-09); speed that run, ` +
-      'dotprod-2/results-1796770628811, dotprod-3/results-1796773737791 (2026-12-09)',
+      `${LAB_EXTRACT}: scored and speed runs-2026-12-23/nemotron-dotprod-1/results-1798092068642.json; ` +
+      'Hindi and en-IN error nemotron-dotprod-accuracy/results-1798092446321.json (2026-12-23 and 24)',
   },
+  // The armv8 build has not been measured again: SraVaani 1.5 has no row there, so a phone that loads
+  // it is offered what it was before. This is lab-10's row (2026-12-09): every clip ran whole, and Hindi
+  // is from the nine short-set clips. The i8mm build was removed from the app on 2026-12-10 (slower
+  // than dotprod, same transcripts), so its rows stay in the extract as history.
   {
     candidateId: 'tc-nemotron-3.5-asr-streaming-0.6b-q8_0',
     ...LAB_PHONE_3A_PRO,
@@ -838,9 +847,9 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
       `${LAB_EXTRACT}: scored runs-speed-tcpp10/armv8-1/results-1796768922459.json (2026-12-09); speed that run, ` +
       'armv8-2/results-1796771797742, armv8-3/results-1796774289386 (2026-12-09)',
   },
-  // SraVaani 1.0 Q8_0 on the same production module, the same lab-10 sessions (round 1 scored,
-  // rounds 1–3 speed). Recorded since 2026-12-09 in the extract's `uncataloguedRows`; moved here
-  // when the GGUF was hosted. English differs by one word between variants (29.7 / 29.4): the
+  // SraVaani 1.0 Q8_0 on the same production module, from lab-10 (2026-12-09; round 1 scored, rounds
+  // 1–3 speed), when every clip ran whole. Not measured again: SraVaani 1.5 supersedes it on dotprod,
+  // and on armv8 it is still the Hindi pick. English differs by one word between variants (29.7 / 29.4): the
   // transcripts are not bit-identical across CPU builds.
   {
     candidateId: 'tc-sravaani-1.0-q8_0',
@@ -883,6 +892,28 @@ export const SPEECH_MEASUREMENTS: readonly SpeechMeasurement[] = [
     source:
       `${LAB_EXTRACT}: scored runs-speed-tcpp10/armv8-1/results-1796769329295.json (2026-12-09); speed that run, ` +
       'armv8-2/results-1796772252724, armv8-3/results-1796774742721 (2026-12-09)',
+  },
+  {
+    candidateId: 'tc-sravaani-1.5-q8_0',
+    ...LAB_PHONE_3A_PRO,
+    runtime: 'transcribe.cpp',
+    runtimeBuild: transcribeCppProductionBuild('dotprod'),
+    decode: TCPP_PRODUCTION_DECODE('dotprod', 'none'),
+    languageHint: 'none',
+    samples: LAB_SAMPLES_2026_12_23,
+    coldLoadMs: 272,
+    computeRtfFull: 0.147,
+    computeRtfFullByLanguage: { en: 0.15, hi: 0.146 },
+    peakRssBytes: 1_476_300_800,
+    werPctByLanguage: { en: 30, 'en-IN': 6.2, hi: 8.2 },
+    inventsWordsOnSilence: false,
+    mixedHiEnWerPct: null,
+    passes: { draft: true, final: true },
+    record: LAB_2026_12_23_RECORD,
+    source:
+      `${LAB_EXTRACT}: scored and speed runs-2026-12-23/sravaani15-dotprod-1/results-1798017324750.json; ` +
+      'speed also sravaani15-dotprod-2/results-1798017670483, sravaani15-dotprod-3/results-1798065143684; ' +
+      'Hindi and en-IN error sravaani15-dotprod-accuracy/results-1798090555500.json (2026-12-23 and 24)',
   },
 ];
 
@@ -971,14 +1002,36 @@ export function languageErrorPct(
   lang: string,
   chosen: readonly string[],
 ): number | null {
+  return languageError(runs, lang, chosen)?.pct ?? null;
+}
+
+/** `languageErrorPct` with the key it came from: `en-IN`, or `en` for a model never measured on it. */
+function languageError(
+  runs: readonly Pick<SpeechMeasurement, 'werPctByLanguage'>[],
+  lang: string,
+  chosen: readonly string[],
+): { key: string; pct: number } | null {
   for (const key of speechErrorKeys(lang, chosen)) {
     const errors = runs.flatMap((m) => {
       const e = m.werPctByLanguage[key];
       return typeof e === 'number' && Number.isFinite(e) ? [e] : [];
     });
-    if (errors.length > 0) return Math.max(...errors);
+    if (errors.length > 0) return { key, pct: Math.max(...errors) };
   }
   return null;
+}
+
+/** What a `werPctByLanguage` key measured, for a sentence: "Hindi", "Indian English". */
+export function speechErrorKeyName(key: string): string {
+  return key === 'en-IN' ? 'Indian English' : speechLanguageName(key);
+}
+
+/** The one error a model is ranked on for a language set (`geometricMeanErrorPct` of
+ *  `languageErrorPct`), or null while any chosen language is unmeasured. */
+function meanErrorPct(runs: readonly SpeechMeasurement[], languages: readonly string[], policy: SpeechPolicy): number | null {
+  const errors = languages.map((lang) => languageErrorPct(runs, lang, languages));
+  if (errors.some((e) => e === null)) return null;
+  return geometricMeanErrorPct(errors as number[], policy.errorFloorPct);
 }
 
 /** `xs` without the older releases of a model that is itself in `xs` (`supersedes`). */
@@ -1337,6 +1390,30 @@ export function rankSpeechModels(input: RankInput): SpeechPick {
   return rankDetailed(input).pick;
 }
 
+/**
+ * What `rankSpeechModels` counts as one model's word error on this phone's builds: per chosen
+ * language with the key it was measured under, and the mean it compares (`SpeechPick.errorPct`). Null
+ * when the model has no counted run in one of the languages. For comparing the model in use with a
+ * pick: two figures under different keys come from different recordings and don't compare.
+ */
+export function speechModelError(
+  candidateId: string,
+  input: Pick<RankInput, 'profile' | 'languages' | 'candidates' | 'measurements' | 'policy'>,
+): { meanPct: number; byLanguage: Readonly<Record<string, { key: string; pct: number }>> } | null {
+  const { profile, candidates = SPEECH_CANDIDATES, measurements = SPEECH_MEASUREMENTS, policy = SPEECH_POLICY } = input;
+  const languages = parseSpeechLanguages(input.languages ?? DEFAULT_SPEECH_LANGUAGES);
+  const runs = countedRuns(measurements, candidates, profile.runtimes).filter((m) => m.candidateId === candidateId);
+  const meanPct = meanErrorPct(runs, languages, policy);
+  if (meanPct === null) return null;
+  const byLanguage = Object.fromEntries(
+    languages.flatMap((lang) => {
+      const e = languageError(runs, lang, languages);
+      return e ? [[lang, e] as const] : [];
+    }),
+  );
+  return { meanPct, byLanguage };
+}
+
 /** `rankSpeechModels`, plus the ids that took part in role assignment (measured on this
  *  class, passing, fitting memory, every language measured) — empty when it never got there. */
 function rankDetailed(input: RankInput): { pick: SpeechPick; rankedIds: readonly string[] } {
@@ -1366,11 +1443,7 @@ function rankDetailed(input: RankInput): { pick: SpeechPick; rankedIds: readonly
   const runsOf = (id: string): SpeechMeasurement[] => runs.filter((m) => m.candidateId === id);
   const languageError = (id: string, lang: string): number | null => languageErrorPct(runsOf(id), lang, languages);
   /** Geometric-mean error across the chosen languages; null while any of them is unmeasured. */
-  const meanError = (id: string): number | null => {
-    const errors = languages.map((lang) => languageError(id, lang));
-    if (errors.some((e) => e === null)) return null;
-    return geometricMeanErrorPct(errors as number[], policy.errorFloorPct);
-  };
+  const meanError = (id: string): number | null => meanErrorPct(runsOf(id), languages, policy);
 
   const valid = runs.filter(passesAllRoles);
 

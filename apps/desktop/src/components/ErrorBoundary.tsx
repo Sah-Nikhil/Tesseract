@@ -36,8 +36,8 @@ export default class ErrorBoundary extends Component<
         className="flex h-screen flex-col items-center justify-center gap-3 bg-background p-8 text-center text-foreground"
       >
         <TriangleAlert className="size-6 text-destructive" />
-        <h2 className="text-[15px] font-semibold">Something went wrong on this screen</h2>
-        <p className="max-w-[560px] font-mono text-[12px] break-words text-muted-foreground">
+        <h2 className="text-lg font-semibold">Something went wrong on this screen</h2>
+        <p className="max-w-[560px] font-mono text-sm break-words text-muted-foreground">
           {error.message || String(error)}
         </p>
         <div className="flex gap-2">

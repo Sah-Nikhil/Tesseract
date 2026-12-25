@@ -111,17 +111,17 @@ export default function PairingApprovalDialog() {
         </DialogHeader>
 
         {request && (
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-base">
             <dt className="text-muted-foreground">Device</dt>
             <dd className="m-0 font-medium">{request.deviceName}</dd>
             <dt className="text-muted-foreground">Platform</dt>
             <dd className="m-0">{request.platform}</dd>
             <dt className="text-muted-foreground">From</dt>
-            <dd className="m-0 font-mono text-xs">{request.remoteAddr}</dd>
+            <dd className="m-0 font-mono text-sm">{request.remoteAddr}</dd>
           </dl>
         )}
 
-        <p className="m-0 text-[12.5px] leading-[1.55] text-muted-foreground">
+        <p className="m-0 text-sm leading-[1.55] text-muted-foreground">
           If you weren&apos;t expecting this, decline. Whoever sent it can see your pairing
           code, which means they can see your screen.
         </p>

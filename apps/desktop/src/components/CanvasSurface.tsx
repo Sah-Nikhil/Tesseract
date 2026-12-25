@@ -18,6 +18,8 @@ import {
   type Rect,
 } from "../lib/canvasView";
 import CanvasZoomPill, { type ZoomInfo } from "./CanvasZoomPill";
+import { useNarrow } from "../lib/useNarrow";
+import { ToolbarNarrowContext } from "./ToolbarButton";
 import "./canvas-surface.css";
 
 /**
@@ -135,6 +137,13 @@ export interface CanvasSurfaceProps {
    */
   fitMinZoom?: number;
 }
+
+/** v0.40: canvas widths, in px, below which something steps aside. The Inbox toolbar is the
+ *  longest: 699px, 725 while it says "Syncing…", 37 less without its "Add" label. The two
+ *  status pills need the last one beside the zoom pill. */
+const TOOLBAR_LABEL_MIN = 752;
+const TOOLBAR_WORDS_MIN = 704;
+const PILL_WORDS_MIN = 576;
 
 const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(function CanvasSurface(
   {
@@ -639,17 +648,21 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     };
   };
 
+  const toolbarSnug = useNarrow(containerRef, TOOLBAR_LABEL_MIN);
+  const toolbarNarrow = useNarrow(containerRef, TOOLBAR_WORDS_MIN);
+  const pillsNarrow = useNarrow(containerRef, PILL_WORDS_MIN);
+
   return (
     <div
       ref={containerRef}
-      className={"board" + (panning ? " panning" : "")}
+      className={"board" + (panning ? " panning" : "") + (toolbarSnug ? " board-snug" : "") + (toolbarNarrow ? " board-narrow" : "") + (pillsNarrow ? " board-pills-narrow" : "")}
       style={{ flex: 1, minWidth: 0 }}
       onPointerDown={startPan}
       onContextMenu={onSurfaceContextMenu}
     >
       {toolbar && (
         <div className="board-toolbar" onPointerDown={(e) => e.stopPropagation()}>
-          {toolbar}
+          <ToolbarNarrowContext.Provider value={toolbarNarrow}>{toolbar}</ToolbarNarrowContext.Provider>
         </div>
       )}
 

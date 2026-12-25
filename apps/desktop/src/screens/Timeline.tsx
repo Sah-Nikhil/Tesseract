@@ -73,9 +73,7 @@ function Row({
   return (
     <div
       onClick={selecting ? onTick : onOpen}
-      style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 8px", borderRadius: 6, cursor: "pointer", marginInline: -8 }}
-      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--accent)")}
-      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+      className="-mx-2.5 flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-accent"
     >
       {/* Only while choosing what to re-tag: always on, every row read as a ticked-off
           checklist. Its own click must not reach the row, which would tick it twice. */}
@@ -90,13 +88,13 @@ function Row({
         />
       )}
       <span style={{ color: "var(--muted-foreground)", display: "inline-flex" }}>
-        <TypeIcon type={o.type} size={15} />
+        <TypeIcon type={o.type} size={16} />
       </span>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13.5, lineHeight: "19px", fontWeight: "var(--font-weight-medium)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <div style={{ fontSize: "var(--text-base)", lineHeight: "var(--text-base--line-height)", fontWeight: "var(--font-weight-medium)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {title}
         </div>
-        <div style={{ fontSize: 12.5, lineHeight: "18px", color: "var(--muted-foreground)" }}>
+        <div className="mt-0.5 text-sm text-muted-foreground">
           {rowWhen(o.createdAt, bucket)} · {objectTypeLabel(o.type)}
         </div>
       </div>
@@ -165,8 +163,8 @@ export default function Timeline({
   }, [items, now]);
 
   return (
-    <div style={{ height: "100vh", overflowY: "auto", padding: "28px 40px" }}>
-      <div style={{ maxWidth: 800, margin: "0 auto" }}>
+    <div className="h-screen overflow-y-auto px-6 pt-7 pb-12">
+      <div className="mx-auto max-w-200">
         {/* Same size and weight as Settings' PageHeader and Insights' title — the
             three were 20px semibold, 18px regular and 18px regular. */}
         <div className="mb-4 flex items-center gap-3">
@@ -183,7 +181,7 @@ export default function Timeline({
                   if (await retagObjects(retagIds, { confirm: true })) setSelecting(false);
                 }}
               >
-                <Tags className="size-3.5" /> Re-tag {retagIds.length}{" "}
+                <Tags /> Re-tag {retagIds.length}{" "}
                 {retagIds.length === 1 ? "result" : "results"}
               </Button>
             </>
@@ -198,17 +196,17 @@ export default function Timeline({
                 setSelecting(true);
               }}
             >
-              <Tags className="size-3.5" /> Re-tag…
+              <Tags /> Re-tag…
             </Button>
           )}
         </div>
         <FilterBar value={filter} onChange={(f) => { setFilter(f); setPages(1); }} />
 
-        <div style={{ marginTop: 20 }}>
-          {buckets.length === 0 && <p style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</p>}
+        <div className="mt-6">
+          {buckets.length === 0 && <p style={{ color: "var(--muted-foreground)", fontSize: "var(--text-base)" }}>Nothing here.</p>}
           {buckets.map((b) => (
-            <div key={b.label} style={{ marginBottom: 22 }}>
-              <div className="section-label" style={{ marginBottom: 6 }}>
+            <div key={b.label} className="mb-6">
+              <div className="section-label mb-2">
                 {b.label}
               </div>
               {b.items.map((o) => (
@@ -227,9 +225,9 @@ export default function Timeline({
         </div>
 
         {items.length >= PAGE_SIZE * pages && (
-          <button onClick={() => setPages((p) => p + 1)} style={{ marginTop: 8 }}>
+          <Button variant="outline" size="sm" onClick={() => setPages((p) => p + 1)}>
             Load more
-          </button>
+          </Button>
         )}
       </div>
     </div>

@@ -87,8 +87,8 @@ export function AiSetupRow({ status, disabled }: { status: AiSetupStatus; disabl
       hint={setupHint(status) ?? undefined}
       control={
         complete ? (
-          <span className="inline-flex items-center gap-1 text-xs text-success">
-            <Check size={13} /> Installed
+          <span className="inline-flex items-center gap-1 text-sm text-success">
+            <Check size={16} /> Installed
           </span>
         ) : running ? (
           <Button
@@ -112,7 +112,7 @@ export function AiSetupRow({ status, disabled }: { status: AiSetupStatus; disabl
         )
       }
     >
-      {running && <Progress value={pct ?? 0} className="mt-2.5" aria-label="AI setup progress" />}
+      {running && <Progress value={pct ?? 0} className="mt-3" aria-label="AI setup progress" />}
     </SettingRow>
   );
 }
@@ -195,7 +195,7 @@ export function AiSetupOffer({ onOpenSettings }: { onOpenSettings: () => void })
           </DialogDescription>
         </DialogHeader>
         {short && (
-          <p className="m-0 text-[13px] text-destructive">
+          <p className="m-0 text-base text-destructive">
             Needs {fmtBytes(status.neededBytes)} free in the model folder; {fmtBytes(status.freeBytes ?? 0)}{" "}
             available. Free some space or choose another folder in Settings → AI models.
           </p>

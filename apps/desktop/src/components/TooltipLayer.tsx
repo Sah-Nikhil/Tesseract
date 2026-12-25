@@ -188,7 +188,7 @@ export default function TooltipLayer() {
       ref={bubbleRef}
       role="tooltip"
       hidden
-      className="app-tooltip pointer-events-none fixed z-[100] max-w-[280px] animate-in rounded-md bg-foreground px-3 py-1.5 text-[12px] leading-snug text-balance whitespace-pre-line text-background fade-in-0 zoom-in-95 data-[side=bottom]:origin-top data-[side=left]:origin-right data-[side=right]:origin-left data-[side=top]:origin-bottom motion-reduce:animate-none"
+      className="app-tooltip pointer-events-none fixed z-[100] max-w-[280px] animate-in rounded-md bg-foreground px-3 py-1.5 text-sm leading-snug text-balance whitespace-pre-line text-background fade-in-0 zoom-in-95 data-[side=bottom]:origin-top data-[side=left]:origin-right data-[side=right]:origin-left data-[side=top]:origin-bottom motion-reduce:animate-none"
     >
       <span ref={textRef} />
       <span ref={arrowRef} aria-hidden className="absolute size-2.5 rotate-45 rounded-[2px] bg-foreground" />

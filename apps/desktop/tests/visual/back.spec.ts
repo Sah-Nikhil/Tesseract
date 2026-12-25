@@ -82,3 +82,20 @@ test("v0_31_24 the Folders rail still opens on the root", async ({ page }) => {
   await rail(page, "Folders");
   await expect(page.getByText("Recent", { exact: false }).first()).toBeVisible();
 });
+
+/** v0.40: an open Collection, tag or Unfiled has a Back in its header, to the start page. */
+test("v0_40 Back in the Folders header returns to the start page", async ({ page }) => {
+  await open(page);
+  await rail(page, "Folders");
+  const header = page.locator(".folders-content-header");
+  const back = header.getByRole("button", { name: "Back", exact: true });
+  await expect(header.getByText("Quick Open")).toBeVisible();
+  await expect(back).toHaveCount(0);
+
+  await page.getByText("Research", { exact: true }).first().click();
+  await expect(header.getByText("Research", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "../../screenshots/desktop/folders-header-back.png" });
+  await back.click();
+  await expect(header.getByText("Quick Open")).toBeVisible();
+  await expect(back).toHaveCount(0);
+});

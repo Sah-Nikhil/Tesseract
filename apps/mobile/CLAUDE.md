@@ -338,6 +338,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   threshold (`partialAcceptAfter`) is the desktop's Vault-level setting, cached and written back
   by `lib/partial-accept-store.ts` (the generic `lib/synced-setting.ts`, the mode's rules) on
   every `/health` probe; the desktop runs the clock.
+- **One interrupted recording at a time** (v0.40, user 2026-12-24): `beginRecording` refuses a new recording
+  while one waits (`INTERRUPTED_FIRST_TOAST`), the mic dims and says why, and the Stream shows one card,
+  oldest first. Resume, Finish or Discard opens the way again.
 - **A recording cut off by the app's end waits on the Stream; in doubt, keep the audio**
   (v0.37, ADR-0058 2026-12-12 + fix round 1; replaces the 2026-12-08 auto-rescue, which looked
   for `recording_<ms>_<uuid>.wav` and never found anything: audio-studio names each file
@@ -470,10 +473,13 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
     `speechErrorKeys`), else on plain `en`. SraVaani 1.5 is over the 20 % limit on American readers
     and well under it on Indian ones.
   - **Hindi word error is counted in Latin letters**, as the app shows it. In Devanagari a model
-    that writes "television" in Latin was marked wrong for it, and Nemotron came out ahead.
+    that writes "television" in Latin is marked wrong for it, and Nemotron comes out ahead: this
+    rule decides the Hindi pick (8.2 % against 10.8 %, `PHONE_LAB_2026_12.md` § 2026-12-24).
   - **`supersedes`:** an older release stays in the catalog, so SraVaani 1.0 still resolves and runs
     where it is installed, but takes no role where the newer one qualifies.
-  Existing setups keep their model. Apply, or the speed suggestion when it appears, offers 1.5.
+  Only the dotprod build has SraVaani 1.5's row (2026-12-24). On armv8 the picks are the old ones until
+  the larger clip set is run there for both models; `v0_40` tests pin that, so change them with the row.
+  Existing setups keep their model until the user applies setup or takes a suggestion (next bullets).
   The file is `packages/shared/ai-setup/sravaani-1.5.json`, which the desktop downloads too: change
   the pin only there. The extract test fails on a file whose weights were not measured.
 - **Wait is ranked on the cohort self-tuning measures**: lab speech clips of 15 s or more
@@ -565,6 +571,17 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   records the memo's capture `languages` (`TranscribeDetail.languages`; absent = `['en']`), and
   speeds are learned only from memos of the chosen language set. The log's read merges early
   records (`ai/timingStore.ts`) instead of racing them.
+- **Setup never names a model to the user** (v0.40, `statusView.ts`): "voice model", "Update", "Keep current". The
+  names are in the licences and the log.
+- **A better model is offered, never installed** (v0.40, `ai/setup/modelOffer.ts`). `evaluateOffer` fills
+  the same card and store slot: the speed suggestion first, else setup's own choice for the stored
+  slider and languages (`setupPick`, the function Apply uses), when it has a lower measured error than
+  the model in use or `supersedes` it. It needs no memos. A phone model nobody
+  measured gets it too, for what setup would choose there. A
+  "Keep" is added to `modelOffersDeclined` (still version 1) and silences that model on both kinds of card until
+  setup is applied again. The card claims fewer wrong words only for
+  languages both models were measured on with the same recordings (the same `werPctByLanguage` key), says
+  "newer" when it replaces the model without a lead, and stays away from Hindi speakers who read Devanagari.
 - **An existing setup changes only while no memo is transcribing** (v0.37, ADR-0058
   2026-12-10, `ai/setup/changeGate.ts`): slider, languages, Apply and Switch are disabled with
   the live count (`useSpeechChangeGate`) and `runApply` returns `queue-busy`. What counts is

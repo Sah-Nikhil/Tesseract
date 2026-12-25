@@ -160,18 +160,20 @@ export default function FirstRun() {
       <main
         style={{
           display: "flex",
-          alignItems: "center",
+          // `safe`: a window shorter than the card scrolls instead of losing its top.
+          alignItems: "safe center",
           justifyContent: "center",
           height: "100vh",
-          padding: 16,
+          overflowY: "auto",
+          padding: "1rem",
         }}
       >
         <div className="w-full max-w-[468px] rounded-xl border bg-card p-7">
           <TesseractMark size={40} className="mb-5 text-accent-text" />
           <h1 className="m-0 text-xl font-semibold">Welcome to Tesseract</h1>
-          <p className="mt-2 mb-6 text-[13.5px] leading-[1.55] text-muted-foreground">
-            Choose a folder for your Vault. It will hold <code className="text-[12.5px]">tesseract.db</code> and an{" "}
-            <code className="text-[12.5px]">attachments/</code> folder, one copyable directory you can back up.
+          <p className="mt-2 mb-6 text-base leading-[1.55] text-pretty text-muted-foreground">
+            Choose a folder for your Vault. It will hold <code className="text-sm">tesseract.db</code> and an{" "}
+            <code className="text-sm">attachments/</code> folder, one copyable directory you can back up.
           </p>
           <div className="flex gap-2">
             <Button onClick={() => void pickVaultFolder()}>
@@ -182,10 +184,10 @@ export default function FirstRun() {
             </Button>
           </div>
           {supportsCloseToTray && (
-            <label className="mt-7 flex items-start justify-between gap-4 border-t pt-5 text-[13.5px]">
+            <label className="mt-6 flex items-start justify-between gap-6 border-t pt-6 text-base">
               <span>
                 Keep Tesseract always running
-                <span className="mt-0.5 block text-[13px] leading-5 text-muted-foreground">
+                <span className="mt-1 block text-sm text-muted-foreground">
                   Starts when you log in and stays in the system tray when you close the
                   window, so your phone can sync any time. You can change each part later
                   in Settings.
@@ -199,7 +201,7 @@ export default function FirstRun() {
             </label>
           )}
           {autostartError && (
-            <p className="mt-2 mb-0 text-[13px] text-destructive">
+            <p className="mt-2 mb-0 text-base text-destructive">
               Couldn&apos;t set Tesseract to start when you log in: {autostartError}. Turn
               the switch off to continue without it.
             </p>
@@ -210,13 +212,13 @@ export default function FirstRun() {
                 problem they don't know they have (the same reasoning as the tray
                 switch above). It is a statement of what the app already does, not a
                 control: phone sync is off, and its encrypted path is the default. */}
-            <h2 className="mt-5 mb-1.5 border-t pt-5 text-[13px] font-medium">About phone sync</h2>
-          <p className="m-0 text-[13px] leading-5 text-muted-foreground">
+            <h2 className="mt-6 mb-2 border-t pt-6 text-base font-medium">About phone sync</h2>
+          <p className="m-0 text-sm text-muted-foreground">
             Phone sync is off until you turn it on in Settings. When you do, Tesseract
             reaches your phone over <span className="text-foreground">Tailscale</span>,
             which is encrypted.
           </p>
-          <p className="mt-3 mb-0 rounded-lg border border-warn/35 bg-warn/8 px-3 py-2.5 text-[13px] leading-5 text-foreground/85">
+          <p className="mt-3 mb-0 rounded-lg border border-warn/35 bg-warn/8 px-3 py-2.5 text-sm text-foreground/85">
             The plain Wi-Fi fallback is <span className="text-foreground">off by default</span>:
             it sends your notes and your phone&apos;s access token unencrypted, so anyone on
             the same network can read them. Turn it on only if you need it.
@@ -229,7 +231,7 @@ export default function FirstRun() {
   if (step === "memos") {
     return (
       // Scrolls when the window is shorter than the step; the auto margin centres it otherwise.
-      <main style={{ display: "flex", height: "100vh", overflowY: "auto", padding: 16 }}>
+      <main style={{ display: "flex", height: "100vh", overflowY: "auto", padding: "1rem" }}>
         <Empty className="m-auto max-w-lg flex-none border-none md:py-6">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -241,8 +243,8 @@ export default function FirstRun() {
           <EmptyContent className="max-w-md">
             <LanguagePicker className="justify-center" chosen={languages} onChange={setLanguages} />
             <div className="mt-3 w-full text-center">
-              <h2 className="m-0 text-[15px] font-medium">How much AI should run on your voice memos?</h2>
-              <p className="mt-1 mb-0 text-[13px] leading-5 text-muted-foreground">
+              <h2 className="m-0 text-lg font-semibold">How much AI should run on your voice memos?</h2>
+              <p className="mt-1 mb-0 text-sm text-muted-foreground">
                 For now this changes memos in Hindi, or Hindi mixed with English.
               </p>
             </div>
@@ -255,12 +257,12 @@ export default function FirstRun() {
                   aria-checked={memoCleanup === o.value}
                   onClick={() => setMemoCleanup(o.value)}
                   className={cn(
-                    "w-full rounded-lg border px-3.5 py-2.5 text-left text-[13.5px]",
+                    "w-full rounded-lg border px-4 py-3 text-left text-base",
                     memoCleanup === o.value ? "border-accent-border bg-accent-subtle" : "hover:bg-secondary",
                   )}
                 >
                   <span className="font-medium">{o.label}</span>
-                  <span className="mt-0.5 block text-[13px] leading-5 text-muted-foreground">{o.hint}</span>
+                  <span className="mt-1 block text-sm text-muted-foreground">{o.hint}</span>
                 </button>
               ))}
             </div>
@@ -280,10 +282,12 @@ export default function FirstRun() {
     <main
       style={{
         display: "flex",
-        alignItems: "center",
+        // `safe`: in a window shorter than the step, it scrolls instead of losing its top.
+        alignItems: "safe center",
         justifyContent: "center",
         height: "100vh",
-        padding: 16,
+        overflowY: "auto",
+        padding: "1rem",
       }}
     >
       <Empty className="max-w-md border-none">

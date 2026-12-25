@@ -66,7 +66,7 @@ export default function InlineNoteCard({
           <>
             <div style={{ fontWeight: "var(--font-weight-medium)" }}>{summary.title}</div>
             {summary.snippet && (
-              <div style={{ color: "var(--muted-foreground)", marginTop: 4 }}>
+              <div style={{ color: "var(--muted-foreground)", marginTop: "0.25rem" }}>
                 {summary.snippet}
               </div>
             )}
