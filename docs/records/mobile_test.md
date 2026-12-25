@@ -4460,7 +4460,9 @@ A trial on your own iPhone, not a release (ADR-0011). Install it with `docs/ops/
 use a test Vault. Write down the iPhone model, its iOS version and the commit. What is known not to work:
 `docs/records/KNOWN_ISSUES.md` § "iPhone trial".
 
-**Nothing here has been checked on a real iPhone.** Use a build of commit `0e7d248` or later: before it the app was stopped at
+**First run on a real iPhone, 2026-12-25** (iPhone 15 Plus, iOS 27.2.1, commit `7897920`, local Wi-Fi): it opened, paired, sent a
+note, and recorded a memo that the desktop transcribed, as reported by its owner. Only the ticked rows are checked; photos were
+not tried. Use a build of commit `0e7d248` or later: before it the app was stopped at
 launch, had no full-text search, and left memos waiting for a speech model an iPhone can't run.
 
 **Seen on the simulator** (iPhone 18 Pro, iOS 27.3, Release build, 2026-12-25), so the rows below stay unticked: pairing over
@@ -4471,7 +4473,7 @@ opening the simulator's microphone stops any program on this Mac, a five-line on
 
 **Install and first start**
 
-- [ ] Xcode installs a Release build on the phone over the cable.
+- [x] Xcode installs a Release build on the phone over the cable.
 - [ ] The first open is refused. After Settings > General > VPN & Device Management > Trust, it opens.
 - [ ] It opens past the splash to its first screen, with the cable unplugged and Xcode closed.
 - [ ] The camera question comes when you go to scan the pairing code. After Allow, the camera picture shows.
@@ -4481,18 +4483,18 @@ opening the simulator's microphone stops any program on this Mac, a five-line on
 
 **Pairing and sync** (same Wi-Fi, "Allow sync over local Wi-Fi" on, or Tailscale on both)
 
-- [ ] Scan the QR code from the desktop's Settings → Phone sync and approve it there: the phone says it is paired.
-- [ ] A note written on the phone appears on the desktop.
+- [x] Scan the QR code from the desktop's Settings → Phone sync and approve it there: the phone says it is paired.
+- [x] A note written on the phone appears on the desktop.
 - [ ] A note written on the desktop appears on the phone.
 - [ ] An edit on each side reaches the other, and so does a deletion.
 - [ ] A photo, one taken with the camera and one from the library, reaches the desktop upright and opens there.
 
 **Voice memos** (always transcribed by the desktop on an iPhone)
 
-- [ ] The very first tap on the microphone records. This is the one thing the simulator could not show.
+- [x] The very first tap on the microphone records. This is the one thing the simulator could not show.
 
 - [ ] Record a memo of about 20 seconds: it plays back on the phone, with sound.
-- [ ] It reaches the desktop, the desktop transcribes it, and the text comes back to the phone.
+- [x] It reaches the desktop, the desktop transcribes it, and the text comes back to the phone.
 - [ ] Start a recording, lock the screen for two minutes while talking, unlock and stop: the length is right and nothing said
       while it was locked is missing.
 - [ ] A phone call or an alarm during a recording: what was recorded before it is still there.
