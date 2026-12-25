@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { runInstall } from "./updater";
+import { runInstall, updateCheckMessage } from "./updater";
 
 // v0.36 fix round 14 (review r13, P3-1): on Windows the updater plugin's `install()` ends the
 // process from inside, so the model servers must already be stopped, and nothing after
@@ -30,5 +30,13 @@ describe("v0_36 the updater's restart (fix round 14)", () => {
     const out = await runInstall(steps(log, { prepare: "ipc" })).catch((e: unknown) => String(e));
     expect(out).toContain("ipc");
     expect(log).toEqual([]);
+  });
+});
+
+describe("macos an update check that finds no file for this system", () => {
+  test("macos it says so plainly, and other failures keep their reason", () => {
+    const missing = 'None of the fallback platforms `["darwin-aarch64-app", "darwin-aarch64"]` were found in the response `platforms` object';
+    expect(updateCheckMessage(missing)).toBe("The latest release has no version for this system yet.");
+    expect(updateCheckMessage(new Error("network down"))).toBe("Update check failed: network down");
   });
 });

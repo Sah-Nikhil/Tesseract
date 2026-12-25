@@ -455,8 +455,14 @@ impl ImageEmbedder {
         if guard.is_some() {
             return Ok(());
         }
-        let session = ort::session::Session::builder()
-            .map_err(|e| e.to_string())?
+        let builder = ort::session::Session::builder().map_err(|e| e.to_string())?;
+        // macOS runs the model on the processor, where ONNX Runtime 1.24 fails to load a 16-bit
+        // model: this one fusion looks for a node an earlier pass renamed. Without it the vectors
+        // match the unoptimised model's (cosine 0.99999 on 60 pictures, 2026-12-25).
+        #[cfg(target_os = "macos")]
+        let builder = builder.with_disabled_optimizers("SimplifiedLayerNormFusion").map_err(|e| e.to_string())?;
+        let mut builder = builder;
+        let session = builder
             .commit_from_file(&self.model_path)
             .map_err(|e| e.to_string())?;
         *guard = Some(session);
@@ -535,6 +541,27 @@ mod tests {
         let d = std::env::temp_dir().join(format!("tesseract_{tag}_{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// The real model, which is too large to commit: name it in `SIGLIP2_MODEL` and run with
+    /// `-- --ignored`. On a Mac it failed to load at all until one ONNX Runtime fusion was off.
+    #[test]
+    #[ignore = "needs the downloaded image model"]
+    fn macos_the_image_model_loads_and_tells_pictures_apart() {
+        let embedder = ImageEmbedder::new(PathBuf::from(std::env::var("SIGLIP2_MODEL").expect("SIGLIP2_MODEL")));
+        let picture = |f: fn(u32, u32) -> [u8; 3]| {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_fn(256, 256, |x, y| image::Rgb(f(x, y))).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            png.into_inner()
+        };
+        let stripes = picture(|x, _| if x / 16 % 2 == 0 { [250, 20, 20] } else { [255, 255, 255] });
+        let sky = picture(|_, y| [90, 140, 255 - (y / 2) as u8]);
+        let v = embedder.embed(&[stripes.clone(), stripes, sky]).unwrap();
+        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+        let cosine = |a: &[f32], b: &[f32]| dot(a, b) / (dot(a, a).sqrt() * dot(b, b).sqrt());
+        assert_eq!(v[0].len(), 768);
+        assert!(cosine(&v[0], &v[1]) > 0.9999);
+        assert!(cosine(&v[0], &v[2]) < 0.9, "different pictures, different vectors");
     }
 
     /// The v0.28 bug, as a predicate. Both servers in one directory means their DLL

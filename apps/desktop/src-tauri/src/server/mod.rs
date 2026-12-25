@@ -60,7 +60,8 @@ pub(crate) fn desktop_name() -> Option<String> {
 
 /// Trims, and treats an empty name as no name, so the phone never shows a blank line.
 pub(crate) fn clean_desktop_name(raw: Option<String>) -> Option<String> {
-    raw.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
+    // macOS answers with its network name, "Nishants-MacBook-Air.local".
+    raw.map(|n| n.trim().trim_end_matches(".local").to_string()).filter(|n| !n.is_empty())
 }
 
 /// D4: the LAN fallback address the pairing QR and mDNS advertise.
@@ -1001,6 +1002,7 @@ mod tests {
         assert_eq!(clean_desktop_name(Some("  NIKHIL-PC \n".into())), Some("NIKHIL-PC".into()));
         assert_eq!(clean_desktop_name(Some("   ".into())), None);
         assert_eq!(clean_desktop_name(None), None);
+        assert_eq!(clean_desktop_name(Some("My-MacBook.local".into())), Some("My-MacBook".into()));
         assert!(desktop_name().is_some(), "this machine has a name, and sysinfo can read it");
     }
 

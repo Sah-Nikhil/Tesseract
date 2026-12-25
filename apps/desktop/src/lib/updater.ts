@@ -113,6 +113,16 @@ export async function checkForUpdatesOnLaunch(): Promise<void> {
   }
 }
 
+/** What a failed check says. A release published without a file for this system (the Mac's come
+ *  only from CI) is not an error the user can act on, so it gets a plain sentence. */
+export function updateCheckMessage(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  if (/fallback platforms|platform `[^`]*` was not found/.test(text)) {
+    return "The latest release has no version for this system yet.";
+  }
+  return `Update check failed: ${text}`;
+}
+
 export async function checkForUpdatesManual(): Promise<void> {
   const id = toast.loading("Checking for updates…");
   try {
@@ -124,6 +134,6 @@ export async function checkForUpdatesManual(): Promise<void> {
       toast.success("You're on the latest version", { id });
     }
   } catch (e) {
-    toast.error(`Update check failed: ${e instanceof Error ? e.message : String(e)}`, { id });
+    toast.error(updateCheckMessage(e), { id });
   }
 }
