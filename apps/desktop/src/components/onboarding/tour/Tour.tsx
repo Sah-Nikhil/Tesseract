@@ -1,17 +1,18 @@
 import type { ComponentType, KeyboardEvent } from "react";
-import { Inbox, Mic, Search, type LucideIcon } from "lucide-react";
+import { Inbox, Mic, Search, Waypoints, type LucideIcon } from "lucide-react";
 import { cn } from "../../../lib/utils";
 import { CaptureScene } from "./CaptureScene";
+import { GraphDemo } from "./GraphDemo";
 import { SearchScene } from "./SearchScene";
 import { VoiceScene } from "./VoiceScene";
 import "../onboarding.css";
 
 type Scene = ComponentType<{ noteShortcut?: string }>;
-/** The Graph's part joins these when v0.42 is under this branch. */
 export const TOUR_PARTS: readonly { name: string; icon: LucideIcon; Scene: Scene }[] = [
   { name: "Capture", icon: Inbox, Scene: CaptureScene },
   { name: "Voice memos", icon: Mic, Scene: VoiceScene },
   { name: "Search", icon: Search, Scene: SearchScene },
+  { name: "Graph", icon: Waypoints, Scene: GraphDemo },
 ];
 
 /** See how it works: the parts on the left, the open one's demo on the right. */

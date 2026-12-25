@@ -6919,7 +6919,8 @@ the Graph (v0.42) was under it.
 - [x] **Fixes from the review** (GPT-6.2 Sol, 14 findings, all fixed): the folder is read again just before setup, a folder
       that is slow or can't be read holds Continue and says so, no download when the languages weren't saved, starting at
       login follows the switch both ways, and `vault_status` no longer says yes when the config could not be written.
-- [ ] **Board or Map** ("How do you like to work?") and the tour's **Graph** part: they need v0.42 under this branch.
+- [x] **Board or Map** ("How do you like to work?") and the tour's **Graph** part (v0.43.1, once v0.42 was under it). The answer goes
+      through `choose_vault`, because the app opens on the setting as soon as the Vault exists. The tour draws the app's own Graph.
 - [ ] Work `user_test.md` § v0.43: seen in the browser mock only.
 
-**Suite (2026-12-25):** cargo 1054, bun 1419, browser 402, jest not run (no phone change).
+**Suite (2026-12-25):** cargo 1065, bun 1487, browser 453 (with v0.42 and v0.43.1), jest not run (no phone change).

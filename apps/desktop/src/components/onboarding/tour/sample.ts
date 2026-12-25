@@ -1,4 +1,6 @@
+import type { ComponentProps } from "react";
 import type { CanvasObject, MemoCleanup, ObjectType } from "@tesseract/shared";
+import type GraphCanvas from "../../../graph/GraphCanvas";
 
 /**
  * The invented Vault that first run and the tour show. One story (a trip) runs through every demo.
@@ -94,3 +96,57 @@ export function splitMatches(text: string, query: string): string[] {
 
 /** Heights of the sample recording's bars, 0 to 1. */
 export const WAVE = Array.from({ length: 54 }, (_, i) => 0.18 + 0.82 * Math.abs(Math.sin(i * 0.9) * Math.cos(i * 0.37 + 1)));
+
+/** The sample as the Graph draws it: the trip's memo in the middle of its Collection, and a life around it. */
+const GRAPH_COLLECTIONS: [name: string, labels: string[]][] = [
+  ["Goa trip", [MEMO_TITLE, NEW_NOTE, "What to pack for the coast in the rains", "Night train timings", "Books to finish before the trip", "Map of the south beaches", "Ferry to the island", "Who is paying for what", "Fish place Ravi likes"]],
+  ["Recipes", ["Six recipes for leftover rice", "Nani's dal", "Bread, second try", "Green chutney", "Things to do with too many lemons", "Cold coffee", "Sunday stew", "Knife sharpening"]],
+  ["Home", [SHELF, "Paint for the balcony", "Plumber's number", "Which bulb goes where", "Plants that like shade", "Curtain sizes", "Fix the bike"]],
+  ["Reading list", ["The one on birds", "Notes on walking", "Essays to reread", "A short history of maps", "How rivers move", "Letters from the hills", "Three poems", "The clockmaker", "Why cities smell"]],
+  ["Side project", ["Name ideas", "First sketch of the screen", "What people asked for", "Things I got wrong", "Colour tests", "A talk on small tools", "Pricing thoughts", "Launch list"]],
+  ["Guitar", ["Chords for the rainy song", "Practice plan", "Slow blues riff", "String brands", "Fingerstyle lesson", "Song for Asha"]],
+];
+const LOOSE = ["Loose thought", "Photo from Tuesday", "Phone number", "Quote", "To look up"];
+/** Collection and place in it, at both ends. */
+const LINKS: [from: string, to: string][] = [
+  ["0-0", "0-1"], ["0-0", "0-3"], ["0-0", "0-2"], ["0-0", "0-8"], ["0-4", "3-0"], ["0-5", "3-3"], ["0-8", "1-3"],
+  ["5-0", "0-2"], ["5-5", "3-6"], ["4-1", "2-0"], ["4-5", "4-3"], ["1-1", "1-6"], ["2-4", "1-4"], ["3-1", "3-4"],
+];
+const inGraph = (id: string, label: string, collection: string | null): SampleGraph["objects"][number] => ({
+  id,
+  type: "note",
+  label,
+  canvasId: "inbox",
+  primaryCollectionId: collection,
+  hostedCanvasId: null,
+});
+export type SampleGraph = ComponentProps<typeof GraphCanvas>["graph"];
+export const GRAPH: SampleGraph = {
+  inboxId: "inbox",
+  objects: [
+    ...GRAPH_COLLECTIONS.flatMap(([, labels], c) => labels.map((label, i) => inGraph(`${c}-${i}`, label, `c${c}`))),
+    ...Array.from({ length: 26 }, (_, i) => inGraph(`x-${i}`, LOOSE[i % LOOSE.length], null)),
+  ],
+  collections: GRAPH_COLLECTIONS.map(([name], c) => ({ id: `c${c}`, name })),
+  relationships: LINKS.map(([fromObjectId, toObjectId], i) => ({
+    id: `r${i}`,
+    fromObjectId,
+    toObjectId,
+    type: "mentions",
+    origin: "manual_wikilink",
+    createdAt: 0,
+  })),
+};
+export const GRAPH_MEMO = "object:0-0";
+
+/** What the Graph's caption says about a point: its name, and how many Objects it is linked to. */
+export function graphPoint(key: string): { name: string; links: number | null } {
+  const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+  if (kind === "object") {
+    return {
+      name: GRAPH.objects.find((o) => o.id === id)?.label ?? "",
+      links: GRAPH.relationships.filter((r) => r.fromObjectId === id || r.toObjectId === id).length,
+    };
+  }
+  return { name: kind === "collection" ? (GRAPH.collections.find((c) => c.id === id)?.name ?? "") : "Inbox", links: null };
+}

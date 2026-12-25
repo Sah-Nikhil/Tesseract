@@ -14,8 +14,8 @@ import { SamplePlayer } from "./tour/parts";
 import { MEMO_AT } from "./tour/sample";
 
 /** A step's heading. It takes the focus when the step opens (`FirstRun`), so a screen reader starts there. */
-export const StepHeading = ({ children, className }: { children: ReactNode; className?: string }) => (
-  <h1 tabIndex={-1} data-step-heading className={cn("m-0 text-2xl font-semibold tracking-tight outline-none", className)}>
+export const StepHeading = ({ children, className, id }: { children: ReactNode; className?: string; id?: string }) => (
+  <h1 id={id} tabIndex={-1} data-step-heading className={cn("m-0 text-2xl font-semibold tracking-tight outline-none", className)}>
     {children}
   </h1>
 );

@@ -37,8 +37,9 @@ export const vaultStatus = () => invoke<boolean>("vault_status");
 
 // v0.14.5: first-run's AI-storage step travels alongside the Vault path — `aiDir`
 // is `null` for the AppData default, `"{vault}\ai"`, or a fully custom folder.
-export const chooseVault = (path: string | null, aiDir: string | null = null) =>
-  invoke<string>("choose_vault", { path, aiDir });
+// v0.43.1: so does the main view, which the app opens on as soon as the Vault exists. `null` leaves it.
+export const chooseVault = (path: string | null, aiDir: string | null = null, mainView: MainView | null = null) =>
+  invoke<string>("choose_vault", { path, aiDir, mainView });
 
 /** v0.43: what a Vault already in a folder has stored. `aiDir: null` is the app data folder, and
  *  `speechLanguages: null` a question it never answered. */

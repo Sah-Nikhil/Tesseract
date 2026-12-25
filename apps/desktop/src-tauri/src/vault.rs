@@ -807,6 +807,14 @@ pub const CANVAS_OPEN_MODES: [&str; 2] = ["readable", "all"];
 /// v0.42.1: see `VaultConfig::main_view`.
 pub const MAIN_VIEWS: [&str; 2] = ["inbox", "graph"];
 
+fn check_main_view(v: &str) -> Result<(), String> {
+    if MAIN_VIEWS.contains(&v) {
+        Ok(())
+    } else {
+        Err(format!("unknown main view: {v}"))
+    }
+}
+
 fn default_main_view() -> String {
     "inbox".into()
 }
@@ -1373,9 +1381,7 @@ fn apply_settings_patch(
         cfg.canvas_readable_zoom = normalize_canvas_readable_zoom(v);
     }
     if let Some(v) = patch.main_view {
-        if !MAIN_VIEWS.contains(&v.as_str()) {
-            return Err(format!("unknown main view: {v}"));
-        }
+        check_main_view(&v)?;
         cfg.main_view = v;
     }
     if let Some(v) = patch.transcription_mode.as_deref() {
@@ -1579,13 +1585,19 @@ fn existing_vault(dir: &Path) -> Result<Option<ExistingVault>, String> {
 /// the user — `None` keeps the original AppData default, `Some(path)` is either
 /// `{vault}\ai` or a fully custom folder (both already resolved by the caller).
 /// Created up front so the very first model download has somewhere to land.
+///
+/// `main_view` (v0.43.1): `None` leaves it as it is, the Inbox or what an existing Vault had.
 #[tauri::command]
 pub fn choose_vault(
     app: AppHandle,
     state: State<AppState>,
     path: Option<String>,
     ai_dir: Option<String>,
+    main_view: Option<String>,
 ) -> Result<String, String> {
+    if let Some(v) = &main_view {
+        check_main_view(v)?; // before anything is created
+    }
     let dir: PathBuf = match path {
         Some(p) => PathBuf::from(p),
         None => {
@@ -1608,6 +1620,7 @@ pub fn choose_vault(
     // v0.37.1 fix round 1 (S3): decided before the open, so the open derives the adopted
     // Vault's memos in its own Hindi script, not the previous or default one.
     let cfg = adopt_or_create(&dir, ai_dir);
+    let cfg = with_main_view(cfg, main_view);
     open_vault(&app, &state, &dir, &cfg.hindi_script)?;
     if let Err(e) = write_config(&app, &cfg) {
         // v0.43: first run reports this and stays, so `vault_status` must not say there is a Vault.
@@ -1625,6 +1638,16 @@ pub fn choose_vault(
     }
 
     Ok(dir.to_string_lossy().to_string())
+}
+
+/// v0.43.1: first run's Board or Map, in the first config that is written. Saved with a second
+/// command it would come too late: the app opens on the setting as soon as the Vault exists. Nothing
+/// is preselected on that page, so an answer is always meant and also wins over an adopted Vault's.
+fn with_main_view(mut cfg: VaultConfig, main_view: Option<String>) -> VaultConfig {
+    if let Some(v) = main_view {
+        cfg.main_view = v;
+    }
+    cfg
 }
 
 /// v0.30.2: FirstRun's config for `dir`. An existing Vault's mirror wins over the
@@ -1982,6 +2005,26 @@ mod tests {
         let cfg: VaultConfig = serde_json::from_str(old).unwrap();
         assert_eq!(cfg.main_view, "inbox");
         assert_eq!(fresh_config(Path::new("C:/vault"), None).main_view, "inbox");
+    }
+
+    #[test]
+    fn v0_43_1_first_runs_view_lands_in_the_first_config() {
+        let fresh = || fresh_config(Path::new("C:/vault"), None);
+        assert_eq!(with_main_view(fresh(), Some("graph".into())).main_view, "graph");
+        assert_eq!(with_main_view(fresh(), None).main_view, "inbox");
+        let mut adopted = fresh();
+        adopted.main_view = "graph".into();
+        assert_eq!(with_main_view(adopted.clone(), None).main_view, "graph");
+        assert_eq!(with_main_view(adopted, Some("inbox".into())).main_view, "inbox");
+        assert!(check_main_view("timeline").is_err());
+        // The command needs an app to run, so its order is read: refused before anything is made,
+        // and in the config before that is written.
+        let src = include_str!("vault.rs").replace("\r\n", "\n");
+        let body = &src[src.find("pub fn choose_vault(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let at = |line: &str| body.find(line).unwrap_or_else(|| panic!("{line}"));
+        assert!(at("check_main_view(v)?;") < at("fs::create_dir_all(&dir)"));
+        assert!(at("with_main_view(cfg, main_view)") < at("write_config(&app, &cfg)"));
     }
 
     #[test]

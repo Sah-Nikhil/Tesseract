@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import type { MainView } from "./api";
 
 /**
  * v0.43: the way from first run into the app. FirstRun unmounts once the Vault exists, so the
@@ -13,6 +14,8 @@ export interface Entering {
   phase: EnteringPhase;
   /** The logo on first run's last page, in window pixels: its centre and height. */
   from: { x: number; y: number; h: number };
+  /** The view behind it, whose empty ground the cube brings along. */
+  view: MainView;
 }
 
 let state: Entering | null = null;
