@@ -368,6 +368,7 @@ pub fn run() {
             ai::setup::stop_ai_setup,
             jobs::pending_jobs_count,
             link_preview::refresh_link_preview,
+            commands::graph::vault_graph,
             commands::relationships::create_relationship,
             commands::relationships::delete_relationship,
             commands::relationships::update_relationship_type,

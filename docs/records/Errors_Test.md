@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-12-21T22:46:57.601Z — 3413/3413 passed, 0 failed
+**Last run:** 2026-12-25T06:24:58.583Z — 3890/3890 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -1399,4 +1399,48 @@ script overwrites — it always reflects the most recent run, pass or fail.
           at <anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\v0.37.2-phone-or-desktop\scripts\lib\speech-languages-at-capture.test.ts:113:81)
     ```
   - Triage: fixed same session (Hindi heard as English) — the source-scan test looked for `record_script_check`, renamed `record_check`; it now also pins that the language check is called and recorded.
+
+## Run 2026-12-24T09:14:08.979Z — 2 failed / 2319 passed (cargo 0/812, bun 39/762, jest 0/784)
+
+- [x] **[v0.42]** `v0_42 a new link or a swapped Object while a large Vault re-settles leaves nothing undefined [413.66ms]` (bun)
+  - Error:
+    ```text
+    bun test v1.5.0 (9749a871a)
+    scripts\lib\android-theme-accent.test.ts:
+    (pass) v0_31_17 the Android theme's accent > v0_31_17 AppTheme's colorAccent is the generated primary token [0.99ms]
+    (pass) v0_31_17 the Android theme's accent > v0_31_17 that token is generated for light and night [1.04ms]
+    scripts\lib\android-tokens.test.ts:
+    (pass) v0_31 androidColor > passes an opaque colour through as #rrggbb [0.21ms]
+    (pass) v0_31 androidColor > moves alpha to the front, where Android reads it [0.07ms]
+    (pass) v0_31 androidColor > refuses a value that is not one colour [0.08ms]
+    (pass) v0_31 androidColorsXml > names every sheet token as a legal resource name [0.15ms]
+    (pass) v0_31 androidColorsXml > writes each token from the palette it was given [0.35ms]
+    scripts\lib\bookmark-comment-sql.test.ts:
+    (pass) bookmark comment SQL > v0_31_17 a cleared comment is marked for the push; one never written is not [14.66ms]
+    (pass) bookmark comment SQL > v0_31_17 the marker goes once the clear is sent, and a comment is never dropped [9.51ms]
+    (pass) bookmark comment SQL > v0_31_17 writing a comment again replaces the marker [9.42ms]
+    scripts\lib\clear-object-push.test.ts:
+    ```
+  - Triage: Fixed in GraphScene.setGraph. Rebuild the temporary layout against the new snapshot so added links have finite opacity while the force layout settles. The 2,500-Object regression test now passes.
+
+- [x] **[v0.42]** `v0_42 a new link or a swapped Object while a large Vault re-settles leaves nothing undefined [413.66ms]` (bun)
+  - Error:
+    ```text
+    (pass) v0_42 graph motion > v0_42 with nothing moving the drawing sleeps [0.92ms]
+    (pass) v0_42 graph motion > v0_42 a refresh keeps places and a view the person set [5.56ms]
+    apps\desktop\src\lib\backup.test.ts:
+    (pass) v0_30_11 snapshot names > v0_30_11 reads the name Rust writes now [0.19ms]
+    (pass) v0_30_11 snapshot names > v0_30_11 reads the name Rust wrote before, so old snapshots show as dates too [0.07ms]
+    (pass) v0_30_11 snapshot names > v0_30_11 a folder named by hand is shown as it is [0.12ms]
+    (pass) v0_30_11 snapshot names > v0_30_11 a parsed name is not shown raw [5.27ms]
+    apps\desktop\src\lib\canvasView.test.ts:
+    (pass) v0_17 canvasView > v0_17 clientToWorld inverts worldToClient at every zoom [0.19ms]
+    (pass) v0_17 canvasView > v0_17 zoomAtCursor keeps the cursor world-point fixed [0.26ms]
+    (pass) v0_17 canvasView > v0_17 zoomAtCursor clamps to 0.2..3 [0.38ms]
+    (pass) v0_17 canvasView > v0_17 zoomAtCursor honours a custom range [0.06ms]
+    (pass) v0_17 canvasView > v0_17 hitTestBox is inclusive on edges [0.16ms]
+    (pass) v0_17 canvasView > v0_17 hitTestBox returns null with no boxes [0.02ms]
+    (pass) v0_17 canvasView > v0_17 hitTestBox returns the first match, not the smallest [0.03ms]
+    ```
+  - Triage: Duplicate of the preceding failure. The Bun run had one failing test. The summary parser also matched the words in a passing v0_39 test title. The rerun reports 724 pass and 0 fail in Bun.
 

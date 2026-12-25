@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type SetStateAction } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import {
+  ArrowLeft,
   Folder,
   History,
   Inbox,
@@ -10,6 +11,7 @@ import {
   Search as SearchIcon,
   Settings as SettingsIcon,
   Trash2,
+  Waypoints,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { MatchTerm, TesseractObject } from "@tesseract/shared";
@@ -29,12 +31,25 @@ import { runHideFlushes } from "./lib/closeFlush";
 import { quitWithSaves } from "./lib/quitFlow";
 import QuitPrompt from "./components/QuitPrompt";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { keptOnHideToast, markWindowHidden, markWindowShown, setKeptOnHidePresenter } from "./lib/keptOnHide";
 import { applyThemePref, getThemePref } from "./lib/theme";
 import { checkForUpdatesOnLaunch, installAndRestart, restartEnded } from "./lib/updater";
 import { resolveKeymap } from "./lib/shortcuts";
 import { useShortcuts, type ShortcutHandlers } from "./lib/use-shortcuts";
 import { boardActions } from "./lib/board-actions";
+import { graphActions } from "./lib/graph-actions";
+import { collectionKey, objectKey } from "./lib/graphIndex";
+import { mainViewOf } from "./lib/mainView";
+import { useVaultSync } from "./lib/useVaultSync";
+import {
+  FILE_FILTERS,
+  addBookmarkToInbox,
+  addBoxToInbox,
+  addCanvasToInbox,
+  addFilesTo,
+  type FileKind,
+} from "./lib/addToInbox";
 import { defaultSpot, pasteToInbox } from "./lib/inbox-paste";
 import { popUndo, pushUndo } from "./lib/undo";
 import { EMPTY_DOC } from "./lib/tiptap";
@@ -46,6 +61,7 @@ import CustomCanvas from "./screens/CustomCanvas";
 import DrawingEditor from "./screens/DrawingEditor";
 import MemoView from "./screens/MemoView";
 import Folders, { type FoldersView } from "./screens/Folders";
+import Graph, { type GraphView } from "./screens/Graph";
 import Insights from "./screens/Insights";
 import Search from "./screens/Search";
 import Timeline, { type TimelineView } from "./screens/Timeline";
@@ -55,14 +71,18 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import SearchPopup from "./components/SearchPopup";
 import ShortcutsHelp from "./components/ShortcutsHelp";
 import TextContextMenu from "./components/TextContextMenu";
+import CreateBar, { type CreateNamed, type CreateNow } from "./components/CreateBar";
+import SyncGateDialog from "./components/SyncGateDialog";
 import PairingApprovalDialog from "./components/PairingApprovalDialog";
 import { AiSetupOutcome } from "./components/AiSetup";
 import { useRetagRunWatcher } from "./components/RetagProgress";
+import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "./lib/utils";
 import { restoreBusyNoteId } from "./lib/restoreBusy";
 import { PICTURE_PASS_DELAY_MS, startPicturePass } from "./lib/drawingPicture";
-import { popIfTop } from "./lib/routeStack";
+import { backToGraph, popIfTop } from "./lib/routeStack";
+import { ShowInGraphContext } from "./lib/showInGraph";
 import { configureLinkDrain, drainPendingLinks, startLinkDrainTriggers } from "./lib/linkDrain";
 
 // The left navigation rail. Was `rail.css`, whose four rules were `.rail`,
@@ -121,7 +141,18 @@ export type Route =
   | { kind: "search"; query: string }
   // v0.40.4: `view` is filled in by the screen as it leaves, for Back. A box rather than a value: it holds
   // the scroll position, and a new stack entry per scroll would draw the whole app again.
-  | { kind: "timeline"; view: { current: TimelineView | null } };
+  | { kind: "timeline"; view: { current: TimelineView | null } }
+  // v0.42: `id` tells two Graph entries on one stack apart, so each gets its own view back.
+  // `focusId` is what to select on arrival; `view` is what Back restores. v0.42.1: `fresh` is
+  // what was just added elsewhere, as graph keys.
+  | { kind: "graph"; id: number; focusId?: string; fresh?: string[]; view?: GraphView };
+
+let nextGraphId = 1;
+const graphRoute = (at: { focusId?: string; fresh?: string[] } = {}): Route => ({
+  kind: "graph",
+  id: nextGraphId++,
+  ...at,
+});
 
 export default function App() {
   const qc = useQueryClient();
@@ -140,6 +171,7 @@ export default function App() {
     route.kind === "memo"
       ? ([...stack].reverse().find((r) => r.kind !== "memo")?.kind ?? route.kind)
       : route.kind;
+  const onMainView = ["board", "canvas", "graph"].includes(railKind);
   // Opening something *from* a surface pushes, so Back is meaningful...
   const push = (r: Route) => setStack((s) => [...s, r]);
   const pop = () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
@@ -147,6 +179,9 @@ export default function App() {
   const reset = (r: Route) => setStack([r]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  /** v0.42.1: the create bar, and the question it opens on, if any. */
+  const [createBar, setCreateBar] = useState<{ start: CreateNamed | null } | null>(null);
+  const vaultSync = useVaultSync();
   const pendingInsights = usePendingInsightsCount();
   const failedJobs = useFailedJobsCount();
   const inbox = useInbox();
@@ -165,6 +200,28 @@ export default function App() {
   useEffect(() => {
     if (configTheme && configTheme !== getThemePref()) applyThemePref(configTheme);
   }, [configTheme]);
+
+  // v0.42.1: the Inbox or the Graph is the main view (Settings → General). It is the screen the
+  // app opens on, so nothing is drawn until the setting is known: the other view must not flash
+  // up first. If it can't be read, after the retries, the Inbox opens.
+  const mainView = mainViewOf(settings.data);
+  const graphMain = mainView === "graph";
+  const mainViewKnown = !!settings.data || settings.isError;
+  const [booted, setBooted] = useState(false);
+  useLayoutEffect(() => {
+    if (booted || !vault.data || !mainViewKnown) return;
+    if (graphMain) setStackRaw([graphRoute()]);
+    setBooted(true);
+  }, [booted, vault.data, mainViewKnown, graphMain]);
+  const goHome = () => reset(graphMain ? graphRoute() : { kind: "board" });
+  /** The Inbox itself. With the Graph as main it is a place to come back from, never the top. */
+  const openInbox = () =>
+    graphMain
+      ? setStack((s) => {
+          const at = s.map((r) => r.kind).lastIndexOf("board");
+          return at === -1 ? [...s, { kind: "board" }] : s.slice(0, at + 1);
+        })
+      : reset({ kind: "board" });
 
   // v0.39 (ADR-0057): once the Vault is ready, draw the pictures of drawings that have none or
   // an outdated one, one at a time in the background (`lib/drawingPicture.ts`). A short wait
@@ -398,7 +455,7 @@ export default function App() {
 
   // One-tap AI setup: where its offer and its outcome toasts send the user. Stable, so
   // `AiSetupOutcome`'s effect does not re-run on every render.
-  const openModelSettings = useCallback(() => setStack([{ kind: "settings", page: "models" }]), []);
+  const openModelSettings = useCallback(() => setStack([{ kind: "settings", page: "models" }]), [setStack]);
 
   // v0.31.24: Folders reports what it shows, and the top stack entry keeps it, so Back
   // from a note opened inside a Collection returns to that Collection, not the root.
@@ -424,6 +481,18 @@ export default function App() {
     reset({ kind: "timeline", view: { current: null } });
     setTimelineKey((k) => k + 1);
   };
+
+  // v0.42: the Graph hands over its view as it closes, by whichever way it is left. By then
+  // another entry may be on top, so it is found by id rather than by position.
+  const rememberGraphView = useCallback((id: number, view: GraphView) => {
+    setStack((s) =>
+      s.some((r) => r.kind === "graph" && r.id === id)
+        ? s.map((r) => (r.kind === "graph" && r.id === id ? { ...r, view } : r))
+        : s,
+    );
+  }, [setStack]);
+  const showInGraph = useCallback((id: string) => setStack((s) => [...s, graphRoute({ focusId: id })]), [setStack]);
+  const graphBelow = backToGraph(stack);
 
   // v0.7 §5.4: Inspector's "Suggestions" row jumps here, filtered to the Object.
   const openInsightsFor = (id: string) => push({ kind: "insights", filterObjectId: id });
@@ -455,8 +524,11 @@ export default function App() {
 
   // Popup click: note/drawing open directly; anything else jumps to the Search
   // screen keyed on its own title (near-certain top hit there, with Inspector).
+  // v0.42.1: on the Graph it moves to the result's point instead, whatever it is.
   const openFromPopup = async (o: TesseractObject) => {
     setSearchOpen(false);
+    const graph = graphActions();
+    if (graph) return graph.arrive([objectKey(o.id)]);
     if (o.type === "custom_canvas") openCanvas(o.id); // v0.17: opens directly, like a note
     else if (o.type === "note") {
       // v0.31.1: a note that lives on a Custom Canvas opens on that canvas, centred and
@@ -468,6 +540,15 @@ export default function App() {
     else if (o.type === "canvas_drawing") openFromDrawing(o.id);
     else if (o.type === "voice_memo") openMemo(o.id); // v0.18
     else submitSearch(o.title ?? o.aiTitle ?? "");
+  };
+
+  const openCollectionFromPopup = (id: string) => {
+    setSearchOpen(false);
+    const graph = graphActions();
+    if (graph) return graph.arrive([collectionKey(id)]);
+    push({ kind: "folders", view: { tab: "folders", selection: { kind: "collection", id } } });
+    // Folders reads the view it is given only when it mounts, and it may be the screen already.
+    setFoldersKey((k) => k + 1);
   };
 
   // --- v0.16: keyboard shortcuts -------------------------------------------
@@ -519,10 +600,118 @@ export default function App() {
     openFromDrawing(o.id);
   };
 
+  // A canvas has a better create path when it's live (viewport-centred spawn + v0.15.3
+  // auto-filing). Branch on the registration explicitly rather than on the call's return
+  // value — a `void`-returning action would otherwise fall through and create a second Object.
+  const newNote = () => {
+    const board = boardActions();
+    return board ? board.newNote() : createNoteAnywhere();
+  };
+  const newDrawing = () => {
+    const board = boardActions();
+    return board ? board.newDrawing() : createDrawingAnywhere();
+  };
+
+  // --- v0.42.1: the create bar ----------------------------------------------
+
+  /** Says what was added and leads to it: the Graph moves there itself, other screens offer to. */
+  const showAdded = (keys: string[], message: string) => {
+    const graph = graphActions();
+    if (graph) {
+      graph.arrive(keys);
+      toast(message);
+    } else {
+      toast(message, {
+        action: { label: "Show", onClick: () => setStack((s) => [...s, graphRoute({ fresh: keys })]) },
+      });
+    }
+  };
+
+  const undoAdded = (ids: string[], label: string) =>
+    pushUndo({
+      route: route.kind,
+      label,
+      objectId: ids.length === 1 ? ids[0] : undefined,
+      undo: async () => {
+        for (const id of ids) await api.deleteObject(id);
+        invalidateObjectViews(qc);
+      },
+    });
+
+  const addFiles = async (kind: FileKind) => {
+    const picked = await openDialog({ multiple: true, filters: FILE_FILTERS[kind] });
+    const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
+    if (!paths.length) return;
+    if (!inboxId) throw new Error("the Inbox hasn't loaded yet");
+    const board = boardActions();
+    const named = (n: number) => (n === 1 ? (kind === "pdf" ? "PDF" : "image") : `${n} ${kind === "pdf" ? "PDFs" : "images"}`);
+    const progress = paths.length > 1 ? toast.loading(`Adding ${named(paths.length)}…`) : undefined;
+    const { ids, failed } = await (board ? board.addFiles(paths) : addFilesTo(inboxId, paths));
+    if (progress !== undefined) toast.dismiss(progress);
+    if (ids.length) {
+      invalidateObjectViews(qc);
+      undoAdded(ids, `Add ${named(ids.length)}`);
+      // An open canvas shows the new cards itself.
+      if (board) toast(`Added ${named(ids.length)}`);
+      else showAdded(ids.map(objectKey), `Added ${named(ids.length)}`);
+    }
+    if (failed.length) {
+      const name = failed[0].path.split(/[\\/]/).pop();
+      toast.error(failed.length === 1 ? `Couldn’t add ${name}` : `Couldn’t add ${failed.length} files`, {
+        description: failed[0].error,
+        duration: Infinity,
+      });
+    }
+  };
+
+  const addNamed = async (what: CreateNamed, value: string) => {
+    const board = boardActions();
+    if (board) {
+      if (what === "bookmark") return board.addBookmark(value);
+      return what === "canvas" ? board.addCanvas(value) : board.addBox(value);
+    }
+    if (!inboxId) throw new Error("the Inbox hasn't loaded yet");
+    if (what === "box") {
+      const id = await addBoxToInbox(inboxId, value);
+      invalidateObjectViews(qc);
+      pushUndo({
+        route: route.kind,
+        label: "New box",
+        objectId: id,
+        undo: async () => {
+          await api.deleteCollection(id, false);
+          invalidateObjectViews(qc);
+        },
+      });
+      showAdded([collectionKey(id)], "Added box");
+      return;
+    }
+    const id = await (what === "bookmark" ? addBookmarkToInbox : addCanvasToInbox)(inboxId, value);
+    invalidateObjectViews(qc);
+    undoAdded([id], `New ${what}`);
+    showAdded([objectKey(id)], `Added ${what}`);
+  };
+
+  /** Closes the bar, then runs it. A failure is said, never swallowed. */
+  const runFromBar = (what: string, run: () => unknown) => {
+    setCreateBar(null);
+    void Promise.resolve()
+      .then(run)
+      .catch((e) => toast.error(`Couldn’t add the ${what}: ${String(e)}`));
+  };
+  const pickFromBar = (what: CreateNow) => {
+    if (what === "sync") {
+      setCreateBar(null);
+      void vaultSync.sync();
+    } else if (what === "note") runFromBar(what, newNote);
+    else if (what === "drawing") runFromBar(what, newDrawing);
+    else runFromBar(what === "pdf" ? "PDF" : what, () => addFiles(what));
+  };
+
   // v0.17: keyboard nav is top-level nav, so it RESETS the stack exactly like a
   // rail click — otherwise Alt+1..6 would silently pile up history.
   const handlers: ShortcutHandlers = {
-    "nav.board": () => reset({ kind: "board" }),
+    "nav.board": goHome,
     "nav.notes": () => reset({ kind: "notes", noteId: null }),
     "nav.folders": openFoldersRoot,
     "nav.timeline": openTimeline,
@@ -532,29 +721,23 @@ export default function App() {
     "nav.settings": () => reset({ kind: "settings" }),
     "search.open": () => setSearchOpen(true),
     "help.shortcuts": () => setHelpOpen((v) => !v),
-    // The Board has a better create path when it's live (viewport-centred spawn +
-    // v0.15.3 auto-filing). Branch on the registration explicitly rather than on
-    // the call's return value — a `void`-returning action would otherwise fall
-    // through and create a second Object.
-    "create.note": () => {
-      const board = boardActions();
-      return board ? board.newNote() : createNoteAnywhere();
-    },
-    "create.drawing": () => {
-      const board = boardActions();
-      return board ? board.newDrawing() : createDrawingAnywhere();
-    },
+    // v0.42.1: with the Graph as the main view there is no top bar to reach for, so Ctrl+N
+    // offers everything it holds, on every screen.
+    "create.note": () => (graphMain ? setCreateBar({ start: null }) : newNote()),
+    "create.drawing": newDrawing,
     // Board-only: there's no viewport to spawn into anywhere else. Says so rather
     // than no-op'ing silently — KNOWN_ISSUES § v0.16 flagged the silence as the
     // thing most likely to read as broken.
     "create.box": () => {
       const board = boardActions();
       if (board) board.newBox();
+      else if (graphMain) setCreateBar({ start: "box" });
       else toast("New box works on the Inbox board");
     },
     "create.bookmark": () => {
       const board = boardActions();
       if (board) board.newBookmark();
+      else if (graphMain) setCreateBar({ start: "bookmark" });
       else toast("New bookmark works on the Inbox board");
     },
     "edit.undo": async () => {
@@ -617,7 +800,12 @@ export default function App() {
           commentUpdated ? `Link ${where} — comment updated` : `Link ${where}`,
           board
             ? undefined
-            : { action: { label: "View", onClick: () => reset({ kind: "board" }) } },
+            : {
+                action: {
+                  label: "View",
+                  onClick: () => (graphMain ? showInGraph(result.id) : reset({ kind: "board" })),
+                },
+              },
         );
         return;
       }
@@ -633,6 +821,7 @@ export default function App() {
       });
       // The Board shows the new card immediately; everywhere else needs a way in.
       if (board) toast(`Pasted ${result.label}`);
+      else if (graphMain) showAdded([objectKey(result.id)], `Pasted ${result.label}`);
       else
         toast(`Pasted ${result.label} to Inbox`, {
           action: { label: "View", onClick: () => reset({ kind: "board" }) },
@@ -647,11 +836,34 @@ export default function App() {
     window.addEventListener("paste", listener);
     return () => window.removeEventListener("paste", listener);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inboxId, route.kind]);
+  }, [inboxId, route.kind, graphMain]);
 
   if (vault.isLoading) return <p className="p-4">Loading…</p>;
   // v0.43: first run stays until its way into the app has faded it out.
   if (!vault.data || entering?.phase === "fade") return <FirstRun />;
+  if (!booted) return <p className="p-4">Loading…</p>;
+
+  // v0.42.1: over every screen, the Drawing editor included.
+  const createLayer = (
+    <>
+      {createBar && (
+        <CreateBar
+          start={createBar.start}
+          syncing={vaultSync.syncing}
+          shortcuts={{
+            drawing: keymap["create.drawing"],
+            bookmark: keymap["create.bookmark"],
+            box: keymap["create.box"],
+          }}
+          offers={boardActions()?.offers() ?? { place: "the Inbox", canvas: true, box: true }}
+          onClose={() => setCreateBar(null)}
+          onPick={pickFromBar}
+          onNamed={(what, value) => runFromBar(what, () => addNamed(what, value))}
+        />
+      )}
+      <SyncGateDialog sync={vaultSync} onReview={openImports} />
+    </>
+  );
 
   // The drawing editor is a full-screen surface (no rail). v0.17: Back now pops the
   // stack instead of hardcoding the Inbox — opening a drawing from Folders (or from
@@ -666,6 +878,7 @@ export default function App() {
             new editor (and a new saver) instead of pointing the old one at the new id. */}
         {/* Fix round 3 (review r2 F5): its Back pops this route only, checked in the updater. */}
         <DrawingEditor key={route.drawingId} drawingId={route.drawingId} onBack={() => setStack(popIfTop<Route>(route))} />
+        {createLayer}
         <QuitPrompt />
         <Toaster position="bottom-center" />
       </>
@@ -684,20 +897,17 @@ export default function App() {
         className="flex w-[68px] shrink-0 flex-col gap-0.5 border-r border-border bg-background px-0 py-2"
         data-tip-side="right"
       >
-        {/* v0.17: a Custom Canvas is reached from the Inbox and lives "inside" it,
-            so the Inbox stays highlighted while you're on one. */}
+        {/* v0.42.1: the main view, Inbox or Graph. The other has no entry of its own; it and a
+            Custom Canvas are reached from here, so this one stays lit while you're on them. */}
         <button
-          className={cn(
-            railButton,
-            railKind === "board" || railKind === "canvas" ? railButtonActive : railButtonIdle,
-          )}
-          onClick={() => reset({ kind: "board" })}
+          className={cn(railButton, onMainView ? railButtonActive : railButtonIdle)}
+          onClick={goHome}
           // v0.31.1: say which screen is open, not only show it in colour.
-          aria-current={current(railKind === "board" || railKind === "canvas")}
-          title="Inbox (bulletin board)"
+          aria-current={current(onMainView)}
+          title={graphMain ? "Graph" : "Inbox (bulletin board)"}
         >
-          <Inbox size={18} />
-          <span className={railLabel}>Inbox</span>
+          {graphMain ? <Waypoints size={18} /> : <Inbox size={18} />}
+          <span className={railLabel}>{graphMain ? "Graph" : "Inbox"}</span>
         </button>
         <button
           className={cn(railButton, railKind === "notes" ? railButtonActive : railButtonIdle)}
@@ -814,8 +1024,11 @@ export default function App() {
           <span className={railLabel}>Trash</span>
         </button>
       </nav>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <ErrorBoundary resetKey={JSON.stringify(route)}>
+      <div style={{ flex: 1, minWidth: 0, position: "relative" }}>
+        {/* Without the Graph's saved view: it is written as that screen unmounts, so a Graph that
+            crashed would clear its own error and crash again, forever. */}
+        <ErrorBoundary resetKey={JSON.stringify(route.kind === "graph" ? { ...route, view: undefined } : route)}>
+        <ShowInGraphContext.Provider value={showInGraph}>
         {route.kind === "board" ? (
           <Board
             onOpenNote={openFromNote}
@@ -823,9 +1036,10 @@ export default function App() {
             onOpenCanvas={openCanvas}
             onOpenMemo={openMemo}
             onOpenInsights={openInsightsFor}
-            onReviewImports={openImports}
             onOpenBackgroundWork={() => openInsightsAt("work")}
             onOpenPhoneSettings={() => reset({ kind: "settings", page: "sync" })}
+            syncing={vaultSync.syncing}
+            onSync={() => vaultSync.sync()}
           />
         ) : route.kind === "memo" ? (
           // v0.18: keyed, so pushing a second memo (e.g. from the Inspector's
@@ -861,7 +1075,7 @@ export default function App() {
                 return i >= 0 ? s.slice(0, i + 1) : [...s, { kind: "canvas", canvasObjectId: id }];
               })
             }
-            onNavigateToBoard={() => reset({ kind: "board" })}
+            onNavigateToBoard={openInbox}
           />
         ) : route.kind === "settings" ? (
           <Settings onNavigateToInsights={openImports} initialPage={route.page} />
@@ -888,6 +1102,36 @@ export default function App() {
             onOpenDrawing={openFromDrawing}
             onOpenMemo={openMemo}
           />
+        ) : route.kind === "graph" ? (
+          <Graph
+            key={route.id}
+            home={
+              graphMain
+                ? {
+                    onAdd: () => setCreateBar({ start: null }),
+                    addCombo: keymap["create.note"],
+                    onSync: () => void vaultSync.sync(),
+                    syncing: vaultSync.syncing,
+                    onOpenPhoneSettings: () => reset({ kind: "settings", page: "sync" }),
+                  }
+                : undefined
+            }
+            covered={searchOpen || createBar !== null}
+            fresh={route.fresh}
+            focusId={route.focusId}
+            initialView={route.view}
+            onBack={stack.length > 1 ? pop : undefined}
+            onLeave={(view) => rememberGraphView(route.id, view)}
+            onOpenNote={openFromNote}
+            onOpenCanvas={openCanvas}
+            onOpenDrawing={openFromDrawing}
+            onOpenMemo={openMemo}
+            onOpenInbox={() => push({ kind: "board" })}
+            onOpenCollection={(id) =>
+              push({ kind: "folders", view: { tab: "folders", selection: { kind: "collection", id } } })
+            }
+            onOpenInsights={openInsightsFor}
+          />
         ) : route.kind === "search" ? (
           <Search
             key={route.query}
@@ -906,13 +1150,28 @@ export default function App() {
             onBack={stack.length > 1 ? pop : undefined}
           />
         )}
+        </ShowInGraphContext.Provider>
         </ErrorBoundary>
+        {/* v0.42: the Inbox, a Custom Canvas and Folders have no Back, so one opened from the
+            Graph, however many levels ago, had no way to return to the same view. Bottom centre
+            is clear on all three. */}
+        {graphBelow && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setStack(graphBelow)}
+            className="absolute bottom-4 left-1/2 z-30 -translate-x-1/2 bg-popover shadow-md hover:bg-accent dark:bg-popover dark:hover:bg-accent"
+          >
+            <ArrowLeft /> Back to Graph
+          </Button>
+        )}
       </div>
 
       {searchOpen && (
-        <SearchPopup onClose={() => setSearchOpen(false)} onOpenObject={(o) => void openFromPopup(o)} onSubmit={submitSearch} />
+        <SearchPopup onClose={() => setSearchOpen(false)} onOpenObject={(o) => void openFromPopup(o)} onOpenCollection={openCollectionFromPopup} onSubmit={submitSearch} inGraph={graphActions() !== null} />
       )}
-      <ShortcutsHelp open={helpOpen} onOpenChange={setHelpOpen} keymap={keymap} />
+      <ShortcutsHelp open={helpOpen} onOpenChange={setHelpOpen} keymap={keymap} mainView={mainView} />
+      {createLayer}
       {/* v0.20: one global right-click menu for every text field and the note editor,
           replacing the WebView menu `native-menu.ts` suppresses. */}
       <TextContextMenu />

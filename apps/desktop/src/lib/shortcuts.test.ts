@@ -5,10 +5,13 @@ import {
   comboRejection,
   eventToCombo,
   findConflict,
+  inboxOnly,
   resolveKeymap,
+  shortcutLabel,
   toOverrides,
   type Keymap,
 } from "./shortcuts";
+import { mainViewOf } from "./mainView";
 
 /** Minimal stand-in for the fields `eventToCombo` reads. */
 function ev(
@@ -153,5 +156,27 @@ describe("v0_16 registry integrity", () => {
   it("v0_16 ships no duplicate action ids", () => {
     const ids = SHORTCUTS.map((s) => s.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("v0_42_1 the main view names two shortcuts", () => {
+  const named = (id: string, main: "inbox" | "graph") => shortcutLabel(SHORTCUTS.find((s) => s.id === id)!, main);
+
+  it("v0_42_1 Alt+1 and Ctrl+N say what they do with each main view", () => {
+    expect([named("nav.board", "inbox"), named("create.note", "inbox")]).toEqual(["Go to Inbox", "New note"]);
+    expect([named("nav.board", "graph"), named("create.note", "graph")]).toEqual(["Go to Graph", "Add something new"]);
+    expect(named("nav.notes", "graph")).toBe("Go to Notes");
+  });
+
+  it("v0_42_1 New box stops being Inbox only when the create bar can make one", () => {
+    const box = SHORTCUTS.find((s) => s.id === "create.box")!;
+    expect(inboxOnly(box, "inbox")).toBe(true);
+    expect(inboxOnly(box, "graph")).toBe(false);
+  });
+
+  it("v0_42_1 anything but graph reads as the Inbox", () => {
+    expect(mainViewOf(undefined)).toBe("inbox");
+    expect(mainViewOf({ mainView: "timeline" as never })).toBe("inbox");
+    expect(mainViewOf({ mainView: "graph" })).toBe("graph");
   });
 });

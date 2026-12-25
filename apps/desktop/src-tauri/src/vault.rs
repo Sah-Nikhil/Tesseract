@@ -283,6 +283,12 @@ pub struct VaultConfig {
     /// `normalize_canvas_readable_zoom`; a canvas never fits in past 1:1 anyway.
     #[serde(default = "default_canvas_readable_zoom")]
     pub canvas_readable_zoom: f64,
+    /// v0.42.1: the screen the app opens on and the first one in the sidebar, `"inbox"`
+    /// or `"graph"`. The other one has no sidebar entry. It decides nothing about where
+    /// Objects live: captures land on the Inbox either way. Defaults to the Inbox, so an
+    /// upgrade changes nothing.
+    #[serde(default = "default_main_view")]
+    pub main_view: String,
     /// v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. The
     /// desktop is the source of truth: it serves this on `/health`, and either the
     /// Settings screen (`update_settings`) or the phone
@@ -798,6 +804,13 @@ pub(crate) fn apply_committed_script(
 /// v0.30.7: see `VaultConfig::canvas_open_mode`.
 pub const CANVAS_OPEN_MODES: [&str; 2] = ["readable", "all"];
 
+/// v0.42.1: see `VaultConfig::main_view`.
+pub const MAIN_VIEWS: [&str; 2] = ["inbox", "graph"];
+
+fn default_main_view() -> String {
+    "inbox".into()
+}
+
 fn default_canvas_open_mode() -> String {
     "readable".to_string()
 }
@@ -1236,6 +1249,9 @@ pub struct SettingsPatch {
     /// v0.30.7: the readable floor, clamped on write.
     #[serde(default)]
     pub canvas_readable_zoom: Option<f64>,
+    /// v0.42.1: `"inbox"` or `"graph"`. See `VaultConfig::main_view`.
+    #[serde(default)]
+    pub main_view: Option<String>,
     /// v0.31.11 (ADR-0050): `"both"`, `"phone"` or `"desktop"`. A `String`, not the
     /// enum, so an unknown value is refused by `apply_transcription_mode` with a
     /// sentence instead of failing the whole patch inside serde.
@@ -1355,6 +1371,12 @@ fn apply_settings_patch(
     }
     if let Some(v) = patch.canvas_readable_zoom {
         cfg.canvas_readable_zoom = normalize_canvas_readable_zoom(v);
+    }
+    if let Some(v) = patch.main_view {
+        if !MAIN_VIEWS.contains(&v.as_str()) {
+            return Err(format!("unknown main view: {v}"));
+        }
+        cfg.main_view = v;
     }
     if let Some(v) = patch.transcription_mode.as_deref() {
         // v0.31.22: stamped with this machine's clock, so a phone holding an older change
@@ -1658,6 +1680,7 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         memo_cleanup: Default::default(),
         speech_languages: None,
         canvas_readable_zoom: default_canvas_readable_zoom(),
+        main_view: default_main_view(),
         transcription_mode: TranscriptionMode::default(),
         transcription_mode_changed_at: 0,
         partial_accept_after: default_partial_accept_after(),
@@ -1951,6 +1974,28 @@ mod tests {
         assert_eq!(fresh.canvas_open_mode, cfg.canvas_open_mode);
         assert_eq!(fresh.canvas_readable_zoom, cfg.canvas_readable_zoom);
         assert!(CANVAS_OPEN_MODES.contains(&cfg.canvas_open_mode.as_str()));
+    }
+
+    #[test]
+    fn v0_42_1_old_config_keeps_the_inbox_as_its_main_view() {
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":false}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.main_view, "inbox");
+        assert_eq!(fresh_config(Path::new("C:/vault"), None).main_view, "inbox");
+    }
+
+    #[test]
+    fn v0_42_1_main_view_takes_the_two_views_and_nothing_else() {
+        let mut cfg = fresh_config(Path::new("C:/vault"), None);
+        let patch = |v: &str| -> SettingsPatch {
+            serde_json::from_value(serde_json::json!({ "mainView": v })).unwrap()
+        };
+        assert!(apply_settings_patch(&mut cfg, patch("graph")).is_ok());
+        assert_eq!(cfg.main_view, "graph");
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["mainView"], "graph"); // the name the frontend reads
+        assert!(apply_settings_patch(&mut cfg, patch("timeline")).is_err());
+        assert_eq!(cfg.main_view, "graph");
     }
 
     #[test]

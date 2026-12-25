@@ -22,15 +22,18 @@ export const FIXED_NOW = new Date("2026-09-15T12:00:00Z");
 /** The key `src/lib/theme.ts` mirrors config.json into, read before the bundle runs. */
 const THEME_KEY = "tesseract-theme";
 
-export const test = base.extend<{ theme: "dark" | "light" }>({
+export const test = base.extend<{ theme: "dark" | "light"; mainView: "inbox" | "graph" }>({
   theme: ["dark", { option: true }],
-  page: async ({ page, theme }, run) => {
+  /** v0.42.1: the view the app opens on, and the only one of the two in the rail. */
+  mainView: ["inbox", { option: true }],
+  page: async ({ page, theme, mainView }, run) => {
     await page.clock.setFixedTime(FIXED_NOW);
     await page.addInitScript(
-      ([key, value]) => {
+      ([key, value, main]) => {
         window.localStorage.setItem(key, value);
+        window.localStorage.setItem("tesseract-mock-main-view", main);
       },
-      [THEME_KEY, theme] as const,
+      [THEME_KEY, theme, mainView] as const,
     );
     await run(page);
   },
@@ -61,7 +64,7 @@ export async function open(page: Page) {
   page.on("pageerror", onError);
   await page.goto("/");
   try {
-    await railButton(page, "Inbox").waitFor({ timeout: 12_000 });
+    await railButton(page, "Settings").waitFor({ timeout: 12_000 });
   } catch (e) {
     // Now and then, out of hundreds of starts, the page stays blank with no error, most likely because one
     // of the dev server's many modules failed to load. That is not the app, so it is loaded once more. An
@@ -69,7 +72,7 @@ export async function open(page: Page) {
     const blank = await page.evaluate(() => document.getElementById("root")?.childElementCount === 0);
     if (!blank || threw.length > 0) throw threw.length > 0 ? new Error(`The app threw: ${threw.join("; ")}`) : e;
     await page.reload();
-    await railButton(page, "Inbox").waitFor();
+    await railButton(page, "Settings").waitFor();
   }
   page.off("pageerror", onError);
 }

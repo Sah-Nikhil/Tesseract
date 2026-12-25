@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, open, rail, test, unhandledCommands } from "./fixtures";
+import { expect, open, rail, railButton, test, unhandledCommands } from "./fixtures";
 
 /** v0.43: first run, the way into the app, and the tour in Settings. */
 
@@ -379,6 +379,22 @@ test.describe("with reduced motion", () => {
     await command(page, "vault_status", "return new Promise((r) => setTimeout(() => r(true), 1000))");
     await go(page, "Open Tesseract");
     await expect(page.getByText("Couldn't save your setup choices", { exact: false })).toBeVisible();
+  });
+});
+
+test.describe("with a Vault whose main view is the Graph", () => {
+  test.use({ mainView: "graph" });
+  test("v0_43 the way in ends on the Graph, not the Inbox", async ({ page }) => {
+    await firstRun(page, { existing: { aiDir: null, speechLanguages: ["en"], memoCleanup: "balanced", keepRunning: false } });
+    await toDone(page);
+    await go(page, "Open Tesseract");
+    await expect(page.locator("[data-entering=logo]")).toBeVisible();
+    await page.keyboard.press("Control+n"); // skips, and does not open the create bar
+    await expect(page.locator("[data-entering]")).toHaveCount(0);
+    await expect(railButton(page, "Graph")).toBeVisible();
+    await expect(railButton(page, "Inbox")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await unhandledCommands(page)).toEqual([]);
   });
 });
 

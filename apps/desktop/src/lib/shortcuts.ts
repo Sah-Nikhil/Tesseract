@@ -5,6 +5,8 @@
 // back to `defaultCombo` here, so shipping a better default in a later release
 // isn't blocked by every existing config having pinned the old one.
 
+import type { MainView } from "./api";
+
 export type ShortcutAction =
   | "nav.board"
   | "nav.notes"
@@ -92,6 +94,21 @@ export const SHORTCUTS: ShortcutDef[] = [
     allowInEditable: true,
   },
 ];
+
+/**
+ * v0.42.1: an action's name. Alt+1 goes to whichever view is the main one, and with the Graph
+ * as main Ctrl+N opens the create bar, so two rows are named by the setting.
+ */
+export function shortcutLabel(def: ShortcutDef, mainView: MainView): string {
+  if (mainView === "graph") {
+    if (def.id === "nav.board") return "Go to Graph";
+    if (def.id === "create.note") return "Add something new";
+  }
+  return def.label;
+}
+
+/** v0.42.1: with the Graph as main, "New box" and "New bookmark" open the create bar anywhere. */
+export const inboxOnly = (def: ShortcutDef, mainView: MainView): boolean => !!def.boardOnly && mainView === "inbox";
 
 export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Navigation", "Create", "Editing"];
 

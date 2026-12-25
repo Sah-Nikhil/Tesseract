@@ -840,6 +840,7 @@ export const SETTINGS: VaultConfig = {
   notifyJobFailures: true,
   maxDevices: 3,
   allowLanFallback: false,
+  mainView: "inbox",
   canvasOpenMode: "readable",
   canvasReadableZoom: 0.75,
   transcriptionMode: "phone",

@@ -17,6 +17,7 @@ import {
   useCustomCanvas,
 } from "../lib/queries";
 import { EMPTY_DOC } from "../lib/tiptap";
+import { FILE_FILTERS, addFilesTo, cascadeFrom } from "../lib/addToInbox";
 import { pasteToInbox } from "../lib/inbox-paste";
 import { useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
@@ -263,18 +264,7 @@ export default function CustomCanvas({
 
   const addFilePicker = async (kind: "image" | "pdf") => {
     if (!canvasId) return;
-    const selected = await openDialog({
-      multiple: false,
-      filters:
-        kind === "image"
-          ? [
-              {
-                name: "Images",
-                extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"],
-              },
-            ]
-          : [{ name: "PDF", extensions: ["pdf"] }],
-    });
+    const selected = await openDialog({ multiple: false, filters: FILE_FILTERS[kind] });
     if (!selected || typeof selected !== "string") return;
     const c = spawnPoint();
     await api.importFilesToVault([selected], canvasId, c.x, c.y);
@@ -353,6 +343,17 @@ export default function CustomCanvas({
     newDrawing,
     newBox: () => toast("Boxes are an Inbox feature"),
     newBookmark: () => setBookmarkDialogOpen(true),
+    // v0.42.1: no boxes here (D14), and no Canvas past the depth cap (D13).
+    offers: () => ({ place: "this Canvas", canvas: depth < MAX_DEPTH, box: false }),
+    addFiles: async (paths) => {
+      if (!canvasId) throw new Error("this Canvas hasn't loaded yet");
+      const added = await addFilesTo(canvasId, paths, cascadeFrom(spawnPoint()));
+      refresh();
+      return added;
+    },
+    addBookmark: confirmAddBookmark,
+    addCanvas: confirmNewCanvas,
+    addBox: () => Promise.reject(new Error("boxes are an Inbox feature")),
     pasteAt: async (data) => {
       if (!canvasId) return null;
       const c = spawnPoint();
@@ -369,6 +370,11 @@ export default function CustomCanvas({
         newDrawing: () => actionsRef.current!.newDrawing(),
         newBox: () => actionsRef.current!.newBox(),
         newBookmark: () => actionsRef.current!.newBookmark(),
+        offers: () => actionsRef.current!.offers(),
+        addFiles: (paths) => actionsRef.current!.addFiles(paths),
+        addBookmark: (url) => actionsRef.current!.addBookmark(url),
+        addCanvas: (name) => actionsRef.current!.addCanvas(name),
+        addBox: (name) => actionsRef.current!.addBox(name),
         pasteAt: (data) => actionsRef.current!.pasteAt(data),
       }),
     [],

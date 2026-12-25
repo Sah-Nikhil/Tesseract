@@ -19,6 +19,20 @@ export function searchObjects(
   return matches.slice(0, limit);
 }
 
+/**
+ * v0.42.1: Collections whose name holds every typed word, for the search popup. The database's
+ * search only knows Objects, and a Collection isn't one. Names that start with the query go first.
+ */
+export function matchCollections<C extends { name: string }>(collections: C[], query: string, limit = 3): C[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const starts = (c: C) => Number(c.name.toLowerCase().startsWith(words[0]));
+  return collections
+    .filter((c) => words.every((w) => c.name.toLowerCase().includes(w)))
+    .sort((a, b) => starts(b) - starts(a) || a.name.localeCompare(b.name))
+    .slice(0, limit);
+}
+
 export function objectLabel(o: Pick<TesseractObject, "title" | "aiTitle">): string {
   return o.title ?? o.aiTitle ?? "Untitled";
 }

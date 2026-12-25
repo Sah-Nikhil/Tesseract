@@ -1,6 +1,7 @@
 pub mod attachments;
 pub mod canvas;
 pub mod drawings;
+pub mod graph;
 pub mod objects;
 pub mod relationships;
 pub mod system;
