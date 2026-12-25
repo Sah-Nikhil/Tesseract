@@ -5164,19 +5164,19 @@ a line says otherwise; a tick means seen on that Mac. Plan: `docs/plans/macos-po
 
 - [x] Setup offers the right items: 7.6 GB, the Mac's real free space, and `whisper-server` already installed.
 - [x] `llama-server` `b11247` downloads and unpacks with its links and run permission.
-- [ ] Every model finishes downloading, and a stopped download resumes.
-      *Seen 2026-12-25: a download stopped by quitting went on from where it was. Text, image and audio are in.*
+- [x] Every model finishes downloading, and a stopped download resumes. (After quitting, and after a failed connection.)
 - [x] Text embedding: a new note is found by meaning, not only by its words. ("italian dinner recipe" found the pasta note;
       46 ms once loaded, 185 MB, on the GPU.)
-- [ ] Generative: a note gets a title, a summary and tags.
-- [ ] Captioning: a photo gets a description.
-- [ ] Image embedding: two copies of one photo are found as duplicates.
-      *2026-12-25: the model loads and embeds photos in the app after the fix (0.2 s each in a development build, app at 433 MB).
-      The duplicate suggestion itself wasn't looked at.*
+- [x] Generative: a note gets a title, a summary and tags. (17 notes in about 17 s; Sync filed 9, named 3 Collections and tagged 17 in
+      19 s. 1.5 GB, and 6 GB counting the model file.)
+- [x] Captioning: a photo gets a description. (Right for a wallpaper and for a photo of the Golden Gate Bridge; about 3 s each, 1.5 GB.)
+- [x] Image embedding: two copies of one photo are found as duplicates. (0.2 s each in a development build, app at 433 MB. The
+      suggestion was read from the database, not on the Insights screen.)
 - [x] Transcription: an `.m4a` and an `.ogg` memo are transcribed. (Clips of 7 and 12 s, word for word, both done within 24 s
       including loading the model; 675 MB.)
 - [ ] Activity Monitor → GPU shows `llama-server` and `whisper-server` using the graphics cores.
 - [ ] All of it with a browser open: memory pressure stays green or yellow, and the Mac stays usable.
+      *2026-12-25, with other apps open but no browser: 20% or more stayed free and swap didn't grow.*
 - [ ] Settings → AI models doesn't offer the Hindi model, and a Hindi memo is written by Whisper.
 
 **Installing**

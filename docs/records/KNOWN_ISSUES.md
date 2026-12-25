@@ -3304,5 +3304,9 @@ the plan is `docs/plans/macos-port.md`.
 | **macOS may ask for permissions again after every update** | 🔍 Not checked | It recognises an app by its signature, and an ad-hoc one changes with every build. Install two builds in a row and write down what it asks (plan step 5.3). |
 | **A development build leaves folders called just `desktop`** | ⚪ Cosmetic | `~/Library/Caches/desktop` and `~/Library/WebKit/desktop`, because the bare program is called `desktop`. `scripts/uninstall-macos.sh` asks about them. |
 
-Text, image and memo models work on the Mac; captioning and the generative model haven't been run there yet. Memory and
-speed: `docs/ops/models.md`, the Mac table.
+All five models work on the Mac, in the development build and in the installed app. Memory and speed: `docs/ops/models.md`, the Mac
+table. Two things seen there that aren't about the Mac:
+
+- **An empty drawing gets an invented title and summary** ("Reflections on the drawing process"), because the model is given only the
+  word "Drawing".
+- **Two words went missing 29 s into a 40 s memo** ("Also remind"), where Whisper passes from one 30-second window to the next.

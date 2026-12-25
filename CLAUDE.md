@@ -73,8 +73,8 @@ of truth.
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
 - **macOS port, 2026-12-25** (no phase number; branch `Nishant/macDev`, v0.40 merged in, not merged to
-  `main`): runs on an Apple Silicon Mac, installed from its own `.dmg`. Text search, image and memo models
-  work there; captioning, titles and tags, a real log-out, a real phone and USB backup are still to check (`user_test.md` § "macOS port"; plan `docs/plans/macos-port.md`).
+  `main`): runs on an Apple Silicon Mac, installed from its own `.dmg`. All five AI models work there;
+  a real log-out, a real phone and USB backup are still to check (`user_test.md` § "macOS port"; plan `docs/plans/macos-port.md`).
 - **Snapshot, 2026-12-24:** newest phase **v0.40** (Hindi memos by SraVaani 1.5, the languages choose
   the speech models and one AI level sets the tidying on both apps, ADR-0062; local branch
   `desktop-hindi-speech-engine`, not merged; device rows open). Before it v0.37–v0.39 (`ROADMAP.md`), and **v0.36.1** (WhatsApp voice notes upload and are

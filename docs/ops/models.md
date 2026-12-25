@@ -28,7 +28,11 @@ Measured on a MacBook Air (M5, 16 GB) on 2026-12-25:
 | Text embedding | 185 MB | 46 ms a search, once loaded |
 | Audio (Whisper) | 675 MB | clips of 7 and 12 s, both done within 24 s including loading |
 | Image embedding | 433 MB for the whole app | 0.2 s a photo (development build) |
-| Captioning, generative | not measured yet | not measured yet |
+| Captioning (SmolVLM2) | 1.5 GB | about 3 s a picture |
+| Generative (Qwen3-8B) | 1.5 GB of its own, and 6 GB counting the model file it keeps in memory | about 1 s a title and summary; Sync of 19 items in 19 s |
+
+The two big models are never loaded together. With Qwen3 loaded, 20 to 25% of memory stayed free and swap didn't grow, so both of
+its slots stay on. Swap grew by 1.3 GB once, while a Rust build and the full test suite ran at the same time.
 
 **Registered vs. documented fallback:** ADR-0008 requires every slot to have "one or more documented fallback models kept plug-and-play-ready." In practice two things can be true of a fallback: it's **registered** (present in `ai/slots.rs`'s `ModelSpec` list, downloadable from Settings, zero code change to switch to) or it's only **documented** (named in an ADR/plan as the intended fallback, not yet added to the registry table). The table below marks each explicitly — don't assume "documented" means "one click away" yet.
 
