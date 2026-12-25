@@ -15,7 +15,7 @@ their paths changed. [`../README.md`](../README.md) is the index of the new tree
 | `docs/adr/` | 47 files | Settled architectural tradeoffs | Before re-deriving a decision. Three numbers are reserved; next free is 0051 — see [decisions.md](decisions.md) |
 | `IMPLEMENTATION_PLAN.md` | 883 lines | The SQLite schema, the HTTP contract, `config.json` | Before any schema or API change — **and amend it in the same session** |
 | `ROADMAP.md` | 4,743 lines | What was built, in order, with exit criteria | Start of a session: read the last two or three sections, not the file |
-| `docs/plans/` | 48 files | One standalone, agent-executable plan per version, plus seven version-agnostic ones (`after-v0.31-backlog.md` collects the open items of the 2026-09-28 → 30 test runs) | Starting a version that already has a plan (v0.17.1, v0.21.5, v0.22, v0.23, v0.29 and v0.31.3–v0.31.7 all do) |
+| `docs/plans/` | 48 files | One standalone, agent-executable plan per version, plus nine version-agnostic ones (`macos-port.md` is the Mac build and install; `after-v0.31-backlog.md` collects the open items of the 2026-09-28 → 30 test runs) | Starting a version that already has a plan (v0.17.1, v0.21.5, v0.22, v0.23, v0.29 and v0.31.3–v0.31.7 all do) |
 | `WHATS_LEFT.md` | 176 lines | **What is left to build**, audited against the code | Deciding what to work on next, or when a checkbox and the code disagree |
 
 ## Working records — append, never rewrite

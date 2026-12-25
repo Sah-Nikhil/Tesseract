@@ -6,7 +6,8 @@ Use the same setup action on Windows for the desktop model bundle.
 
 **Status (2026-12-09).** Top priority, phase v0.37. Ship the Android slider and one-tap setup in
 the same release as the Windows setup action. Test iPhone support after the Apple builds are
-available. macOS needs a verified runtime installer before it can offer the desktop bundle. Since 2026-12-09
+available. macOS needs a verified runtime installer before it can offer the desktop bundle; that is planned in
+[macos-port.md](macos-port.md) step 3. Since 2026-12-09
 the production transcribe.cpp build is measured on the lab phone (lab-10), so English + Hindi
 setups pick Nemotron 3.5 there and, since SraVaani 1.0 was hosted and catalogued the same day,
 Hindi-only setups pick SraVaani; nothing has been checked on a real setup flow yet. SraVaani's

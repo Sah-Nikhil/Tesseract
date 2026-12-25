@@ -114,6 +114,10 @@ Shipping the first without the second gives you an app that is reliably running 
 
 ### Phase 3 — macOS
 
+> **2026-12-25:** a MacBook is available now, so this phase can start. It is step 5 of
+> [macos-port.md](macos-port.md) (the menu bar and close button are step 4). Test the locally built app
+> first; item 18's notarized build is still a paid step the user declined (ADR-0019).
+
 16. Verify the LaunchAgent plist lands at `~/Library/LaunchAgents/com.v3sper.tesseract.plist` and that its `Program` path survives the app being dragged to `/Applications` after first run.
 17. Menu bar item behaviour, and whether `close_to_tray` should be Windows-only (D17).
 18. Gatekeeper: confirm a signed + notarized build actually launches from the LaunchAgent at login. **This is the phase-3 exit criterion.**
