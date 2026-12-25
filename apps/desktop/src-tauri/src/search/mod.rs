@@ -1375,16 +1375,16 @@ mod tests {
     }
 
     /// macOS port: a fast machine saves two searches in one millisecond; the later one still
-    /// comes first.
+    /// comes first. The words are in neither alphabetical order, which SQLite may return by itself.
     #[test]
     fn macos_searches_in_the_same_millisecond_keep_their_order() {
         let v = TestVault::new();
-        for (id, q) in [("a", "first"), ("c", "third"), ("b", "second")] {
+        for (id, q) in [("1", "cherry"), ("2", "apple"), ("3", "banana")] {
             v.conn
                 .execute("INSERT INTO search_history (id, query, created_at) VALUES (?1, ?2, 1000)", params![id, q])
                 .unwrap();
         }
-        assert_eq!(list_search_history_core(&v.conn).unwrap(), vec!["third", "second", "first"]);
+        assert_eq!(list_search_history_core(&v.conn).unwrap(), vec!["banana", "apple", "cherry"]);
     }
 
     /// v0.31.1: history written before that rule can still hold repeats; the list shows
