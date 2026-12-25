@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { THREE_COLUMNS_MIN, useNarrow } from "../lib/useNarrow";
+import { useOpenOutside } from "../lib/useOpenOutside";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -49,9 +49,10 @@ import {
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
 import { titleFor } from "../lib/objectTitle";
+import FolderTip from "../components/FolderTip";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { startFailedMessage, startedMessage } from "../lib/retagRun";
 import { AnimatedInspector } from "../components/Inspector";
-import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
 import TypeIcon from "../components/TypeIcon";
 import CollectionCard, { type CollectionCardActions } from "../components/CollectionCard";
 import { Input } from "@/components/ui/input";
@@ -249,35 +250,37 @@ function FolderTreeItem({
   return (
     <div>
       <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <div
-            className={"folder-row" + (selected ? " selected" : "") + (dragOver ? " drag-over" : "")}
-            onClick={onSelect}
-            onDragOver={onDragOver}
-            onDragLeave={onDragLeave}
-            onDrop={onDrop}
-          >
-            <button
-              className="folder-chevron"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggle();
-              }}
+        <FolderTip collection={c} side="right">
+          <ContextMenuTrigger asChild>
+            <div
+              className={"folder-row" + (selected ? " selected" : "") + (dragOver ? " drag-over" : "")}
+              onClick={onSelect}
+              onDragOver={onDragOver}
+              onDragLeave={onDragLeave}
+              onDrop={onDrop}
             >
-              {c.memberCount > 0 ? (
-                isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />
-              ) : null}
-            </button>
-            <span className="folder-glyph" title={c.createdBy === "user" ? "User-created" : "Sync-created"}>
-              <FolderIcon size={16} />
-            </span>
-            <span className="folder-name">{c.name}</span>
-            {/* v0.20: a shelf member is marked in the tree too, so the two views
-                agree about what's on Quick Open without opening the root. */}
-            {c.quickOpenRank != null && <Star size={12} className="folder-star" />}
-            <span className="folder-count">{c.memberCount}</span>
-          </div>
-        </ContextMenuTrigger>
+              <button
+                className="folder-chevron"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggle();
+                }}
+              >
+                {c.memberCount > 0 ? (
+                  isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />
+                ) : null}
+              </button>
+              <span className="folder-glyph">
+                <FolderIcon size={16} />
+              </span>
+              <span className="folder-name">{c.name}</span>
+              {/* v0.20: a shelf member is marked in the tree too, so the two views
+                  agree about what's on Quick Open without opening the root. */}
+              {c.quickOpenRank != null && <Star size={12} className="folder-star" />}
+              <span className="folder-count">{c.memberCount}</span>
+            </div>
+          </ContextMenuTrigger>
+        </FolderTip>
         <ContextMenuContent>
           <ContextMenuItem onSelect={actions.toggleQuickOpen}>
             {c.quickOpenRank != null ? "Remove from Quick Open" : "Add to Quick Open"}
@@ -358,7 +361,7 @@ export default function Folders({
   }, [tab, selection, onViewChange]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [inspectorId, setInspectorId] = useState<string | null>(null);
-  const [preview, setPreview] = useState<ImagePreview | null>(null);
+  const { openOutside, lightbox } = useOpenOutside();
   const [dragOverId, setDragOverId] = useState<string | null>(null); // null-id sentinel = "unfiled"
   const [dragOverUnfiled, setDragOverUnfiled] = useState(false);
 
@@ -473,14 +476,9 @@ export default function Folders({
     else if (o.type === "note") onOpenNote(o.id);
     else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
     else if (o.type === "voice_memo") onOpenMemo(o.id); // v0.18
-    // Bookmarks and images open the way they do on the Inbox (`Board.tsx`'s
-    // `openObject`): the link in the default browser, the picture in the preview.
-    // `thumbnailPath` is the image attachment's absolute path (`attach_thumbnails`),
-    // the same file the Inbox previews — this screen's rows carry no `attachmentPath`.
-    else if (o.type === "bookmark" && o.content)
-      openUrl(o.content).catch((e) => toast.error(`Couldn't open link: ${String(e)}`));
-    else if (o.type === "image" && o.thumbnailPath)
-      setPreview({ src: convertFileSrc(o.thumbnailPath), path: o.thumbnailPath });
+    // Bookmarks and images open the way they do on the Inbox: the link in the default
+    // browser, the picture in the preview.
+    else if ((o.type === "bookmark" && o.content) || (o.type === "image" && o.thumbnailPath)) openOutside(o);
     else setInspectorId(o.id);
   };
 
@@ -761,6 +759,8 @@ export default function Folders({
   };
 
   return (
+    // The same waits as `TooltipLayer`, for the folders' own tooltips.
+    <TooltipProvider delayDuration={500} skipDelayDuration={300} disableHoverableContent>
     <div ref={rootRef} className="folders-screen">
       <aside className={"folders-sidebar" + (sidebarOpen ? "" : " collapsed") + (treeAside ? " aside" : "")}>
         <div className="folders-sidebar-header">
@@ -1053,7 +1053,7 @@ export default function Folders({
 
       <AnimatedInspector open={inspectorId !== null} objectId={inspectorId} onClose={() => setInspectorId(null)} onNavigate={(peer) => setInspectorId(peer.id)} />
 
-      {preview && <ImageLightbox preview={preview} onClose={() => setPreview(null)} />}
+      {lightbox}
 
       {/* Merge Collection dialog */}
       <Dialog open={!!mergeCollDialog} onOpenChange={(o) => !o && setMergeCollDialog(null)}>
@@ -1216,5 +1216,6 @@ export default function Folders({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+    </TooltipProvider>
   );
 }

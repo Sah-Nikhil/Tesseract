@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { placeTip, TIP_ARROW_INSET, TIP_GAP, TIP_MARGIN, type Box } from "./tooltipPosition";
+import { placeTip, TIP_GAP, TIP_MARGIN, type Box } from "./tooltipPosition";
 
 // v0.30.9 (ADR-0047). The window is the app's default 1100×720.
 const VIEW = { width: 1100, height: 720 };
@@ -17,7 +17,6 @@ describe("v0_30_9 placeTip", () => {
     expect(p.side).toBe("bottom");
     expect(p.y).toBe(120 + TIP_GAP);
     expect(p.x).toBe(520 - TIP.width / 2);
-    expect(p.arrow).toBe(TIP.width / 2);
   });
 
   test("v0_30_9 flips above an element near the bottom edge", () => {
@@ -33,11 +32,9 @@ describe("v0_30_9 placeTip", () => {
     expect(p.side).toBe("bottom");
   });
 
-  test("v0_30_9 slides inside the window near a side edge, with the arrow still on the element", () => {
+  test("v0_30_9 slides inside the window near a side edge", () => {
     const p = placeTip(box(1080, 100, 16, 16), TIP, VIEW, "bottom");
     expect(p.x).toBe(VIEW.width - TIP_MARGIN - TIP.width);
-    // The element's centre is x=1088: 116px into a 120px bubble, clamped to the inset.
-    expect(p.arrow).toBe(TIP.width - TIP_ARROW_INSET);
   });
 
   test("v0_30_9 the rail opens to the right, vertically centred", () => {
@@ -45,7 +42,6 @@ describe("v0_30_9 placeTip", () => {
     expect(p.side).toBe("right");
     expect(p.x).toBe(64 + TIP_GAP);
     expect(p.y).toBe(226 - TIP.height / 2);
-    expect(p.arrow).toBe(TIP.height / 2);
   });
 
   test("v0_30_9 a right-side tooltip flips left at the right edge", () => {

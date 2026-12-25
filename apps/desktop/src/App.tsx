@@ -47,7 +47,7 @@ import MemoView from "./screens/MemoView";
 import Folders, { type FoldersView } from "./screens/Folders";
 import Insights from "./screens/Insights";
 import Search from "./screens/Search";
-import Timeline from "./screens/Timeline";
+import Timeline, { type TimelineView } from "./screens/Timeline";
 import Settings, { type SettingsPage } from "./screens/Settings";
 import Trash from "./screens/Trash";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -88,6 +88,9 @@ const railLabel = "text-xs leading-[13px] font-medium";
 /** v0.31.1: `aria-current` for a rail entry — colour alone doesn't say it's open. */
 const current = (active: boolean) => (active ? ("page" as const) : undefined);
 
+/** Numbers each request to open a particular part of Insights (`Route.asked`). */
+let insightsAsked = 0;
+
 /**
  * v0.17: routes carry their own parameters, and navigation is a STACK.
  *
@@ -106,14 +109,18 @@ export type Route =
   // Search result matched, when opened from there.
   | { kind: "memo"; memoId: string; highlight?: MatchTerm[] }
   | { kind: "folders"; view?: FoldersView } // v0.31.24: what was open, for Back
-  | { kind: "insights"; filterObjectId: string | null }
+  // `start`: arrive with Background work open, from something that says a job failed, or on the first
+  // import to review (v0.40.4). `asked` differs each time, so asking again while already there works.
+  | { kind: "insights"; filterObjectId: string | null; start?: "work" | "imports"; asked?: number }
   // v0.27: `page` is optional and defaults to Appearance, so every existing
   // `reset({ kind: "settings" })` — the rail, Alt+5, the failed-jobs toast — keeps
   // behaving exactly as it did.
   | { kind: "settings"; page?: SettingsPage }
   | { kind: "trash" }
   | { kind: "search"; query: string }
-  | { kind: "timeline" };
+  // v0.40.4: `view` is filled in by the screen as it leaves, for Back. A box rather than a value: it holds
+  // the scroll position, and a new stack entry per scroll would draw the whole app again.
+  | { kind: "timeline"; view: { current: TimelineView | null } };
 
 export default function App() {
   const qc = useQueryClient();
@@ -379,7 +386,7 @@ export default function App() {
           description: "Insights → Background work has the reason.",
           action: {
             label: "Open",
-            onClick: () => setStack([{ kind: "insights", filterObjectId: null }]),
+            onClick: () => setStack([{ kind: "insights", filterObjectId: null, start: "work", asked: ++insightsAsked }]),
           },
         },
       );
@@ -409,13 +416,25 @@ export default function App() {
     reset({ kind: "folders" });
     setFoldersKey((k) => k + 1);
   };
+  // v0.40.4: the same for the Timeline, whose view is its filter and its place.
+  const [timelineKey, setTimelineKey] = useState(0);
+  const openTimeline = () => {
+    reset({ kind: "timeline", view: { current: null } });
+    setTimelineKey((k) => k + 1);
+  };
 
   // v0.7 §5.4: Inspector's "Suggestions" row jumps here, filtered to the Object.
   const openInsightsFor = (id: string) => push({ kind: "insights", filterObjectId: id });
 
   // v0.13 D9: the sync-gate dialog's "Review now" and the import summary dialog's
   // "Review placements" both jump to an unfiltered Insights feed.
-  const openInsights = () => push({ kind: "insights", filterObjectId: null });
+  const openInsightsAt = (start: "work" | "imports") =>
+    push({ kind: "insights", filterObjectId: null, start, asked: ++insightsAsked });
+  const openImports = () => {
+    // A list from before the import would open on something else: Insights picks its first one once.
+    qc.removeQueries({ queryKey: ["insights"] });
+    openInsightsAt("imports");
+  };
 
   // v0.17: these PUSH rather than replace, so Back returns to the surface you came
   // from — the Inbox, a Folder, or a Custom Canvas three levels down. Previously
@@ -504,7 +523,7 @@ export default function App() {
     "nav.board": () => reset({ kind: "board" }),
     "nav.notes": () => reset({ kind: "notes", noteId: null }),
     "nav.folders": openFoldersRoot,
-    "nav.timeline": () => reset({ kind: "timeline" }),
+    "nav.timeline": openTimeline,
     // Full feed, not a stale filter — same rule as the rail click.
     "nav.insights": () => reset({ kind: "insights", filterObjectId: null }),
     "nav.trash": () => reset({ kind: "trash" }),
@@ -697,7 +716,7 @@ export default function App() {
         </button>
         <button
           className={cn(railButton, railKind === "timeline" ? railButtonActive : railButtonIdle)}
-          onClick={() => reset({ kind: "timeline" })}
+          onClick={openTimeline}
           aria-current={current(railKind === "timeline")}
           title="Timeline"
         >
@@ -801,7 +820,8 @@ export default function App() {
             onOpenCanvas={openCanvas}
             onOpenMemo={openMemo}
             onOpenInsights={openInsightsFor}
-            onNavigateToInsights={openInsights}
+            onReviewImports={openImports}
+            onOpenBackgroundWork={() => openInsightsAt("work")}
             onOpenPhoneSettings={() => reset({ kind: "settings", page: "sync" })}
           />
         ) : route.kind === "memo" ? (
@@ -821,6 +841,8 @@ export default function App() {
             key={route.canvasObjectId}
             canvasObjectId={route.canvasObjectId}
             focusId={route.focusId}
+            // The path to the Inbox is there already; this is for coming from anywhere else.
+            onBack={stack.length > 1 && stack[stack.length - 2].kind !== "board" ? pop : undefined}
             onOpenNote={openFromNote}
             onOpenDrawing={openFromDrawing}
             onOpenCanvas={openCanvas}
@@ -839,9 +861,9 @@ export default function App() {
             onNavigateToBoard={() => reset({ kind: "board" })}
           />
         ) : route.kind === "settings" ? (
-          <Settings onNavigateToInsights={openInsights} initialPage={route.page} />
+          <Settings onNavigateToInsights={openImports} initialPage={route.page} />
         ) : route.kind === "insights" ? (
-          <Insights filterObjectId={route.filterObjectId} />
+          <Insights key={route.asked ?? "feed"} filterObjectId={route.filterObjectId} start={route.start} />
         ) : route.kind === "trash" ? (
           <Trash />
         ) : route.kind === "folders" ? (
@@ -856,6 +878,8 @@ export default function App() {
           />
         ) : route.kind === "timeline" ? (
           <Timeline
+            key={timelineKey}
+            view={route.view}
             onOpenNote={openFromNote}
             onOpenCanvas={openCanvas}
             onOpenDrawing={openFromDrawing}

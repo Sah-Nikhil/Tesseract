@@ -4,6 +4,7 @@ import type { DateRange } from "react-day-picker";
 import { format } from "date-fns";
 import type { FilterSpec, ObjectType } from "@tesseract/shared";
 import { useAllTags, useFolderOverview } from "../lib/queries";
+import { endOfDay } from "../lib/shortDate";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -145,7 +146,7 @@ function DateRangeFilter({
           onSelect={(r) =>
             onChange(
               r?.from ? r.from.getTime() : null,
-              r?.to ? r.to.getTime() : null,
+              r?.to ? endOfDay(r.to) : null,
             )
           }
         />

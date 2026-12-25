@@ -151,6 +151,19 @@ pub struct TesseractObject {
 #[serde(rename_all = "camelCase")]
 pub struct BookmarkExt {
     pub comment: Option<String>,
+    /// v0.40.4: the page's own description and its saved preview picture (an absolute path),
+    /// for the Timeline's rows. Attached by `list_timeline` only, and absent from every other
+    /// answer, so the phone's pull is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_path: Option<String>,
+}
+
+impl BookmarkExt {
+    pub(crate) fn from_comment(comment: Option<String>) -> Self {
+        BookmarkExt { comment, page_description: None, picture_path: None }
+    }
 }
 
 /// v0.15 Part A2: mirrors `@tesseract/shared`'s `TesseractObject.extTask` — the

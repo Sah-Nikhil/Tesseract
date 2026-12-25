@@ -1323,7 +1323,7 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 
 ### v0.9 — Search & Timeline
 - Hybrid search: SQLite FTS5 (keyword) + `object_embeddings` vector similarity, merged/re-ranked via reciprocal rank fusion (k=60) — no generative synthesis step, per your call.
-- Timeline view: bucket boundaries (Today/Yesterday/This Week/month/year) computed **client-side** from a flat, `created_at`-ordered query — a deliberate deviation from "computed in the query layer": "Today" is a local-timezone concept SQLite's UTC-only date functions get wrong near midnight; combinable with the same Tag/Collection/Type/date FilterSpec used elsewhere.
+- Timeline view (its groups and counts changed in v0.40.4, below): bucket boundaries (Today/Yesterday/This Week/month/year) computed **client-side** from a flat, `created_at`-ordered query — a deliberate deviation from "computed in the query layer": "Today" is a local-timezone concept SQLite's UTC-only date functions get wrong near midnight; combinable with the same Tag/Collection/Type/date FilterSpec used elsewhere.
 - Search Results board: **revised 2026-07-10** (grilled against ADR-0006, see that ADR's "Revision" and `docs/plans/v0.9-search-timeline.md`) — no `canvases` row at all. Rendered entirely client-side from a fresh search call; positions are React state, gone on navigation, nothing to persist. "Saving" a search files its current results into a real, `user`-created Collection via the existing `assign_to_collection`/`place_object_in_box` commands (same as a Folder-view "Move to…") — pinned, and open to future Sync-driven growth like any other Collection, **not** disconnected from Sync as the original ADR-0006 design had it.
 
 ### v0.10 — Desktop backend/infra
@@ -2081,3 +2081,29 @@ optional, desktop-owned object field, ignored by older peers both ways and never
   hold a fetched page before it is stored (`lib/pull-hold.ts`, flag files in its files dir).
 - **Known gap (open):** the same-millisecond pull-clock gap for every other writer is general
   (`docs/records/KNOWN_ISSUES.md`, 2026-12-21); only this field's writes are floored.
+
+### v0.40.4 — The Timeline's counts and calendar (desktop)
+
+- **Command (Tauri IPC):** `timeline_entries(filter: FilterSpec) -> { createdAt: number, type: string }[]`,
+  newest first: every Object under the filter, with nothing else about it. It uses the same
+  `FilterSpec::where_clause` as `list_timeline`, so Trash is left out and both list the same Objects.
+  The Timeline's headings ("Today, 9 items") and its calendar of day dots are counted from it, so they
+  cover the whole filter and not only the rows loaded. No schema change and no HTTP route.
+- **Grouping stays client-side**, in local time (`apps/desktop/src/lib/timelineBuckets.ts`), for the
+  reason given under v0.9. Every day has a heading of its own ("Today", "Yesterday", "Tuesday,
+  December 1", with the year when it isn't this one) that stays at the top while its rows are read; a
+  row shows only its time. "This week" and the month groups are gone.
+- **`list_timeline`** keeps its arguments. Choosing a day or a month raises `limit` until the rows on the way are
+  there, and the list scrolls to it. With more than 1,000 rows on the way (`GLIDE_ROWS`) the Timeline uses
+  `before` instead and lists from the end of that month back, or of that day inside a month that is larger still.
+  For `bookmark` and `website` rows the answer's
+  `extBookmark` is filled in, with two optional fields only this command sends:
+  `{ comment, pageDescription?, picturePath? }`. `picturePath` is the saved preview picture's absolute
+  path; it is kept out of `thumbnailPath`, which is for `image` Objects and is drawn by the Folder
+  view. The phone's pull is unchanged.
+- **Opening a row** that has no screen of its own (`apps/desktop/src/lib/useOpenOutside.tsx`, shared with
+  the Folder view): an image in the preview, a link through the opener plugin's `open_url`, a PDF or a
+  video through **`open_attachment(object_id)`**. That command (also behind the Inbox and Canvases) opens the
+  Object's first attachment in the computer's own program, only if it is a document or media file inside the
+  Vault. The plugin's `open_path` is no longer allowed to the UI: its permission named no path, so it refused
+  every file.

@@ -110,6 +110,7 @@ test("v0_31_23 the bar fills by percentage, in Settings and in Background work, 
   await expect(row.getByText("Re-tagging · 50%")).toBeVisible({ timeout: 4000 });
 
   await rail(page, "Insights");
+  await page.getByTitle("Background work").click();
   const panel = page.getByTestId("retag-progress");
   await expect(panel.getByText("Re-tagging · 50%")).toBeVisible();
   await page.waitForTimeout(300);

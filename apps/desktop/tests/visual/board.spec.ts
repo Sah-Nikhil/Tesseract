@@ -197,7 +197,8 @@ test.describe("light theme", () => {
   test("Insights and its Background work panel in light", async ({ page }) => {
     await open(page);
     await rail(page, "Insights");
-    await page.getByText("Background work", { exact: true }).first().waitFor();
+    await page.getByTitle("Background work").click();
+    await page.getByRole("heading", { name: "Background work" }).waitFor();
     await page.waitForTimeout(400);
     await expect(page).toHaveScreenshot("insights-light.png");
   });

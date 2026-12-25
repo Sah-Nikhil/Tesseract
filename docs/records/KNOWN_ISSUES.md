@@ -3271,3 +3271,15 @@ fixed in general in v0.37.2, at the user's decision (rounds 3 and 4, below).
   the full path failed, the file name alone transcribed an English clip.
 - **A model file whose own name is in another script** still cannot be read. Only a file put there by hand can have
   one; the memo's error now names the file and says to rename it.
+
+## v0.40.4 — PDFs and videos never opened from the desktop app
+
+**Fixed 2026-12-25; not yet seen in the real app.**
+
+- **What happened.** Double-clicking a PDF or a video on the Inbox or a Canvas did nothing, with no message.
+- **Why.** `capabilities/default.json` allowed the opener plugin's `open_path` without naming a path, and the plugin then refuses
+  every file ("Not allowed to open path", read in the test app). The refusal was never shown.
+- **Fix.** `open_attachment(object_id)` in Rust: documents and media only, inside the Vault only. The UI's `open_path` permission is
+  gone, and a file that can't open says why in a toast.
+- **Left:** a `.mov`, `.mkv` or `.avi` video the phone sent before v0.40.4 is stored as `.quicktime`, `.x-matroska` or `.x-msvideo`,
+  which no Windows program opens; the app says it doesn't open this kind of file. New ones get the usual ending.

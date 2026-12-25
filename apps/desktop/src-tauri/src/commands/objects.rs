@@ -310,9 +310,8 @@ pub(crate) fn fetch_one(conn: &Connection, id: &str) -> Result<TesseractObject, 
     // v0.18.2: attached here, not only on the sync pull — `get_object` backs the
     // Inspector, which is where a comment is read and edited.
     if object.r#type == "bookmark" || object.r#type == "website" {
-        object.ext_bookmark = Some(BookmarkExt {
-            comment: bookmark_comment(conn, id).map_err(|e| e.to_string())?,
-        });
+        object.ext_bookmark =
+            Some(BookmarkExt::from_comment(bookmark_comment(conn, id).map_err(|e| e.to_string())?));
     }
     // v0.37.1: a memo's original, for the memo screen and the push answer.
     if object.r#type == "voice_memo" {
@@ -718,7 +717,7 @@ pub(crate) fn ext_bookmarks_for_objects(
     let mut stmt = conn.prepare(&sql)?;
     let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
     let rows =
-        stmt.query_map(bind.as_slice(), |r| Ok((r.get::<_, String>(0)?, BookmarkExt { comment: r.get(1)? })))?;
+        stmt.query_map(bind.as_slice(), |r| Ok((r.get::<_, String>(0)?, BookmarkExt::from_comment(r.get(1)?))))?;
     for row in rows {
         let (object_id, ext) = row?;
         out.insert(object_id, ext);
