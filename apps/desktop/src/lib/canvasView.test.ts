@@ -13,6 +13,8 @@ import {
   zoomAtCursor,
   contentInView,
   zoomTo,
+  wheelView,
+  type WheelInput,
   type Rect,
   type View,
 } from "./canvasView";
@@ -424,5 +426,42 @@ describe("v0_34 fitView topInset", () => {
     const v = fitView(rects, VIEWPORT, { minZoom: 1, topInset: TOOLBAR_INSET })!;
     expect(v.zoom).toBe(1);
     expect(v.y).toBe(FIT_PADDING + TOOLBAR_INSET);
+  });
+});
+
+describe("macOS port: wheelView", () => {
+  const RANGE: [number, number] = [0.2, 3];
+  const view: View = { x: 100, y: 50, zoom: 1 };
+  const wheel = (over: Partial<WheelInput>): WheelInput => ({
+    deltaX: 0,
+    deltaY: 0,
+    deltaMode: 0,
+    ctrlKey: false,
+    metaKey: false,
+    ...over,
+  });
+
+  test("macOS port two fingers move the canvas on a Mac and never zoom it", () => {
+    expect(wheelView(view, wheel({ deltaX: 12, deltaY: 30 }), 400, 300, RANGE, true)).toEqual({ x: 88, y: 20, zoom: 1 });
+  });
+
+  test("macOS port a pinch or ⌘ + scroll zooms about the cursor on a Mac", () => {
+    for (const held of [{ ctrlKey: true }, { metaKey: true }]) {
+      const v = wheelView(view, wheel({ deltaY: -20, ...held }), 400, 300, RANGE, true);
+      expect(v.zoom).toBeGreaterThan(1);
+      const before = clientToWorld(view, 400, 300);
+      const after = clientToWorld(v, 400, 300);
+      expect(after.x).toBeCloseTo(before.x, 6);
+      expect(after.y).toBeCloseTo(before.y, 6);
+    }
+    expect(wheelView({ ...view, zoom: 3 }, wheel({ deltaY: -50, ctrlKey: true }), 0, 0, RANGE, true).zoom).toBe(3);
+  });
+
+  test("macOS port the wheel still zooms on Windows exactly as before", () => {
+    for (const deltaY of [-100, 100]) {
+      expect(wheelView(view, wheel({ deltaX: 9, deltaY }), 400, 300, RANGE, false)).toEqual(
+        zoomAtCursor(view, 400, 300, deltaY, RANGE),
+      );
+    }
   });
 });

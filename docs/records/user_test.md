@@ -5125,7 +5125,7 @@ a line says otherwise; a tick means seen on that Mac. Plan: `docs/plans/macos-po
 - [x] The editor: heading, list and bold typed as Markdown.
 - [ ] A drawing made with a real mouse or the trackpad: the strokes follow the pointer, and the thumbnail is right.
 - [x] A new canvas.
-- [ ] Trackpad: two fingers pan the Inbox and a canvas, a pinch zooms, and neither moves the page.
+- [ ] Trackpad: two fingers move the Inbox and a canvas in any direction, a pinch or ⌘ + scroll zooms, and neither moves the page. (Built 2026-12-26: before, two fingers zoomed. Windows keeps its wheel zoom.)
 - [x] Quick search (⌘K) and the Search screen, by keyword; no model was installed yet.
 - [x] An `.m4a` and a WhatsApp-style `.ogg` (Opus) load and play. (Muted, through an audio element in the app's window.)
 - [ ] The same two from a voice memo's own player, with sound.

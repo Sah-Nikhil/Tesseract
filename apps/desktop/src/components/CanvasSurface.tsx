@@ -13,10 +13,13 @@ import {
   DEFAULT_ZOOM_RANGE,
   fitView,
   TOOLBAR_INSET,
-  zoomAtCursor,
+  wheelView,
+  zoomBy,
   zoomTo,
   type Rect,
+  type View,
 } from "../lib/canvasView";
+import { isMacOS } from "../lib/platform";
 import CanvasZoomPill, { type ZoomInfo } from "./CanvasZoomPill";
 import { useNarrow } from "../lib/useNarrow";
 import { ToolbarNarrowContext } from "./ToolbarButton";
@@ -520,26 +523,53 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     [clientToWorld, worldCenter, applyTransform, cardWidth, fitToContent],
   );
 
-  // Native wheel listener (passive:false) for zoom-to-cursor.
+  // Native wheel listener (passive:false): zoom on Windows, move or zoom on a Mac (`wheelView`).
   const [zMin, zMax] = zoomRange;
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
+    // The scale the current Mac pinch last reported, or null when no pinch is under way.
+    let pinch: number | null = null;
+    const show = (next: (cx: number, cy: number) => View, e: { clientX: number; clientY: number }) => {
       const r = el.getBoundingClientRect();
-      viewRef.current = zoomAtCursor(
-        viewRef.current,
-        e.clientX - r.left,
-        e.clientY - r.top,
-        e.deltaY,
-        [zMin, zMax],
-      );
+      viewRef.current = next(e.clientX - r.left, e.clientY - r.top);
       applyTransform();
       viewAdjusted.current = true;
     };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (pinch !== null && e.ctrlKey) return;
+      show((cx, cy) => wheelView(viewRef.current, e, cx, cy, [zMin, zMax], isMacOS), e);
+    };
+    // WebKit reports a trackpad pinch as its own gesture events, which TypeScript has no types for.
+    type Pinch = Event & { scale: number; clientX: number; clientY: number };
+    const onPinchStart = (e: Event) => {
+      e.preventDefault();
+      pinch = (e as Pinch).scale || 1;
+    };
+    const onPinch = (e: Event) => {
+      e.preventDefault();
+      const g = e as Pinch;
+      const factor = g.scale / (pinch ?? 1);
+      pinch = g.scale;
+      show((cx, cy) => zoomBy(viewRef.current, cx, cy, factor, [zMin, zMax]), g);
+    };
+    const onPinchEnd = (e: Event) => {
+      e.preventDefault();
+      pinch = null;
+    };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    if (isMacOS) {
+      el.addEventListener("gesturestart", onPinchStart, { passive: false });
+      el.addEventListener("gesturechange", onPinch, { passive: false });
+      el.addEventListener("gestureend", onPinchEnd, { passive: false });
+    }
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", onPinchStart);
+      el.removeEventListener("gesturechange", onPinch);
+      el.removeEventListener("gestureend", onPinchEnd);
+    };
   }, [applyTransform, zMin, zMax]);
 
   // Global drag move/up handling (pan + card/box drag).

@@ -76,6 +76,37 @@ export function zoomTo(view: View, cx: number, cy: number, zoom: number): View {
   return { x: cx - w.x * zoom, y: cy - w.y * zoom, zoom };
 }
 
+/** The parts of a `WheelEvent` that decide what a scroll does. */
+export type WheelInput = Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode" | "ctrlKey" | "metaKey">;
+
+/**
+ * What a wheel event does to the view. On Windows every notch zooms, as it always has. On a Mac
+ * two fingers move the canvas in any direction, as they do in every Mac app, and a pinch (which
+ * the webview may report as a wheel with Ctrl held) or ⌘ + scroll zooms about the cursor.
+ */
+export function wheelView(
+  view: View,
+  e: WheelInput,
+  cx: number,
+  cy: number,
+  range: [number, number],
+  mac: boolean,
+): View {
+  if (!mac) return zoomAtCursor(view, cx, cy, e.deltaY, range);
+  // A plain mouse can report lines (1) or pages (2) instead of pixels.
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+  if (e.ctrlKey || e.metaKey) {
+    const step = Math.max(-50, Math.min(50, e.deltaY * unit));
+    return zoomBy(view, cx, cy, Math.exp(-step * (e.ctrlKey ? 0.01 : 0.004)), range);
+  }
+  return { ...view, x: view.x - e.deltaX * unit, y: view.y - e.deltaY * unit };
+}
+
+/** Multiply the zoom, within `range`, keeping the world point under `(cx, cy)` where it is. */
+export function zoomBy(view: View, cx: number, cy: number, factor: number, range: [number, number]): View {
+  return zoomTo(view, cx, cy, Math.min(range[1], Math.max(range[0], view.zoom * factor)));
+}
+
 /**
  * v0.30.7: is the whole of `bounds` on screen at this view? Half a pixel of slack,
  * because a fitted view sits its content exactly `FIT_PADDING` from the edges and
