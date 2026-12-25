@@ -854,7 +854,8 @@ export interface VaultConfig {
   // v0.37.1 (ADR-0060, 2026-12-10): the script a Hindi transcript is shown in, "latin" (the
   // default) or "devanagari". Vault-level; the phone can change it too.
   hindiScript: HindiScript;
-  // v0.40: how much a Hindi memo transcribed here is cleaned up. Default "balanced".
+  // v0.40: the AI level: how much a memo transcribed here is tidied. Default "balanced". A memo from the phone
+  // follows the phone's own.
   memoCleanup: MemoCleanup;
   // v0.40: the languages the user speaks; null = never answered. Read the effective ones from
   // `speechModelsStatus().languages`.
@@ -893,7 +894,7 @@ export interface SettingsPatch {
   transcriptionMode?: TranscriptionMode; // v0.31.11, ADR-0050 — anything else is refused
   partialAcceptAfter?: PartialAcceptAfter; // v0.37 — anything else is refused
   hindiScript?: HindiScript; // v0.37.1 — anything else is refused; re-derives every Hindi memo
-  memoCleanup?: MemoCleanup; // v0.40 — anything else is refused; memos transcribed from then on
+  memoCleanup?: MemoCleanup; // v0.40 — anything else is refused; memos transcribed here from then on
   speechLanguages?: string[]; // v0.40 — an unknown code or an empty list is refused
   versionHistoryDays?: number | null; // v0.35, ADR-0055 — 7/30/90/365 or null; anything else is refused
 }

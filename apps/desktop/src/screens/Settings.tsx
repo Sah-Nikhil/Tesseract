@@ -68,7 +68,7 @@ import { draftChanged } from "../lib/settingsDraft";
 import { RetagBar, RetagCancelButton, useRetagBar } from "../components/RetagProgress";
 import { RetagDialog } from "../components/RetagDialog";
 import { MemoTimingsBar, MemoTimingsCancelButton, MemoTimingsDialog, useMemoTimingsBar } from "../components/MemoTimings";
-import { AI_LEVEL_LABEL, aiLevelHint, showsLanguageModel, speechModelsLine } from "../lib/speechModels";
+import { AI_LEVEL_LABEL, showsLanguageModel, speechModelsLine } from "../lib/speechModels";
 import { LanguagePicker } from "../components/LanguagePicker";
 import { bulkDownloadLabel, bulkDownloadSize, fmtMb, isAbortedDownload, isActiveDownload } from "../lib/modelDownloads";
 import {
@@ -95,6 +95,8 @@ import {
   HINDI_SCRIPT_OPTIONS,
   hindiScriptHint,
   MEMO_CLEANUP_OPTIONS,
+  PHONE_HAS_ITS_LEVEL,
+  memoCleanupHint,
   parseMemoCleanup,
   LEARNED_SPELLINGS_EMPTY,
   LEARNED_SPELLINGS_HINT,
@@ -921,7 +923,7 @@ function ModelsSection() {
         />
         <SettingRow
           label={AI_LEVEL_LABEL}
-          hint={aiLevelHint(memoCleanup)}
+          hint={`${memoCleanupHint(memoCleanup)} ${PHONE_HAS_ITS_LEVEL}`}
           control={
             <Select value={memoCleanup} onValueChange={(v) => void setMemoCleanup(v)} disabled={!settings.data}>
               <SelectTrigger size="sm" aria-label={AI_LEVEL_LABEL} className="w-28">

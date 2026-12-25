@@ -19,6 +19,7 @@ import rules from '../romanize/hi-latin.json';
 import common from '../romanize/hi-common.json';
 import places from '../romanize/hi-places.json';
 import { CONSONANTS, NUKTA, type Unit, VIRAMA, deleteSchwas, normalizeDevanagari, parse } from './devanagari';
+import { hasOwnMarks } from './cleanup';
 import { latinPhraseAt, loanwordFor, phraseAt } from './romanize-loanwords';
 import { numberAt } from './romanize-numbers';
 import type { TranscriptOriginal, TranscriptSegment } from './schema';
@@ -433,11 +434,15 @@ export function shownTranscript(
   script: HindiScript,
   overrides: RomanizeOverrides = originalSpellings(original),
 ): { text: string; segments: TranscriptSegment[] | null } {
+  // v0.40: an English memo's original (kept for its clean version) is Latin whatever the setting.
+  if (script !== 'latin' && !hasDevanagari(original.text)) return shownTranscript(original, 'latin', overrides);
   // v0.40: the clean version when there is one, with a capital after each full stop too.
   const clean = cleanVersion(original);
   if (clean) {
     const shown = shownTranscript(clean, script, overrides);
-    if (script !== 'latin') return shown;
+    // An English memo by an engine with punctuation of its own has its capitals already, and "9 a.m. we" is
+    // no new sentence.
+    if (script !== 'latin' || (!hasDevanagari(original.text) && hasOwnMarks(original.text))) return shown;
     let start = false;
     const segments = shown.segments?.map((s) => {
       const c = capitalizeSentences(s.text, start);
@@ -845,30 +850,33 @@ export const LEARNED_SPELLINGS_EMPTY = 'None yet.';
 export const FORGET_SPELLING_ACTION = 'Delete';
 
 /** What a transcribe step stores for a recognizer's output: the shown text and lines in the
- *  chosen script, and the original's column (null for English, which shows as it is). */
+ *  chosen script, and the original's column (null for English with no clean version, which shows as it
+ *  is). `clean` (v0.40): the clean version the step made of it (`cleanUpTranscript`). */
 export function recognizerTranscript(
   text: string,
   segments: readonly TranscriptSegment[],
   script: HindiScript,
   overrides: RomanizeOverrides = NO_OVERRIDES,
+  clean: TranscriptOriginal['clean'] = null,
 ): { text: string; segments: TranscriptSegment[]; original: string | null } {
   // Round 7 (review B2): the spellings that apply now are kept with the memo.
   const spellings = pinSpellings(text, overrides);
-  const original = originalColumn(text, segments, spellings);
+  const original = originalColumn(text, segments, spellings, clean);
   if (original === null) return { text, segments: [...segments], original: null };
-  const shown = shownTranscript({ text, segments: segments.length > 0 ? [...segments] : null, spellings }, script);
+  const shown = shownTranscript({ text, segments: segments.length > 0 ? [...segments] : null, spellings, clean }, script);
   return { text: shown.text, segments: shown.segments ?? [], original };
 }
 
-/** The column's value for a recognizer's output: JSON when the text holds Devanagari, else
- *  null (an English transcript needs no original — it shows as it is in either script). */
+/** The column's value for a recognizer's output: JSON when the text holds Devanagari, or has a clean
+ *  version (v0.40: the words as heard are kept beside it), else null (an English transcript shows as it
+ *  is in either script). A peer from before that reads an English original as none and keeps the words. */
 export function originalColumn(
   text: string,
   segments: readonly TranscriptSegment[] | null | undefined,
   spellings: Record<string, string> | null | undefined = null,
   clean: TranscriptOriginal['clean'] = null,
 ): string | null {
-  if (!hasDevanagari(text)) return null;
+  if (!hasDevanagari(text) && !clean) return null;
   const segs = segments && segments.length > 0 ? segments.map((s) => ({ startMs: s.startMs, endMs: s.endMs, text: s.text })) : null;
   // Round 7: the pinned spellings only when there are any (the column is unchanged otherwise).
   return JSON.stringify({
@@ -898,7 +906,8 @@ export function parseOriginalColumn(raw: unknown): TranscriptOriginal | null {
   }
   if (typeof v !== 'object' || v === null) return null;
   const o = v as { text?: unknown; segments?: unknown; spellings?: unknown; clean?: unknown };
-  if (typeof o.text !== 'string' || !hasDevanagari(o.text)) return null;
+  const clean = parseClean(o.clean);
+  if (typeof o.text !== 'string' || (!hasDevanagari(o.text) && !clean)) return null;
   let segments: TranscriptSegment[] | null = null;
   if (Array.isArray(o.segments) && o.segments.length > 0) {
     const ok = o.segments.every(
@@ -917,14 +926,13 @@ export function parseOriginalColumn(raw: unknown): TranscriptOriginal | null {
     const entries = Object.entries(o.spellings as Record<string, unknown>);
     if (entries.length > 0 && entries.every(([, l]) => typeof l === 'string')) spellings = Object.fromEntries(entries) as Record<string, string>;
   }
-  const clean = parseClean(o.clean);
   return { text: o.text, segments, ...(spellings ? { spellings } : {}), ...(clean ? { clean } : {}) };
 }
 
 /** Whether a memo's transcript follows the script setting: it has an original and nobody
  *  edited it by hand. A hand edit (`'user'`) freezes the words the user saw and saved. */
 export function followsHindiScript(original: unknown, transcriptBy: string | null | undefined): boolean {
-  return transcriptBy !== 'user' && parseOriginalColumn(original) !== null;
+  return transcriptBy !== 'user' && hasDevanagari(parseOriginalColumn(original)?.text);
 }
 
 /** The sentence a memo screen shows under a hand-edited Hindi transcript, which the script
@@ -961,6 +969,9 @@ export function transcriptViewOffer(
 ): 'show-original' | 'back-to-edit' | 'frozen' | 'stale' | null {
   // Round 8: an original that no longer matches the words offers nothing; the memo says why. (The
   // desktop serves a stale original as `null` with the mark, so the mark alone decides.)
+  // v0.40: an English original (kept for its clean version) has no script to offer.
+  const english = parseOriginalColumn(original);
+  if (english && !hasDevanagari(english.text)) return null;
   if (stale === true) return 'stale';
   if (!scriptFrozenByEdit(original, transcriptBy)) return null;
   if (script === 'devanagari' && parseTranscriptView(view) === 'original') return 'back-to-edit';
@@ -1070,5 +1081,5 @@ export function offerOriginal(
 
 /** Whether to show `FROZEN_SCRIPT_NOTE`: an edited memo whose recognizer text was Hindi. */
 export function scriptFrozenByEdit(original: unknown, transcriptBy: string | null | undefined): boolean {
-  return transcriptBy === 'user' && parseOriginalColumn(original) !== null;
+  return transcriptBy === 'user' && hasDevanagari(parseOriginalColumn(original)?.text);
 }

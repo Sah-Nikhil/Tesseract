@@ -320,6 +320,16 @@ describe('v0_37 a model change waits for an empty transcription queue (ADR-0058,
     expect(h.store.get().selection?.appliedAt).not.toBe(100);
   });
 
+  it('v0_40 a level that keeps the same model needs no download, and the next memo is tidied by it', async () => {
+    const h = harness(activeSmall(), { installed: [SMALL] });
+    // Nothing more accurate fits this phone, so Accurate runs Balanced's model (`assignRoles`).
+    const deps = { ...h.deps, candidates: [WHISPER_SMALL_Q5_1], measurements: [run(SMALL, 55, 8)] };
+    expect(await runApply({ kind: 'setup', preference: 'accurate', languages: ['en'] }, deps)).toBe('applied');
+    const s = h.store.get();
+    expect([s.preference, s.selection?.speechId, s.speech.activeId, s.speech.candidateId]).toEqual(['accurate', SMALL, SMALL, null]);
+    expect(s.jobs).toEqual([]);
+  });
+
   it('a first setup (no selection yet) is not a change and is never gated', async () => {
     const h = harness({ ...INITIAL_SETUP_STATE, onboarding: 'done' });
     h.ctl.busy = 5;

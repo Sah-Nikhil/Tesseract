@@ -646,6 +646,25 @@ describe("v0_40 one interrupted recording at a time, and no new one beside it", 
     expect(await S.beginRecording(null, freshId(), true)).not.toBeNull();
   });
 
+  test("v0_40 one that Finish cannot save keeps its card and its audio, and frees the mic", async () => {
+    const path = `${FILES}/${crypto.randomUUID()}.wav`;
+    const broken = await recordAndDie();
+    await S.settleRecorder(closed);
+    const file = `${FILES}/${broken.stem}.wav`;
+    put(file, new Uint8Array(9_000).fill(7), 9_000);
+    await S.startFinishInterrupted(broken.session.id);
+    await expect(S.placeFinishing(broken.session.id)).rejects.toThrow("can't be read");
+    S.releaseInFlight(broken.session.id);
+    put(path, wav(1200), Date.now() + 99_000); // a newer one, still to be decided: it is the card on top, and it blocks
+    await S.settleRecorder(closed);
+    expect(S.listInterrupted().map((c) => c.canResume)).toEqual([true, false]);
+    await expect(S.beginRecording(null, freshId(), true)).rejects.toThrow(refused);
+    await S.discardInterrupted(S.listInterrupted()[0]!.id, async () => false);
+    expect(await S.beginRecording(null, freshId(), true)).not.toBeNull();
+    expect(store.has(file)).toBe(true);
+    expect(S.listInterrupted().map((c) => c.id)).toEqual([broken.session.id]);
+  });
+
   test("v0_40 several left by an older version come one after another, oldest first", async () => {
     put(`${FILES}/${crypto.randomUUID()}.wav`, wav(1400), 9_000);
     put(`${FILES}/${crypto.randomUUID()}.wav`, wav(1200), 5_000);
@@ -661,7 +680,9 @@ describe("v0_40 one interrupted recording at a time, and no new one beside it", 
     const bar = readFileSync(join(import.meta.dir, "../../apps/mobile/src/components/stream/InputBar.tsx"), "utf8");
     expect(bar).toContain("recorder.interrupted.slice(0, 1).map(");
     const mic = bar.slice(bar.indexOf("if (micWaits) {"), bar.indexOf(".then(() => recorder.start())"));
-    expect(mic).toContain("showToast(INTERRUPTED_FIRST_TOAST);");
+    expect(mic).toContain("showToast(micWaitsFor);");
+    expect(bar).toContain("recorder.cardBusy !== null ? INTERRUPTED_BUSY_TOAST : INTERRUPTED_FIRST_TOAST");
+    expect(bar).toContain("blocksNewRecording(recorder.interrupted)");
     expect(mic).toContain("return;");
   });
 });

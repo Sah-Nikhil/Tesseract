@@ -330,6 +330,9 @@ export interface SpeechCandidate {
    *  that has it keeps resolving and running it, but the ranker does not pick it where this one
    *  qualifies too (`withoutSuperseded`). */
   supersedes?: readonly string[];
+  /** v0.40: false for a model that writes no full stops and no capitals. At Balanced the phone then adds the
+   *  ones the grammar supports (`phoneCleanVersion`). Absent: it writes its own, which are left as they are. */
+  writesPunctuation?: false;
 }
 
 /** The hint mode a transcribe.cpp candidate runs `language` with in production. */
@@ -488,6 +491,7 @@ export const SRAVAANI_10_Q8_0_TC: SpeechCandidate = {
   // Its GGUF lists bare ISO codes, so the native spelling is the code itself: what every lab-10
   // row ran (the hint accepted on every clip).
   languageHint: { default: 'native' },
+  writesPunctuation: false,
 };
 
 /**
@@ -518,6 +522,7 @@ export const SRAVAANI_15_Q8_0_TC: SpeechCandidate = {
   perLineTimings: true,
   languageHint: { default: 'none' },
   supersedes: [SRAVAANI_10_Q8_0_TC.id],
+  writesPunctuation: false,
 };
 
 export const SPEECH_CANDIDATES: readonly SpeechCandidate[] = [

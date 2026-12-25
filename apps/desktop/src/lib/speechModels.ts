@@ -2,7 +2,7 @@
  * v0.40: the languages the user speaks and the speech models Tesseract picks from them, as first run
  * and Settings show it. The picking is Rust's (`ai/speech_models.rs`).
  */
-import { SPEECH_LANGUAGES, memoCleanupHint, speechLanguageName, type MemoCleanup } from "@tesseract/shared";
+import { SPEECH_LANGUAGES, speechLanguageName } from "@tesseract/shared";
 import type { LanguageModelInfo } from "./api";
 
 /** One language on or off, in display order. The last one stays, as on the phone
@@ -28,8 +28,3 @@ export function showsLanguageModel(m: LanguageModelInfo, downloading: boolean): 
 }
 
 export const AI_LEVEL_LABEL = "AI level";
-
-/** The levels only change Hindi memos today, so the hint says so. */
-export function aiLevelHint(level: MemoCleanup): string {
-  return `${memoCleanupHint(level)} Hindi memos only.`;
-}

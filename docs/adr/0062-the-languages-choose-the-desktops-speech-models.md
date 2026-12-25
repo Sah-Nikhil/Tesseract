@@ -29,6 +29,32 @@ on English. Neither is good at both.
 - **Memos over 30 seconds are decoded in pieces of at most 20,** on both apps, because memory grows with
   length and SraVaani skips words in a long stretch when the voice changes.
 
+## Amendment, 2026-12-24: a pause alone never ends a sentence, and the phone cleans up too
+
+The user's decision: a full stop where someone only paused to think breaks the app, so a missing one is far
+better than a wrong one. A full stop is written at a pause only when the grammar on both sides supports it; in
+doubt there is none. The desktop's first rule put one at 58 of 100 pauses after a word that could end a Hindi
+sentence; the new one at 3.5, and most real ends stay unmarked. The phone runs the same rules (one word
+list, `cleanup-parity.json` keeps the two copies equal) on what a model that writes no punctuation heard, Hindi or
+English. The words as heard are kept for English memos too, in the same column. Figures: the plan, § Full stops at
+thinking pauses.
+
+## Amendment, 2026-12-24: one AI level for both apps
+
+- **Fast, Balanced and Accurate mean the same on the phone and the desktop:** which speech model writes the memo, and
+  how much it is tidied. Fast keeps every word as heard. Balanced adds the safe marks. Accurate also leaves out
+  "umm", repeats and corrected words and takes marks and capitals from the desktop's AI model.
+- **A memo follows the level of the device that transcribed it.** The phone does the rules' part itself and marks the
+  memo for the AI model; the desktop finishes it after a sync, whatever its own level, and sends it back. So
+  neither device's setting changes the other's memos.
+- **Accurate covers every engine in Hindi and English**, Whisper included. What an engine punctuated itself keeps its
+  marks and capitals.
+- **The AI model's full stops count only at a real pause.** Between pauses a quarter of them were wrong. It is not told
+  where the pauses are, because then it ends sentences at them.
+
+The desktop does not pick its speech models by level yet. Rejected: refining phone memos by the desktop's level, which
+made a phone memo depend on a setting on another device.
+
 ## Considered
 
 - **One model for everything.** Qwen3-ASR 1.7B was close on both languages, but it invented a sentence on a

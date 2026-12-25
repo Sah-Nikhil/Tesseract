@@ -152,6 +152,22 @@ success while doing nothing. The rules below are the ones that have already caus
   - **The user picks languages, never a model** (`speechLanguages`, `ai::speech_models`): a language
     with a model of its own is a row of `SPECIALISTS`. The languages decide what is offered and
     downloaded; an installed model writes its language's memos whether or not it is ticked.
+  - **A pause alone never ends a sentence** (`ai::cleanup::sentence_ends_at`, ADR-0062 amended 2026-12-24): the
+    grammar on both sides must say so, and in doubt there is no full stop. The phone runs the same rules
+    (`packages/shared/src/cleanup.ts`, lists in `hi-cleanup.json`); `cleanup-parity.json` keeps them equal (`bun run
+    romanize:parity`).
+  - **A memo follows the AI level of the device that transcribed it** (ADR-0062, 2026-12-24). The desktop's
+    `memoCleanup` is only for its own memos; a phone memo at Accurate arrives with `clean.pending = 0` and
+    `memo_cleanup` finishes it whatever the level here. Never read `memoCleanup` for a phone memo.
+  - **`accept` is all the AI model may change**: its full stop counts only at a pause of the recording (between
+    pauses a quarter were wrong), its comma only where there is none, its capital only at a sentence's start. An
+    engine with marks of its own (`has_own_marks`: Whisper) keeps them. The prompt never mentions pauses.
+  - **Whisper's pauses come from its timing job**, so `drain_inner` runs that job for a memo waiting for the model
+    before `memo_cleanup` (phase 1c'), and `LINES_COMING` keeps the model off it until then.
+  - A refined memo moves `synced_at`, never `modified_at`; `serve_again_if_newer` serves it once more when a phone
+    pushed its older version over it.
+  - A phone's English memo can have a `transcript_original` (words as heard beside a `clean`): "has an original"
+    does not mean Hindi.
   - `TESSERACT_HINDI_SPEECH_SERVER` and `TESSERACT_HINDI_SPEECH_MODEL` each replace one file, for
     tests.
 - **One server, one folder:** `bin/llama` and `bin/whisper`. Both ship `ggml.dll` from

@@ -61,7 +61,7 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   (`lib/useNarrow.ts`) measures the element, not the window: Notes' list, the Folders tree and Insights'
   Background work panel leave while a side panel is open, a canvas toolbar drops "Add", then its words
   (`ToolbarButton` keeps them as name and tooltip), the status pills keep their icon. A new toolbar
-  button uses `ToolbarButton`. Check a new screen at 800x600 with the Inspector open
+  button uses `ToolbarButton`. Check a new screen at 800x500 with the Inspector open
   (`narrow.spec.ts`).
 - **One selected state, `accent-subtle`; one segmented control**, `segmentedGroup` and
   `segmentedItem` from `lib/utils.ts`, on a `ToggleGroup` with `spacing={0.5}`. **One solid

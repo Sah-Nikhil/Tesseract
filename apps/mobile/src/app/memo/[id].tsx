@@ -186,8 +186,9 @@ export default function MemoViewScreen() {
         transcript,
         memo?.transcriptOriginalStale,
       );
-  // v0.40: the words as heard, beside the desktop's clean version of them. Looking changes nothing.
-  const heardWords = heardTranscript(memo?.transcriptOriginal, hindiScript, memo?.transcriptBy);
+  // v0.40: the words as heard, beside the clean version of them. Looking changes nothing. An original that
+  // no longer matches the words is not what was heard for them.
+  const heardWords = heardTranscript(memo?.transcriptOriginalStale ? null : memo?.transcriptOriginal, hindiScript, memo?.transcriptBy);
   const showHeard = asHeard && heardWords !== null && !editing;
   const chooseView = async (view: 'edit' | 'original') => {
     setSaving(true);

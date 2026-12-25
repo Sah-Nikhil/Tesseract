@@ -1,0 +1,29 @@
+{
+ "about": "v0.40: one memo there and back. What the phone, at Accurate, makes of the engine's lines and pushes with the mark that the AI model is still to come ('pushed', scripts/lib/phone-memo-refined.test.ts), what the desktop's model answers, and what the desktop serves after it ('refined', ai/cleanup.rs through memo_cleanup.rs), which the phone then shows. Written for the test; no real memo.",
+ "hindi": {
+  "text": "umm आज की meeting अच्छी थी मुझे लगता है कि हम late हैं राहुल को बता देना कल मिलते हैं",
+  "segments": [
+   { "startMs": 0, "endMs": 1500, "text": "umm आज की meeting अच्छी थी" },
+   { "startMs": 2600, "endMs": 3400, "text": "मुझे लगता है" },
+   { "startMs": 5400, "endMs": 7000, "text": "कि हम late हैं" },
+   { "startMs": 8000, "endMs": 9400, "text": "राहुल को बता देना" },
+   { "startMs": 10400, "endMs": 11800, "text": "कल मिलते हैं" }
+  ],
+  "pushed": ["", "आज", "की", "meeting", "अच्छी", "थी।", "मुझे", "लगता", "है", "कि", "हम", "late", "हैं", "राहुल", "को", "बता", "देना", "कल", "मिलते", "हैं।"],
+  "answer": "आज की meeting अच्छी थी। मुझे लगता है। कि हम late हैं। राहुल को बता देना। कल मिलते हैं।",
+  "refined": ["", "आज", "की", "meeting", "अच्छी", "थी।", "मुझे", "लगता", "है", "कि", "हम", "late", "हैं।", "राहुल", "को", "बता", "देना।", "कल", "मिलते", "हैं।"],
+  "latin": "Aaj ki meeting acchi thi. Mujhe lagta hai ki hum late hain. Rahul ko bata dena. Kal milte hain."
+ },
+ "english": {
+  "text": "we met rahul in delhi the food was good but but we left early nobody called",
+  "segments": [
+   { "startMs": 0, "endMs": 1800, "text": "we met rahul in delhi" },
+   { "startMs": 2900, "endMs": 5600, "text": "the food was good but but we left early" },
+   { "startMs": 6600, "endMs": 7800, "text": "nobody called" }
+  ],
+  "pushed": ["we", "met", "rahul", "in", "Delhi", "the", "food", "was", "good", "but", "but", "we", "left", "early", "nobody", "called."],
+  "answer": "We met Rahul in Delhi. The food was good, but we left early. Nobody called.",
+  "refined": ["We", "met", "rahul", "in", "Delhi.", "The", "food", "was", "good,", "", "but", "we", "left", "early.", "Nobody", "called."],
+  "latin": "We met rahul in Delhi. The food was good, but we left early. Nobody called."
+ }
+}

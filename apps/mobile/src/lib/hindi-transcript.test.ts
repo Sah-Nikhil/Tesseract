@@ -51,6 +51,23 @@ describe('v0_37_1 the push and the pull carry a memo’s original', () => {
     expect(pull(LATIN, null)).toEqual({ column: null, stale: 0 });
   });
 
+  it('v0_40 an English memo keeps what was heard beside its clean version, whatever the desktop knows of it', () => {
+    const text = 'we met at the office i liked it';
+    const original = { text, segments: null, clean: { words: ['we', 'met', 'at', 'the', 'office.', 'I', 'liked', 'it.'] } };
+    const shown = 'We met at the office. I liked it.';
+    const column = originalColumn(text, null, null, original.clean);
+    expect(pushedTranscriptOriginal('voice_memo', original)).toEqual({ transcriptOriginal: original });
+    const pull = (served: Parameters<typeof pulledOriginal>[1], words: string) =>
+      pulledOriginal('voice_memo', served, undefined, { column, words: shown }, words, undefined);
+    // This build's desktop serves it back; an older one reads it as none and echoes the shown words.
+    expect(pull(original, shown)).toEqual({ column, stale: 0 });
+    expect(pull(null, shown)).toEqual({ column, stale: 0 });
+    // New words: what was heard no longer belongs to them.
+    expect(pull(null, 'Water the fern.')).toEqual({ column, stale: 1 });
+    const row = { id: 'm', transcript_original: column, content_text: 'x', transcript_segments: null };
+    expect(planRederive([row], 'devanagari').map((u) => u.contentText)).toEqual([shown]);
+  });
+
   it('v0_37_1 round 8: a stale original is pushed as null with the mark', () => {
     const original = { text: HINDI, segments: SEGMENTS };
     expect(pushedTranscriptOriginal('voice_memo', original, true)).toEqual({ transcriptOriginal: null, transcriptOriginalStale: true });

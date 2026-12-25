@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import gold from '../packages/shared/romanize/gold.json';
 import loanGold from '../packages/shared/romanize/gold-loanwords.json';
 import learnCaseFile from '../packages/shared/romanize/learn-cases.json';
+import cleanupCases from '../packages/shared/romanize/cleanup-cases.json';
+import { cleanUpTranscript, grammarKey, stopImpossible } from '../packages/shared/src/cleanup';
 import {
   capitalizeFirstLetter,
   classifyCorrection,
@@ -25,6 +27,9 @@ export const PARITY_PATH = join(import.meta.dir, '..', 'packages', 'shared', 'ro
 /** Round 3: the memo-level rules both copies must share — the shown transcript (capital,
  *  overrides, lines), learning from a hand edit, and `represents`. */
 export const MEMO_PARITY_PATH = join(import.meta.dir, '..', 'packages', 'shared', 'romanize', 'romanize-memo-parity.json');
+
+/** v0.40: the memo clean-up's rules (`cleanup.ts`, `ai::cleanup`). */
+export const CLEANUP_PARITY_PATH = join(import.meta.dir, '..', 'packages', 'shared', 'romanize', 'cleanup-parity.json');
 
 /** Inputs beyond the gold set: the shapes a transcript can take. */
 export const EDGE_CASES: string[] = [
@@ -117,7 +122,8 @@ export const ROMANIZER_GOLD_HASH: Record<number, string> = {
   // 8 (v0.37.2): misheard forms of ChatGPT; pinned by an edge case, no gold-set sentence changes.
   8: 'dcca4f5c8dd062935e960e631f7bbc824b9c956a22ed41e39a3113e365a1b965',
   // 9 (v0.40): numbers in digits, places and months in their English spelling.
-  9: '43a1ac8030369df00f19d70a5bd1343e0d08abd69f78a2cab424953d9456f736',
+  // The memo shown for an English original with a clean version is in this hash too (v0.40 had not shipped).
+  9: 'cac370038b114718289f3144c287c3ac9c1d6399b9849d8e4d49b54a0cf5f6a7',
 };
 
 export function goldOutputsHash(): string {
@@ -175,6 +181,12 @@ export function memoParity() {
     { text: 'chat gpt खोलो', segments: null, clean: { words: ['ChatGPT', '', 'खोलो।'] } },
     { text: 'मैं कल जाऊंगा', segments: null, clean: { words: ['मैं', 'कल।'] } },
     { text: 'मैं कल', segments: null, clean: { words: ['', ''] } },
+    // v0.40: an English memo from the phone: the same in either script, capitals included.
+    {
+      text: 'we met at the office it was good i think',
+      segments: [seg(0, 900, 'we met at the office'), seg(1900, 3000, 'it was good i think')],
+      clean: { words: ['we', 'met', 'at', 'the', 'office.', 'it', 'was', 'good', 'I', 'think.'] },
+    },
   ];
   const shown = originals.flatMap((original) =>
     (['latin', 'devanagari'] as const).flatMap((script) =>
@@ -272,6 +284,115 @@ export function memoParity() {
   return { shown, learn, represents, classify, suggestions, pinned, pinnedRepresents, capitals };
 }
 
+/** One of `cleanup-cases.json`'s memos as its words, and where its pauses are: how many words come before
+ *  each, and whether a sentence ends there. */
+export function cleanupMemo(line: string): { lang: string; words: string[]; pauses: { at: number; ends: boolean }[] } {
+  const words: string[] = [];
+  const pauses: { at: number; ends: boolean }[] = [];
+  for (const t of line.slice(4).split(' ')) {
+    if (t === '|' || t === '/') pauses.push({ at: words.length, ends: t === '|' });
+    else {
+      words.push(t.replace(/,$/, ''));
+      if (t.endsWith(',')) pauses.push({ at: words.length, ends: false });
+    }
+  }
+  return { lang: line.slice(0, 2), words, pauses };
+}
+
+/** Timed lines of `words` with a second of silence at each of `at`. */
+export function linesPausedAt(words: readonly string[], at: readonly number[]) {
+  const cuts = [0, ...at, words.length];
+  return cuts.slice(1).map((end, k) => seg(k * 3000, k * 3000 + 2000, words.slice(cuts[k], end).join(' ')));
+}
+
+/** v0.40: every written memo, its thinking pauses alone, and the shapes a transcript can take. */
+export function cleanupParity() {
+  const memos = (cleanupCases as { memos: string[] }).memos.map(cleanupMemo);
+  const inputs = [
+    ...memos.map((m) => ({ text: m.words.join(' '), segments: linesPausedAt(m.words, m.pauses.map((p) => p.at)) })),
+    ...memos.map((m) => ({ text: m.words.join(' '), segments: linesPausedAt(m.words, m.pauses.filter((p) => !p.ends).map((p) => p.at)) })),
+    { text: 'i’m in delhi and i think chat gpt is good', segments: null },
+    { text: "i phone करूंगा a i और i i t की बात i'll see i pad i'd i'dd", segments: null },
+    { text: '(delhi), chat gpt, और "goa". let’s go a little', segments: null },
+    // Lines of other words, a mark already there, a line too short a pause, an empty line.
+    { text: 'ठीक है अब चलो', segments: [seg(0, 1000, 'ठीक है'), seg(5000, 6000, 'चलो')] },
+    { text: 'मैं घर जाऊंगा। मैं कल आऊंगा मैं परसों जाऊंगा', segments: [seg(0, 900, 'मैं घर जाऊंगा।'), seg(1700, 2500, 'मैं कल आऊंगा'), seg(3200, 4000, 'मैं परसों जाऊंगा')] },
+    { text: 'मैं कल आऊंगा मैं परसों जाऊंगा', segments: [seg(0, 900, 'मैं कल आऊंगा'), seg(1599, 2500, 'मैं परसों जाऊंगा')] },
+    { text: 'मैं कल आऊंगा मैं परसों जाऊंगा', segments: [seg(0, 900, 'मैं कल आऊंगा'), seg(1600, 1700, ''), seg(2500, 3500, 'मैं परसों जाऊंगा')] },
+    { text: '  ', segments: null },
+    { text: 'umm uh', segments: null },
+    // v0.40, Accurate: hesitations, corrections, and an engine with marks of its own.
+    ...[
+      'मुझे तेरह plates चाहिए नहीं नहीं पंद्रह plates चाहिए',
+      'कल सुबह दस बजे नहीं ग्यारह बजे मिलते हैं',
+      'उसको पाँच सौ रुपये दे देना sorry छह सौ रुपये दे देना',
+      'rohan को message करो नहीं नहीं rahul को message करो',
+      'दो हज़ार रुपये नहीं तीन हज़ार रुपये भेजो उम्म ठीक है',
+      'मुझे तेरह plates चाहिए पंद्रह नहीं',
+      'दिल्ली में बारिश नहीं मुंबई में बारिश है',
+      'सोमवार को meeting है sorry मंगलवार को meeting है',
+      'ये अच्छा है नहीं नहीं बहुत अच्छा है',
+      'So, um, I think we should go. Um, so we left.',
+      'I left early, um. ER was closed, uh, all day… hmm',
+      'I need 13 plates, no no, 15 plates. Uh. We met at 9 a.m. in delhi',
+      'call rohan on monday i mean call rahul on monday',
+      'she said "we are together." um "broken (tooth)."',
+      // Review R4: marks around a correction and a hesitation, and a "no" that corrects nothing.
+      "Meet me at 5 o'clock. No. 6 o'clock.",
+      'I need 13 plates. No, no! 15 plates.',
+      'I paid 500 rupees. Sorry! 600 rupees.',
+      'See you Monday evening? No no. Tuesday evening.',
+      'मुझे तेरह plates चाहिए। नहीं नहीं। पंद्रह plates चाहिए।',
+      'Thirteen plates, no no, fifteen plates. Thanks.',
+      'I said, thirteen plates— no, no— fifteen plates.',
+      'He said "13 plates, no no, 15 plates."',
+      'Dial 1 for no, 2 for yes, and 3 for maybe.',
+      'One is no, two is yes.',
+      'Five means no, six means maybe.',
+      '5 votes, no, 6 votes yes.',
+      'We need 5 plates, no, 6 plates.',
+      'We have 5 rows no 6 rows.',
+      'एक का मतलब नहीं दो का मतलब हाँ',
+      'मैं एक बजे आया नहीं दो बजे आया',
+      'press one if no two if you are not sure',
+      'We need the, uh, store. Um. Then we left.',
+      'I went to, um. The shop was closed.',
+      'On March 3, 5 people, no, 6 people came.',
+      'In 2025, 5 people, sorry, 6 people came.',
+      'कमरा नंबर तीन, पाँच लोग, नहीं, छह लोग थे।',
+      'Chapter 4, 10 pages, sorry, 12 pages.',
+      'I bought 2 10 rupee notes, no, 20 rupee notes.',
+      'कुल दो सौ पचास लोग नहीं तीन सौ लोग',
+      'दो हज़ार पाँच सौ रुपये नहीं तीन हज़ार रुपये',
+      'send twenty five plates no thirty plates',
+      'कल साढ़े पाँच बजे नहीं छह बजे',
+      'कमरा नंबर तीन पाँच लोग नहीं छह लोग थे',
+      'it costs 5 point 5 dollars no 6 dollars',
+      'two hundred and fifty plates no three hundred plates',
+      'March 3, 5 people, no, 5 people.',
+      "Is the meeting at 5 o'clock? No, 6 o'clock.",
+      'Do you need 5 plates? No, 6 plates.',
+      'क्या पाँच लोग आएंगे? नहीं नहीं, छह लोग आएंगे।',
+      'He asked "5 plates?" No, 6 plates.',
+      'So — um — I left early, um',
+      'Uh, iPhone sales are up. He said "um" twice.',
+    ].map((text) => ({ text, segments: null })),
+    { text: 'umm मैं कल आऊंगा umm मैं परसों जाऊंगा', segments: [seg(0, 900, 'umm मैं कल आऊंगा umm'), seg(2000, 3000, 'मैं परसों जाऊंगा')] },
+  ];
+  const clean = inputs.map((i) => ({ ...i, words: cleanUpTranscript(i.text, i.segments)?.words ?? null, accurate: cleanUpTranscript(i.text, i.segments, { accurate: true })?.words ?? null }));
+  const impossible = memos.flatMap((m) =>
+    m.pauses.map(({ at }) => {
+      const [before, after] = [m.words.slice(0, at).map(grammarKey), m.words.slice(at).map(grammarKey)];
+      return { before: before.join(' '), after: after.join(' '), output: stopImpossible(before, after) };
+    }),
+  );
+  return { clean, impossible };
+}
+
+export function cleanupParityJson(): string {
+  return JSON.stringify(cleanupParity()) + '\n';
+}
+
 export function memoParityJson(): string {
   return JSON.stringify(memoParity(), null, 1) + '\n';
 }
@@ -284,6 +405,7 @@ if (import.meta.main) {
   for (const [path, next] of [
     [PARITY_PATH, parityJson()],
     [MEMO_PARITY_PATH, memoParityJson()],
+    [CLEANUP_PARITY_PATH, cleanupParityJson()],
   ] as const) {
     if (process.argv.includes('--check')) {
       const now = readFileSync(path, 'utf8').replace(/\r\n/g, '\n');

@@ -263,20 +263,24 @@ pub(crate) fn jobs_waiting(conn: &Connection) -> bool {
 }
 
 /// The next job to run, read fresh each time so a Cancel is never outrun (v0.31.25's
-/// lesson). `seen` holds jobs this drain already tried.
+/// lesson). `seen` holds jobs this drain already tried. `for_clean_up` (v0.40): only the jobs of memos that wait
+/// for the generative model, which needs to know where the speaker paused (`memo_cleanup`).
 pub(crate) fn next_job(
     conn: &Connection,
     seen: &std::collections::HashSet<String>,
+    for_clean_up: bool,
 ) -> Result<Option<(String, String)>, String> {
     let mut stmt = conn
         .prepare(&format!(
             "SELECT j.id, j.object_id FROM sync_jobs j JOIN objects o ON o.id = j.object_id \
              WHERE j.job_type = '{TIMING_JOB}' AND j.status = 'pending' AND o.deleted_at IS NULL \
-             AND j.attempts < ?1 ORDER BY j.attempts, j.rowid LIMIT ?2"
+             AND j.attempts < ?1 \
+             AND (NOT ?3 OR json_extract(o.transcript_original, '$.clean.pending') IS NOT NULL) \
+             ORDER BY j.attempts, j.rowid LIMIT ?2"
         ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![config::MAX_ATTEMPTS, (seen.len() + 1) as i64], |r| {
+        .query_map(params![config::MAX_ATTEMPTS, (seen.len() + 1) as i64, for_clean_up], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })
         .map_err(|e| e.to_string())?

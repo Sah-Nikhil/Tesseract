@@ -5043,9 +5043,21 @@ Any test build made after `bun scripts/build-speech-server.ts` (without the engi
 - [x] Quit: no `speech-server` is left running. (2026-12-23, with no memo in progress)
 - [ ] The same Hindi memo at each level: Fast has every word and no added full stops; Balanced adds
   full stops and capitals; Accurate also drops "umm" and repeats and applies a spoken correction.
+- [ ] A Hindi memo with thinking pauses ("मुझे लगता है … कि", "मैं घर जा रहा हूँ … और फिर"): no full stop at them, at Balanced and at
+  Accurate. (2026-12-24: the first rule put one at half of such pauses; changed, not yet seen in the app.)
+- [ ] An English memo at Accurate: "um" and repeated words are gone, Whisper's own full stops, commas and capitals are as
+  before, "As heard" shows all of it, and a tap on a line plays it. Its title appears after that, not before.
+- [ ] The same memo at Balanced: exactly what Whisper wrote, and no "As heard".
+- [ ] Accurate, in English and Hindi: "Meet me at 5, no no, 6 o'clock" keeps only the 6 and no stray mark; "I, I think" becomes
+  "I think"; "Dial 1 for no, 2 for yes" keeps every word.
+- [ ] A Hindi memo Whisper wrote (Hindi unticked) at Balanced: no full stop or name of ours is added.
+- [ ] A small window with the History panel open: delete that note on the phone and sync; the notes list is there again.
+- [ ] A memo the phone transcribed at Accurate is finished here with this desktop at Fast.
+- [ ] Accurate with the AI model missing, then installed: the waiting memos are finished without doing anything.
+- [ ] First run and Settings say what each level does and that the phone has its own.
 - [ ] "As heard" on the memo shows every word as spoken, "Cleaned up" goes back, and Copy copies what
   is shown.
-- [ ] Accurate with the AI model missing: the memo has the Balanced text, nothing is said on it, and
+- [ ] Accurate with the AI model missing: the memo has the rules' text, nothing is said on it, and
   the log has one `[clean-up] fell back:` line.
 - [ ] Close the app while Accurate is working on a memo: it goes on after the next launch.
 - [ ] Edit a memo while Accurate is working on it: the edit stays.
@@ -5056,7 +5068,7 @@ Any test build made after `bun scripts/build-speech-server.ts` (without the engi
 - [ ] Settings: every page reads comfortably in both themes and nothing wraps badly in a small window.
 - [ ] Every other screen (Inbox cards, a full box, Notes, Folders, Timeline, Search, Insights, Inspector, Trash, dialogs, toasts): text reads comfortably, the same kind of text is the same size, and no card is cut at the bottom of a box.
 - [ ] Spacing: rows, cards, groups and icons have the same calm gaps on every screen, and nothing touches.
-- [ ] The window stops at 800 x 600. There, with the side panel open: Insights hides "Background work", the Notes list and
+- [ ] The window stops at 800 x 500 (a 1366 x 768 laptop at 125 %). There, with the side panel open: Insights hides "Background work", the Notes list and
   Folders tree step aside, and the Inbox toolbar shows icons with their names as tooltips. All come back when it closes.
 - [ ] Folders: an open folder, a tag and Unfiled have a chevron before the title; it returns to Quick Open.
 - [ ] An AI folder under a path in Devanagari: an English memo is transcribed. (Whisper's server and model

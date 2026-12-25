@@ -1012,6 +1012,11 @@ fn claim_summary_batch(conn: &Connection, cursor: &mut String) -> Result<(Vec<(S
     let full = page.len() == CLAIM_PAGE;
     for (job_id, obj_id) in page {
         cursor.clone_from(&job_id);
+        // v0.40: the title of a memo the model has yet to go over is made from the finished words. The job stays
+        // pending; the same model writes both, so this never waits for one that is missing.
+        if crate::memo_cleanup::waits(conn, &obj_id)? {
+            continue;
+        }
         match summary_input(conn, &obj_id) {
             Err(e) => mark(conn, &job_id, Err(format!("reading the Object to summarise failed: {e}"))),
             Ok(None) => mark(conn, &job_id, Ok(())),
@@ -1025,6 +1030,12 @@ fn claim_summary_batch(conn: &Connection, cursor: &mut String) -> Result<(Vec<(S
         }
     }
     Ok((out, full))
+}
+
+/// The memos the next title batch would take, for `memo_cleanup`'s tests.
+#[cfg(test)]
+pub(crate) fn next_titles(conn: &Connection) -> Vec<String> {
+    claim_summary_batch(conn, &mut String::new()).unwrap().0.into_iter().map(|(_, id, _)| id).collect()
 }
 
 /// The next `embed_text` batch after `cursor` (fix round 4, review G7): one page of at most
@@ -1322,23 +1333,25 @@ pub(crate) fn queue_desktop_transcript(conn: &Connection, object_id: &str) -> ru
 /// new ones. Same words keep the stored segments, which still time them.
 #[cfg(test)]
 pub(crate) fn write_desktop_transcript(conn: &Connection, obj_id: &str, text: &str, now: i64) -> Result<(), String> {
-    write_cleaned_transcript(conn, obj_id, text, None, crate::ai::cleanup::CleanupLevel::Fast, now)
+    write_cleaned_transcript(conn, obj_id, text, None, crate::ai::cleanup::CleanupLevel::Fast, false, now)
 }
 
 /// v0.40: [`write_desktop_transcript`] with the recognizer's timed `lines`, when it gave them, and a
-/// Hindi memo's clean version at `level` kept beside the words (`ai::cleanup`).
+/// memo's clean version at `level` kept beside the words (`ai::cleanup`), when `tidy` says that this engine's words
+/// in this language get one. Devanagari always has an original; Latin letters only with a clean version.
 pub(crate) fn write_cleaned_transcript(
     conn: &Connection,
     obj_id: &str,
     text: &str,
     lines: Option<&[crate::models::TranscriptSegment]>,
     level: crate::ai::cleanup::CleanupLevel,
+    tidy: bool,
     now: i64,
 ) -> Result<(), String> {
     // v0.37.2 (review round 2, should-fix 1): the desktop's words and the phone's cleared reason
     // (the memo is `'desktop'` now) commit together, before the job is settled.
     crate::db::in_savepoint(conn, || {
-        write_desktop_transcript_inner(conn, obj_id, text, lines, level, now)?;
+        write_desktop_transcript_inner(conn, obj_id, text, lines, level, tidy, now)?;
         refresh_desktop_transcribe_error(conn, obj_id).map(|_| ()).map_err(|e| e.to_string())
     })
 }
@@ -1349,6 +1362,7 @@ fn write_desktop_transcript_inner(
     text: &str,
     lines: Option<&[crate::models::TranscriptSegment]>,
     level: crate::ai::cleanup::CleanupLevel,
+    tidy: bool,
     now: i64,
 ) -> Result<(), String> {
     let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
@@ -1383,13 +1397,17 @@ fn write_desktop_transcript_inner(
     let lines = lines.filter(|l| !l.is_empty() && l.iter().flat_map(|s| words(&s.text)).eq(words(text)));
     let overrides = crate::ai::romanize::load_overrides(conn);
     let stored_original = stored_original.as_deref().and_then(crate::ai::romanize::TranscriptOriginal::parse);
-    let original = crate::ai::romanize::TranscriptOriginal::pinned(text.trim(), None, &overrides).map(|o| {
+    let latin = || crate::ai::romanize::TranscriptOriginal { text: text.trim().to_string(), segments: None, spellings: None, clean: None };
+    let heard = crate::ai::romanize::TranscriptOriginal::pinned(text.trim(), None, &overrides).or_else(|| tidy.then(latin));
+    let original = heard.map(|o| {
         // The same recognizer text again, without lines this time: the stored ones still time it.
         let kept = stored_original.as_ref().filter(|s| s.text == o.text).and_then(|s| s.segments.clone());
         let segments = lines.map(|l| crate::ai::romanize::join_split_phrases(l, &o.own_spellings())).or(kept);
-        let clean = crate::ai::cleanup::by_rules(&o.text, segments.as_deref(), level);
+        let clean = tidy.then(|| crate::ai::cleanup::by_rules(&o.text, segments.as_deref(), level)).flatten();
         crate::ai::romanize::TranscriptOriginal { segments, clean, ..o }
     });
+    // Latin words with no clean version (Fast, or nothing but "umm") show as they are, with no original.
+    let original = original.filter(|o| o.clean.is_some() || crate::ai::romanize::has_devanagari(&o.text));
     let original_json = original.as_ref().map(|o| o.column()).transpose()?;
     let (shown, shown_lines) = match &original {
         Some(o) => o.shown_own(crate::ai::romanize::current_script(conn)),
@@ -2423,7 +2441,11 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // and enrichment to that.
     let _ = drain_transcriptions(app).await;
 
-    // Phase 1d — v0.40: the generative model goes over Hindi memos waiting for it. Before their titles,
+    // Phase 1c' — v0.40: the timings of memos the generative model is about to go over, which say where the
+    // speaker paused. Whisper is still loaded from the phase above. The others' wait for phase 5b.
+    let _ = drain_memo_timings(app, true).await;
+
+    // Phase 1d — v0.40: the generative model goes over the memos waiting for it. Before their titles,
     // so a title is made from the clean words. Best-effort: the memo already shows the rules' version.
     let _ = crate::memo_cleanup::drain(app).await;
 
@@ -2447,7 +2469,7 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // title back (it costs a reload of the audio slot when jobs wait); before re-tags,
     // because a new memo's timings are its own work. Time-boxed, skipped by a Sync's
     // drain, best-effort like the phases around it.
-    let _ = drain_memo_timings(app).await;
+    let _ = drain_memo_timings(app, false).await;
 
     // Phase 6 — suggest_tags: re-tag runs the user started (v0.31.23). Last, so a new
     // capture's own work comes first on every pass, and time-boxed, so a long run hands
@@ -2540,12 +2562,14 @@ async fn drain_retags(app: &AppHandle) -> Result<(), String> {
 /// v0.31.33: and while memo-timing jobs wait, which stop at the next job the same way.
 pub(crate) async fn wait_for_retag_to_yield(app: &AppHandle) {
     let state = app.state::<AppState>();
+    // Without the model those memos wait for good, and nothing is going over them.
+    let has_model = crate::ai::make_generative(app).is_some();
     let waiting = {
         let guard = state.db.lock().unwrap();
         guard
             .as_ref()
             .is_some_and(|c| {
-                crate::sync::retag::run_waiting(c) || crate::memo_timings::jobs_waiting(c) || crate::memo_cleanup::any_waiting(c)
+                crate::sync::retag::run_waiting(c) || crate::memo_timings::jobs_waiting(c) || (has_model && crate::memo_cleanup::any_waiting(c))
             })
     };
     if !waiting {
@@ -2795,7 +2819,9 @@ pub(crate) fn settle_then_claim_next(
 /// v0.31.33: runs a run's jobs and those queued after a desktop transcript alike, and,
 /// like `drain_retags`, never while `sync_running` is set: a Sync's drain skips it and a
 /// background drain stops at the next job once a Sync starts.
-async fn drain_memo_timings(app: &AppHandle) -> Result<(), String> {
+///
+/// v0.40: `for_clean_up` runs only the jobs of memos that wait for the generative model.
+async fn drain_memo_timings(app: &AppHandle, for_clean_up: bool) -> Result<(), String> {
     use crate::memo_timings;
     let state = app.state::<AppState>();
     if state.sync_running.load(Ordering::SeqCst) {
@@ -2804,7 +2830,7 @@ async fn drain_memo_timings(app: &AppHandle) -> Result<(), String> {
     {
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        if !memo_timings::jobs_waiting(conn) {
+        if memo_timings::next_job(conn, &Default::default(), for_clean_up)?.is_none() {
             return Ok(());
         }
     }
@@ -2822,7 +2848,7 @@ async fn drain_memo_timings(app: &AppHandle) -> Result<(), String> {
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
         let mut seen = std::collections::HashSet::new();
-        while let Some((job_id, _)) = memo_timings::next_job(conn, &seen)? {
+        while let Some((job_id, _)) = memo_timings::next_job(conn, &seen, for_clean_up)? {
             seen.insert(job_id.clone());
             mark(conn, &job_id, Err(reason.clone()));
         }
@@ -2837,7 +2863,7 @@ async fn drain_memo_timings(app: &AppHandle) -> Result<(), String> {
         let next = {
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
-            memo_timings::next_job(conn, &seen)?
+            memo_timings::next_job(conn, &seen, for_clean_up)?
         };
         let Some((job_id, obj_id)) = next else { break };
         seen.insert(job_id.clone());
@@ -3021,7 +3047,7 @@ async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio
     if let Some(check) = &decode.script_check {
         record_check(app, "script", SCRIPT_CHECKS_FILE, &script_check_line(obj_id, &languages, check, now_ms()));
     }
-    let transcript = decode.settled?.0;
+    let (transcript, language) = decode.settled?;
     let level = crate::vault::read_config(app).map(|c| c.memo_cleanup).unwrap_or_default();
 
     if transcript.trim().is_empty() {
@@ -3055,7 +3081,11 @@ async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio
     // v0.31.33 (ADR-0054 amended): no segments; `finish_transcribe_job` queues the job
     // that finds them.
     // v0.40: the Hindi engine's words come with their lines, so there is nothing left to find.
-    write_cleaned_transcript(conn, obj_id, &transcript, decode.lines.as_deref(), level, now_ms())
+    // The rules know Hindi and English. Whisper punctuates, so what it wrote is gone over only at Accurate; the
+    // Hindi engine, the only one that gives lines, does not, so its words get the rules at Balanced as well.
+    let tidy = matches!(language.as_str(), "hi" | "en")
+        && (level == crate::ai::cleanup::CleanupLevel::Accurate || decode.lines.is_some());
+    write_cleaned_transcript(conn, obj_id, &transcript, decode.lines.as_deref(), level, tidy, now_ms())
 }
 
 async fn drain_captions(app: &AppHandle) -> Result<(), String> {

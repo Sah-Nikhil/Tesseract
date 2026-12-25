@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { LanguageModelInfo } from "./api";
-import { aiLevelHint, showsLanguageModel, speechModelsLine, toggleLanguage } from "./speechModels";
+import { showsLanguageModel, speechModelsLine, toggleLanguage } from "./speechModels";
 
 const hindi = (needed: boolean, installed: boolean): LanguageModelInfo => ({
   language: "hi",
@@ -32,9 +32,5 @@ describe("v0_40 languages you speak", () => {
     expect(showsLanguageModel(hindi(true, false), false)).toBe(true);
     expect(showsLanguageModel(hindi(false, true), false)).toBe(true);
     expect(showsLanguageModel(hindi(false, false), true)).toBe(true);
-  });
-
-  test("v0_40 the level's hint says it is about Hindi memos", () => {
-    expect(aiLevelHint("fast")).toBe("No clean-up: every word as you said it. Hindi memos only.");
   });
 });

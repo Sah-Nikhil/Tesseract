@@ -48,7 +48,8 @@ export interface TranscriptOriginal {
   spellings?: Record<string, string> | null;
   /** v0.40: the clean version, one entry per word of `text`: how the word is written, or '' for one
    *  left out. The memo shows it, and `text` stays what was heard. `pending`: how many of the words the
-   *  desktop's AI model has gone over so far. Written by the desktop (`ai::cleanup`). Absent or null: none. */
+   *  desktop's AI model has gone over so far. Written by whichever device transcribed the memo
+   *  (`ai::cleanup`, `cleanup.ts`). With one, `text` may be English. Absent or null: none. */
   clean?: { words: string[]; pending?: number } | null;
 }
 

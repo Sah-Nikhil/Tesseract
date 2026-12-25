@@ -14,7 +14,7 @@ import { glow, withAlpha } from '@/lib/color';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
 import { InterruptedRecordingCard } from './InterruptedRecordingCard';
 import { askForNotificationsIfNeeded } from '@/lib/notifications';
-import { INTERRUPTED_FIRST_TOAST } from '@/lib/recording-interrupt';
+import { blocksNewRecording, INTERRUPTED_BUSY_TOAST, INTERRUPTED_FIRST_TOAST } from '@/lib/recording-interrupt';
 import { textSelectionColors } from '@/lib/text-selection';
 import { showToast } from '@/lib/toast';
 
@@ -271,7 +271,8 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
   // the user resumes, finishes or discards them. Never during a recording (the strip above
   // replaces this whole bar then). v0.40 (user, 2026-12-24): one at a time, and the mic starts
   // nothing new until it is decided (`beginRecording` refuses too).
-  const micWaits = recorder.interrupted.length > 0 || recorder.cardBusy !== null;
+  const micWaits = recorder.cardBusy !== null || blocksNewRecording(recorder.interrupted);
+  const micWaitsFor = recorder.cardBusy !== null ? INTERRUPTED_BUSY_TOAST : INTERRUPTED_FIRST_TOAST;
   const interruptedCards =
     recorder.interrupted.length > 0 ? (
       <View className="gap-2 border-t border-hairline-top bg-surface-floating px-3 pt-2">
@@ -416,7 +417,7 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
           // whatever the answer — a refusal must never cost the capture.
           onPress={() => {
             if (micWaits) {
-              showToast(INTERRUPTED_FIRST_TOAST);
+              showToast(micWaitsFor);
               return;
             }
             void askForNotificationsIfNeeded()
@@ -427,7 +428,7 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
           hitSlop={hitSlopFor(COMPOSER_H)}
           className="h-[44px] w-[44px] items-center justify-center"
           style={{ opacity: micWaits ? 0.5 : 1 }}
-          accessibilityLabel={micWaits ? `Record voice memo. ${INTERRUPTED_FIRST_TOAST}` : 'Record voice memo'}
+          accessibilityLabel={micWaits ? `Record voice memo. ${micWaitsFor}` : 'Record voice memo'}
         >
           <View
             className="items-center justify-center bg-surface-raised"

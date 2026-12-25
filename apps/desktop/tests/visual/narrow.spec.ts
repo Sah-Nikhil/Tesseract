@@ -123,3 +123,16 @@ test("v0_40 a Voice Memo: the title keeps the header when the Inspector is open"
   await expect(page.locator("header").first()).not.toContainText("2026");
   expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });
+
+test("v0_40 the Ctrl+K popup stays inside the smallest window with its results", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 500 });
+  await open(page);
+  await page.locator("body").press("Control+k");
+  await page.waitForTimeout(300);
+  await page.keyboard.type("the");
+  await page.getByText("to close").waitFor();
+  await page.waitForTimeout(600);
+  const popup = await box(page, '[role="dialog"]');
+  expect(popup.y).toBeGreaterThanOrEqual(0);
+  expect(popup.y + popup.height).toBeLessThanOrEqual(500);
+});

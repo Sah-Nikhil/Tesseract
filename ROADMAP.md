@@ -6791,9 +6791,21 @@ app picks the models. Plan: `docs/plans/v0.40-hindi-model-on-the-desktop.md`; AD
       properly, full stops, and at Accurate a clean-up by the local model. The words as heard are kept.
 - [x] **Stream shows a few lines of a memo** with "Read more" (phone).
 - [x] **Whisper works from a folder named in another script** (`KNOWN_ISSUES.md` § v0.40).
-- [x] Folders has a Back in its header, and Settings text is a step larger on a rem scale (desktop).
+- [x] **A pause to think is never a full stop**: SraVaani writes no punctuation, so both apps add only the full stops
+      the grammar on both sides supports, plus "I", names and first capitals. Most ends in a long memo stay unmarked.
+- [ ] **One AI level on both apps**: Fast, Balanced and Accurate say which model writes a memo and how much it is tidied, and
+      a memo follows the device that wrote it. At Accurate "umm", repeats and corrected words go, and the desktop's AI
+      model adds full stops at real pauses, to the phone's memos and to Whisper's too. Built and tested on the PC, not
+      tried on devices.
+- [x] **Setup names no model** on the phone, and every "Keep current" is remembered.
+- [x] **One interrupted recording at a time**, and no new one beside it (phone).
+- [x] **One text scale and one spacing rhythm on the desktop** (rem), a smallest window of 800 x 500 with panels that
+      step aside, and a Back in the Folders header.
 - [x] Three independent reviews; every finding fixed but one, accepted: the engine can stay
       after quitting during a long memo.
+- [x] A fourth review (2026-12-24): a corrected or repeated word takes its own full stop or comma along, "1 for no, 2 for yes" is no
+      correction, Whisper's Hindi stays as written below Accurate, a phone's clean version the desktop lacks is taken, and a
+      recording that can never be finished no longer blocks the mic (its audio stays).
 - [x] **The phone picks SraVaani 1.5 when Hindi is chosen**, alone or with English (measured on the Nothing
       Phone (3a) Pro, 2026-12-24). Phones that load the engine for older processors keep what they had until it is
       measured there. Not tried through the app's own setup yet.
@@ -6802,4 +6814,4 @@ app picks the models. Plan: `docs/plans/v0.40-hindi-model-on-the-desktop.md`; AD
 - [ ] Work `user_test.md` and `mobile_test.md` § v0.40. Not checked yet: a clean install, the GitHub
       build of the engine, a real PC without AVX2, first run in the real app.
 
-**Suite (2026-12-24):** cargo 1012, bun 1246, jest 1338 (3596).
+**Suite (2026-12-24, after the fourth review):** cargo 1046, bun 1311, jest 1341 (3698).

@@ -71,8 +71,8 @@ of truth.
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
 - **Snapshot, 2026-12-24:** newest phase **v0.40** (Hindi memos by SraVaani 1.5, the languages choose
-  the speech models, ADR-0062; local branch `desktop-hindi-speech-engine`, not merged; the phone's switch
-  waits for measurements). Before it v0.37–v0.39 (`ROADMAP.md`), and **v0.36.1** (WhatsApp voice notes upload and are
+  the speech models and one AI level sets the tidying on both apps, ADR-0062; local branch
+  `desktop-hindi-speech-engine`, not merged; device rows open). Before it v0.37–v0.39 (`ROADMAP.md`), and **v0.36.1** (WhatsApp voice notes upload and are
   transcribed by the desktop via libopus, ADR-0056, desktop builds need CMake; Settings → About →
   Third-party licences; test desktop and phone checks pending), after **v0.34–v0.36**
   (Obsidian-like note editor, note version history on the desktop and phone, the desktop hearing

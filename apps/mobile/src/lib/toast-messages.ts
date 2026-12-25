@@ -5,7 +5,7 @@
 // (2026-09-30), so the one instruction in it lost its end. A sentence here has to fit;
 // the test pins the limit. Pure, no native imports, so jest can reach it.
 
-import { INTERRUPTED_FIRST_TOAST } from './recording-interrupt';
+import { INTERRUPTED_BUSY_TOAST, INTERRUPTED_FIRST_TOAST } from './recording-interrupt';
 
 /** About two lines of an Android toast at the default font size. */
 export const TOAST_MAX_CHARS = 70;
@@ -45,6 +45,7 @@ export const FIXED_TOASTS: readonly string[] = [
   ORPHAN_TOASTS.saved,
   ORPHAN_TOASTS.stuck,
   INTERRUPTED_FIRST_TOAST,
+  INTERRUPTED_BUSY_TOAST,
   ATTACH_TOASTS.noPicker,
   ATTACH_TOASTS.unsupported,
   ATTACH_TOASTS.unreadable,

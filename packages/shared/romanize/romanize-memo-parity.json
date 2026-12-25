@@ -2025,6 +2025,240 @@
     "text": "मैं कल",
     "segments": null
    }
+  },
+  {
+   "original": {
+    "text": "we met at the office it was good i think",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "we met at the office"
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "it was good i think"
+     }
+    ],
+    "clean": {
+     "words": [
+      "we",
+      "met",
+      "at",
+      "the",
+      "office.",
+      "it",
+      "was",
+      "good",
+      "I",
+      "think."
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "We met at the office. It was good I think.",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "We met at the office."
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "It was good I think."
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "we met at the office it was good i think",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "we met at the office"
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "it was good i think"
+     }
+    ],
+    "clean": {
+     "words": [
+      "we",
+      "met",
+      "at",
+      "the",
+      "office.",
+      "it",
+      "was",
+      "good",
+      "I",
+      "think."
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "We met at the office. It was good I think.",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "We met at the office."
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "It was good I think."
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "we met at the office it was good i think",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "we met at the office"
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "it was good i think"
+     }
+    ],
+    "clean": {
+     "words": [
+      "we",
+      "met",
+      "at",
+      "the",
+      "office.",
+      "it",
+      "was",
+      "good",
+      "I",
+      "think."
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "We met at the office. It was good I think.",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "We met at the office."
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "It was good I think."
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "we met at the office it was good i think",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "we met at the office"
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "it was good i think"
+     }
+    ],
+    "clean": {
+     "words": [
+      "we",
+      "met",
+      "at",
+      "the",
+      "office.",
+      "it",
+      "was",
+      "good",
+      "I",
+      "think."
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "We met at the office. It was good I think.",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "We met at the office."
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "It was good I think."
+     }
+    ]
+   }
   }
  ],
  "learn": [

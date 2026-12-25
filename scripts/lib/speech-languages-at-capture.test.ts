@@ -115,7 +115,7 @@ describe("v0_37_1 a memo with several languages is decoded in one of them", () =
     // check is recorded, or a Hindi memo heard as English is silently an English paraphrase again.
     expect(has(transcribeRs, "settle_language(&body, allowed, picked, |language| self.infer(pcm, heard_fields(language))).await")).toBe(true);
     expect(has(jobsRs, 'record_check(app, "language", LANGUAGE_CHECKS_FILE, &language_check_line(obj_id, &languages, check, now_ms()));')).toBe(true);
-    expect(has(jobsRs, "let transcript = decode.settled?.0;")).toBe(true);
+    expect(has(jobsRs, "let (transcript, language) = decode.settled?;")).toBe(true);
     expect(has(timingsRs, "t.timing_language(&pcm, &languages,")).toBe(true);
     // Neither sends the memo's bare decode rule ('auto' for several) any more.
     expect(has(jobsRs, "t.transcribe(&pcm, &language)")).toBe(false);
