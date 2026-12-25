@@ -173,7 +173,7 @@ opening after 7 days (last step).
 9. **Open Tesseract** and allow the camera, the local network and the microphone when it asks for each.
 10. **Pair it.** On the computer, Settings → Phone sync → Show pairing code; scan it with the phone and approve it on the
     computer. Without Tailscale, turn on "Allow sync over local Wi-Fi" there first.
-11. **Let the computer write the memos.** On the phone, Settings → Transcribed by → Desktop.
+11. **Memos** recorded on the iPhone are always written out by the computer, so there is nothing to choose.
 
 **Later:** after a code change, or when the 7 days are over, connect the phone and press Run again (step 7). Repeat step 4
 only if packages or `app.config.ts` changed. **Don't delete the app from the phone to renew it:** iOS deletes its data

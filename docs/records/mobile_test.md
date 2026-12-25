@@ -4460,9 +4460,14 @@ A trial on your own iPhone, not a release (ADR-0011). Install it with `docs/ops/
 use a test Vault. Write down the iPhone model, its iOS version and the commit. What is known not to work:
 `docs/records/KNOWN_ISSUES.md` § "iPhone trial".
 
-**Nothing here has been checked on a real iPhone. The simulator only proves that the app launches,** and that stays all we
-know until rows below are ticked. Before commit `4d9dbe6` the app was stopped at launch, because the iOS 27 SDK needs the
-UIScene life cycle; `plugins/withIosSceneLifecycle.ts` fixes it. An older build can't be used for this list.
+**Nothing here has been checked on a real iPhone.** Use a build of commit `0e7d248` or later: before it the app was stopped at
+launch, had no full-text search, and left memos waiting for a speech model an iPhone can't run.
+
+**Seen on the simulator** (iPhone 18 Pro, iOS 27.3, Release build, 2026-12-25), so the rows below stay unticked: pairing over
+the Mac's Wi-Fi address (the code was handed to the app, since the simulator has no camera), a note and an edit from the phone
+to the desktop, 30 Objects and an AI title back to the phone, every tab, search, the note editor above the keyboard, a synced
+memo playing with its text following, a synced photo, Settings, and the Stream in dark. **Recording could not be tried:**
+opening the simulator's microphone stops any program on this Mac, a five-line one too.
 
 **Install and first start**
 
@@ -4482,7 +4487,9 @@ UIScene life cycle; `plugins/withIosSceneLifecycle.ts` fixes it. An older build 
 - [ ] An edit on each side reaches the other, and so does a deletion.
 - [ ] A photo, one taken with the camera and one from the library, reaches the desktop upright and opens there.
 
-**Voice memos** (Settings → Transcribed by → Desktop)
+**Voice memos** (always transcribed by the desktop on an iPhone)
+
+- [ ] The very first tap on the microphone records. This is the one thing the simulator could not show.
 
 - [ ] Record a memo of about 20 seconds: it plays back on the phone, with sound.
 - [ ] It reaches the desktop, the desktop transcribes it, and the text comes back to the phone.
@@ -4492,6 +4499,7 @@ UIScene life cycle; `plugins/withIosSceneLifecycle.ts` fixes it. An older build 
 
 **Everyday use**
 
+- [ ] Install a newer build over this one: older photos and memos still open (iOS moves the app's folder).
 - [ ] Dark mode: switch the phone to dark and back. Every main screen follows, and all text stays readable.
 - [ ] Nothing sits under the notch, the Dynamic Island or the bar at the bottom, and the keyboard doesn't cover the composer.
 - [ ] Close the app from the app switcher and open it again: notes and pairing are still there.

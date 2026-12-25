@@ -3318,10 +3318,12 @@ iPhone has run the app yet. The checks are in `mobile_test.md` § "iPhone trial 
 
 | Issue | Status | Detail |
 |---|---|---|
-| **No speech models on the phone** | ⚪ By plan | Their native module is Android-only and answers "not available". Set Settings → Transcribed by to Desktop, and the computer writes the memos. |
+| **No speech models on the phone** | ⚪ By plan | Their native module is Android-only and answers "not available". The desktop always transcribes an iPhone's memos, whatever the Vault's setting says. |
 | **Sharing from other apps into Tesseract** | ⚪ By plan | Android-only. Tesseract isn't in the iPhone's share sheet. |
-| **Attaching files** | ⚪ By plan | Android-only. |
+| **Attaching files** | ⚪ By plan | Photos only, from the photo picker. PDFs, videos and sound files are Android-only. |
 | **Work while the app is closed** | ⚪ By plan | The background service is Android-only. Open the app to sync. |
 | **The app stops opening after 7 days** | ⚪ Apple's limit | For a free Apple ID. Install it again from Xcode without deleting the app, since deleting it deletes its notes. |
 | **The app was stopped at launch** | ✅ Fixed (commit `4d9dbe6`), 🔍 real iPhone | The iOS 27 SDK needs the UIScene life cycle and Expo 56 doesn't use it. `plugins/withIosSceneLifecycle.ts` adds it; remove the plugin with Expo SDK 58. |
-| **Everything else** | 🔍 Not checked | The simulator only proves that the app launches. |
+| **Every query failed: "no such module: fts5"** | ✅ Fixed (commit `8c8b8f8`), 🔍 real iPhone | op-sqlite read its settings from the repo's `package.json`, not the app's. `plugins/withIosPodTargets.ts` turns FTS5 on. |
+| **Recording a memo stops the app on the simulator** | ⚪ Simulator only | Apple's simulated microphone times out and aborts any program that opens it (this Mac, Xcode 27.3). Check recording on a phone. |
+| **Everything else** | 🔍 Not checked on a phone | Seen on the simulator: `mobile_test.md` § "iPhone trial (macOS port)". |
