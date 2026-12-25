@@ -140,7 +140,7 @@ Two consequences worth holding onto:
   - `git push origin v<version>` — this is the entire trigger
 - Watch GitHub Actions: `preflight` → `build-desktop` + `build-mobile` + `build-desktop-mac` (parallel) → `publish` (auto-creates the GitHub Release + assembles `latest.json` itself). There is no OTA job since v0.32.2
 - The macOS (Apple Silicon `.dmg`) build runs here too, automatically — **best-effort only** (`continue-on-error`, ADR-0019): a Mac failure never blocks the Windows + Android release, and its artifact just doesn't appear if it failed. This is the **only** way to get a Mac build — there's no local-mode equivalent (mode A doesn't produce one)
-- The Mac `.dmg` is **ad-hoc-signed, not notarized** — a downloaded copy hits Gatekeeper; open it once per install with right-click → Open (see docs/records/KNOWN_ISSUES.md § "macOS (Apple Silicon)")
+- The Mac `.dmg` is **ad-hoc-signed, not notarized** — a downloaded copy hits Gatekeeper; open it once, then System Settings → Privacy & Security → Open Anyway (right-click → Open stopped working in macOS 15) (see docs/records/KNOWN_ISSUES.md § "macOS (Apple Silicon)")
 - Nothing to run locally — no `scripts/release.secrets.ps1`, no WSL, no `local-release.ps1` involved; CI has its own copies of every secret
 - Download the published APK for the manual smoke checklist (`docs/records/mobile_test.md` / `docs/records/user_test.md`) — CI can't sideload it for you
 

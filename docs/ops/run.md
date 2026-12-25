@@ -4,6 +4,11 @@ Every command needed to install, run, build, and test Tesseract. This is the "ju
 
 ---
 
+**On a Mac?** The commands below are for Windows. Follow [`docs/plans/macos-port.md`](../plans/macos-port.md)
+steps 0 to 3 instead.
+
+---
+
 ## 0. Prerequisites (one-time, both apps)
 
 | Tool | Check it's there | If missing |

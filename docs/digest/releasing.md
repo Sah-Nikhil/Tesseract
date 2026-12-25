@@ -65,7 +65,8 @@ or not at all.
 - **OTA was inert for roughly eight releases** (no `EXPO_RUNTIME_VERSION` in the manifest;
   expo-updates fell through to `DisabledUpdatesController` with only a `logger.warn`), then
   failed in CI from 0.15.0. v0.32.2 removed OTA altogether: no bundle was ever verified.
-- **The Mac `.dmg` is ad-hoc-signed, not notarized.** Right-click → Open, once per install.
+- **The Mac `.dmg` is ad-hoc-signed, not notarized.** Open it once, then System Settings → Privacy & Security →
+  Open Anyway (right-click → Open stopped working in macOS 15).
 - **Android release signing regressed once** and shipped debug-signed builds. Verify the
   signature as part of the checklist, not by assumption.
 - **`bun run release --local` could not sign at all until v0.28.3** — it failed sixty seconds

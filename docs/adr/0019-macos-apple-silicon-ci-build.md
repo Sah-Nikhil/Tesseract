@@ -2,6 +2,11 @@
 
 **Status:** accepted (2026-07-23). Extends [ADR-0015](0015-release-and-distribution.md), which shaped the release pipeline around a Windows NSIS installer + Android APK; this adds a third desktop target (aarch64 macOS) without altering either of those paths or ADR-0018's updater design.
 
+> **Note, 2026-12-25 (facts only, the decision stands).** A MacBook is available for development now, so
+> a local build is possible; amend this ADR once one works. From macOS 15, right-click → Open no
+> longer gets past Gatekeeper: open the app once, then System Settings → Privacy & Security → Open
+> Anyway. The way forward is [macos-port.md](../plans/macos-port.md).
+
 ## Context
 
 The desktop app (Tauri) has only ever targeted Windows — one `bundle.targets: ["nsis"]` choice in `tauri.conf.json`, built on a `windows-latest` runner (ADR-0015). The user now also runs an Apple Silicon MacBook and wants the desktop app there too. Two hard constraints shape what's possible:
