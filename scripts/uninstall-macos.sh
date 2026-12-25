@@ -285,7 +285,7 @@ EOF
   [ -n "$CHECKOUT" ] && show "$CHECKOUT"
   show "$HOME/.rustup"; show "$HOME/.cargo"; show "$HOME/.bun"
   if [ -n "$BREW" ]; then
-    for p in cmake gh node; do
+    for p in cmake cocoapods gh node; do
       "$BREW" list --versions "$p" >/dev/null 2>&1 && { printf '  %-8s %s\n' "Homebrew" "$p"; any=1; }
     done
     [ "$any" = 1 ] || say "  Homebrew $BREW"
@@ -561,7 +561,7 @@ remove_bun() {
 remove_brew() {
   local p dir
   [ -n "$BREW" ] || return 0
-  for p in cmake gh node; do
+  for p in cmake cocoapods gh node; do
     "$BREW" list --versions "$p" >/dev/null 2>&1 || continue
     head_ "Homebrew: $p"
     warn "Other projects may use it."

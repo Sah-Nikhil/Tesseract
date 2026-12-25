@@ -138,6 +138,22 @@ bunx expo run:android                    # builds + installs + launches on your 
 
 First build compiles the whole native project (several minutes — Gradle + native model libraries); later builds are fast. If `expo run:android` can't find a device, run `adb devices` first. Metro (the JS bundler) stays running in this terminal and hot-reloads on save.
 
+### iPhone (a trial, on a Mac)
+
+ADR-0011 still parks an iPhone release; this only builds the app for your own phone. It needs full Xcode with its iOS
+component, `brew install cocoapods`, and an Apple ID signed in to Xcode. A free Apple ID signs an app for 7 days.
+
+```bash
+cd apps/mobile
+bunx expo prebuild --platform ios --no-install   # writes ios/, which is gitignored: never edit it by hand
+cd ios && pod install && open Tesseract.xcworkspace
+```
+
+In Xcode choose your team under Signing & Capabilities, pick the phone, set the scheme to Release, and press Run. The
+app's id is `com.v3sper.tesseract.dev`; `TESSERACT_IOS_BUNDLE_ID` changes it at prebuild. Not on an iPhone: speech
+models on the phone (set Settings → Transcribed by to Desktop, and the computer writes the memos), sharing from other apps,
+attaching files, and work while the app is closed. Their native modules are Android-only and answer "not available".
+
 ### Phone sync — Tailscale prerequisite (optional, for syncing away from home)
 
 The app **does not and cannot install Tailscale for you** — that needs your own Tailscale login (browser auth) and an admin install, so it's a manual, one-time step. Tesseract only *detects* an already-running Tailscale (ADR-0009).

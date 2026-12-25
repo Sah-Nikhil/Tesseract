@@ -7,6 +7,11 @@
 > numbers/library states against reality at that time, then promote the relevant parts
 > into a real numbered plan when the decision to proceed is made.
 
+> **Trial, 2026-12-25** (branch `Nishant/macDev`): the app compiles for iPhone with Xcode 27.3, unsigned, from
+> `expo prebuild`. § 2's settings are in `app.config.ts`; `expo-modules-jsi` is pinned to 56.0.14 for Swift 6.4, and
+> `plugins/withIosPodTargets.ts` raises libraries that ask for an iOS Xcode no longer builds. Not run on a phone yet.
+> Steps: `docs/ops/run.md` § "iPhone". The release decision below is unchanged.
+
 ## Why deferred, not rejected
 
 ADR-0011 already called iOS "far-future" when the mobile stack was chosen (Expo,
