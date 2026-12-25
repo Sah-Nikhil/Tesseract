@@ -14,25 +14,43 @@
  * card or counting one in the pending-suggestion total. A labelled panel beside the
  * feed blurs nothing; a job wearing a card's clothes would.
  *
- * The queue readout itself is `JobQueueView`, unchanged and still presentational —
- * it moved here from Settings' Job queue page, which v0.30 deletes (D3). Keeping one
- * component is the point: two homes for one readout is how they drift.
+ * v0.40.4: closed until asked for. The screen's corner says "7 didn't finish" or "3 in
+ * progress" without being asked, and opens it; an empty feed still says why in its own words.
+ *
+ * The queue readout itself is `JobQueueView`, still presentational — it moved here from
+ * Settings' Job queue page, which v0.30 deletes (D3). Keeping one component is the point:
+ * two homes for one readout is how they drift.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import * as api from "@/lib/api";
+import { Button } from "@/components/ui/button";
 import { JobQueueView } from "@/components/JobQueueView";
 import { RetagPanelBlock } from "@/components/RetagProgress";
 import { MemoTimingsPanelBlock } from "@/components/MemoTimings";
 import { useFailedJobs, useQueueSummary } from "@/lib/queries";
+import { cn } from "@/lib/utils";
 
-export function BackgroundWorkPanel() {
+export function BackgroundWorkPanel({ onClose, className }: { onClose: () => void; className?: string }) {
   const qc = useQueryClient();
   const summary = useQueueSummary();
   const failed = useFailedJobs();
   const [busy, setBusy] = useState(false);
+
+  // The keyboard goes to the panel it just opened, and Escape closes it from anywhere on the
+  // screen, unless something in front of it (a menu, a dialog, a choice) used that Escape.
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => closeRef.current?.focus(), []);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   const retry = async () => {
     setBusy(true);
@@ -55,12 +73,28 @@ export function BackgroundWorkPanel() {
   };
 
   return (
-    <aside className="w-70 shrink-0 overflow-y-auto border-l border-border px-4 pt-8 pb-6">
-      <h3 className="m-0 mb-1.5 text-lg font-semibold">Background work</h3>
-      <p className="m-0 mb-4 text-sm leading-[1.5] text-muted-foreground">
-        Embeddings, titles and captions Tesseract is working through. Insights can only
-        suggest from what has finished.
-      </p>
+    <aside
+      aria-label="Background work"
+      className={cn(
+        "w-70 shrink-0 animate-in overflow-y-auto border-l border-border bg-background px-4 pt-6 pb-6 duration-200 ease-out fade-in-0 slide-in-from-right-4 motion-reduce:animate-none",
+        className,
+      )}
+    >
+      <div className="mb-1.5 flex items-center justify-between">
+        <h3 className="m-0 text-lg font-semibold">Background work</h3>
+        <Button
+          ref={closeRef}
+          variant="ghost"
+          size="icon-sm"
+          className="-mr-1 text-muted-foreground"
+          title="Close"
+          aria-label="Close Background work"
+          onClick={onClose}
+        >
+          <X />
+        </Button>
+      </div>
+      <p className="m-0 mb-4 text-sm text-muted-foreground">Insights only use finished work.</p>
       {/* v0.31.23: a re-tag run, while one is going: its bar and Cancel. */}
       <RetagPanelBlock />
       <MemoTimingsPanelBlock />

@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-12-25T05:29:34.486Z — 3710/3710 passed, 0 failed
+**Last run:** 2026-12-25T06:09:25.012Z — 3806/3807 passed, 1 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -1399,4 +1399,27 @@ script overwrites — it always reflects the most recent run, pass or fail.
           at <anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\v0.37.2-phone-or-desktop\scripts\lib\speech-languages-at-capture.test.ts:113:81)
     ```
   - Triage: fixed same session (Hindi heard as English) — the source-scan test looked for `record_script_check`, renamed `record_check`; it now also pins that the language check is called and recorded.
+
+## Run 2026-12-25T06:09:25.013Z — 1 failed / 3806 passed (cargo 0/1053, bun 1/1413, jest 0/1341)
+
+- [x] **[v0.40]** `v0_40_4 a day starts at local midnight, not at UTC's [2.42ms]` (bun)
+  - Error:
+    ```text
+    bun test v1.5.0 (9749a871a)
+    apps/desktop/src/lib/drawingSave.test.ts:
+    [tesseract] couldn't read drawing photo file-desk-photo warn: asset busy
+          at <anonymous> (/Users/nishantdahiya/Developer/Tesseract/apps/desktop/src/lib/drawingSave.test.ts:221:50)
+          at readFile (/Users/nishantdahiya/Developer/Tesseract/apps/desktop/src/lib/drawingFiles.ts:69:21)
+          at <anonymous> (/Users/nishantdahiya/Developer/Tesseract/apps/desktop/src/lib/drawingFiles.ts:102:80)
+          at map (1:11)
+          at loadDrawingFiles (/Users/nishantdahiya/Developer/Tesseract/apps/desktop/src/lib/drawingFiles.ts:100:8)
+          at async <anonymous> (/Users/nishantdahiya/Developer/Tesseract/apps/desktop/src/lib/drawingSave.test.ts:223:20)
+    [tesseract] drawing d-left still unsaved after leaving warn: a photo: no space
+          at flush (/Users/nishantdahiya/Developer/Tesseract/apps/desktop/src/lib/drawingSave.ts:262:40)
+    apps/desktop/src/lib/timelineBuckets.test.ts:
+    20 | 
+    21 | // Bun runs tests in UTC, where local time and UTC are the same and none of this can go wrong.
+    22 | const realZone = process.env.TZ;
+    ```
+  - Triage: fixed 2026-12-25. The test compared the time zone by name, and macOS calls Asia/Kolkata "Asia/Calcutta". It compares the clock now.
 

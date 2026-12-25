@@ -6815,3 +6815,30 @@ app picks the models. Plan: `docs/plans/v0.40-hindi-model-on-the-desktop.md`; AD
       build of the engine, a real PC without AVX2, first run in the real app.
 
 **Suite (2026-12-24, after the fourth review):** cargo 1046, bun 1311, jest 1341 (3698).
+
+## v0.40.4 — Desktop polish after trying v0.40 (2026-12-25, desktop)
+
+What the user found while trying the v0.40 test build. No plan file: each item is small. v0.40.3 (calmer, taller cards) stays separate.
+
+- [x] **Cards stand clear of their box**: a box is a tray darker than the canvas, a card is lighter with its own edge (tokens
+      `box-fill`, `canvas-card`, `canvas-card-border`), in both themes.
+- [x] **Drawings show on dark cards**: the preview is flipped the way Excalidraw flips its own dark canvas. Black strokes were invisible.
+- [x] **One tooltip at a time**: a titled element inside another showed ours and Windows' together. Tooltips are softer, with no arrow
+      (ADR-0047, changed).
+- [x] **Folders say what they hold**: name, then an icon and a count per kind (`FolderTip.tsx`). A folder card shows it only when it left
+      something out.
+- [x] **Sync's icon is Orbit**, as decided for the Graph (v0.42).
+- [x] **Timeline**: a preview line, pictures and folder on each row, a heading per day with its true count that stays at the top, and a
+      calendar of dots at the window's edge for every day since the first item, with a break between years (`timeline_entries`,
+      `components/TimelineCalendar.tsx`). After the user's first try: a jump scrolls there instead of teleporting (`lib/glide.ts`) and
+      settles with a slight bounce, the calendar no longer springs back, a day's hover card looks like a folder's, opening a row rings its day, and Back returns to
+      the same rows.
+- [x] **PDFs and videos open** from the Inbox, Canvases and the Timeline (Search and Folders show them in the Inspector): the opener plugin's permission named no path, so it refused every file and
+      nothing said so (`open_attachment`: documents and media inside the Vault only).
+- [x] **Insights is a list and one quiet pair**: every suggestion by name on the left, one on the right as two joined cards, answers as plain
+      words (`components/insights/`). The earlier feed of cards, and a first try with rows and counts, read like chores to the user.
+- [x] **Failures by reason**, in plain words, with the original text one click away (`lib/failureReasons.ts`), behind "7 didn't finish"
+      on Insights. The Inbox's failed pill opens it directly.
+- [x] **Back on a note** is in the corner of the pane. It was indented with the text, which left a gap beside it in a wide window.
+- [x] **Toggles** have a little depth. **A date range** in Search and the Timeline includes its last day.
+- [ ] Work `user_test.md` § v0.40.4: seen in the browser mock only.

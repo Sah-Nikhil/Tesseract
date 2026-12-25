@@ -1,6 +1,7 @@
 // The ONLY file that calls `invoke`. One typed wrapper per Tauri command.
 import { invoke } from "@tauri-apps/api/core";
 import { trackNoteWrite } from "./noteWrites";
+import type { TimelineEntry } from "./timelineBuckets";
 import type {
   ApproveInsightOptions,
   Attachment,
@@ -198,6 +199,8 @@ export const saveAttachment = (
 // other attachment-listing surface — wraps the Rust `list_for_object_core`.
 export const listAttachments = (objectId: string) =>
   invoke<Attachment[]>("list_attachments", { objectId });
+/** v0.40.4: opens an Object's PDF, video or other file in the computer's own program for it. */
+export const openAttachment = (objectId: string) => invoke<void>("open_attachment", { objectId });
 
 // v0.20 follow-up: "Copy image" in the lightbox's right-click menu. Takes the
 // *absolute file path*, not the `convertFileSrc` URL — Rust reads and decodes the
@@ -769,6 +772,9 @@ export const runSearch = (query: string, filter: FilterSpec, limit: number) =>
 
 export const listTimeline = (filter: FilterSpec, before: number | null, limit: number) =>
   invoke<TesseractObject[]>("list_timeline", { filter, before, limit });
+
+/** v0.40.4: the creation time and type of every Object under the filter, newest first. */
+export const timelineEntries = (filter: FilterSpec) => invoke<TimelineEntry[]>("timeline_entries", { filter });
 
 export const addSearchHistory = (query: string) => invoke<void>("add_search_history", { query });
 

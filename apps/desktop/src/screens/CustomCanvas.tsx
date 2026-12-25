@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolbarButton from "../components/ToolbarButton";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Bookmark, ChevronRight, FileText, FileType2, Image, LayoutDashboard, ListTodo, PenLine } from "lucide-react";
+import { Bookmark, ChevronLeft, ChevronRight, FileText, FileType2, Image, LayoutDashboard, ListTodo, PenLine } from "lucide-react";
 import type { CanvasObject } from "@tesseract/shared";
 import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
@@ -21,6 +21,7 @@ import { pasteToInbox } from "../lib/inbox-paste";
 import { useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
+import { openFailed } from "../lib/useOpenOutside";
 import { confirmAction } from "../lib/confirm";
 import { useFileDrop } from "../lib/use-file-drop";
 import { AnimatedInspector } from "../components/Inspector";
@@ -66,6 +67,7 @@ export default function CustomCanvas({
   onOpenInsights,
   onNavigateToCanvas,
   onNavigateToBoard,
+  onBack,
 }: {
   canvasObjectId: string;
   /** v0.31.1: a card to centre and flash on arrival (Ctrl+K opening a note that lives here). */
@@ -78,6 +80,8 @@ export default function CustomCanvas({
   onOpenInsights?: (id: string) => void;
   onNavigateToCanvas: (id: string) => void;
   onNavigateToBoard: () => void;
+  /** Absent when Back would be the Inbox, which the path beside it leads to. */
+  onBack?: () => void;
 }) {
   const qc = useQueryClient();
   const viewQ = useCustomCanvas(canvasObjectId);
@@ -180,7 +184,9 @@ export default function CustomCanvas({
       else if (o.type === "bookmark" && o.content) await openUrl(o.content);
       else if (o.type === "image" && o.attachmentPath)
         setPreview({ src: convertFileSrc(o.attachmentPath), path: o.attachmentPath });
-      else if (o.attachmentPath) await openPath(o.attachmentPath);
+      // Also without a path: see `Board.tsx`.
+      else if (o.attachmentPath || o.type === "pdf" || o.type === "video")
+        await api.openAttachment(o.id).catch((e) => openFailed(o, e));
     },
     [onOpenCanvas, onOpenNote, onOpenDrawing, onOpenMemo],
   );
@@ -529,6 +535,11 @@ export default function CustomCanvas({
                   entry — so only the ancestors get a clickable crumb, and the tail
                   is rendered once, below, as the current position. Mapping the whole
                   array here printed the canvas's own name twice. */}
+              {onBack && (
+                <button onClick={onBack} title="Back" aria-label="Back">
+                  <ChevronLeft size={14} />
+                </button>
+              )}
               {crumbs.slice(0, -1).map((c, i) => (
                 <span key={`${c.objectId ?? "root"}-${i}`} style={{ display: "contents" }}>
                   <button

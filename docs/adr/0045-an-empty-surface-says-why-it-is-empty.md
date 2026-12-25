@@ -58,3 +58,14 @@ The rail carries a single badge, on Insights: `--warn` with the failure count wh
 - **Nothing new is computed.** No migration, no schema change, no new route, no new Tauri command. Every number this renders was already queryable; the phase moves where they are rendered and deletes one place that rendered them. A phase that added a data path to relocate a readout would have misunderstood itself.
 - **The deep links had to move with it, including one in Rust.** The failed-jobs toast, the Inspector's "Background work failed" panel and the OS notification body all named "Settings → Job queue". The plan scoped this to `apps/desktop/src` and the notification string is in `jobs/mod.rs`; it was changed anyway, because a notification that directs the user to a screen that no longer exists is the same class of defect as the sentence this ADR is about.
 - **The cost is width.** Three columns at the default 1100px window leave the feed about 432px with the Inspector open. Checked on 2026-09-22 against the widest card the feed can draw: usable, with Object titles truncating. If it ever stops being usable the fallback is hiding the panel while the Inspector is open — the panel has a floor at 280px, the feed does not.
+
+## Changed in v0.40.4 (2026-12-25)
+
+The user found the feed, with the panel always beside it, too much like a list of chores.
+
+- **Insights is now a list of names and one suggestion.** Background work is closed until its line in the top right corner is pressed:
+  "7 didn't finish", or "3 in progress" when nothing failed, and nothing at all when the queue is done.
+- **What this ADR asks for still holds.** The empty page names its own cause in the same order, the badge is unchanged, a job is still
+  never an Insight, and a failure is still said without being asked: the line, the badge and the Inbox's pill all name it. The reason is
+  one press away. The pill and the toast open it directly.
+- **The width problem is gone.** Only one side panel is open at a time.

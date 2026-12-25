@@ -59,13 +59,13 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
     because Rust reserves their height.
 - **In a narrow window something steps aside; the spacing never shrinks** (v0.40). `useNarrow`
   (`lib/useNarrow.ts`) measures the element, not the window: Notes' list, the Folders tree and Insights'
-  Background work panel leave while a side panel is open, a canvas toolbar drops "Add", then its words
+  list leave while a side panel is open, a canvas toolbar drops "Add", then its words
   (`ToolbarButton` keeps them as name and tooltip), the status pills keep their icon. A new toolbar
   button uses `ToolbarButton`. Check a new screen at 800x500 with the Inspector open
   (`narrow.spec.ts`).
 - **One selected state, `accent-subtle`; one segmented control**, `segmentedGroup` and
   `segmentedItem` from `lib/utils.ts`, on a `ToggleGroup` with `spacing={0.5}`. **One solid
-  `primary` per decision** (a view's main action, or one per Insights card), with `outline` for
+  `primary` per decision** (a view's main action), with `outline` for
   alternatives beside it.
 - **An Object Type on screen goes through `objectTypeLabel`** (`lib/objectTypeLabel.ts`), never the
   stored value.
@@ -87,7 +87,11 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   draws every one in the app's style (v0.30.9, ADR-0047); nothing needs wrapping. It lifts the
   title only while the mouse rests on the element, so `getByTitle` fails on that one element
   during a hover. `data-tip-side="right"` (or `top`/`left`) on an element or an ancestor picks
-  the side. `title=""` opts out. `components/ui/tooltip.tsx` is only for rich content.
+  the side. `title=""` opts out. `data-tip-cut` shows it only while the element's text is cut off.
+  A titled element inside another shows the inner title alone (v0.40.4).
+  `components/ui/tooltip.tsx` is only for rich content (`FolderTip.tsx`: an element with one has no `title`). A Timeline day's
+  card (`DayCard.tsx`) stands beside the whole calendar, so it is placed by hand; both show `ContentsCard.tsx`.
+- **Sync's icon is Lucide's `Orbit`** everywhere, never `RefreshCw`, which means refresh or retry.
 - Fonts: Geist, bundled in `src/assets/fonts/`. No fonts from a CDN.
 - `src/components/ui/sonner.tsx` uses `useResolvedTheme()` instead of `next-themes`. Re-apply
   that if `shadcn add sonner` ever overwrites it.
@@ -129,7 +133,7 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `dist/` that no entry covers fails it (so does anything in
   `resources/bin/` but its README and the two `speech-server` builds).
 - **The job queue is not in Settings and must not come back** (v0.30, ADR-0045). It lives in
-  `components/BackgroundWorkPanel.tsx` on Insights. Only "Rebuild AI tags" and the
+  `components/BackgroundWorkPanel.tsx` on Insights, closed until asked for (v0.40.4). Only "Rebuild AI tags" and the
   failure-notification switch stay in Settings, under AI models → Background work. Every
   message that says where to find failed jobs links there.
 
@@ -165,11 +169,14 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   the canvas is off screen, reads the view through a small store rather than props (a pan
   frame must not re-render every card), and never animates.
 - **Navigation is a stack** (`App.tsx`'s `Route[]`). Rail clicks and Alt+1..6 reset it;
-  opening a note, drawing, canvas or memo pushes onto it.
+  opening a note, drawing, canvas or memo pushes onto it. The Timeline leaves its filter, rows and scroll
+  position on its entry (`TimelineView`, v0.40.4), so Back returns to them.
 - **How an Object opens is decided in six places**: `Board.tsx`, `CustomCanvas.tsx`,
   `Timeline.tsx`, `Search.tsx`, `Folders.tsx`, and `App.tsx`'s `openFromPopup` (Ctrl+K). A new
   openable type must be added to all six, before each screen's fallback, or it silently
-  opens the wrong way.
+  opens the wrong way. The Timeline and Folders share `lib/useOpenOutside.tsx` for types without a screen of their own.
+- **A file is opened with `api.openAttachment(id)`** (v0.40.4), never the opener plugin's `openPath`, which the UI may not call. Rust
+  opens only the endings in `OPENABLE` (`commands/attachments.rs`), inside the Vault.
 - **The Drawing editor (v0.39, ADR-0057)** is `screens/DrawingEditor.tsx`, a full-screen route
   (no Canvas is mounted behind it). Photos are **stored first, then placed**
   (`lib/drawingPhotos.ts`): Excalidraw's image tool is off, and every photo — dropped, pasted or
@@ -222,7 +229,7 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   user's remark is `object_ext_bookmark.comment`, shown beside the link, and it must be
   attached on every read path that draws a bookmark (`fetch_one`, `list_canvas_objects_core`,
   `list_since_core`). The page's own description (v0.31.3, `page_description`) sits in the
-  same row but isn't shown anywhere yet; it feeds the embedding, search and tagging only.
+  same row; only the Timeline shows it (v0.40.4), and it feeds the embedding, search and tagging.
 - Bookmark cards are `components/BookmarkCard.tsx`. The preview image is a normal attachment,
   so it works offline. Never use an `<iframe>`.
 - **All audio plays through `components/AudioPlayer.tsx`**, which allows one player at a time.

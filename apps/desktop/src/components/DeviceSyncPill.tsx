@@ -22,9 +22,9 @@ import { cn } from "@/lib/utils";
  * v0.27 (ADR-0042) — the Inbox's bottom-right answer to "is my phone synced?".
  *
  * Deliberately not the toolbar's Sync button in a second place. That one is a **verb**
- * — spinning arrows, top-centre, and it runs the local clustering pass, which has
+ * — a spinning orbit, top-centre, and it runs the local clustering pass, which has
  * nothing to do with the phone (CONTEXT.md calls the shared word coincidental). This
- * is a **noun**: a phone glyph, a name, and a state. If it ever grows a `RefreshCw` or
+ * is a **noun**: a phone glyph, a name, and a state. If it ever grows an `Orbit` or
  * an `animate-spin` the two will read as the same control.
  *
  * Everything it says comes from the phone's own report or from the channel the phone

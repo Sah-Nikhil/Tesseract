@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolbarButton from "../components/ToolbarButton";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Bookmark, FileText, FileType2, Image, LayoutDashboard, Lock, PenLine, RefreshCw, Square } from "lucide-react";
+import { Bookmark, FileText, FileType2, Image, LayoutDashboard, Lock, Orbit, PenLine, Square } from "lucide-react";
 import type { CanvasObject, Collection } from "@tesseract/shared";
 import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
@@ -26,6 +26,7 @@ import { pasteToInbox } from "../lib/inbox-paste";
 import { CARD_H, CARD_W, freeBoxSpot, useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
+import { openFailed } from "../lib/useOpenOutside";
 import { useFileDrop } from "../lib/use-file-drop";
 import { hitTestBoxByOverlap as hitTestByOverlap } from "../lib/canvasView";
 import { AnimatedInspector } from "../components/Inspector";
@@ -69,7 +70,8 @@ export default function Board({
   onOpenCanvas,
   onOpenMemo,
   onOpenInsights,
-  onNavigateToInsights,
+  onReviewImports,
+  onOpenBackgroundWork,
   onOpenPhoneSettings,
 }: {
   onOpenNote: (id: string) => void;
@@ -78,7 +80,10 @@ export default function Board({
   /** v0.18: open a Voice Memo's transcript + player. */
   onOpenMemo: (id: string) => void;
   onOpenInsights?: (id: string) => void;
-  onNavigateToInsights?: () => void;
+  /** Insights, on the first import waiting for an answer. */
+  onReviewImports?: () => void;
+  /** Insights, with Background work open. */
+  onOpenBackgroundWork?: () => void;
   /** v0.27: where the phone-sync pill's "Open phone sync settings" goes. */
   onOpenPhoneSettings?: () => void;
 }) {
@@ -218,7 +223,9 @@ export default function Board({
       else if (o.type === "bookmark" && o.content) await openUrl(o.content);
       else if (o.type === "image" && o.attachmentPath)
         setPreview({ src: convertFileSrc(o.attachmentPath), path: o.attachmentPath });
-      else if (o.attachmentPath) await openPath(o.attachmentPath);
+      // Also without a path: the phone sends the Object before its file, and opening it then says so.
+      else if (o.attachmentPath || o.type === "pdf" || o.type === "video")
+        await api.openAttachment(o.id).catch((e) => openFailed(o, e));
     },
     [onOpenCanvas, onOpenNote, onOpenDrawing, onOpenMemo],
   );
@@ -683,7 +690,7 @@ export default function Board({
             <ToolbarButton icon={<Square size={16} />} label="Box" onClick={newBox} />
             <span className="tb-sep" />
             <ToolbarButton
-              icon={<RefreshCw size={16} className={syncing ? "animate-spin" : undefined} />}
+              icon={<Orbit size={16} className={syncing ? "animate-spin" : undefined} />}
               label={syncing ? "Syncing…" : "Sync"}
               disabled={syncing}
               onClick={() => void doSync()}
@@ -740,7 +747,7 @@ export default function Board({
                 this machine is doing. The work pill renders nothing while the queue
                 is idle (D7), so on a healthy Vault this is the v0.27 layout. */}
             <div className="board-pill-dock">
-              <BackgroundWorkPill onOpenInsights={() => onNavigateToInsights?.()} />
+              <BackgroundWorkPill onOpenInsights={() => onOpenBackgroundWork?.()} />
               <DeviceSyncPill onOpenPhoneSettings={() => onOpenPhoneSettings?.()} />
             </div>
           </>
@@ -852,7 +859,7 @@ export default function Board({
             <AlertDialogCancel
               onClick={() => {
                 setUnreviewedImports(null);
-                onNavigateToInsights?.();
+                onReviewImports?.();
               }}
             >
               Review now

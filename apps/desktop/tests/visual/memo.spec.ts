@@ -148,6 +148,7 @@ test("v0_31_31 timings for older memos are started, shown and cancelled from Set
   await expect(page.getByText("Finding timings · 0%")).toBeVisible();
 
   await rail(page, "Insights");
+  await page.getByTitle("Background work").click();
   await expect(page.getByTestId("memo-timings-progress")).toBeVisible();
   await page.getByTestId("memo-timings-progress").getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByText("Stopped. 0 memos got timings; 2 not reached.")).toBeVisible();

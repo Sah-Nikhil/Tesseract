@@ -17,11 +17,6 @@ const ALLOWED: { path: string; text: string; why: string }[] = [
   { path: "lib/utils.ts", text: "p-[3px]", why: "the same track (`segmentedGroup`)" },
   { path: "styles/global.css", text: "margin-top: -2px", why: "centres the tick drawn inside a 15px checkbox" },
   { path: "components/audio-player.css", text: "margin-top: -3px", why: "centres the seek bar's 10px thumb on its 4px track" },
-  {
-    path: "screens/Notes.tsx",
-    text: 'padding: "0 0.75rem 0 max(1.5rem, calc((100% - 660px) / 2))"',
-    why: "lines the header up with the editor's 660px column",
-  },
 ];
 
 const PROPERTY = "(?:padding|margin|gap|rowGap|columnGap)(?:Top|Right|Bottom|Left|Inline|Block)?(?:Start|End)?";

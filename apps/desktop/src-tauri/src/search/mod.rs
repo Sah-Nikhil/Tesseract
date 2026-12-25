@@ -8,7 +8,7 @@
 pub mod filter;
 
 use crate::commands::objects::{row_to_object, COLS};
-use crate::models::TesseractObject;
+use crate::models::{BookmarkExt, TesseractObject};
 use crate::vault::AppState;
 use filter::FilterSpec;
 use rusqlite::types::Value;
@@ -844,7 +844,72 @@ pub fn list_timeline(
     // Attached in the command rather than in `_core` because `_core` is pure-SQL and
     // has no vault path — the same split `list_canvas_objects` uses.
     crate::commands::objects::attach_thumbnails(conn, &vault, &mut rows)?;
+    attach_link_previews(conn, &vault, &mut rows)?;
     Ok(rows)
+}
+
+/// v0.40.4: what a Timeline row shows of a link besides its title: the user's comment, the
+/// page's description and its saved picture. The picture goes in `ext_bookmark`, not in
+/// `thumbnail_path`: that one is for `image` Objects, and the Folder view draws it.
+pub(crate) fn attach_link_previews(
+    conn: &Connection,
+    vault: &std::path::Path,
+    rows: &mut [TesseractObject],
+) -> Result<(), String> {
+    let is_link = |o: &TesseractObject| o.r#type == "bookmark" || o.r#type == "website";
+    let ids: Vec<String> = rows.iter().filter(|o| is_link(o)).map(|o| o.id.clone()).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut pictures =
+        crate::commands::objects::thumbnails_for_objects(conn, vault, &ids).map_err(|e| e.to_string())?;
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT object_id, comment, page_description FROM object_ext_bookmark \
+             WHERE object_id IN ({placeholders})"
+        ))
+        .map_err(|e| e.to_string())?;
+    let mut texts = stmt
+        .query_map(params_from_iter(ids.iter()), |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?))))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<HashMap<String, (Option<String>, Option<String>)>>>()
+        .map_err(|e| e.to_string())?;
+    for o in rows.iter_mut().filter(|o| is_link(o)) {
+        let (comment, page_description) = texts.remove(&o.id).unwrap_or_default();
+        o.ext_bookmark = Some(BookmarkExt { comment, page_description, picture_path: pictures.remove(&o.id) });
+    }
+    Ok(())
+}
+
+/// v0.40.4: one Object as the Timeline counts it.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineEntry {
+    pub created_at: i64,
+    pub r#type: String,
+}
+
+/// v0.40.4: when every Object under the filter was made and its type, newest first, and nothing
+/// else about it. The Timeline counts its days and months from this, so the counts cover the
+/// whole filter and not only the rows loaded so far. The grouping is done in the UI for the
+/// reason given on `list_timeline_core`: SQLite's date functions are UTC.
+pub(crate) fn timeline_entries_core(conn: &Connection, filter: &FilterSpec) -> Result<Vec<TimelineEntry>, String> {
+    let (filter_sql, params) = filter.where_clause();
+    let mut stmt = conn
+        .prepare(&format!("SELECT o.created_at, o.type FROM objects o WHERE {filter_sql} ORDER BY o.created_at DESC"))
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params_from_iter(params.iter()), |r| Ok(TimelineEntry { created_at: r.get(0)?, r#type: r.get(1)? }))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn timeline_entries(state: State<AppState>, filter: FilterSpec) -> Result<Vec<TimelineEntry>, String> {
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized")?;
+    timeline_entries_core(conn, &filter)
 }
 
 // --- Search History (CONTEXT.md) ---
@@ -1344,6 +1409,80 @@ mod tests {
 
         let page2 = list_timeline_core(&v.conn, &FilterSpec::default(), Some(200), 2).unwrap();
         assert_eq!(page2.iter().map(|o| o.id.clone()).collect::<Vec<_>>(), vec![a.clone()]);
+    }
+
+    /// v0.40.4: the Timeline's counts come from here, so this must hold exactly the Objects
+    /// `list_timeline` would list under the same filter, however many rows one page shows.
+    #[test]
+    fn v0_40_4_timeline_entries_cover_the_filter_and_not_the_page() {
+        let v = TestVault::new();
+        let at = |id: &str, ts: i64| {
+            v.conn.execute("UPDATE objects SET created_at = ?2 WHERE id = ?1", params![id, ts]).unwrap();
+        };
+        for (i, kind) in ["note", "pdf", "note", "note"].iter().enumerate() {
+            at(&make_object(&v.conn, kind, "Sample"), 100 * (i as i64 + 1));
+        }
+        let trashed = make_object(&v.conn, "note", "Trashed");
+        at(&trashed, 999);
+        v.conn.execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&trashed]).unwrap();
+
+        let entries = |filter: &FilterSpec| -> Vec<(i64, String)> {
+            timeline_entries_core(&v.conn, filter).unwrap().into_iter().map(|e| (e.created_at, e.r#type)).collect()
+        };
+        let note = |ts: i64| (ts, "note".to_string());
+        assert_eq!(
+            entries(&FilterSpec::default()),
+            vec![note(400), note(300), (200, "pdf".to_string()), note(100)]
+        );
+
+        let notes = FilterSpec { types: vec!["note".into()], date_to: Some(300), ..Default::default() };
+        assert_eq!(entries(&notes), vec![note(300), note(100)]);
+        assert_eq!(list_timeline_core(&v.conn, &notes, None, 1).unwrap().len(), 1, "a page is shorter");
+        let json = serde_json::to_value(TimelineEntry { created_at: 1, r#type: "note".into() }).unwrap();
+        assert_eq!(json, serde_json::json!({ "createdAt": 1, "type": "note" }));
+    }
+
+    /// v0.40.4: a link's row carries its comment, the page's description and its picture; no
+    /// other type gets any, and a link's picture is never put in `thumbnail_path`.
+    #[test]
+    fn v0_40_4_timeline_links_carry_their_description_and_picture() {
+        let v = TestVault::new();
+        let link = make_object(&v.conn, "bookmark", "Paint guide");
+        let bare = make_object(&v.conn, "bookmark", "Bare link");
+        let note = make_object(&v.conn, "note", "Packing list");
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_bookmark (object_id, comment, page_description) \
+                 VALUES (?1, 'For the hall', 'How to choose paint.')",
+                [&link],
+            )
+            .unwrap();
+        for (id, object) in [("att-link", &link), ("att-note", &note)] {
+            v.conn
+                .execute(
+                    "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at) \
+                     VALUES (?1, ?2, 'attachments/preview.png', 'image/png', 1)",
+                    params![id, object],
+                )
+                .unwrap();
+        }
+
+        let mut rows = list_timeline_core(&v.conn, &FilterSpec::default(), None, 10).unwrap();
+        attach_link_previews(&v.conn, std::path::Path::new("vault"), &mut rows).unwrap();
+        let row = |id: &str| rows.iter().find(|o| o.id == id).unwrap();
+
+        let ext = row(&link).ext_bookmark.as_ref().unwrap();
+        assert_eq!(ext.comment.as_deref(), Some("For the hall"));
+        assert_eq!(ext.page_description.as_deref(), Some("How to choose paint."));
+        assert!(ext.picture_path.as_deref().unwrap().ends_with("preview.png"));
+        assert!(row(&link).thumbnail_path.is_none());
+
+        let ext = row(&bare).ext_bookmark.as_ref().unwrap();
+        assert!(ext.comment.is_none() && ext.page_description.is_none() && ext.picture_path.is_none());
+        assert!(row(&note).ext_bookmark.is_none());
+        let json = serde_json::to_value(row(&link)).unwrap();
+        assert_eq!(json["extBookmark"]["pageDescription"], "How to choose paint.", "camelCase over IPC");
+        assert!(json["extBookmark"]["picturePath"].is_string());
     }
 
     #[test]

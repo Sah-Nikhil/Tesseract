@@ -543,6 +543,57 @@ export const COLLECTIONS: Collection[] = [
   },
 ];
 
+// --- The Timeline's past (v0.40.4) --------------------------------------------
+
+const ARCHIVE_KINDS: { type: ObjectType; titles: string[]; body?: string }[] = [
+  {
+    type: "voice_memo",
+    titles: ["Shop layout ideas", "Notes from the walk", "Questions for the electrician"],
+    body: "The counter should face the door so people see it when they walk in, and the shelves can go along the back wall.",
+  },
+  {
+    type: "note",
+    titles: ["Packing list", "Books to look for", "Bread, second try"],
+    body: "Charger, notebook, rain jacket, two pens, and the small torch from the kitchen drawer.",
+  },
+  { type: "bookmark", titles: ["How to choose paint for small rooms", "A short history of the pencil"] },
+  { type: "image", titles: ["Shelf photo", "Paint samples on the wall"] },
+  { type: "pdf", titles: ["Heater manual"] },
+];
+/** How many Objects each earlier month has, going back from August 2026. */
+const ARCHIVE_MONTHS = [58, 34, 71, 12, 0, 45, 27, 63, 19, 8, 30, 5];
+
+/**
+ * A year of older Objects, listed by the Timeline alone (`list_timeline`, `timeline_entries`).
+ * They are not in `OBJECTS` because every other screen's counts are written against that list.
+ */
+export const TIMELINE_ARCHIVE: TesseractObject[] = ARCHIVE_MONTHS.flatMap((count, back) =>
+  Array.from({ length: count }, (_, i) => {
+    const kind = ARCHIVE_KINDS[(i * 7 + back + ((i * i) % 3)) % ARCHIVE_KINDS.length];
+    const title = kind.titles[i % kind.titles.length];
+    // Squaring bunches them up, so that a month has busy days and empty ones.
+    const day = 1 + (((i * i) % 23) + back * 5) % 28;
+    const link = kind.type === "bookmark";
+    return seed({
+      id: `obj-archive-${back}-${i}`,
+      type: kind.type,
+      title,
+      content: link ? "https://www.example.com/rooms" : kind.body ? doc(...(kind.type === "note" ? [title] : []), kind.body) : null,
+      extBookmark: link
+        ? {
+            comment: null,
+            pageDescription: "Light colours, and why the ceiling matters more than the walls.",
+            picturePath: i % 2 === 0 ? "C:/Vault/attachments/adr-preview.png" : null,
+          }
+        : undefined,
+      thumbnailPath: kind.type === "image" ? "C:/Vault/attachments/desk.png" : undefined,
+      durationMs: kind.type === "voice_memo" ? 48_000 + i * 7_000 : null,
+      primaryCollectionId: i % 4 === 0 ? "col-research" : null,
+      createdAt: Date.UTC(2026, 7 - back, day, 7 + (i % 14), (i * 13) % 60),
+    });
+  }),
+);
+
 // --- Tags ------------------------------------------------------------------
 
 export const TAGS: Tag[] = [

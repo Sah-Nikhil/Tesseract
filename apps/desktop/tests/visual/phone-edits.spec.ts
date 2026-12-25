@@ -1206,7 +1206,8 @@ test("v0_36 Use phone's version saves typing done after the window came back, th
   expect(stored).toContain("PHONE-P11");
   expect(stored).not.toContain("AFTER-SHOW");
   // All the typing is recoverable: the restore kept it as "Before restore".
-  expect((await versionsOf(page, NOTE_ID, "restore")).some((c) => c.includes("HIDE-ONE AFTER-SHOW"))).toBe(true);
+  // Both in one version, not side by side: on a busy computer the first can land where the click was.
+  expect((await versionsOf(page, NOTE_ID, "restore")).some((c) => c.includes("HIDE-ONE") && c.includes("AFTER-SHOW"))).toBe(true);
   await expect(page.locator(".ProseMirror").first()).toContainText("PHONE-P11");
 });
 

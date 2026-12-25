@@ -84,7 +84,11 @@ export interface Palette {
   'code-bg': string;
   'code-text': string;
   'board-dot': string;
+  /** v0.40.4: a folder's box on the Inbox, a tray sunk below the canvas. */
   'box-fill': string;
+  /** v0.40.4: a card on a canvas or in a box. It has to stand clear of `box-fill` and `background`. */
+  'canvas-card': string;
+  'canvas-card-border': string;
   overlay: string;
   /** Glyph color on a `TYPE_TINTS` circle. Deliberately near-white in BOTH themes:
    *  the tints are mid-dark either way, so this can't be `primary-foreground`
@@ -182,7 +186,9 @@ export const LIGHT: Palette = {
   'code-bg': 'oklch(0.2000 0 0)', // code blocks stay dark in the light theme
   'code-text': 'oklch(0.9300 0 0)',
   'board-dot': 'oklch(0.8700 0.0040 80)',
-  'box-fill': 'oklch(0.5000 0.0100 70 / 0.035)',
+  'box-fill': 'oklch(0.9560 0.0035 80)',
+  'canvas-card': 'oklch(1.0000 0 0)',
+  'canvas-card-border': 'oklch(0.8950 0.0040 80)',
   overlay: 'oklch(0.3000 0.0120 60 / 0.24)',
   'tint-foreground': 'oklch(0.9700 0 0)',
 
@@ -251,7 +257,9 @@ export const DARK: Palette = {
   'code-bg': 'oklch(0.2134 0 0)',
   'code-text': 'oklch(0.9300 0 0)',
   'board-dot': 'oklch(0.3000 0.0040 66)',
-  'box-fill': 'oklch(1 0 0 / 0.018)',
+  'box-fill': 'oklch(0.1530 0.0020 66)',
+  'canvas-card': 'oklch(0.2430 0.0035 66)',
+  'canvas-card-border': 'oklch(0.3130 0.0070 66)',
   overlay: 'oklch(0 0 0 / 0.50)',
   'tint-foreground': 'oklch(0.9700 0 0)', // same as light, on purpose — see the type
 
