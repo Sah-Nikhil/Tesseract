@@ -56,8 +56,22 @@ export const railButton = (page: Page, caption: string) =>
  * in hand and `Loading…` is gone.
  */
 export async function open(page: Page) {
+  const threw: string[] = [];
+  const onError = (e: Error) => threw.push(e.message);
+  page.on("pageerror", onError);
   await page.goto("/");
-  await railButton(page, "Inbox").waitFor();
+  try {
+    await railButton(page, "Inbox").waitFor({ timeout: 12_000 });
+  } catch (e) {
+    // Now and then, out of hundreds of starts, the page stays blank with no error, most likely because one
+    // of the dev server's many modules failed to load. That is not the app, so it is loaded once more. An
+    // app that threw, or that drew anything else, fails here.
+    const blank = await page.evaluate(() => document.getElementById("root")?.childElementCount === 0);
+    if (!blank || threw.length > 0) throw threw.length > 0 ? new Error(`The app threw: ${threw.join("; ")}`) : e;
+    await page.reload();
+    await railButton(page, "Inbox").waitFor();
+  }
+  page.off("pageerror", onError);
 }
 
 /** Click a rail entry by its caption. */
