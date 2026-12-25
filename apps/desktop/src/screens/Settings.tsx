@@ -21,6 +21,7 @@ import {
   FolderInput,
   Info,
   Keyboard,
+  Play,
   ScrollText,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -81,6 +82,7 @@ import KeyboardSection from "../components/KeyboardSection";
 import { AiSetupRow, useAiSetup } from "../components/AiSetup";
 import { isSetupRunning } from "../lib/aiSetup";
 import StartupSection from "../components/StartupSection";
+import { TourDialog } from "../components/onboarding/TourDialog";
 import ThirdPartyLicences from "../components/ThirdPartyLicences";
 import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
 import { supportsCloseToTray } from "../lib/platform";
@@ -1917,6 +1919,7 @@ function AboutSection() {
   const [checking, setChecking] = useState(false);
   // v0.36.1: the licence list replaces the pane while open; its file is read only then.
   const [licences, setLicences] = useState(false);
+  const [tour, setTour] = useState(false);
   useEffect(() => {
     void getVersion().then(setVersion);
   }, []);
@@ -1949,6 +1952,15 @@ function AboutSection() {
           }
         />
         <SettingRow
+          label="Take the tour again"
+          control={
+            <Button variant="outline" size="sm" onClick={() => setTour(true)}>
+              <Play />
+              Start the tour
+            </Button>
+          }
+        />
+        <SettingRow
           label="Third-party licences"
           hint="Every third-party component Tesseract ships, with its licence texts."
           control={
@@ -1959,6 +1971,7 @@ function AboutSection() {
           }
         />
       </SettingsGroup>
+      <TourDialog open={tour} onOpenChange={setTour} />
     </>
   );
 }

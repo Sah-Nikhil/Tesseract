@@ -317,6 +317,7 @@ const COMMANDS: Record<string, Handler> = {
   // --- Vault, objects ---
   vault_status: () => true,
   choose_vault: (a) => a.path ?? "C:/Vault",
+  inspect_vault: () => null,
   get_settings: () => settings,
   update_settings: (a) => {
     settings = { ...settings, ...(a.patch as Partial<typeof settings>) };
@@ -820,6 +821,13 @@ const COMMANDS: Record<string, Handler> = {
     const items = all.items.filter((i) => i.slot !== "hindi-speech");
     return { ...all, items, remainingBytes: items.reduce((n, i) => n + i.remaining, 0) };
   },
+  ai_setup_estimate: (a) => {
+    const hindi = (a.languages as string[]).includes("hi");
+    const items = vault.AI_SETUP_STATUS.items.filter((i) => hindi || i.slot !== "hindi-speech");
+    // A new folder has none of them yet.
+    const remainingBytes = items.reduce((n, i) => n + i.bytes, 0);
+    return { pending: true, remainingBytes, neededBytes: Math.round(remainingBytes * 1.05), freeBytes: vault.AI_SETUP_STATUS.freeBytes };
+  },
   start_ai_setup: () => ({ ...vault.AI_SETUP_STATUS, phase: "running", runTotal: vault.AI_SETUP_STATUS.remainingBytes }),
   stop_ai_setup: () => ({ ...vault.AI_SETUP_STATUS, phase: "stopped" }),
   pending_jobs_count: () => 3,
@@ -1042,6 +1050,9 @@ const COMMANDS: Record<string, Handler> = {
   "plugin:opener|open_url": () => null,
   open_attachment: () => null,
   // Settings → About reads this; unrouted, the pane rendered "Tesseract" with no number.
+  // Only first run asks: 21 is the home directory, 14 the app's own data (`BaseDirectory`).
+  "plugin:path|resolve_directory": (a) => (a.directory === 21 ? "C:\\Users\\you" : "C:\\Users\\you\\AppData\\Roaming\\com.v3sper.tesseract"),
+  "plugin:path|join": (a) => (a.paths as string[]).join("\\"),
   "plugin:app|version": () => "0.12.4",
   "plugin:autostart|is_enabled": () => autostartEnabled,
   "plugin:autostart|enable": () => {

@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import ConfirmDialog from "./components/ConfirmDialog";
+import Entering from "./components/onboarding/Entering";
 import ErrorBoundary from "./components/ErrorBoundary";
 import TooltipLayer from "./components/TooltipLayer";
 import "./styles/global.css";
@@ -41,6 +42,8 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
           every confirmAction() question (lib/confirm.ts); TooltipLayer draws every
           title= tooltip (v0.30.9, ADR-0047). Both replace a Windows-drawn original. */}
       <ConfirmDialog />
+      {/* v0.43: from first run into the app. FirstRun is gone before it ends. */}
+      <Entering />
       <TooltipLayer />
     </QueryClientProvider>
   </React.StrictMode>,

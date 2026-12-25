@@ -1,31 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, CircleStop, Download, Sparkles } from "lucide-react";
+import { Check, CircleStop, Download } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import * as api from "../lib/api";
 import type { AiSetupStatus } from "../lib/api";
 import {
-  dismissAiSetupOffer,
-  fmtBytes,
   isSetupComplete,
   isSetupRunning,
   lacksSpace,
-  missingSummary,
   setupActionLabel,
   setupHint,
   setupPct,
-  useAiSetupOfferPending,
 } from "../lib/aiSetup";
 import { SettingRow } from "./settings-ui";
 
@@ -117,21 +105,11 @@ export function AiSetupRow({ status, disabled }: { status: AiSetupStatus; disabl
   );
 }
 
-/**
- * Mounted once in App's main shell. Two jobs, both of which must outlive any screen:
- *
- * - **First run's offer.** FirstRun unmounts the moment the Vault exists, so it only
- *   sets a flag (`requestAiSetupOffer`); this asks once the app is usable, with the
- *   size worked out for the AI folder just chosen. Not now leaves setup in Settings.
- * - **The outcome.** A run can finish while any screen is open, so this toasts when it
- *   ends and refreshes what Settings reads.
- */
-export function AiSetupOffer({ onOpenSettings }: { onOpenSettings: () => void }) {
+/** Mounted once in App's main shell: a run can finish while any screen is open, so this says how it
+ *  ended and refreshes what Settings reads. First run starts one itself (v0.43). */
+export function AiSetupOutcome({ onOpenSettings }: { onOpenSettings: () => void }) {
   const qc = useQueryClient();
-  const setup = useAiSetup();
-  const pending = useAiSetupOfferPending();
-  const status = setup.data;
-  const [starting, setStarting] = useState(false);
+  const status = useAiSetup().data;
 
   // Announce a finished run once, on the transition out of running.
   const lastPhase = useRef<string | null>(null);
@@ -157,59 +135,5 @@ export function AiSetupOffer({ onOpenSettings }: { onOpenSettings: () => void })
     void qc.invalidateQueries({ queryKey: ["modelStatus"] });
   }, [status, qc, onOpenSettings]);
 
-  // Nothing to offer: not Windows, already installed, already running.
-  useEffect(() => {
-    if (pending && status && (!status.supported || isSetupComplete(status) || isSetupRunning(status))) {
-      dismissAiSetupOffer();
-    }
-  }, [pending, status]);
-
-  const open = pending && !!status && status.supported && !isSetupComplete(status) && !isSetupRunning(status);
-  if (!open || !status) return null;
-
-  const onStart = async () => {
-    setStarting(true);
-    const ok = await start(qc);
-    setStarting(false);
-    if (!ok) return;
-    dismissAiSetupOffer();
-    toast("AI setup is downloading in the background.", {
-      description: "Tesseract works while it runs.",
-      action: { label: "Progress", onClick: onOpenSettings },
-    });
-  };
-
-  const short = lacksSpace(status);
-
-  return (
-    <Dialog open onOpenChange={(o) => !o && dismissAiSetupOffer()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Sparkles size={16} /> Set up AI on this computer?
-          </DialogTitle>
-          <DialogDescription>
-            Downloads {missingSummary(status)} ({fmtBytes(status.remainingBytes)}) for search, titles, image
-            captions and memo transcription. Everything runs on this computer. You can keep using Tesseract
-            while it downloads; Settings → AI models shows the progress.
-          </DialogDescription>
-        </DialogHeader>
-        {short && (
-          <p className="m-0 text-base text-destructive">
-            Needs {fmtBytes(status.neededBytes)} free in the model folder; {fmtBytes(status.freeBytes ?? 0)}{" "}
-            available. Free some space or choose another folder in Settings → AI models.
-          </p>
-        )}
-        <DialogFooter>
-          <Button variant="ghost" onClick={dismissAiSetupOffer}>
-            Not now
-          </Button>
-          <Button onClick={() => void onStart()} disabled={starting || short}>
-            <Download />
-            {starting ? "Starting…" : setupActionLabel(status)}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
+  return null;
 }

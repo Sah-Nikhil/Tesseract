@@ -1,0 +1,82 @@
+/* v0.43: first run, the tour and the way into the app. Only what Tailwind can't say. */
+
+@keyframes onb-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+    filter: blur(3px);
+  }
+}
+.onb-in {
+  animation: onb-in 0.42s cubic-bezier(0.16, 1, 0.3, 1);
+}
+/* Welcome's heading waits for the logo. */
+.onb-in-late {
+  animation: onb-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) 2.5s backwards;
+}
+@keyframes onb-cube-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+.onb-cube-in {
+  animation: onb-cube-in 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* The ground of a Canvas, as `canvas-surface.css` draws it. */
+.onb-ground {
+  background-color: var(--background);
+  background-image: radial-gradient(var(--board-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.onb-strands {
+  mask-image: linear-gradient(90deg, transparent, #000 34px);
+}
+
+/* The sample memo beside the AI level: tinted words were changed. */
+.onb-changed {
+  border-radius: 0.25rem;
+  background-color: color-mix(in oklab, var(--primary) 24%, transparent);
+  box-shadow: 0 0 0 0.125rem color-mix(in oklab, var(--primary) 24%, transparent);
+  text-decoration: none;
+}
+:root:not(.dark) .onb-changed {
+  background-color: var(--accent-soft);
+  box-shadow: 0 0 0 0.125rem var(--accent-soft);
+}
+
+/* A word of the transcript as it is written. */
+.onb-word {
+  opacity: 0;
+  filter: blur(3px);
+  transition:
+    opacity 0.3s,
+    filter 0.3s;
+}
+.onb-word[data-in] {
+  opacity: 1;
+  filter: none;
+}
+
+/* The tour's cards stand in for the Inbox's; `.board-card` is the real card's own look. */
+.onb-card {
+  touch-action: none;
+  user-select: none;
+}
+.onb-card[data-glide] {
+  transition: transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onb-in,
+  .onb-in-late,
+  .onb-cube-in {
+    animation: none;
+  }
+  .onb-word,
+  .onb-card[data-glide] {
+    transition: none;
+  }
+}

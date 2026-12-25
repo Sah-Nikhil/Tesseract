@@ -38,6 +38,7 @@ import { boardActions } from "./lib/board-actions";
 import { defaultSpot, pasteToInbox } from "./lib/inbox-paste";
 import { popUndo, pushUndo } from "./lib/undo";
 import { EMPTY_DOC } from "./lib/tiptap";
+import { AppOnScreen, useEntering } from "./lib/entering";
 import FirstRun from "./screens/FirstRun";
 import Notes from "./screens/Notes";
 import Board from "./screens/Board";
@@ -55,7 +56,7 @@ import SearchPopup from "./components/SearchPopup";
 import ShortcutsHelp from "./components/ShortcutsHelp";
 import TextContextMenu from "./components/TextContextMenu";
 import PairingApprovalDialog from "./components/PairingApprovalDialog";
-import { AiSetupOffer } from "./components/AiSetup";
+import { AiSetupOutcome } from "./components/AiSetup";
 import { useRetagRunWatcher } from "./components/RetagProgress";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "./lib/utils";
@@ -125,6 +126,7 @@ export type Route =
 export default function App() {
   const qc = useQueryClient();
   const vault = useVaultStatus();
+  const entering = useEntering();
   const [stack, setStackRaw] = useState<Route[]>([{ kind: "board" }]);
   // v0.35 re-check (R2): while a version restore is saving and swapping the note editor,
   // no navigation may replace the Notes screen (`lib/restoreBusy.ts`).
@@ -395,7 +397,7 @@ export default function App() {
   }, [qc, setStack]);
 
   // One-tap AI setup: where its offer and its outcome toasts send the user. Stable, so
-  // `AiSetupOffer`'s effect does not re-run on every render.
+  // `AiSetupOutcome`'s effect does not re-run on every render.
   const openModelSettings = useCallback(() => setStack([{ kind: "settings", page: "models" }]), []);
 
   // v0.31.24: Folders reports what it shows, and the top stack entry keeps it, so Back
@@ -648,7 +650,8 @@ export default function App() {
   }, [inboxId, route.kind]);
 
   if (vault.isLoading) return <p className="p-4">Loading…</p>;
-  if (!vault.data) return <FirstRun />;
+  // v0.43: first run stays until its way into the app has faded it out.
+  if (!vault.data || entering?.phase === "fade") return <FirstRun />;
 
   // The drawing editor is a full-screen surface (no rail). v0.17: Back now pops the
   // stack instead of hardcoding the Inbox — opening a drawing from Folders (or from
@@ -919,10 +922,10 @@ export default function App() {
           here for the same reason TextContextMenu is: it belongs to the app, not to
           a screen. The Rust side shows the window before emitting. */}
       <PairingApprovalDialog />
-      {/* One-tap AI setup (Windows): first run's offer, which FirstRun cannot show
-          because it unmounts once the Vault exists, and the run's outcome toasts. */}
-      <AiSetupOffer onOpenSettings={openModelSettings} />
+      {/* One-tap AI setup (Windows): says how a run ended, whichever screen is open. */}
+      <AiSetupOutcome onOpenSettings={openModelSettings} />
       <Toaster position="bottom-center" />
+      <AppOnScreen />
     </div>
   );
 }

@@ -156,15 +156,6 @@ export const useAttachments = (objectId: string | null) =>
     refetchInterval: 15_000,
   });
 
-export const useChooseVault = () => {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ path, aiDir }: { path: string | null; aiDir?: string | null }) =>
-      api.chooseVault(path, aiDir ?? null),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["vault"] }),
-  });
-};
-
 // --- AI storage location (v0.14.5) ---
 
 // Settings' "Change…"/"Reset to default" — invalidates modelStatus + slots since
