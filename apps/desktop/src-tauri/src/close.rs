@@ -617,7 +617,12 @@ mod tests {
         let src = include_str!("close.rs").replace("\r\n", "\n");
         let body = &src[src.find("fn carry_out(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
-        assert!(body.contains("CloseMode::Close | CloseMode::Quit => app.exit(0),"));
+        let arm = &body[body.find("CloseMode::Close | CloseMode::Quit => {").unwrap()..];
+        let arm = &arm[..arm.find("\n        }\n").unwrap()];
+        assert!(arm.trim_end().ends_with("app.exit(0);"));
+        // The only way past it: a quit macOS is already waiting on, compiled on a Mac alone.
+        assert_eq!(arm.matches("return;").count(), 1);
+        assert!(arm.contains("#[cfg(target_os = \"macos\")]\n            if crate::macos::answer_quit(app, true) {\n                return;"));
         assert!(body.contains("CloseMode::Restart => app.request_restart(),"));
         assert!(!body.contains(&["des", "troy()"].concat()), "no second exit path");
     }

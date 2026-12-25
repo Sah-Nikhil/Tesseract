@@ -18,8 +18,8 @@ import { WHISPER_CPP } from "./lib/third-party-notices";
 
 const ROOT = resolve(import.meta.dir, "..");
 const TAURI = join(ROOT, "apps/desktop/src-tauri");
-/** Under `target/`, so `cargo clean` clears it. */
-const WORK = join(TAURI, "target/whisper-server-macos");
+/** Not under `src-tauri/target`: `bun test apps/desktop/src` matches that path too, and whisper.cpp has tests. */
+const WORK = join(ROOT, "tmp/whisper-server-macos");
 const SRC = join(WORK, "src");
 const BUILD = join(WORK, "build");
 const OUT = join(TAURI, "binaries/whisper-server-aarch64-apple-darwin");

@@ -508,6 +508,8 @@ mod tests {
     /// v0.15 Part B regression guard: old rows stored an absolute path
     /// (pre-ADR-0009) — `resolve_attachment` must still return it unchanged after
     /// the component-wise rewrite, exactly like the old `vault.join(stored)` did.
+    /// Windows only: `D:\` is an absolute path there alone, and no Mac app ever wrote such a row.
+    #[cfg(windows)]
     #[test]
     fn v0_15_resolve_attachment_old_absolute_path_still_resolves() {
         let vault = Path::new("C:/vault");

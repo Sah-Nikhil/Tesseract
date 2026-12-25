@@ -870,7 +870,7 @@ pub(crate) fn add_search_history_core(conn: &Connection, query: &str) -> Result<
     // Cap (CONTEXT.md "capped small") — trim anything beyond HISTORY_LIMIT.
     conn.execute(
         "DELETE FROM search_history WHERE id NOT IN ( \
-            SELECT id FROM search_history ORDER BY created_at DESC LIMIT ?1)",
+            SELECT id FROM search_history ORDER BY created_at DESC, id DESC LIMIT ?1)",
         params![HISTORY_LIMIT],
     )
     .map_err(|e| e.to_string())?;
@@ -891,14 +891,14 @@ pub fn list_search_history(state: State<AppState>) -> Result<Vec<String>, String
     list_search_history_core(conn)
 }
 
-/// Newest first, one row per query (v0.31.1): history written before the move-to-top
+/// Newest first (ids are time-ordered, so they settle a shared millisecond), one row per query (v0.31.1): history written before the move-to-top
 /// rule can still hold repeats, and those collapse to their newest use here.
 pub(crate) fn list_search_history_core(conn: &Connection) -> Result<Vec<String>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT query FROM search_history h WHERE created_at = \
                (SELECT MAX(created_at) FROM search_history d WHERE lower(d.query) = lower(h.query)) \
-             GROUP BY lower(query) ORDER BY created_at DESC LIMIT ?1",
+             GROUP BY lower(query) ORDER BY created_at DESC, id DESC LIMIT ?1",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
@@ -1372,6 +1372,19 @@ mod tests {
         let rows: i64 = v.conn.query_row("SELECT COUNT(*) FROM search_history", [], |r| r.get(0)).unwrap();
         assert_eq!(rows, 3, "the repeat replaced its older row rather than adding one");
         assert_eq!(list_search_history_core(&v.conn).unwrap(), vec!["app", "HackerHut", "application"]);
+    }
+
+    /// macOS port: a fast machine saves two searches in one millisecond; the later one still
+    /// comes first.
+    #[test]
+    fn macos_searches_in_the_same_millisecond_keep_their_order() {
+        let v = TestVault::new();
+        for (id, q) in [("a", "first"), ("c", "third"), ("b", "second")] {
+            v.conn
+                .execute("INSERT INTO search_history (id, query, created_at) VALUES (?1, ?2, 1000)", params![id, q])
+                .unwrap();
+        }
+        assert_eq!(list_search_history_core(&v.conn).unwrap(), vec!["third", "second", "first"]);
     }
 
     /// v0.31.1: history written before that rule can still hold repeats; the list shows
