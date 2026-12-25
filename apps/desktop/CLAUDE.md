@@ -377,6 +377,12 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `autostart-on-reinstall` marker, and `tray::restore_autostart_after_reinstall` uses it on the
   next launch (release builds only, 7-day limit). It is not a config field and must not become
   one.
+- **First run creates nothing before "Open Tesseract"** (v0.43). `lib/onboarding.ts` has the order and the rule for a folder that already is
+  a Vault: a question nobody touched is not sent (ADR-0046). A new question goes in `Answers`, and in `Question` if it has a default.
+- **The way into the app is `components/onboarding/Entering.tsx`, mounted beside App**, because FirstRun unmounts once the Vault exists.
+  Until it ends `#root` is `inert` and keys are swallowed in the capture phase. A modifier key alone doesn't skip it: the letter after it
+  would reach the app as a shortcut.
+- **The tour (`components/onboarding/tour/`) shows a sample and never the Vault.** A test bans `lib/api`, `lib/queries` and Tauri there.
 - FirstRun's "Keep Tesseract always running" turns on autostart, start-hidden and
   close-to-tray together. It calls `enable()` before `choose_vault`, while errors can still be
   shown.

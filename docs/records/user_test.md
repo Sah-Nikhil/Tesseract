@@ -5108,3 +5108,26 @@ Seen in the browser mock with invented data only, until a row is ticked here.
   "Keep placement" and "Never for these" each work, the name leaves the list and the next one shows.
 - [ ] "7 didn't finish" opens the failures, grouped by reason with the original text; Retry works. The Inbox's failed pill opens it too.
 - [ ] A date range that ends today includes today, in Search and in the Timeline.
+
+## v0.43 — Desktop onboarding (2026-12-25)
+
+A TesseractTest build with a fresh identity, never the real install or Vault (`docs/ops/paired-test-runs.md`). Seen so far in
+the browser mock only.
+
+- [ ] Welcome: the logo builds smoothly from the small cube, and the heading follows.
+- [ ] Each demo plays once. Drag a card, write a note, search for a word of your own, Play again.
+- [ ] The slider follows the mouse, stops at three places, and the sample memo changes with it.
+- [ ] A new Vault: "Open Tesseract" fades, the logo folds up, the cube flies past, and the Inbox appears. No text or toolbar
+      shows before that. A click skips it.
+- [ ] The Vault holds `ai\`, the download starts by itself, and its size is the one the switch showed.
+- [ ] Point it at an existing Vault with Hindi, Accurate and models elsewhere, and touch none of those: all three stay and nothing
+      downloads again.
+- [ ] Move a Vault with `ai\` inside to another place and point first run at it: the models are found.
+- [ ] A Vault folder that can't be written to: the reason shows on the last page and the answers are still there.
+- [ ] Pick a folder on a network drive that is switched off: the window stays usable, and the folders page says it couldn't be read.
+- [ ] Too little free space: the folders page says so, and the switch is off.
+- [ ] "Keep Tesseract always running" on: it starts at the next login, in the tray.
+- [ ] **Back up now** to an external drive: the copy has no `ai` folder.
+- [ ] Settings → About → Start the tour: it runs, and the Vault is unchanged.
+- [ ] Windows' "Animation effects" off: nothing moves, and the app simply opens.
+- [ ] 800 x 500 window, light and dark: every page fits.

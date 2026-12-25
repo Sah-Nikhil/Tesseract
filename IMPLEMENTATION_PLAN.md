@@ -1228,6 +1228,9 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 #### One-tap AI setup
 
 - Windows first run and Settings use `ai_setup_status`, `start_ai_setup`, and `stop_ai_setup`.
+- **v0.43, desktop only.** `inspect_vault(path) → { aiDir, speechLanguages, memoCleanup, keepRunning } | null` says what a Vault already in a folder
+  has, and `ai_setup_estimate(aiDir, languages) → { pending, remainingBytes, neededBytes, freeBytes } | null` sizes the download before there is a config
+  (`null` off Windows). Both only read. First run sends `aiDir = {vault}\ai` to `choose_vault` for a new Vault unless another place is picked.
   The Tauri commands return `AiSetupStatus`, which includes the phase, per-item progress,
   and remaining download and staging bytes. The `ai-setup-status` event carries the same
   payload while the app installs. Partial files let a later run resume, and installed files

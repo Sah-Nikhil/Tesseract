@@ -28,6 +28,16 @@ On launch with no readable `config.json`: pointer → a folder holding `tesserac
 
 **Two corrections on read.** `vault_path` is rewritten to wherever the folder is now, since it may have been moved or copied since the mirror was written. An `ai_data_dir` that no longer exists falls back to the AppData default rather than aiming every model slot at nothing.
 
+## Amendment, 2026-12-25 (v0.43): only an answer somebody gave replaces what the Vault has
+
+First run now puts the AI folder inside the Vault by default, so "an explicit AI folder overrides the mirror" would have moved every returning
+user's models. It also saved its languages, AI level and always-running switch on every Vault, which replaced a Hindi user's languages with English.
+
+- **First run looks before it asks** (`inspect_vault`, which creates nothing) and shows an existing Vault's own settings. A question nobody touched is not
+  sent, and `choose_vault` gets no AI folder. A deliberate "App data folder" on such a Vault is sent as a path, because `None` means "keep the Vault's".
+- **An `ai_data_dir` inside the Vault moves with it.** When the mirror names a folder under the Vault's old place and the same folder exists
+  under the new one, it is corrected like `vault_path`, before the check that drops a folder that is gone.
+
 ## Rejected
 
 - **A registry value.** `HKCU\Software\{manufacturer}\{product}` is the key the same uninstaller deletes when the box is ticked, and a registry key is Windows-only where a file under `data_dir()` is not.

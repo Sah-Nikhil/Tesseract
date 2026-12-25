@@ -341,7 +341,7 @@ pub fn backup_now(app: AppHandle, state: State<AppState>, target_drive: String) 
     }
 
     // 2. Attachments (DB lock already released — this only touches the filesystem).
-    let attachments_copied = copy_dir(&vault.join("attachments"), &snapshot_dir.join("attachments"))?;
+    let attachments_copied = copy_vault_files(&vault, &snapshot_dir)?;
 
     // 3. config.json. This used to blank `api_token` first (D9 revision: a stale
     // token sitting in an old backup folder shouldn't stay valid forever). v0.21
@@ -372,6 +372,12 @@ fn backup_db(src: &Connection, dst_path: &Path) -> Result<(), String> {
     backup
         .run_to_completion(5, Duration::from_millis(250), None)
         .map_err(|e| e.to_string())
+}
+
+/// The files of a Vault that a backup holds: its attachments, by name. Never the whole folder: since
+/// v0.43 the AI models are inside it by default, several GB that any computer can download again.
+fn copy_vault_files(vault: &Path, snapshot: &Path) -> Result<usize, String> {
+    copy_dir(&vault.join("attachments"), &snapshot.join("attachments"))
 }
 
 fn copy_dir(src: &Path, dst: &Path) -> Result<usize, String> {
@@ -471,6 +477,21 @@ mod tests {
         assert!(names.contains(&"2026-01-04-0000".to_string()));
         assert!(names.contains(&"2026-01-03-0000".to_string()));
         assert!(!names.contains(&"2026-01-01-0000".to_string()), "the two oldest should be pruned");
+    }
+
+    #[test]
+    fn v0_43_a_backup_leaves_the_ai_models_in_the_vault_out() {
+        let v = TestVault::new();
+        let (vault, snapshot) = (v.vault_path().join("vault"), v.vault_path().join("snapshot"));
+        std::fs::create_dir_all(vault.join("ai").join("models").join("audio")).unwrap();
+        std::fs::write(vault.join("ai").join("models").join("audio").join("whisper.bin"), b"big").unwrap();
+        std::fs::create_dir_all(vault.join("attachments")).unwrap();
+        std::fs::write(vault.join("attachments").join("photo.jpg"), b"photo").unwrap();
+
+        assert_eq!(copy_vault_files(&vault, &snapshot).unwrap(), 1);
+        assert!(snapshot.join("attachments").join("photo.jpg").is_file());
+        let copied: Vec<_> = std::fs::read_dir(&snapshot).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(copied, ["attachments"], "nothing but the attachments");
     }
 
     #[cfg(windows)]

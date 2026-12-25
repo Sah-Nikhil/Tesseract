@@ -5,7 +5,6 @@ import {
   isSetupComplete,
   isSetupRunning,
   lacksSpace,
-  missingSummary,
   setupActionLabel,
   setupHint,
   setupPct,
@@ -49,7 +48,6 @@ describe("one-tap AI setup", () => {
       neededBytes: 500_000_000,
     });
     expect(setupActionLabel(s)).toBe("Set up AI (362 MB)");
-    expect(missingSummary(s)).toBe("1 AI engine and 1 model");
     expect(isSetupComplete(s)).toBe(false);
   });
 

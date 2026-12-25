@@ -2,10 +2,8 @@
  * One-tap AI setup (Windows): what the installer's status means on screen.
  *
  * Pure functions over `AiSetupStatus` (Rust's `ai/setup.rs`), so the wording and the
- * arithmetic have tests, plus the small store that carries first run's offer past the
- * moment FirstRun unmounts.
+ * arithmetic have tests.
  */
-import { useSyncExternalStore } from "react";
 import type { AiSetupStatus } from "./api";
 import { fmtMb } from "./modelDownloads";
 
@@ -75,50 +73,4 @@ export function setupHint(s: AiSetupStatus): string | null {
   }
   if (s.phase === "stopped") return "Stopped. Resume picks up where it left off.";
   return null;
-}
-
-/** What still needs downloading, for the first-run offer's description. */
-export function missingSummary(s: AiSetupStatus): string {
-  const missing = s.items.filter((i) => i.remaining > 0);
-  const engines = missing.filter((i) => i.kind === "runtime").length;
-  const models = missing.filter((i) => i.kind === "model").length;
-  const parts: string[] = [];
-  if (engines > 0) parts.push(engines === 1 ? "1 AI engine" : `${engines} AI engines`);
-  if (models > 0) parts.push(models === 1 ? "1 model" : `${models} models`);
-  return parts.join(" and ");
-}
-
-// --- First run's offer ---------------------------------------------------------
-//
-// FirstRun unmounts the moment `choose_vault` succeeds (App renders the main shell
-// once the Vault exists), so an offer made there would vanish with it. FirstRun sets
-// this flag before creating the Vault; App's `AiSetupOffer` reads it after. Module
-// state, not localStorage: it is for this page load only, and a reload during first
-// run simply leaves setup to Settings.
-
-let offerPending = false;
-const listeners = new Set<() => void>();
-
-function notify() {
-  for (const l of listeners) l();
-}
-
-export function requestAiSetupOffer(): void {
-  offerPending = true;
-  notify();
-}
-
-export function dismissAiSetupOffer(): void {
-  offerPending = false;
-  notify();
-}
-
-export function useAiSetupOfferPending(): boolean {
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    () => offerPending,
-  );
 }

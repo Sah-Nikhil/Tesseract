@@ -39,6 +39,17 @@ export const vaultStatus = () => invoke<boolean>("vault_status");
 export const chooseVault = (path: string | null, aiDir: string | null = null) =>
   invoke<string>("choose_vault", { path, aiDir });
 
+/** v0.43: what a Vault already in a folder has stored. `aiDir: null` is the app data folder, and
+ *  `speechLanguages: null` a question it never answered. */
+export interface ExistingVault {
+  aiDir: string | null;
+  speechLanguages: string[] | null;
+  memoCleanup: MemoCleanup;
+  keepRunning: boolean;
+}
+/** `null` for a folder that is not a Vault; rejects for one that can't be read. Creates nothing. */
+export const inspectVault = (path: string) => invoke<ExistingVault | null>("inspect_vault", { path });
+
 export const createObject = (input: NewObject) =>
   invoke<TesseractObject>("create_object", { input });
 
@@ -591,6 +602,14 @@ export interface AiSetupStatus {
 
 export const AI_SETUP_EVENT = "ai-setup-status";
 export const aiSetupStatus = () => invoke<AiSetupStatus>("ai_setup_status");
+/** v0.43: what the bundle would download into a folder, before there is a Vault. */
+export type SetupEstimate = Pick<AiSetupStatus, "remainingBytes" | "neededBytes" | "freeBytes"> & {
+  /** Something is not installed yet, even if it has all been downloaded. */
+  pending: boolean;
+};
+/** `null` where one-tap setup is not available. */
+export const aiSetupEstimate = (aiDir: string | null, languages: string[]) =>
+  invoke<SetupEstimate | null>("ai_setup_estimate", { aiDir, languages });
 /** Starts, resumes or retries; returns at once. Rejects with the reason (disk space). */
 export const startAiSetup = () => invoke<AiSetupStatus>("start_ai_setup");
 export const stopAiSetup = () => invoke<AiSetupStatus>("stop_ai_setup");

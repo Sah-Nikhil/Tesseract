@@ -1029,6 +1029,29 @@ fn write_pointer(pointer: &Path, vault: &Path) -> Result<(), String> {
     write_json_atomically(pointer, &json)
 }
 
+/// What is left of `path` below `root`, or `None` when it is not in there. Windows ignores case and
+/// has a second spelling for every path (`\\?\`), and a stored path can be in either.
+fn path_inside(path: &str, root: &str) -> Option<PathBuf> {
+    fn plain(p: &str) -> PathBuf {
+        match (p.strip_prefix(r"\\?\UNC\"), p.strip_prefix(r"\\?\")) {
+            (Some(share), _) => PathBuf::from(format!(r"\\{share}")),
+            (None, Some(rest)) => PathBuf::from(rest),
+            _ => PathBuf::from(p),
+        }
+    }
+    let same = |a: &std::ffi::OsStr, b: &std::ffi::OsStr| {
+        a == b || (cfg!(windows) && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
+    };
+    let (path, root) = (plain(path), plain(root));
+    let mut parts = path.components();
+    for want in root.components() {
+        if !parts.next().is_some_and(|got| same(got.as_os_str(), want.as_os_str())) {
+            return None;
+        }
+    }
+    Some(parts.as_path().to_path_buf())
+}
+
 /// The mirror inside `dir`, if `dir` is a real Vault (holds `tesseract.db`) and the
 /// mirror parses. `vault_path` is rewritten to `dir` — the folder may have been
 /// moved or copied since the mirror was written, and where it is now is the only
@@ -1040,7 +1063,13 @@ fn read_vault_mirror(dir: &Path) -> Option<VaultConfig> {
     }
     let text = fs::read_to_string(dir.join(VAULT_CONFIG_MIRROR)).ok()?;
     let mut cfg: VaultConfig = serde_json::from_str(&text).ok()?;
-    cfg.vault_path = dir.to_string_lossy().to_string();
+    let was = std::mem::replace(&mut cfg.vault_path, dir.to_string_lossy().to_string());
+    // v0.43: models kept inside the Vault moved with it, so follow them to where they are now.
+    if let Some(moved) = cfg.ai_data_dir.as_deref().and_then(|ai| path_inside(ai, &was)).map(|inside| dir.join(inside)) {
+        if moved.is_dir() {
+            cfg.ai_data_dir = Some(moved.to_string_lossy().to_string());
+        }
+    }
     if cfg.ai_data_dir.as_deref().is_some_and(|ai| !Path::new(ai).is_dir()) {
         cfg.ai_data_dir = None;
     }
@@ -1481,6 +1510,45 @@ pub fn vault_status(state: State<AppState>) -> bool {
     state.db.lock().unwrap().is_some()
 }
 
+/// What a Vault already in a folder has stored, for the first-run answers it would replace.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExistingVault {
+    /// `None` is the app data folder.
+    pub ai_dir: Option<String>,
+    /// `None` was never answered.
+    pub speech_languages: Option<Vec<String>>,
+    pub memo_cleanup: crate::ai::cleanup::CleanupLevel,
+    pub keep_running: bool,
+}
+
+/// v0.43: the Vault in `path`, or `null` for a folder that is not one. First run asks before
+/// anything is created, so that an answer nobody gave does not replace what the Vault has
+/// (ADR-0046, amended). Reads only.
+///
+/// An error is a folder that could not be read, which is not the same as one without a Vault.
+/// Off the main thread: a network drive that is gone can take many seconds to say so.
+#[tauri::command]
+pub async fn inspect_vault(path: String) -> Result<Option<ExistingVault>, String> {
+    tauri::async_runtime::spawn_blocking(move || existing_vault(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn existing_vault(dir: &Path) -> Result<Option<ExistingVault>, String> {
+    if !dir.join("tesseract.db").try_exists().map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    // A Vault without a readable mirror is adopted with the defaults, so that is what it has.
+    let cfg = read_vault_mirror(dir).unwrap_or_else(|| fresh_config(dir, None));
+    Ok(Some(ExistingVault {
+        ai_dir: cfg.ai_data_dir,
+        speech_languages: cfg.speech_languages,
+        memo_cleanup: cfg.memo_cleanup,
+        keep_running: cfg.close_to_tray,
+    }))
+}
+
 /// First-run setup. `path` is a user-picked directory (via the dialog plugin) or
 /// `None` for the default `%USERPROFILE%\TesseractVault`. Creates the Vault folder
 /// + `attachments/`, opens the DB, and persists the config. (D2)
@@ -1519,7 +1587,12 @@ pub fn choose_vault(
     // Vault's memos in its own Hindi script, not the previous or default one.
     let cfg = adopt_or_create(&dir, ai_dir);
     open_vault(&app, &state, &dir, &cfg.hindi_script)?;
-    write_config(&app, &cfg)?;
+    if let Err(e) = write_config(&app, &cfg) {
+        // v0.43: first run reports this and stays, so `vault_status` must not say there is a Vault.
+        *state.db.lock().unwrap() = None;
+        *state.vault.lock().unwrap() = None;
+        return Err(e);
+    }
     // v0.30.2: an adopted Vault can arrive with Phone sync already on, and nothing
     // else starts the server until the next launch — `init_from_config` found no config
     // and returned before reaching its own start. Found by running the installed
@@ -2154,6 +2227,63 @@ mod tests {
         write_pointer(&pointer, &empty).unwrap();
         assert!(recover_config_from(&pointer).is_none());
         assert!(recover_config_from(&root.join("never-written.json")).is_none());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn v0_43_first_run_sees_what_a_vault_already_has_and_creates_nothing() {
+        let root = v0_30_2_tmp("inspect");
+        let empty = root.join("not there yet");
+        assert_eq!(existing_vault(&empty), Ok(None));
+        assert!(!empty.exists(), "looking must not create the folder");
+
+        let vault = v0_30_2_vault_in(&root);
+        let bare = existing_vault(&vault).unwrap().expect("a Vault without a mirror");
+        assert_eq!((bare.ai_dir, bare.speech_languages, bare.keep_running), (None, None, false));
+
+        let ai = root.join("ai");
+        fs::create_dir_all(&ai).unwrap();
+        let mut cfg = fresh_config(&vault, Some(ai.to_string_lossy().to_string()));
+        cfg.speech_languages = Some(vec!["hi".into()]);
+        cfg.memo_cleanup = crate::ai::cleanup::CleanupLevel::Accurate;
+        cfg.close_to_tray = true;
+        write_config_to(&vault.join(VAULT_CONFIG_MIRROR), &cfg).unwrap();
+        assert_eq!(
+            existing_vault(&vault),
+            Ok(Some(ExistingVault {
+                ai_dir: cfg.ai_data_dir,
+                speech_languages: cfg.speech_languages,
+                memo_cleanup: cfg.memo_cleanup,
+                keep_running: true,
+            }))
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn v0_43_a_path_is_inside_another_however_windows_writes_it() {
+        let inside = |path: &str, root: &str| path_inside(path, root).map(|p| p.to_string_lossy().replace('/', r"\"));
+        assert_eq!(inside(r"D:\vault\ai", r"D:\Vault"), Some("ai".into()));
+        assert_eq!(inside("d:/Vault/AI/models/", r"D:\Vault\"), Some(r"AI\models".into()));
+        assert_eq!(inside(r"\\?\D:\Vault\ai", r"D:\Vault"), Some("ai".into()));
+        assert_eq!(inside(r"\\nas\share\Vault\ai", r"\\?\UNC\NAS\Share\vault"), Some("ai".into()));
+        assert_eq!(inside(r"D:\Vault2\ai", r"D:\Vault"), None, "a sibling with the same start");
+        assert_eq!(inside(r"E:\Vault\ai", r"D:\Vault"), None);
+        assert_eq!(inside(r"D:\", r"D:\Vault"), None);
+    }
+
+    /// The AI folder is inside the Vault by default now, so moving the Vault moves the models.
+    #[test]
+    fn v0_43_models_inside_a_vault_are_found_after_it_moves() {
+        let root = v0_30_2_tmp("moved_ai");
+        let vault = v0_30_2_vault_in(&root);
+        fs::create_dir_all(vault.join("ai")).unwrap();
+        let old = root.join("old place");
+        let cfg = fresh_config(&old, Some(old.join("ai").to_string_lossy().to_string()));
+        write_config_to(&vault.join(VAULT_CONFIG_MIRROR), &cfg).unwrap();
+        let ai = read_vault_mirror(&vault).expect("mirror").ai_data_dir;
+        assert_eq!(ai.map(PathBuf::from), Some(vault.join("ai")));
         fs::remove_dir_all(&root).ok();
     }
 

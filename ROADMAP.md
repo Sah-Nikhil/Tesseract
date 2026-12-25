@@ -6842,3 +6842,26 @@ What the user found while trying the v0.40 test build. No plan file: each item i
 - [x] **Back on a note** is in the corner of the pane. It was indented with the text, which left a gap beside it in a wide window.
 - [x] **Toggles** have a little depth. **A date range** in Search and the Timeline includes its last day.
 - [ ] Work `user_test.md` § v0.40.4: seen in the browser mock only.
+
+## v0.43 — Desktop onboarding (2026-12-25, desktop)
+
+First run is one flow: Welcome, a tour with live demos, the choices, the folders, and an animated way
+into the app. Plan: `docs/plans/v0.43-desktop-onboarding.md`. Built on `v0.40.4-desktop-polish`, before
+the Graph (v0.42) was under it.
+
+- [x] **Welcome and the way in**: the logo builds itself from its smallest cube, and folds back into it before the
+      app opens (`components/onboarding/`). Nothing of the app shows until it ends; a click or a key skips it.
+- [x] **The tour**: Capture, Voice memos and Search, each playing once and then free to try. Again from Settings → About.
+- [x] **How do you talk?**: languages, and the AI level as a slider with a sample memo beside it.
+- [x] **Let's set up shop**: the AI models go inside the Vault by default, and the download is a switch with its size,
+      worked out before the Vault exists (`ai_setup_estimate`). The pop-up after setup is gone.
+- [x] **A folder that already is a Vault keeps its settings** unless a question was answered (`inspect_vault`,
+      ADR-0046 amended). Before, first run replaced its languages with English.
+- [x] **Models inside a Vault are found after the Vault moves.** The mirror named the old place.
+- [x] **Fixes from the review** (GPT-6.2 Sol, 14 findings, all fixed): the folder is read again just before setup, a folder
+      that is slow or can't be read holds Continue and says so, no download when the languages weren't saved, starting at
+      login follows the switch both ways, and `vault_status` no longer says yes when the config could not be written.
+- [ ] **Board or Map** ("How do you like to work?") and the tour's **Graph** part: they need v0.42 under this branch.
+- [ ] Work `user_test.md` § v0.43: seen in the browser mock only.
+
+**Suite (2026-12-25):** cargo 1054, bun 1419, browser 402, jest not run (no phone change).

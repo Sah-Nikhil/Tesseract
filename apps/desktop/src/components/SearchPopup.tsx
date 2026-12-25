@@ -1,18 +1,8 @@
 import { useEffect, useState } from "react";
-import { Search } from "lucide-react";
 import type { TesseractObject } from "@tesseract/shared";
 import { useQuickSearch } from "../lib/queries";
-import { titleFor } from "../lib/objectTitle";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import {
-  Command,
-  CommandEmpty,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import TypeIcon from "./TypeIcon";
-import { objectTypeLabel } from "../lib/objectTypeLabel";
+import { QuickSearch } from "./QuickSearch";
 
 // D11: Ctrl+K / rail icon entry point. Live dropdown = quick_search (FTS-only,
 // D10) — the "Search for…" item (always first ⇒ Enter) hands off to the
@@ -44,42 +34,22 @@ export default function SearchPopup({
           <DialogTitle>Search</DialogTitle>
           <DialogDescription>Quick search across the Vault</DialogDescription>
         </DialogHeader>
-        {/* results are DB-ranked (FTS) — don't let cmdk re-filter/re-sort them */}
-        <Command shouldFilter={false}>
-          <CommandInput
-            autoFocus
-            value={query}
-            onValueChange={setQuery}
-            placeholder="Search your Vault…"
-          />
-          <CommandList>
-            {debounced.trim() && (
-              <CommandEmpty>No quick matches — Enter for full search.</CommandEmpty>
-            )}
-            {query.trim() && (
-              <CommandItem value="__submit" onSelect={() => onSubmit(query.trim())}>
-                <Search className="size-4" />
-                <span>
-                  Search for “{query.trim()}”
-                </span>
-                <kbd className="ml-auto rounded-[4px] border bg-background px-1.5 font-sans text-xs leading-[17px] text-muted-foreground">Enter</kbd>
-              </CommandItem>
-            )}
-            {results.map((o) => (
-              <CommandItem key={o.id} value={o.id} onSelect={() => onOpenObject(o)}>
-                <TypeIcon type={o.type} size={16} />
-                <span className="truncate">{titleFor(o)}</span>
-                <span className="ml-auto shrink-0 pl-2 text-sm text-muted-foreground">{objectTypeLabel(o.type)}</span>
-              </CommandItem>
-            ))}
-          </CommandList>
+        <QuickSearch
+          autoFocus
+          query={query}
+          onQueryChange={setQuery}
+          results={results}
+          onOpen={onOpenObject}
+          onSubmit={onSubmit}
+          empty={debounced.trim() && "No quick matches — Enter for full search."}
+        >
           <div className="flex items-center gap-1.5 border-t px-4 py-2.5 text-sm text-muted-foreground">
             <kbd className="rounded-[4px] border bg-background px-1.5 font-sans text-xs leading-[17px]">↑↓</kbd>
             to move
             <kbd className="ml-2 rounded-[4px] border bg-background px-1.5 font-sans text-xs leading-[17px]">Esc</kbd>
             to close
           </div>
-        </Command>
+        </QuickSearch>
       </DialogContent>
     </Dialog>
   );
