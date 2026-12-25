@@ -15,9 +15,9 @@ Android **cannot** be built on the Windows host — two Windows-only walls (CMak
 limit, lightningcss) block it. WSL2 clears both. See `docs/records/KNOWN_ISSUES.md` § "Local Android
 builds via WSL2" for why and for first-time setup.
 
-**No macOS asset here.** The Apple Silicon `.dmg` (ADR-0019) only ever builds on GitHub
-Actions' `macos-latest` runner (`build-desktop-mac` in `release.yml`) — Tauri can't
-cross-compile to macOS from Windows, and there's no Mac in this setup to build on directly.
+**No macOS asset here.** A release's Apple Silicon `.dmg` (ADR-0019) builds on GitHub Actions'
+`macos-latest` runner (`build-desktop-mac` in `release.yml`) — Tauri can't cross-compile to
+macOS from Windows. On a Mac, `bun run build:macos` makes one for your own use (`run.md` § 0b).
 A local-only release (this file) never produces a Mac artifact; if you need one, that's
 `docs/ops/releases-master.md`'s mode B or D (the git/CI path), not this one.
 

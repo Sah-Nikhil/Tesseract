@@ -8,6 +8,28 @@ Every AI model Tesseract uses or plans to use: what task it does, where it's def
 
 **`whisper-server` (v0.28, the audio slot)** arrives the same way, into **`{ai_root}/bin/whisper/`**: the cuBLAS x64 build on an NVIDIA machine, the CPU build otherwise (`download_whisper_server`). **The two servers must never share a directory** (v0.28.1): both ship `ggml.dll` and friends built from different commits, and whichever downloaded last broke the other. The old flat `{ai_root}/bin/` is read only as a legacy fallback, and refused when it holds both executables.
 
+**On a Mac (2026-12-25, Apple Silicon only):** the same models as Windows, from the same files. The text and image models
+must stay identical, because they define the Vault's search space; a test compares the two catalogues. Only the engines
+differ (`packages/shared/ai-setup/desktop-macos.json`):
+
+| Engine | Where it comes from | Runs on |
+|---|---|---|
+| `llama-server` | llama.cpp's own macOS build of the same release, `b11247` (a `.tar.gz`, 12 MB, pinned and hashed), downloaded by one-tap setup into `{ai_root}/bin/llama/` | the GPU, through Metal |
+| `whisper-server` | **Inside the app.** whisper.cpp publishes none for macOS, so `bun run whisper:macos` compiles it from the pinned `b5130` source (ADR-0019, amended) | the GPU, through Metal |
+| ONNX Runtime (image embedding) | inside the app, as on Windows | the processor; DirectML is for Windows only, and Core ML is not used |
+| `speech-server` (Hindi, SraVaani) | not built for macOS, so it isn't offered; Whisper writes Hindi memos | — |
+
+Setup downloads 7.6 GB. The settings below were tuned for a separate 8 GB graphics card, while a Mac shares one memory
+between everything, so expect the numbers to differ.
+Measured on a MacBook Air (M5, 16 GB) on 2026-12-25:
+
+| Slot | Memory | Speed |
+|---|---|---|
+| Text embedding | 185 MB | 46 ms a search, once loaded |
+| Audio (Whisper) | 675 MB | clips of 7 and 12 s, both done within 24 s including loading |
+| Image embedding | 433 MB for the whole app | 0.2 s a photo (development build) |
+| Captioning, generative | not measured yet | not measured yet |
+
 **Registered vs. documented fallback:** ADR-0008 requires every slot to have "one or more documented fallback models kept plug-and-play-ready." In practice two things can be true of a fallback: it's **registered** (present in `ai/slots.rs`'s `ModelSpec` list, downloadable from Settings, zero code change to switch to) or it's only **documented** (named in an ADR/plan as the intended fallback, not yet added to the registry table). The table below marks each explicitly — don't assume "documented" means "one click away" yet.
 
 ---

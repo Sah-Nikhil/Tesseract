@@ -1,11 +1,12 @@
 # macOS port: from a fresh MacBook to an installed, working Tesseract
 
-**Status (2026-12-25):** code for steps 1, 3b and 4 written on a Mac (branch `Nishant/macDev`); the
-app has **not been opened on a Mac yet**. See [Progress](#progress-2026-12-25). Continuing on another Mac?
+**Status (2026-12-25):** the app runs on a Mac as a development build (branch `Nishant/macDev`). Steps 0, 1 and
+most of 4 were seen working; the AI engines (3) are being tried, and installing (2), the system features (5) and
+releases (6) are open. See [Progress](#progress-2026-12-25). Continuing on another Mac?
 Start with [macos-port-handoff.md](macos-port-handoff.md).
 **Phase number:** none yet. Take the next free one when work starts (v0.40 to v0.43 are already
 claimed by other branches and drafts).
-**ADR:** ADR-0019 needs an amendment (step 1). Take the next free number in `CLAUDE.md` for anything new.
+**ADR:** ADR-0019, amended 2026-12-25. Take the next free number in `CLAUDE.md` for anything new.
 **Schema / HTTP API:** no change expected.
 **Target:** Apple Silicon, macOS 13.3 or later. No Intel build (ADR-0019).
 
@@ -40,43 +41,67 @@ Windows. Later releases carry a Mac build that updates itself.
 
 ## Where the Mac stands today
 
-"Checked" means read in the code or in the published file. It does not mean run on a Mac.
+Updated 2026-12-25, after the first day of running it. **Seen** means seen in the app on a Mac; **built** means
+in the code and tested, not seen. The checks themselves are in
+[user_test.md](../records/user_test.md) § "macOS port".
 
 | Area | State | Step |
 |---|---|---|
-| Rust core and window | v0.16.0 compiled for arm64 in CI. Everything since then (libopus and CMake, note history, v0.37) has never been compiled on macOS: v0.17.0's workflow was cancelled before its Mac job. | 1 |
-| Rust tests and clippy | Run only on Windows. Expect some Windows-only failures and unused-code warnings. | 1 |
-| Local AI engines | **Blocked.** Both downloads are pinned to Windows files, so the buttons fetch a Windows program and then fail. One-tap setup is off (`cfg!(windows)` in `ai/setup.rs`). | 3 |
-| Model files | Work as they are. GGUF, ggml `.bin` and ONNX files are the same on every system. | 3 |
-| Image similarity | Runs inside the app on ONNX Runtime. The app only registers Windows' DirectML, so expect the processor on a Mac. | 3 |
-| Keyboard shortcuts | Defaults are `Ctrl+…`, not ⌘ (`lib/shortcuts.ts`). | 4 |
-| ⌘Q and Dock → Quit | Skip the "save open editors first" path; about 600 ms of typing can be lost. | 4 |
-| Closing the window | Quits the app, so the phone can no longer reach it. | 4 |
-| Menu bar icon | Always the light glyph, so nearly invisible on a light menu bar (`tray.rs`, `taskbar_is_light` returns `false`). | 4 |
-| Launch at login | Wired (`MacosLauncher::LaunchAgent`), never run. | 5 |
-| Phone sync | The server is not platform-specific. Wi-Fi discovery needs macOS's Local Network permission. | 5 |
-| Backup to a USB drive | Finds drives marked removable; the USB-SSD and "same disk as the Vault" checks are Windows-only (`backup.rs`). | 5 |
+| Rust core and window | **Seen.** `main` at v0.40 is merged, compiles, opens and keeps its notes. | 1 |
+| Rust tests and clippy | **Done.** The whole suite passes on a Mac: cargo 1050, bun 1318, jest 1341. | 1 |
+| Local AI engines | One-tap setup is on. **Seen:** it offers the right items, and `llama-server` `b11247` unpacks with its links and run permission. `whisper-server` is compiled here and carried in the app. No AI job recorded yet. | 3 |
+| Model files | The same files as on Windows. The first download through the app was still running when this was written. | 3 |
+| Image similarity | Runs inside the app on ONNX Runtime, on the processor: DirectML is registered on Windows only. The model didn't load there until one ONNX Runtime step was turned off (`fb54484`, `KNOWN_ISSUES.md` § "macOS port"). Not seen in the app. | 3 |
+| Keyboard shortcuts | **Seen** with real key presses: ⌘1 to ⌘6, ⌘K, ⌘/, ⌘N, ⇧⌘N and ⌘, for Settings. | 4 |
+| ⌘Q and Dock → Quit | **Seen:** typing and then quitting at once lost nothing, by ⌘Q, by the quit event the Dock sends, and from the menu bar. Log-out and shutdown not tried. | 4 |
+| Closing the window | **Seen:** the red button and ⌘W hide it, the app keeps running, a Dock click brings it back. | 4 |
+| Menu bar icon | **Seen** on a dark menu bar. A light one is not tried. | 4 |
+| Launch at login | Wired (`MacosLauncher::LaunchAgent`), never run. Needs the installed app: development builds never register. | 5 |
+| Phone sync | Built: the Local Network text is in `Info.plist`. Never tried from a Mac. | 5 |
+| Backup to a USB drive | Built: disk images are not offered, and a drive on the Vault's own disk is refused. Never tried with a drive. | 5 |
 | Updates | v0.17.0's `latest.json` has no Mac entry, so there is nothing for an installed Mac app to update to. | 6 |
 
 ## Progress, 2026-12-25
 
-Written on a MacBook Air (M1, 8 GB, macOS 14.8.9). "Checked" here means compiled and tested, not
-seen working on screen.
+Written on a MacBook Air (M1, 8 GB, macOS 14.8.9), then run the same day on a second MacBook Air (M5, 16 GB,
+macOS 27.2.1). "Seen" means in the app's own window, in a development build with the test identifier and a new,
+empty Vault.
 
 | Part | State |
 |---|---|
-| Build | `cargo clippy --lib -- -D warnings` passes on macOS. Typecheck, ESLint, the TypeScript suite (1,190) and the mobile suite (1,274) pass. **The Rust suite has not finished a run on macOS yet.** |
-| Quit (step 4.2) | `src/macos.rs` adds `applicationShouldTerminate:` to the app delegate, so ⌘Q, Dock → Quit and log-out go through `close::request`. Not tried. |
-| Close button, Dock, menu bar (4.3, 4.4) | ✕ always hides on a Mac, a Dock click shows the window (`RunEvent::Reopen`), the menu bar icon is a template image and its click opens the menu. Not tried. |
-| Shortcuts and wording (4.1, 4.5) | `shortcutsFor(mac)`: Ctrl becomes ⌘, Alt+1 to 6 becomes ⌘1 to 6. Shown as ⇧⌘N. Tested for both platforms, not tried in the window. |
-| AI setup (3b) | `desktop-macos.json`, `.tar.gz` unpacking that keeps links and run permission, real free disk space, setup on for Apple Silicon. No engine or model has been downloaded through the app. |
+| Build | `cargo clippy --lib -- -D warnings` passes on macOS. Typecheck, ESLint and the full `bun run test` pass: cargo 1050, bun 1318, jest 1341, the first complete Rust run on a Mac. |
+| Quit (step 4.2) | `src/macos.rs` adds `applicationShouldTerminate:` to the app delegate, so ⌘Q, Dock → Quit and log-out go through `close::request`. **Seen:** every character was kept by ⌘Q (twice), the Dock's quit event and the menu bar's Quit, and the app was gone in about 0.1 s. Not tried: log-out, shutdown, "Don't quit". |
+| Close button, Dock, menu bar (4.3, 4.4) | ✕ always hides on a Mac, a Dock click shows the window (`RunEvent::Reopen`), the menu bar icon is a template image and its click opens the menu. **Seen**, except on a light menu bar. |
+| Shortcuts and wording (4.1, 4.5) | `shortcutsFor(mac)`: Ctrl becomes ⌘, Alt+1 to 6 becomes ⌘1 to 6. Shown as ⇧⌘N. **Seen** with real key presses; the editor's ⌘A ⌘C ⌘X ⌘V ⌘Z ⇧⌘Z too. |
+| AI setup (3b) | `desktop-macos.json`, `.tar.gz` unpacking that keeps links and run permission, real free disk space, setup on for Apple Silicon. **Seen:** setup offers 7.6 GB with the real free space and counts `whisper-server` as installed; `llama-server` was downloaded and unpacked; text, image and audio did real jobs (memory and speed: `docs/ops/models.md`). Captioning and the generative model are still to run. |
 | `whisper-server` (D4) | **Changed from the recommendation:** it is compiled by `bun run whisper:macos` and carried inside the app (`tauri.bundle.macos.conf.json`, `externalBin`) instead of downloaded, because hosting it needs a published release. `otool -L` shows macOS libraries only; minimum macOS 13.3. |
 | Backup (5.5) | Disk images are not offered as drives, and a drive on the Vault's own disk is refused. Not tried with a real drive. |
-| Packaging (2, 5.2, 6.1) | `bun run build:macos`, minimum macOS 13.3, `Info.plist` for the local network, `macos.yml` for pull requests. No bundle has been built yet. |
+| Packaging (2, 5.2, 6.1) | `bun run build:macos`, minimum macOS 13.3, `Info.plist` for the local network, `macos.yml` for pull requests (never run yet). **Seen:** `bun run build:macos` makes a 24 MB `.dmg` and a 66 MB app that `codesign --verify --deep --strict` accepts; installed in `/Applications` from it, and it opens without a warning. |
 
-**Next:** run `bun run test:rust` and fix Mac failures; open the app with a new empty Vault and work
-through steps 1.4 and 4; install the AI through the app and measure memory (step 3a); build, install
-and check step 5; then amend ADR-0019 and add the "macOS port" section to `user_test.md`.
+**Fixed on the way** (2026-12-25, second Mac):
+
+- `main` (v0.40) merged, with one conflict, in `lib.rs`. The Hindi engine is not offered on a Mac and nothing
+  fails without it.
+- Two tests: one read `close.rs`'s own source, and one with a `D:\` path is now `#[cfg(windows)]`.
+- Search history had no rule for two searches saved in the same millisecond, which a fast Mac does. The later one
+  now comes first, on every system.
+- whisper.cpp's sources moved from `src-tauri/target` to `tmp/whisper-server-macos`: `bun test apps/desktop/src` matched
+  that path too and ran whisper.cpp's tests.
+
+**A testing trap:** while the window is on another Space, WebKit pauses closing animations, so a dialog that closed
+looks stuck open. Bring the window to the front before calling it a bug.
+
+**Next:**
+
+1. Finish step 3: every model downloaded through the app, a real job in each of the five slots, memory and speed
+   written down. If 16 GB swaps, decide about `GENERATIVE_PARALLEL`.
+2. Step 2: `bun run build:macos`, install from the `.dmg`, restart the Mac, open it again.
+3. Work the open boxes in [user_test.md](../records/user_test.md) § "macOS port". Dragging from Finder, drawing with a real mouse
+   and a light menu bar need a person.
+4. Step 5, with the user: login, phone, local network, sleep, USB drive.
+5. Delete [macos-port-handoff.md](macos-port-handoff.md) just before the pull request. Its "Uninstall" list is now
+   `scripts/uninstall-macos.sh`.
+6. Step 6 with the next release.
 
 **Keep the checkout, the test Vault and the models out of Documents and Desktop.** With iCloud Drive on,
 macOS uploaded gigabytes of `target/` and turned files inside `.git` into online-only placeholders.
@@ -141,6 +166,9 @@ and Windows. Amend ADR-0019 in the same change: a local Mac build now exists.
 
 ## Step 2. Install it on this MacBook
 
+**Now one command, `bun run build:macos`** (`scripts/build-macos.ts`), and the minimum macOS version is set. What follows
+is what that command does.
+
 A normal build signs the update archive and needs the private updater key, which stays in CI. Turn
 that off for a local build:
 
@@ -190,6 +218,9 @@ This is the main work. The app runs two separate programs and one built-in libra
 | ONNX Runtime | image similarity | already inside the app | processor at first |
 
 ### 3a. Prove the engines by hand first
+
+**Overtaken 2026-12-25:** 3b is built, so the engines are tried through the app's own setup instead. The memory
+measurement below is still wanted.
 
 Do this before changing code. It answers whether the plan works on this Mac at all.
 

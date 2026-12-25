@@ -6,6 +6,7 @@
 > a local build is possible; amend this ADR once one works. From macOS 15, right-click → Open no
 > longer gets past Gatekeeper: open the app once, then System Settings → Privacy & Security → Open
 > Anyway. The way forward is [macos-port.md](../plans/macos-port.md).
+> A local build now works: see the amendment at the end.
 
 ## Context
 
@@ -44,3 +45,27 @@ A downloaded, unnotarized `.dmg`/`.app` is blocked by macOS Gatekeeper with an "
 - **macOS users carry a permanent, per-update papercut** (right-click → Open) for as long as there's no notarization. It is documented, not fixed. Auto-update on macOS inherits the same friction: the updater can download and stage a build, but Gatekeeper still gates its first launch the same way.
 - **No new secret, no new keypair, no new distribution channel.** The Mac artifact rides the existing tag → CI → GitHub Release pipeline and the existing updater keypair. The blast radius of this change is confined to `release.yml` and three Tauri config files.
 - **The local and WSL2 release flows are untouched.** `scripts/local-release.ps1`, `docs/ops/local_release.md`, and the WSL2 Android path (`docs/records/KNOWN_ISSUES.md`) neither gain nor lose anything — macOS exists only in the CI (git-tag) flow.
+
+## Amendment (2026-12-25, the macOS port): a Mac builds it too, and the app carries its transcription engine
+
+Everything above was written with no Mac in the project. There is one now, and the parts that
+followed only from its absence change:
+
+- **A local build exists: `bun run build:macos`.** It is the CI job's build (the `.app` and the
+  `.dmg`), without the updater files, because those are signed with the release key. This replaces
+  "a local macOS build path — impossible" under Considered Options, and "produced only in CI" in the
+  Decision. Published Mac files still come from CI only.
+- **`whisper-server` is compiled and carried inside the app**, not downloaded. whisper.cpp
+  publishes no server for macOS, so `bun run whisper:macos` compiles it from the commit that is
+  already pinned for Windows, and `tauri.bundle.macos.conf.json` puts it in the bundle. The plan
+  ([macos-port.md](../plans/macos-port.md), D4) had recommended hosting it as a pinned download;
+  that would need a published release only to hold one file. The cost is about 5 MB in the app,
+  and a new engine means a new app. `llama-server` is still a pinned, hash-checked download.
+- **The Mac's checks have their own workflow, `macos.yml`** (pull requests and by hand, never
+  `main`). A job in `ci.yml` would make a Mac failure hold back a release.
+- **The app declares macOS 13.3 as its minimum**, which both engines need.
+
+Unchanged: Apple Silicon only, ad-hoc signed, not notarized, no paid Apple account, and a Mac failure
+never blocks the Windows and Android release. A *downloaded* build still needs System Settings →
+Privacy & Security → Open Anyway. An app built on the Mac itself is not marked as downloaded, so it
+should open without that.

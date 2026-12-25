@@ -131,9 +131,9 @@ If the local build fails, the bump is on `main` and no tag was written, so nothi
 published. The script prints both ways out: rerun the local half alone, or skip it
 and tag the commit that is already there.
 
-**It does not build macOS, and nothing local can.** Tauri cannot cross-compile to
-macOS from Windows and there is no Mac in this project, so the `.dmg` only ever
-comes from CI's `build-desktop-mac` — best-effort there, and unable to block the
+**It does not build macOS.** Tauri cannot cross-compile to macOS from Windows. On a
+Mac, `bun run build:macos` makes a `.dmg` (`docs/ops/run.md` § 0b), but a release's
+Mac file comes from CI's `build-desktop-mac` — best-effort there, and unable to block the
 release either way. `--all` gets you Windows + Android locally, all three from CI.
 
 **The local artefacts are not what ships.** CI rebuilds from the same commit and

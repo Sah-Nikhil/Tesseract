@@ -5073,3 +5073,111 @@ Any test build made after `bun scripts/build-speech-server.ts` (without the engi
 - [ ] Folders: an open folder, a tag and Unfiled have a chevron before the title; it returns to Quick Open.
 - [ ] An AI folder under a path in Devanagari: an English memo is transcribed. (Whisper's server and model
   checked there on 2026-12-24, not the whole app.)
+
+## macOS port — the desktop app on a Mac
+
+**Mac:** MacBook Air (Mac17,3), Apple M5, 16 GB, macOS 27.2.1 (26B131). **Build:** a development build with the test identifier
+(`com.v3sper.tesseract.test`) and a new, empty Vault in `~/TesseractTest` (`docs/ops/run.md` § 0b). Ticked 2026-12-25 unless
+a line says otherwise; a tick means seen on that Mac. Plan: `docs/plans/macos-port.md`.
+
+**First run and everyday use**
+
+- [x] The app opens, and first run makes a Vault. (The path was passed by command.)
+- [x] First run through **Choose Vault folder…**, the Mac's own folder window. (The installed app.)
+- [x] The Inbox draws, with a photo card. (The photo was imported by command.)
+- [ ] Drag a photo from Finder onto the Inbox, and one into an open note.
+- [ ] Paste a screenshot (⇧⌃⌘4, then ⌘V) onto the Inbox and into a note.
+- [x] The editor: heading, list and bold typed as Markdown.
+- [ ] A drawing made with a real mouse or the trackpad: the strokes follow the pointer, and the thumbnail is right.
+- [x] A new canvas.
+- [ ] Trackpad: two fingers pan the Inbox and a canvas, a pinch zooms, and neither moves the page.
+- [x] Quick search (⌘K) and the Search screen, by keyword; no model was installed yet.
+- [x] An `.m4a` and a WhatsApp-style `.ogg` (Opus) load and play. (Muted, through an audio element in the app's window.)
+- [ ] The same two from a voice memo's own player, with sound.
+- [x] The notes are there after quitting and opening again.
+- [ ] A new note takes the cursor. (2026-12-25: it doesn't. The code is shared and Windows does the same: `KNOWN_ISSUES.md` § "macOS port".)
+
+**Keyboard** (real key presses)
+
+- [x] ⌘1 to ⌘6, ⌘, (Settings), ⌘K, ⌘/, ⌘N and ⇧⌘N. Esc closes dialogs.
+- [x] In the editor: ⌘A, ⌘C, ⌘X, ⌘V, ⌘Z, ⇧⌘Z.
+- [ ] Settings → Keyboard: record a new shortcut, see it as ⌘ ⌥ ⇧ symbols, use it, reset it. ⌘Q is refused as reserved.
+
+**Quitting saves** (type, then quit at once; open again and read the note)
+
+- [x] ⌘Q, twice: every character kept, the app gone in about 0.1 s.
+- [x] The quit event the Dock sends: every character kept.
+- [x] Menu bar icon → Quit Tesseract: every character kept.
+- [ ] Dock icon → Quit, with the real mouse.
+- [ ] Log out with a note half typed; then the same with Restart.
+- [ ] A save that fails: "Don't quit" keeps the app open, and also stops a log-out.
+- [ ] After quitting while an AI model is loaded, Activity Monitor shows no `llama-server` or `whisper-server`.
+
+**Window, Dock and menu bar**
+
+- [x] The red button and ⌘W hide the window, and the app keeps running.
+- [x] A real Dock click brings it back, after the red button and after ⌘H.
+- [x] The menu bar's Open Tesseract brings it back, after ⌘H and after ⌘M.
+- [x] The menu bar menu has Open Tesseract, Run Sync and Quit Tesseract.
+- [x] The menu bar icon is easy to see on a dark menu bar.
+- [ ] The same on a light menu bar (Light appearance and a light wallpaper).
+- [ ] Run Sync from the menu bar with the window hidden: a notification says what it did.
+- [ ] Full screen, a second Space and a second display: the window comes back where it was.
+- [ ] Settings in light and dark: no wording about Windows or the system tray, except where it is about Windows.
+
+**AI** (installed by the app's own setup, from an empty app-data folder)
+
+- [x] Setup offers the right items: 7.6 GB, the Mac's real free space, and `whisper-server` already installed.
+- [x] `llama-server` `b11247` downloads and unpacks with its links and run permission.
+- [ ] Every model finishes downloading, and a stopped download resumes.
+      *Seen 2026-12-25: a download stopped by quitting went on from where it was. Text, image and audio are in.*
+- [x] Text embedding: a new note is found by meaning, not only by its words. ("italian dinner recipe" found the pasta note;
+      46 ms once loaded, 185 MB, on the GPU.)
+- [ ] Generative: a note gets a title, a summary and tags.
+- [ ] Captioning: a photo gets a description.
+- [ ] Image embedding: two copies of one photo are found as duplicates.
+      *2026-12-25: the model loads and embeds photos in the app after the fix (0.2 s each in a development build, app at 433 MB).
+      The duplicate suggestion itself wasn't looked at.*
+- [x] Transcription: an `.m4a` and an `.ogg` memo are transcribed. (Clips of 7 and 12 s, word for word, both done within 24 s
+      including loading the model; 675 MB.)
+- [ ] Activity Monitor → GPU shows `llama-server` and `whisper-server` using the graphics cores.
+- [ ] All of it with a browser open: memory pressure stays green or yellow, and the Mac stays usable.
+- [ ] Settings → AI models doesn't offer the Hindi model, and a Hindi memo is written by Whisper.
+
+**Installing**
+
+- [x] `bun run build:macos` finishes, and `codesign --verify --deep --strict` accepts the app. (24 MB `.dmg`, 66 MB app.)
+- [x] Install from the `.dmg` by dragging into Applications, and open it: no warning, since it was built here. (Copied by command, not dragged.)
+- [ ] The installed app transcribes a memo with the `whisper-server` it carries.
+- [ ] Restart the Mac and open it again: Vault, settings and models are there.
+- [x] A second launch while it runs brings the first window forward.
+- [ ] Settings → About → Third-party licences lists whisper.cpp.
+- [ ] A downloaded `.dmg` (from CI): the block, then System Settings → Privacy & Security → Open Anyway.
+- [x] Settings → Check for updates, with no Mac file in the latest release: "The latest release has no version for this system yet."
+- [ ] `scripts/uninstall-macos.sh`: `--dry-run`, then a real run. It asks before each group and keeps the Vault unless DELETE is typed.
+      *2026-12-25: tried only on made-up home folders, never for real.*
+
+**System features** (the installed app)
+
+- [ ] Launch at login: the switch writes `~/Library/LaunchAgents/Tesseract.plist` pointing into `/Applications`; log out and in, and it runs.
+      *2026-12-25: the file is right, and starting it with `launchctl bootstrap`, as a login does, runs the app. No real log-out yet.*
+- [ ] With "Start with the window hidden": only the menu bar icon after login, and a Dock click opens the window.
+      *2026-12-25: seen with the same simulated login; opening the app again showed the window.*
+- [ ] Switched off again: the file is gone and it doesn't start.
+- [ ] Turned off in System Settings → Login Items instead: what our switch shows then.
+- [ ] Phone sync over Tailscale, with the app opened from Finder and the **test** phone app: pair, sync both ways.
+- [ ] Phone sync over Wi-Fi with the fallback on: macOS asks once about the local network; after Allow the phone finds the Mac.
+      *2026-12-25: a script acting as a phone over Wi-Fi paired after Approve, sent and fetched a note, and was refused once
+      revoked. No real phone yet.*
+- [ ] The same after Don't Allow: what the app and the phone say.
+- [ ] Install a second build over the first: which permissions macOS asks for again.
+- [ ] Close the lid for ten minutes, open it: the phone syncs again without restarting the app.
+- [ ] Backup to a USB stick and to a USB SSD: offered, and Back up now finishes.
+- [ ] A drive that holds the Vault is refused, and a mounted `.dmg` isn't offered.
+
+**On Windows, for the shared code this changed**
+
+- [ ] Shortcuts still show and work as Ctrl and Alt; tray Quit and ✕ still save; AI setup still installs the Windows engines.
+
+**A testing trap:** while the window is on another Space, WebKit pauses closing animations, so a closed dialog looks stuck
+open. Bring the window to the front first.

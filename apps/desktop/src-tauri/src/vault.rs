@@ -1577,8 +1577,8 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         // FirstRun sets this immediately after, on the platforms where the switch is
         // rendered. A fresh Vault on macOS therefore stays `false` and will get the
         // prompt on first Phone-sync enable — except the prompt is Windows-only too,
-        // so in practice macOS is never asked. Correct for now: ✕ there still quits
-        // (ADR-0026), so there is nothing to ask about until phase 3.
+        // so in practice macOS is never asked. Correct: ✕ there always hides the window
+        // and the app keeps running, so there is nothing to ask about.
         close_to_tray_prompt_shown: false,
         notify_job_failures: default_notify_job_failures(),
         canvas_open_mode: default_canvas_open_mode(),

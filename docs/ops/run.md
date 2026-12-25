@@ -4,8 +4,8 @@ Every command needed to install, run, build, and test Tesseract. This is the "ju
 
 ---
 
-**On a Mac?** The commands below are for Windows. Follow [`docs/plans/macos-port.md`](../plans/macos-port.md)
-steps 0 to 3 instead.
+**On a Mac?** Read [§ 0b](#0b-on-a-mac-apple-silicon) first. The `bun run …` commands below are the same there; the
+PowerShell ones are for Windows.
 
 ---
 
@@ -58,6 +58,51 @@ Mobile-only, in addition to the above:
 ```powershell
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 ```
+
+---
+
+## 0b. On a Mac (Apple Silicon)
+
+Needs macOS 13.3 or later and about 40 GB free. There is no Intel build (ADR-0019).
+
+| Tool | Check it's there | If missing |
+|---|---|---|
+| **Apple's command line tools** | `xcode-select -p` | `xcode-select --install`; full Xcode isn't needed |
+| **Homebrew** | `brew --version` | https://brew.sh |
+| **CMake** | `cmake --version` | `brew install cmake`. libopus and `whisper-server` are compiled with it; the `CMAKE` variable in § 0 is only for Windows |
+| **Node** | `node --version` | `brew install node`. bun doesn't replace it here: the root `postinstall` script and jest both call `node`, so without it `bun install` and the phone tests fail |
+| **Rust** | `cargo --version` | https://rustup.rs. The version comes from `rust-toolchain.toml` |
+| **Bun** ≥ 1.3 | `bun --version` and `bunx --version` | https://bun.sh |
+
+**Keep the checkout, the Vault and the models out of Documents, Desktop and any folder iCloud syncs.** iCloud uploaded
+gigabytes of build files and turned files inside `.git` into online-only placeholders.
+
+```bash
+bun install --frozen-lockfile
+bun run whisper:macos      # compile whisper-server once, so a development build finds it
+bun run dev                # uses the real app's data; see below for a separate test app
+bun run typecheck && bun run lint && bun run test
+bun run build:macos        # the .app and the .dmg, ad-hoc signed
+```
+
+- **`whisper:macos`** downloads whisper.cpp's pinned source into `tmp/whisper-server-macos` and writes
+  `apps/desktop/src-tauri/binaries/whisper-server-aarch64-apple-darwin` (gitignored). `build:macos` runs it too.
+- **`build:macos`** writes to `apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/` (`macos/Tesseract.app`,
+  `dmg/`). It makes no updater files; those need the release key. Install from the `.dmg` into `/Applications` before
+  turning on launch at login.
+- **A separate test app**, with its own data folder, so the real Vault is never touched:
+
+  ```bash
+  bun --cwd=apps/desktop run tauri dev \
+    --config '{"identifier":"com.v3sper.tesseract.test","productName":"TesseractTest"}'
+  ```
+
+- **Where things are:** settings and AI models in `~/Library/Application Support/com.v3sper.tesseract/` (`.test` for the
+  test app). The Vault is where you put it. The `com.v3sper.tesseract.vault` folder beside it is not a Vault: it only
+  records where yours is.
+- **AI setup** is the app's own one-tap setup (Settings → AI models). Nothing is placed by hand.
+- **Remove everything again:** `bash scripts/uninstall-macos.sh --dry-run` shows what it would do; without
+  `--dry-run` it asks about each group, and about each Vault on its own.
 
 ---
 
@@ -213,6 +258,9 @@ Remove-Item -Recurse -Force "$env:APPDATA\com.v3sper.tesseract"
 bun run dev   # vault picker returns
 ```
 
+**Desktop on a Mac:** `bash scripts/uninstall-macos.sh` asks about each part, so say yes only to the settings (and to the
+Vault, if you mean to lose its notes).
+
 **Mobile:** uninstall and reinstall the app (its `op-sqlite` DB lives in app-private storage, gone on uninstall). Re-pairing: desktop Settings → Phone sync → **Re-pair** (rotates the token, invalidates the old QR).
 
 ---
@@ -224,6 +272,8 @@ bun run dev   # vault picker returns
 | `bun: command not found: tsc` when running scripts from root | Expected — root `typecheck` delegates via `bun run --filter`. Use `bun run typecheck`, not raw `tsc`. |
 | `cargo` not recognized | See §0 — add `%USERPROFILE%\.cargo\bin` to PATH or open a new terminal. |
 | First `bun run dev` seems stuck | Compiling Rust (bundled SQLite is large) — a couple minutes on the first build only. |
+| Mac: `bun install` or the phone tests stop because `node` is missing | `brew install node` (§ 0b). |
+| Mac: a dialog looks stuck open | The window is on another Space, where WebKit pauses the closing animation. Bring it to the front. |
 | Linker / MSVC errors on `cargo build` | Install "Desktop development with C++" (MSVC build tools). |
 | First `cargo build`/`cargo check` is slow or fails to fetch something | The `ort` crate's build script downloads a prebuilt ONNX Runtime (+ DirectML) binary from Microsoft on first build — needs network access once, then it's cached. Check for a proxy/firewall blocking it if it fails outright. |
 | Dragging files onto the desktop Inbox shows a 🚫 cursor, nothing happens | You're running from an **Administrator** terminal — Windows UIPI blocks drag-drop from non-elevated Explorer into an elevated process. Run `bun run dev` from a normal terminal; nothing here needs admin. |

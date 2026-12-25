@@ -25,7 +25,8 @@ commits, pushes, **waits for a CI run to exist on that commit**, and only then p
 - **build-desktop-mac** (macos): Tauri aarch64 `.dmg` + updater artifact. **Best-effort
   (`continue-on-error`)** — a Mac build failure never blocks the release; **ad-hoc-signed
   only**, no notarization (ADR-0019); reuses the *same* Tauri updater secrets as
-  build-desktop (no new secret). CI-only — there's no local Mac build path at all.
+  build-desktop (no new secret). On a Mac,
+  `bun run build:macos` builds the same `.dmg` locally (`docs/ops/run.md` § 0b).
 - **publish**: a GitHub Release with both **required** artifacts + auto-generated notes —
   **only if the Windows AND Android builds succeed.** A red mobile build blocks the whole
   release, desktop included (self-protecting: a broken APK can't ship a half-release). The

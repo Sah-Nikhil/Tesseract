@@ -26,7 +26,7 @@ default was wrong.
 | 0016 | **Markdown is a stored content format**, chosen per Note at creation, not a document type. |
 | 0017 | **One generated colour palette for both apps.** `tokens.ts` is the only source; `bun run tokens` writes the rest. |
 | 0018 | **Auto-update** — Tauri updater on desktop, OTA plus an APK check on mobile. **Amended 2026-10-17:** OTA updates are turned off (unsigned bundles would let anyone who can publish to EAS push code to every phone; signing needs a paid EAS plan or a self-hosted server). The phone updates only by the signed APK. Built in v0.32.2. |
-| 0019 | **macOS Apple Silicon is a CI-only, best-effort build.** Ad-hoc signed, not notarized; a Mac failure never blocks a release. |
+| 0019 | **macOS Apple Silicon is a best-effort build.** Ad-hoc signed, not notarized, no paid Apple account; a Mac failure never blocks a release. **Amended 2026-12-25:** no longer CI-only, `bun run build:macos` builds it on a Mac (published Mac files still come from CI); `whisper-server` is compiled from the pinned source and carried inside the app; minimum macOS 13.3. |
 | 0020 | **A Custom Canvas is an Object**, hosted on the Inbox, and Sync never touches it. |
 | 0022 | **Link previews are cached, not embedded.** A thumbnail is an ordinary attachment row; never an `<iframe>`. |
 | 0023 | **A box owns its layout, and placement is separate from pinning.** The box grids and resizes itself. |

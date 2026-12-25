@@ -302,7 +302,7 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   kills model servers.
 - **Every in-app close goes through `close::request`** (v0.36, `src-tauri/src/close.rs`): ✕ (quit
   or hide to tray), tray Quit and the updater's restart (`request_restart`) emit `close-requested`
-  (Windows log-off/shutdown and macOS Cmd+Q don't yet; `KNOWN_ISSUES.md` § v0.36), open note
+  (so does every macOS quit, below; Windows log-off/shutdown doesn't yet; `KNOWN_ISSUES.md` § v0.36), open note
   editors and Canvas cards save first, then the app calls `finish_close(seq)`. **One close runs at
   a time** (fix round 13): a request that arrives while one runs is queued in Rust and starts —
   with its own seq, wait and question — only after the first has fully ended (hidden, "Don't
@@ -356,6 +356,15 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   and exits before touching the database.
 - `--minimized` only means "started at login". Whether the window stays hidden is
   `startMinimized` (`tray::wants_minimized`).
+- **On a Mac** (`docs/plans/macos-port.md`):
+  - ✕ always hides the window (`tray::should_hide_on_close`), still only when `tray_ok`. A Dock click
+    (`RunEvent::Reopen`) or the menu bar's Open Tesseract brings it back.
+  - ⌘Q, Dock → Quit, log-out and shutdown all reach AppKit's `terminate:`. `macos::hook_quit` turns that into
+    `close::request(Quit)`, so editors save first, and `macos::answer_quit` then lets AppKit go on, or not after
+    "Don't quit". `app.exit(0)` alone can't end the app while AppKit is waiting.
+  - The menu bar icon is a template image (macOS colours it), and a click opens its menu, never the window.
+  - Shortcut defaults come from `shortcutsFor(mac)`: Ctrl becomes ⌘, Alt+1…6 becomes ⌘1…6. Show a combo with
+    `formatCombo`, never as fixed text such as "Ctrl+N". `isMacOS` is in `lib/platform.ts`.
 - **Dev builds never register autostart** — it would point at `target\debug\desktop.exe`.
   Enforced by `#[cfg(not(debug_assertions))]` in Rust and `import.meta.env.DEV` in the UI.
 - The close-to-tray switch is Windows-only in the UI (`lib/platform.ts`).

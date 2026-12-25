@@ -176,6 +176,12 @@ success while doing nothing. The rules below are the ones that have already caus
   it holds both servers.
 - **Unzipping a server must stage and then swap** (`extract_server_zip`). Checking only that
   the exe exists passes for a stale copy.
+- **On a Mac** the pins are in `desktop-macos.json` (same models, llama.cpp's Metal build); a test keeps the
+  models equal to Windows'. There is no `whisper-server` to download: the app carries one
+  (`scripts/build-whisper-server-macos.ts`, `models_host::whisper_server_path`). `extract_server_tar` must keep the
+  libraries' links, set the run permission and copy bytes unchanged: macOS kills an edited, signed file at launch.
+- **Mac-only code sits behind `#[cfg(target_os = "macos")]`**, most of it in `macos.rs` (quitting, disks). Never
+  change a Windows branch to make the Mac compile.
 - **Keep the server's error output.** `StderrTail` keeps the last 8 lines (600 characters)
   for the job's error. Never guess the cause of a crash in the message.
 - **Runtimes download from pinned, hashed archives** (one-tap AI setup, `ai::catalog`,
@@ -191,8 +197,8 @@ success while doing nothing. The rules below are the ones that have already caus
   `jobs::wake_ready_jobs`, which revives only jobs whose `last_error` is a missing-model
   reason (`AUDIO_ENGINE_MISSING`, `AUDIO_MODEL_MISSING`, `TRANSCRIBER_START_FAILED`,
   `GENERATIVE_MISSING`) — use those constants, never a new literal, at those sites.
-- **The one-tap installer (`ai::setup`) is app-lifetime** and Windows-only; its status is
-  `AppState.ai_setup`. Done means every item installed, not zero bytes left.
+- **The one-tap installer (`ai::setup`) is app-lifetime**, on Windows and Apple Silicon Macs
+  (`setup::SUPPORTED`); its status is `AppState.ai_setup`. Done means every item installed, not zero bytes left.
 - **Bound every model input and output.** The embedding limit is the batch size (`-b`/`-ub`,
   from `EMBED_UBATCH`), not `-c`. `EMBED_MAX_CHARS` is applied in
   `TextEmbedder::embed_with_prefix`, not in `jobs::embed_input_for` (that string also feeds

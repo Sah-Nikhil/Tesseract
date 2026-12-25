@@ -38,7 +38,9 @@ of truth.
 - test: `bun run test` — **never bare `bun test`, `cargo test` or `jest`** (see § Testing).
 - every cargo command on the desktop crate needs CMake (libopus, v0.36.1): the user variable
   `CMAKE` points at Visual Studio Build Tools' `cmake.exe`; a shell opened before it was set
-  needs `$env:CMAKE` (`docs/ops/run.md` § 0).
+  needs `$env:CMAKE` (`docs/ops/run.md` § 0). On a Mac: `brew install cmake node` (`docs/ops/run.md` § 0b).
+- on a Mac: `bun run whisper:macos` compiles `whisper-server` once for development builds;
+  `bun run build:macos` makes the `.app` and `.dmg`; `scripts/uninstall-macos.sh` removes it all, asking first.
 - generated files: `bun run notices` (third-party licence list, run by every bundled `tauri
   build`), `bun run tokens` (colours), `bun run brand` (icons); `bun run bump` only
   for release numbers.
@@ -70,6 +72,9 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
+- **macOS port, 2026-12-25** (no phase number; branch `Nishant/macDev`, v0.40 merged in, not merged to
+  `main`): runs on an Apple Silicon Mac, installed from its own `.dmg`. Text search, image and memo models
+  work there; captioning, titles and tags, a real log-out, a real phone and USB backup are still to check (`user_test.md` § "macOS port"; plan `docs/plans/macos-port.md`).
 - **Snapshot, 2026-12-24:** newest phase **v0.40** (Hindi memos by SraVaani 1.5, the languages choose
   the speech models and one AI level sets the tidying on both apps, ADR-0062; local branch
   `desktop-hindi-speech-engine`, not merged; device rows open). Before it v0.37–v0.39 (`ROADMAP.md`), and **v0.36.1** (WhatsApp voice notes upload and are
@@ -123,6 +128,7 @@ of truth.
   with an override config: test identifier, port 7415, its own `CARGO_TARGET_DIR`, a copy of
   the Vault, an AI folder of hard links). **Never run an installer or uninstaller**: Tauri's
   kill every running `desktop.exe`, the real app included.
+- Mac: `tauri dev` with the test identifier (`docs/ops/run.md` § 0b) and a new Vault such as `~/TesseractTest`.
 - Phone: the "Tesseract Test" app (`com.v3sper.tesseract.test`), built in WSL and
   installed beside the real app over ADB. Check the foreground app before every tap; stop if
   the phone is locked or in use.
