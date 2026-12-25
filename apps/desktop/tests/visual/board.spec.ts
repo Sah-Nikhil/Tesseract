@@ -290,3 +290,61 @@ test("macOS port the lock keeps cards and boxes in place, and a drag moves the v
     expect(await place(thing)).not.toBe(before);
   }
 });
+
+test("macOS port a double-click on a box zooms into it, and one on the empty canvas zooms back out", async ({ page }) => {
+  await open(page);
+  await settled(page);
+  const board = (await page.locator(".board").boundingBox())!;
+  const box = page.locator(".board-box").filter({ hasText: "Research" });
+  const rest = () => page.waitForTimeout(500);
+  const seen = async () => (await box.boundingBox())!;
+  const everything = async () => {
+    for (const el of await page.locator(".board-box, .board-card").all()) {
+      const r = (await el.boundingBox())!;
+      if (r.x < board.x || r.y < board.y || r.x + r.width > board.x + board.width || r.y + r.height > board.y + board.height) return false;
+    }
+    return true;
+  };
+  const edge = async () => {
+    const b = await seen();
+    return { x: b.x + b.width - 8, y: b.y + 40 };
+  };
+
+  const before = await seen();
+  let at = await edge();
+  await page.mouse.dblclick(at.x, at.y);
+  await rest();
+  const close = await seen();
+  expect(close.width).toBeGreaterThan(before.width * 1.2);
+  expect(close.x + close.width / 2).toBeCloseTo(board.x + board.width / 2, 0);
+  expect(await everything()).toBe(false);
+
+  // Any spot with nothing on it: a double-click on a card there would open the card.
+  const empty = await page.evaluate(() => {
+    const r = document.querySelector(".board")!.getBoundingClientRect();
+    for (let y = r.top + 90; y < r.bottom - 60; y += 6)
+      for (let x = r.left + 6; x < r.right; x += 6)
+        if (document.elementFromPoint(x, y)?.classList.contains("board")) return { x, y };
+    return null;
+  });
+  await page.mouse.dblclick(empty!.x, empty!.y);
+  await rest();
+  expect(await everything()).toBe(true);
+
+  // Twice on the same box is in and out again, also while the canvas is locked.
+  await page.getByRole("button", { name: "Lock cards and boxes in place" }).click();
+  for (const out of [false, true]) {
+    at = await edge();
+    await page.mouse.dblclick(at.x, at.y);
+    await rest();
+    expect(await everything()).toBe(out);
+  }
+
+  // The toolbar floats over the canvas but isn't it.
+  at = await edge();
+  await page.mouse.dblclick(at.x, at.y);
+  await rest();
+  await page.locator(".board-toolbar").dblclick({ position: { x: 5, y: 5 } });
+  await rest();
+  expect(await everything()).toBe(false);
+});

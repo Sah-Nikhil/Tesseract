@@ -13,6 +13,9 @@ import {
   DEFAULT_ZOOM_RANGE,
   fitView,
   TOOLBAR_INSET,
+  BOX_FOCUS_MAX_ZOOM,
+  sameView,
+  viewBetween,
   wheelView,
   zoomBy,
   zoomTo,
@@ -20,6 +23,7 @@ import {
   type View,
 } from "../lib/canvasView";
 import { useCanvasLock } from "../lib/canvasLock";
+import { reducedMotion } from "../lib/entering";
 import { isMacOS } from "../lib/platform";
 import CanvasZoomPill, { type ZoomInfo } from "./CanvasZoomPill";
 import { useNarrow } from "../lib/useNarrow";
@@ -149,6 +153,9 @@ const TOOLBAR_LABEL_MIN = 752;
 const TOOLBAR_WORDS_MIN = 704;
 const PILL_WORDS_MIN = 610;
 
+/** How long a double-click or "Fit all" takes to move the view. */
+const GLIDE_MS = 260;
+
 const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(function CanvasSurface(
   {
     cards,
@@ -275,12 +282,58 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
   // because the announcer needs `contentRects`, which is defined further down.
   const publishViewRef = useRef<() => void>(() => {});
 
-  const applyTransform = useCallback(() => {
+  /**
+   * v0.19.8: has the user moved the view themselves since we last fitted it?
+   * Wheel-zoom, panning and `revealCard` all set it, and it is what stops the
+   * resize re-fit below from undoing a deliberate look at one corner.
+   */
+  const viewAdjusted = useRef(false);
+  /** Whether this mount has already fitted (auto-fit is once per arrival). */
+  const didFit = useRef(false);
+
+  /** The frame a gliding view is waiting for (`glideTo`). */
+  const glideFrame = useRef<number | null>(null);
+  const stopGlide = useCallback(() => {
+    if (glideFrame.current !== null) cancelAnimationFrame(glideFrame.current);
+    glideFrame.current = null;
+  }, []);
+  useEffect(() => stopGlide, [stopGlide]);
+
+  const paintView = useCallback(() => {
     const v = viewRef.current;
     if (worldRef.current)
       worldRef.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`;
     publishViewRef.current();
   }, []);
+  /** Show `viewRef` now. Whoever sets the view outranks one that is still gliding. */
+  const applyTransform = useCallback(() => {
+    stopGlide();
+    paintView();
+  }, [stopGlide, paintView]);
+
+  /** Move the view there in a quarter of a second, or at once when the system asks for less motion. */
+  const glideTo = useCallback(
+    (to: View) => {
+      stopGlide();
+      viewAdjusted.current = true;
+      didFit.current = true;
+      if (reducedMotion()) {
+        viewRef.current = to;
+        paintView();
+        return;
+      }
+      const from = viewRef.current;
+      const began = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, Math.max(0, now - began) / GLIDE_MS);
+        viewRef.current = t === 1 ? to : viewBetween(from, to, 1 - (1 - t) ** 3);
+        glideFrame.current = t === 1 ? null : requestAnimationFrame(step);
+        paintView();
+      };
+      glideFrame.current = requestAnimationFrame(step);
+    },
+    [stopGlide, paintView],
+  );
   useEffect(() => applyTransform(), [applyTransform]);
 
   // The DOM half (subtract the surface's own offset) stays here; the arithmetic
@@ -297,15 +350,6 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
       (r?.top ?? 0) + (r?.height ?? 600) / 2,
     );
   }, [clientToWorld]);
-
-  /**
-   * v0.19.8: has the user moved the view themselves since we last fitted it?
-   * Wheel-zoom, panning and `revealCard` all set it, and it is what stops the
-   * resize re-fit below from undoing a deliberate look at one corner.
-   */
-  const viewAdjusted = useRef(false);
-  /** Whether this mount has already fitted (auto-fit is once per arrival). */
-  const didFit = useRef(false);
 
   /**
    * Every card's and box's world rect. Card sizes are *measured* rather than
@@ -408,12 +452,22 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
    *  floor. A deliberate choice, so it counts as the user's view: a resize keeps it. */
   const fitAll = useCallback(() => {
     const next = fitView(contentRects(), viewportSize(), { range: zoomRange, topInset: TOOLBAR_INSET });
+    if (next) glideTo(next);
+  }, [contentRects, viewportSize, glideTo, zoomRange]);
+
+  /** A double-click on a box: that box fills the window. Again on the same one: back to everything. */
+  const focusBox = (id: string) => {
+    const b = boxPos.get(id);
+    if (!b) return;
+    const next = fitView([b], viewportSize(), {
+      range: zoomRange,
+      maxZoom: BOX_FOCUS_MAX_ZOOM,
+      topInset: TOOLBAR_INSET,
+    });
     if (!next) return;
-    viewRef.current = next;
-    applyTransform();
-    viewAdjusted.current = true;
-    didFit.current = true;
-  }, [contentRects, viewportSize, applyTransform, zoomRange]);
+    if (sameView(viewRef.current, next)) fitAll();
+    else glideTo(next);
+  };
 
   /** v0.30.7, the pill's "100%": about the viewport's centre, like a wheel notch. */
   const actualSize = useCallback(() => {
@@ -692,7 +746,12 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
       ref={containerRef}
       className={"board" + (panning ? " panning" : "") + (locked ? " board-locked" : "") + (toolbarSnug ? " board-snug" : "") + (toolbarNarrow ? " board-narrow" : "") + (pillsNarrow ? " board-pills-narrow" : "")}
       style={{ flex: 1, minWidth: 0 }}
+      onPointerDownCapture={stopGlide}
       onPointerDown={startPan}
+      onDoubleClick={(e) => {
+        // The empty canvas only, not the toolbar or a window over it.
+        if (e.target === e.currentTarget || e.target === worldRef.current) fitAll();
+      }}
       onContextMenu={onSurfaceContextMenu}
     >
       {toolbar && (
@@ -711,6 +770,10 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
               className="board-box"
               style={{ left: b.x, top: b.y, width: b.w, height: b.h }}
               onPointerDown={(e) => startBoxDrag(e, b.id)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                focusBox(b.id);
+              }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();

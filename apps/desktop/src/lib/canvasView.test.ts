@@ -13,6 +13,8 @@ import {
   zoomAtCursor,
   contentInView,
   zoomTo,
+  sameView,
+  viewBetween,
   wheelView,
   type WheelInput,
   type Rect,
@@ -463,5 +465,26 @@ describe("macOS port: wheelView", () => {
         zoomAtCursor(view, 400, 300, deltaY, RANGE),
       );
     }
+  });
+});
+
+describe("macOS port: viewBetween", () => {
+  const from: View = { x: 100, y: 50, zoom: 0.5 };
+  const to: View = { x: -700, y: -350, zoom: 1.5 };
+
+  test("macOS port a glide starts and ends exactly where it should", () => {
+    expect(sameView(viewBetween(from, to, 0), from)).toBe(true);
+    expect(sameView(viewBetween(from, to, 1), to)).toBe(true);
+    expect(sameView(from, to)).toBe(false);
+  });
+
+  test("macOS port every point of the canvas travels in a straight line", () => {
+    const at = (t: number) => worldToClient(viewBetween(from, to, t), 300, 200);
+    const [a, m, b] = [at(0), at(0.4), at(1)];
+    expect((m.x - a.x) * (b.y - a.y)).toBeCloseTo((m.y - a.y) * (b.x - a.x), 4);
+  });
+
+  test("macOS port with no zoom change it is a plain move", () => {
+    expect(viewBetween({ x: 0, y: 0, zoom: 1 }, { x: 100, y: 40, zoom: 1 }, 0.5)).toEqual({ x: 50, y: 20, zoom: 1 });
   });
 });

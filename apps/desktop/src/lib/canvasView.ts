@@ -102,6 +102,25 @@ export function wheelView(
   return { ...view, x: view.x - e.deltaX * unit, y: view.y - e.deltaY * unit };
 }
 
+/** The closest a double-click on a box brings it: past 1:1, a small box still can't fill the window
+ *  with a few giant cards. */
+export const BOX_FOCUS_MAX_ZOOM = 1.5;
+
+/** Two views no one could tell apart. */
+export function sameView(a: View, b: View): boolean {
+  return Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.zoom / b.zoom - 1) < 0.002;
+}
+
+/**
+ * The view `t` (0 to 1) of the way from one to another. The zoom changes by the same factor every
+ * step, and the offset follows the zoom, so every card travels in a straight line.
+ */
+export function viewBetween(from: View, to: View, t: number): View {
+  const zoom = from.zoom * (to.zoom / from.zoom) ** t;
+  const k = Math.abs(to.zoom - from.zoom) < 1e-6 ? t : (zoom - from.zoom) / (to.zoom - from.zoom);
+  return { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, zoom };
+}
+
 /** Multiply the zoom, within `range`, keeping the world point under `(cx, cy)` where it is. */
 export function zoomBy(view: View, cx: number, cy: number, factor: number, range: [number, number]): View {
   return zoomTo(view, cx, cy, Math.min(range[1], Math.max(range[0], view.zoom * factor)));
