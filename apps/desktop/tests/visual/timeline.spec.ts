@@ -167,6 +167,22 @@ test("v0_40_4 every day has a heading that counts all of it, not only the loaded
   await expect(calendar(page).locator(`[data-dot="${day}"]`)).toHaveAttribute("aria-label", new RegExp(`, ${total} items$`));
 });
 
+test("v0_40_4 the calendar stands at the window's edge, with no empty column beside it", async ({ page }) => {
+  for (const width of [900, 1190, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    await timeline(page);
+    const [name, row, dots] = [
+      (await calendar(page).locator("[data-name]").first().boundingBox())!,
+      (await rows(page).first().boundingBox())!,
+      (await calendar(page).boundingBox())!,
+    ];
+    expect(width - (name.x + name.width)).toBeLessThan(48);
+    expect(row.x + row.width).toBeLessThan(dots.x);
+    // The rows take the room there is, up to a width that can still be read.
+    expect(row.width).toBeGreaterThan(Math.min(960, width - 300));
+  }
+});
+
 test("v0_40_4 the day being read stays at the top, and rows go under it", async ({ page }) => {
   await timeline(page);
   await days(page, "August 2026").first().click();

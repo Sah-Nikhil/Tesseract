@@ -6829,7 +6829,7 @@ What the user found while trying the v0.40 test build. No plan file: each item i
       something out.
 - [x] **Sync's icon is Orbit**, as decided for the Graph (v0.42).
 - [x] **Timeline**: a preview line, pictures and folder on each row, a heading per day with its true count that stays at the top, and a
-      calendar of dots for every day since the first item, with a break between years (`timeline_entries`,
+      calendar of dots at the window's edge for every day since the first item, with a break between years (`timeline_entries`,
       `components/TimelineCalendar.tsx`). After the user's first try: a jump scrolls there instead of teleporting (`lib/glide.ts`) and
       settles with a slight bounce, the calendar no longer springs back, a day's hover card looks like a folder's, opening a row rings its day, and Back returns to
       the same rows.

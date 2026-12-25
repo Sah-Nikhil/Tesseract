@@ -466,53 +466,54 @@ export default function Timeline({
       // The day's heading stays at the top, so a row reached with Tab has to stop below it.
       className={cn("group/page h-screen overflow-y-auto px-6 pt-7 pb-12", shownStart === null ? "scroll-pt-10" : "scroll-pt-22")}
     >
-      <div className={cn("mx-auto", narrow ? "max-w-200" : "max-w-250")}>
-        {/* Same size and weight as Settings' PageHeader and Insights' title — the
-            three were 20px semibold, 18px regular and 18px regular. */}
-        <div className="mb-4 flex items-center gap-3">
-          <h1 className="m-0 flex-1 text-xl font-semibold">Timeline</h1>
-          {selecting ? (
-            <>
-              <Button variant="ghost" size="sm" onClick={() => setSelecting(false)}>
-                Cancel
-              </Button>
+      {/* The calendar is at the window's edge, and the rows are in the middle of what is left. */}
+      <div className="flex items-start gap-8">
+        <div className={cn("mx-auto min-w-0 flex-1", narrow ? "max-w-200" : "max-w-240")}>
+          {/* Same size and weight as Settings' PageHeader and Insights' title — the
+              three were 20px semibold, 18px regular and 18px regular. */}
+          <div className="mb-4 flex items-center gap-3">
+            <h1 className="m-0 flex-1 text-xl font-semibold">Timeline</h1>
+            {selecting ? (
+              <>
+                <Button variant="ghost" size="sm" onClick={() => setSelecting(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  // The rows of the last filter stay up until the new ones arrive.
+                  disabled={retagIds.length === 0 || !settled}
+                  onClick={async () => {
+                    if (await retagObjects(retagIds, { confirm: true })) setSelecting(false);
+                  }}
+                >
+                  <Tags /> Re-tag {retagIds.length}{" "}
+                  {retagIds.length === 1 ? "result" : "results"}
+                </Button>
+              </>
+            ) : (
               <Button
+                variant="outline"
                 size="sm"
-                // The rows of the last filter stay up until the new ones arrive.
-                disabled={retagIds.length === 0 || !settled}
-                onClick={async () => {
-                  if (await retagObjects(retagIds, { confirm: true })) setSelecting(false);
+                disabled={items.length === 0}
+                title="Choose which of these results to re-tag"
+                onClick={() => {
+                  setUnticked(new Set());
+                  setSelecting(true);
                 }}
               >
-                <Tags /> Re-tag {retagIds.length}{" "}
-                {retagIds.length === 1 ? "result" : "results"}
+                <Tags /> Re-tag…
               </Button>
-            </>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={items.length === 0}
-              title="Choose which of these results to re-tag"
-              onClick={() => {
-                setUnticked(new Set());
-                setSelecting(true);
-              }}
-            >
-              <Tags /> Re-tag…
-            </Button>
-          )}
-        </div>
-        <FilterBar
-          value={filter}
-          onChange={(f) => {
-            setFilter(f);
-            listNewest({ kind: "top" });
-          }}
-        />
+            )}
+          </div>
+          <FilterBar
+            value={filter}
+            onChange={(f) => {
+              setFilter(f);
+              listNewest({ kind: "top" });
+            }}
+          />
 
-        <div className="mt-6 flex items-start gap-8">
-          <div className="min-w-0 flex-1">
+          <div className="mt-6">
             {shownStart !== null && (
               <div
                 ref={bannerRef}
@@ -588,21 +589,21 @@ export default function Timeline({
             )}
             <div ref={tailRef} />
           </div>
-
-          {showCalendar && (
-            <TimelineCalendar
-              counts={counts}
-              today={today}
-              current={currentMonth}
-              opened={opened}
-              place={calendarPlace}
-              onJump={jumpTo}
-            />
-          )}
-          {!narrow && entriesQ.isError && counts.total === 0 && (
-            <p className="m-0 w-48 shrink-0 text-sm text-muted-foreground">Couldn't load the calendar.</p>
-          )}
         </div>
+
+        {showCalendar && (
+          <TimelineCalendar
+            counts={counts}
+            today={today}
+            current={currentMonth}
+            opened={opened}
+            place={calendarPlace}
+            onJump={jumpTo}
+          />
+        )}
+        {!narrow && entriesQ.isError && counts.total === 0 && (
+          <p className="m-0 w-40 shrink-0 text-sm text-muted-foreground">Couldn't load the calendar.</p>
+        )}
       </div>
       {lightbox}
     </div>
