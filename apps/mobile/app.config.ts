@@ -103,6 +103,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     './plugins/withNoBackup',
     // iPhone builds only: libraries that ask for an iOS too old for Xcode.
     './plugins/withIosPodTargets',
+    // iPhone builds only: the start-up the iOS 27 SDK insists on (Expo has it from SDK 58).
+    './plugins/withIosSceneLifecycle',
     // QR pairing scan (v0.10 D3 payload).
     [
       'expo-camera',

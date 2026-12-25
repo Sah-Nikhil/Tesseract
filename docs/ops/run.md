@@ -150,7 +150,8 @@ cd ios && pod install && open Tesseract.xcworkspace
 ```
 
 In Xcode choose your team under Signing & Capabilities, pick the phone, set the scheme to Release, and press Run. The
-app's id is `com.v3sper.tesseract.dev`; `TESSERACT_IOS_BUNDLE_ID` changes it at prebuild. Not on an iPhone: speech
+app's id is `com.v3sper.tesseract.dev`; `TESSERACT_IOS_BUNDLE_ID` changes it at prebuild. The iOS 27 SDK stops
+an app that starts without a scene; Expo 56 still does, so `plugins/withIosSceneLifecycle.ts` adds one until SDK 58. Not on an iPhone: speech
 models on the phone (set Settings → Transcribed by to Desktop, and the computer writes the memos), sharing from other apps,
 attaching files, and work while the app is closed. Their native modules are Android-only and answer "not available".
 
