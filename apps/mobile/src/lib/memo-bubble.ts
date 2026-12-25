@@ -212,6 +212,34 @@ export function missingTranscriptLabel(
   return isWaitingForDesktop(transcriptBy, false) ? WAITING_FOR_DESKTOP_LABEL : fallback;
 }
 
+/** About four lines of a Stream bubble. */
+export const PREVIEW_CHARS = 180;
+export const PREVIEW_LINES = 4;
+/** A text this much longer than the preview is shown whole: "Read more" would take the same room as
+ *  the words it hides. */
+const PREVIEW_SLACK_CHARS = 60;
+
+/**
+ * v0.40 (the user's request of 2026-12-23): what the Stream shows of a transcript, or of a note with no
+ * title. A long one is cut at a word, or after four short lines, and ends in "…"; the rest is on its
+ * own screen. The text itself is cut, not only its lines, so a list of long memos never lays out
+ * words it does not show.
+ */
+export function streamPreview(full: string): { text: string; cut: boolean } {
+  const lines = full.split('\n').filter((l) => l.trim() !== '');
+  const text = lines.slice(0, PREVIEW_LINES).join('\n');
+  const moreLines = lines.length > PREVIEW_LINES;
+  if (!moreLines && text.length <= PREVIEW_CHARS + PREVIEW_SLACK_CHARS) return { text: full, cut: false };
+  let words = text;
+  if (text.length > PREVIEW_CHARS) {
+    const head = text.slice(0, PREVIEW_CHARS + 1);
+    const space = head.search(/\s\S*$/);
+    // No space near the end (Japanese, a long address): cut there, but never inside a letter.
+    words = space > (PREVIEW_CHARS * 2) / 3 ? head.slice(0, space) : [...head].slice(0, -1).join('');
+  }
+  return { text: `${words.replace(/[\s.,;:!?…।]+$/, '')}…`, cut: true };
+}
+
 /** True when the desktop has written this memo's title, which is the only thing the
  *  phone's drafting step (`mold`) produces that survives a sync (v0.23 plan). */
 export function draftSupersededByDesktop(stage: string | null, aiEnrichedBy: AiEnrichedBy): boolean {

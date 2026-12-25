@@ -45,6 +45,7 @@ function HasValue([string] $key, [string] $value) {
 }
 
 $failures = 0
+$engines = @()
 function Check([string] $label, [bool] $ok) {
   if ($ok) { Write-Host "  ok    $label" } else { Write-Host "  FAIL  $label"; $script:failures++ }
 }
@@ -94,8 +95,32 @@ try {
   Check "no marker" (-not (Test-Path $marker))
   Check "Run value kept" (HasValue $runKey $name)
   Check "StartupApproved value kept" (HasValue $approvedKey $name)
+
+  # v0.40: two copies of ping under the engine's name, one in the "install folder" and one elsewhere.
+  Write-Host "A running speech engine -> only the one in the install folder is stopped"
+  Reset
+  $install = Join-Path $work "Install Folder"
+  $bin = Join-Path $install "resources\bin"
+  $other = Join-Path $work "elsewhere"
+  New-Item -ItemType Directory -Path $bin, $other | Out-Null
+  $ping = Join-Path $env:SystemRoot "System32\ping.exe"
+  foreach ($file in "$bin\speech-server-avx2.exe", "$bin\speech-server-x64.exe", "$other\speech-server-avx2.exe") {
+    Copy-Item $ping $file
+    $engines += @(Start-Process -FilePath $file -ArgumentList "-n", "120", "127.0.0.1" -WindowStyle Hidden -PassThru)
+  }
+  Start-Sleep -Milliseconds 500
+  Check "all three run before the hook" (@($engines | Where-Object { -not $_.HasExited }).Count -eq 3)
+  Run @("/ENGINE=$install")
+  Check "avx2 engine stopped" $engines[0].HasExited
+  Check "x64 engine stopped" $engines[1].HasExited
+  Check "the same name in another folder still runs" (-not $engines[2].HasExited)
+  $freed = $true
+  try { Remove-Item "$bin\speech-server-avx2.exe", "$bin\speech-server-x64.exe" -Force } catch { $freed = $false }
+  Check "both files can be replaced at once" $freed
+  Check "the app was asked to close first" ((Get-ItemProperty $base).Asked -eq "tesseract-hookharness.exe")
 }
 finally {
+  foreach ($p in $engines) { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() } }
   if (Test-Path $base) { Remove-Item $base -Recurse -Force }
   if (Test-Path $markerDir) { Remove-Item $markerDir -Recurse -Force }
   if (Test-Path $work) { Remove-Item $work -Recurse -Force }

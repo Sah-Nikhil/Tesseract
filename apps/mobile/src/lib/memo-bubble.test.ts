@@ -13,6 +13,9 @@ import {
   memoBubbleView,
   missingTranscriptLabel,
   readableDesktopReason,
+  PREVIEW_CHARS,
+  PREVIEW_LINES,
+  streamPreview,
   WAITING_FOR_DESKTOP_LABEL,
   type MemoBubbleInput,
 } from './memo-bubble';
@@ -395,5 +398,57 @@ describe('v0_37_2 a memo the desktop could not transcribe', () => {
     expect(v.body).toBe('transcript');
     expect(v.incompleteTranscript).toBe(true);
     expect(desktopFailureFor(memo({ transcriptBy: 'mobile_partial', hasTranscript: true }))).toBeNull();
+  });
+});
+
+describe('v0_40 the Stream shows the first lines of a transcript', () => {
+  const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
+
+  test('v0_40 a short transcript is whole, with nothing to read more of', () => {
+    expect(streamPreview('')).toEqual({ text: '', cut: false });
+    const text = words(30);
+    expect(text.length).toBeGreaterThan(PREVIEW_CHARS);
+    expect(streamPreview(text)).toEqual({ text, cut: false });
+  });
+
+  test('v0_40 a long one is cut after a whole word', () => {
+    const text = words(2000);
+    const p = streamPreview(text);
+    expect(p.cut).toBe(true);
+    expect(p.text.endsWith('…')).toBe(true);
+    const kept = p.text.slice(0, -1);
+    expect(kept.length).toBeLessThanOrEqual(PREVIEW_CHARS);
+    expect(kept.length).toBeGreaterThan(PREVIEW_CHARS - 10);
+    expect(text.startsWith(`${kept} `)).toBe(true);
+  });
+
+  test('v0_40 a word that ends exactly at the limit is kept', () => {
+    const first = 'a'.repeat(PREVIEW_CHARS);
+    expect(streamPreview(`${first} ${words(50)}`).text).toBe(`${first}…`);
+  });
+
+  test('v0_40 a full stop at the cut is not followed by dots', () => {
+    const first = `${'a'.repeat(PREVIEW_CHARS - 1)}.`;
+    expect(streamPreview(`${first} ${words(50)}`).text).toBe(`${'a'.repeat(PREVIEW_CHARS - 1)}…`);
+  });
+
+  test('v0_40 a space far from the end is no place to cut', () => {
+    expect(streamPreview(`今日は ${'日'.repeat(1000)}`).text).toHaveLength(PREVIEW_CHARS + 1);
+    expect(streamPreview(`See https://example.com/${'a'.repeat(500)}`).text.length).toBeGreaterThan(100);
+  });
+
+  test('v0_40 a note of many short lines is cut after four', () => {
+    const list = ['milk', 'eggs', 'bread', 'tea', 'salt', 'rice'];
+    expect(streamPreview(list.join('\n'))).toEqual({ text: 'milk\neggs\nbread\ntea…', cut: true });
+    expect(streamPreview(list.join('\n\n')).text.split('\n')).toHaveLength(PREVIEW_LINES);
+    const four = list.slice(0, 4).join('\n');
+    expect(streamPreview(four)).toEqual({ text: four, cut: false });
+  });
+
+  test('v0_40 text with no spaces is cut too, never inside a character', () => {
+    expect(streamPreview('日'.repeat(1000)).text).toBe(`${'日'.repeat(PREVIEW_CHARS)}…`);
+    // Each of these is two code units, so the limit falls inside one.
+    const p = streamPreview(`a${'𠮷'.repeat(500)}`).text;
+    expect(p).toBe(`a${'𠮷'.repeat(PREVIEW_CHARS / 2 - 1)}…`);
   });
 });

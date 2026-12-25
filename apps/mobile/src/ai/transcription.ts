@@ -23,6 +23,7 @@ import {
 import { speechEngineFor, type SpeechEngineRegistry, type SpeechEngineRun, type SpeechEngineRunner } from './setup/speechEngine'
 import { EngineCallError, ModelLoadError, NoCoveringSpeechModelError } from './speechErrors'
 import { isStepAborted, NEVER_ABORTED, runEngineCall, StepAbortedError, type StepAbort } from './stepAbort'
+import { memoPieceFiles } from './memoPieceFiles'
 import { readGgufLanguages, transcribeCpp } from './transcribeCpp'
 import { runTranscribeCpp, transcribeCppThreads } from './transcribeCppSpeech'
 import { recordTiming } from './timingLog'
@@ -218,6 +219,8 @@ const TRANSCRIBE_CPP_ENGINE: SpeechEngineRunner = {
     runTranscribeCpp(r, {
       engine: transcribeCpp,
       wavSeconds: wavDuration,
+      pieces: memoPieceFiles,
+      log: shareLog,
       threads: transcribeCppThreads(readHardwareProfile()?.cpuCores),
       modelLanguages: readGgufLanguages,
     }),
@@ -378,6 +381,7 @@ export async function transcribeAudio(
         ...(trialRun ? { trial: true } : {}),
         // v0.37: a cut-short decode is not this phone's speed; a rejected hint timed two passes.
         ...(run.partial ? { partial: true } : {}),
+        ...(run.pieces ? { pieces: run.pieces } : {}),
         ...(retry.languageIgnored ? { languageIgnored: true } : {}),
         ...(engineFallback ? { fellBackFrom: engineFallback.from, engineError: engineFallback.error } : {}),
         // v0.37.1: two passes ran; the speed learning skips the row (`memoSpeedSamples`).
@@ -395,6 +399,7 @@ export async function transcribeAudio(
     audioCtx: run.audioCtx,
     segments: run.segments,
     ...(run.partial ? { incomplete: true } : {}),
+    ...(model.candidate.writesPunctuation === false ? { unpunctuated: true } : {}),
     // v0.37: which model wrote it, so the pipeline can report the first saved transcript of a
     // newly active model (`reportSpeechTranscribed`), which lets the previous model's file go.
     modelId: model.candidate.id,

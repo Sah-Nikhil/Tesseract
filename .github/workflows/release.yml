@@ -141,6 +141,12 @@ jobs:
           path: ~\.bun\install\cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
+      # v0.40: the Hindi speech engine, compiled on this runner into resources/bin/, which
+      # the bundle below picks up. It checks what it built and exits 1 on any failure; the
+      # notices step inside `tauri build` also refuses a Windows bundle without it. Not
+      # cached: about four minutes, and a tag can't read what another tag saved.
+      # `scripts/lib/engine-build.test.ts` checks this step and its place.
+      - run: bun scripts/build-speech-server.ts
       # v0.15.2: cargo test --lib + clippy dropped here — preflight now waits on
       # ci.yml's rust-test and rust-clippy jobs, which already ran both against
       # this exact commit (build-desktop can't even start until preflight, hence

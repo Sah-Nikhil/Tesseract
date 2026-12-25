@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { DEFAULT_SPEECH_PREFERENCE, type SpeechPreference } from '@tesseract/shared';
+import { DEFAULT_SPEECH_PREFERENCE, PHONE_LEVEL_HINTS, type SpeechPreference } from '@tesseract/shared';
 
 import { Pressable, View, ScrollView } from '@/tw';
 import { Bloom } from '@/components/ui/bloom';
@@ -22,7 +22,6 @@ import {
   LANGUAGE_OPTIONS,
   languageNotes,
   languageRuntimeNotes,
-  preferenceHint,
   PREFERENCE_OPTIONS,
   toggleLanguage,
   unavailableToast,
@@ -36,7 +35,8 @@ import { ADD_LANGUAGES_PARAM, parseAddLanguagesParam, withLanguagesAdded } from 
 import { speechLanguageName } from '@tesseract/shared';
 
 /**
- * One-tap AI setup (docs/plans/one-tap-ai-setup.md): the Fast / Balanced / Accurate slider.
+ * One-tap AI setup (docs/plans/one-tap-ai-setup.md): the Fast / Balanced / Accurate slider, which picks the
+ * model and how much a memo is tidied (v0.40, `phoneCleanVersion`).
  *
  * It also asks which languages the user speaks (ADR-0060; English preselected). The ranker only
  * considers models that handle all of them, and transcription decodes in them. A change of
@@ -128,11 +128,11 @@ export default function AiSetupScreen() {
           </Text>
         ) : null}
 
-        <Group label="Speed or accuracy" className="mb-6">
+        <Group label="AI level" className="mb-6">
           <GroupRow>
             <Segmented options={PREFERENCE_OPTIONS} value={preference} onChange={setChoice} disabled={gate.locked} />
             <Text variant="caption" className="mt-2.5">
-              {preferenceHint(preference)}
+              {PHONE_LEVEL_HINTS[preference]}
             </Text>
           </GroupRow>
         </Group>
@@ -203,7 +203,7 @@ export default function AiSetupScreen() {
                   disabled={gate.locked}
                   onPress={() => {
                     void acceptSpeedOffer(shownOffer.offer).then((outcome) => {
-                      const message = acceptToast(outcome);
+                      const message = acceptToast(outcome, shownOffer.offer.kind);
                       if (message) showToast(message);
                     });
                   }}

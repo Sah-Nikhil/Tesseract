@@ -4346,3 +4346,110 @@ with `0` afterwards). Leave the dialog alone until each row says otherwise. Watc
   Both work as before and no `recorder: crash` line appears.
 - [ ] A fatal JS error while recording stops the mic too. Nothing in the app causes one on demand,
   so this needs a throwaway build that throws from a timer.
+
+## v0.40 — Hindi clean-up on the phone, and SraVaani 1.5 tried in the app
+
+- [x] (2026-12-25) A Hindi memo the desktop cleaned up shows the clean text here after a sync, and "As heard" shows
+  the words as spoken.
+- [ ] Switching "Hindi transcripts in" keeps the clean-up.
+
+**The AI level on the phone** (the user's decision of 2026-12-24; needs an APK built with it, and SraVaani in use). First
+phone run 2026-12-25, with recordings put in as files. The first list is for Balanced.
+
+- [x] (2026-12-25) AI setup says "AI level", and its line changes with Fast, Balanced and Accurate and says what is tidied.
+- [x] (2026-12-25) Changing only the level, with the same model recommended: nothing downloads, and the next memo follows it.
+- [ ] Fast: a memo reads exactly as heard (seen 2026-12-25), and there is no "As heard".
+- [ ] Accurate, desktop off: "umm" and "10 baje, nahi, 11 baje" are gone at once, and "As heard" has them.
+- [ ] (2026-12-25: seen on an 81 s Hindi and a 15 s English memo with the desktop at Accurate; the tap on a line not tried)
+  Accurate, after a sync with the desktop on: more full stops arrive on their own, a tap on a line still plays it, and
+  "As heard" is unchanged. This happens with the desktop at Fast too.
+- [ ] Rename that memo on the phone before syncing: the title and the finished text are both there afterwards.
+- [ ] Edit that memo before the desktop is done: the edit stays.
+- [x] (2026-12-25) A memo the phone wrote at Balanced is not changed by a desktop at Accurate, nor one written at Fast.
+- [ ] An interrupted recording whose Finish fails says so on its card, keeps its audio and lets you record again. (Needs a damaged
+  file: tests only so far.) While Finish works, a tap on the mic says to wait.
+
+- [ ] An English memo starts with a capital, has "I" and known names in capitals and one full stop at its end.
+- [ ] Pause for two seconds in the middle of a sentence, in Hindi ("मुझे लगता है … कि कल बारिश होगी") and in English ("I think
+  we should go … to the store"): no full stop there.
+- [ ] "मैं कल दिल्ली जाऊंगा", a pause, "मुझे टिकट बुक करनी है": a full stop between them, and a capital after it in Latin.
+- [ ] "As heard" and "Cleaned up" switch on that English memo and on a Hindi one. A tap on a line still plays it.
+- [ ] After a sync the desktop shows the same words, and the phone keeps "As heard".
+- [ ] Edit an English memo and save: the edit stays, "As heard" is gone, and nothing is said about the Hindi script.
+- [ ] A memo transcribed by Whisper or Nemotron is unchanged and has no "As heard" below Accurate.
+
+**SraVaani 1.5 in place of Nemotron** (a throwaway test APK, 2026-12-23, Nothing Phone (3a) Pro; the
+recordings were put in as files). Figures: `docs/plans/v0.40-hindi-model-on-the-desktop.md`.
+
+- [x] A short Hindi, a Hinglish and an English memo are transcribed in Phone mode.
+- [x] A 10-minute memo finishes (109 s, 678 MB of memory left).
+- [x] A 5-minute memo finishes with the app in the background.
+- [ ] A memo recorded with the microphone.
+- [ ] The screen locked during a transcription.
+- [ ] A memo of 20 minutes or more (see the next list).
+
+**Long memos in pieces** (needs an APK built with this change). Watch
+`adb logcat -s TesseractShare` for the `transcribe:` lines and `adb shell dumpsys meminfo` for the
+app's memory (TOTAL RSS and TOTAL SWAP). With Nemotron, and again with SraVaani:
+
+- [ ] A memo of about 28 minutes finishes. Logcat shows `transcribe: … s, in pieces of at most 20 s`,
+  then one `transcribe: piece N (…)` line for each piece, and memory stays level instead of growing.
+  (2026-12-23, SraVaani, with pieces of 120 s: 238 s, level at 1.9 GB; 10 minutes in the background: 81 s.)
+- [ ] (2026-12-24: an 81 s Hindi memo in 5 pieces had every sentence, once.) The words around the cuts are neither lost nor doubled: play the memo at two of the times
+  between pieces in the logcat lines and read along.
+- [ ] Tapping a line near the end of that memo plays that line.
+- [ ] A memo of 30 seconds or less has no `piece` line and reads as before.
+- [ ] A 10-minute memo finishes with the app in the background and the screen off, without opening the app
+  in between.
+- [ ] The app scrolls and types normally while a long memo is transcribed.
+- [ ] Force-stop the app in the middle of a long memo and open it again: the memo is transcribed from
+  the start, `cache/speech-pieces` holds at most one file, and no "interrupted recording" card
+  appears.
+- [ ] A long Hindi memo is shown in the chosen script from start to end, and "As heard" has all of it.
+
+**SraVaani 1.5 for Hindi speakers** (ADR-0058, amendment of 2026-12-24; phones that load the dotprod engine
+build). Figures: `docs/research/voice-transcription/PHONE_LAB_2026_12.md` § "SraVaani 1.5 against Nemotron, 2026-12-24".
+
+- [x] Lab run on the Nothing Phone (3a) Pro, dotprod build: Hindi, Indian-accented English, silence, speed and memory.
+- [ ] The same on the armv8 build (the larger clip set for both models, and Nemotron's short set).
+- [ ] AI setup with English and Hindi chosen picks SraVaani 1.5 at Fast, Balanced and Accurate, with its wait.
+- [ ] AI setup with Hindi alone picks it too. With English alone it picks what it did before.
+- [ ] A phone set up with Nemotron downloads nothing by itself after the update; it shows the card of the next list.
+- [x] The first memo after the switch is transcribed by SraVaani 1.5, and Nemotron's file is deleted after it. (2026-12-24)
+- [ ] Its transcripts have no full stops and no capitals of its own, in Hindi or English; Nemotron wrote both. The phone adds the safe ones (the list above).
+- [ ] Settings → About → Licences shows SraVaani 1.5 with its MIT text and citation.
+
+**"A better voice model is available"** (the user's decisions of 2026-12-24; setup never names a model). Needs a
+phone whose model in use is not the one setup would choose now, for example one set up with Nemotron for
+English and Hindi. The rows ticked with a date were seen with the first wording, which still named the models.
+
+- [x] (2026-12-24) Settings shows the update on the offline transcription row, and AI setup shows the card with the
+  reason, the download size and two buttons. Nothing downloads before a tap.
+- [ ] The words now: Settings "Voice update available"; card "A better voice model is available" ("A newer…" over
+  SraVaani 1.0), "Update" and "Keep current" (2026-12-24: only "Ready" seen, on both screens); status "Downloading voice model · 42%", then "Ready". No model name
+  anywhere on the two screens.
+- [ ] "Keep current" removes the card. It stays away after leaving the screen and after a restart, and comes back
+  after Apply only if setup still chooses that model.
+- [x] (2026-12-24) "Update" starts the download, and the first memo after it is transcribed by the new model.
+- [ ] A memo recorded during the download is transcribed by the old model.
+- [ ] While a memo is transcribing, "Update" is greyed out with the count above it.
+- [ ] A phone on the model setup recommends, and a phone where only English is chosen, show no card.
+
+**One interrupted recording at a time** (the user's decision of 2026-12-24).
+
+- [x] (2026-12-24) Crash the app while recording and reopen it: one card, and the mic is dimmed. A tap on it says "Resume, finish or
+  discard the interrupted recording first." and records nothing.
+- [ ] After Finish, after Discard (both seen 2026-12-24), and after Resume and stop, the mic records again.
+- [x] (2026-12-24) Two recordings left by an older version show one after the other, the older first.
+
+**Long transcripts on the Stream** (the user's request of 2026-12-23).
+
+- [x] (2026-12-24) A long memo shows about four lines ending in "…" and "Read more"; a short one shows all its words
+  and no "Read more".
+- [x] (2026-12-24, long memos) "Read more" opens the memo's screen with the whole transcript; so does a double tap on the words,
+  on long and short memos. Back returns to the same place in the Stream.
+- [ ] One tap on the words does nothing, and scrolling the Stream by dragging on them works.
+- [ ] An Incomplete memo keeps "Transcribe again" and "Keep this text" under the short text.
+- [ ] A long note with no title is cut the same way, and "Read more" opens the note. A list of many short
+  lines stops after four.
+- [ ] A long title (note, link, file) takes one line and is shortened in the middle.

@@ -36,37 +36,37 @@
   transform: translateX(-50%);
   z-index: 5;
   display: flex;
-  gap: 1px;
+  gap: 0.125rem;
   align-items: center;
   background: var(--popover);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 3px;
+  padding: 0.1875rem;
   box-shadow: var(--shadow-md);
 }
 .board-toolbar button {
   border: 1px solid transparent;
   background: none;
   height: 28px;
-  padding: 0 9px;
+  padding: 0 0.5rem;
   border-radius: 7px;
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
   color: color-mix(in oklch, var(--foreground) 84%, transparent);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 0.375rem;
   transition: color 100ms ease, background-color 100ms ease;
 }
 .board-toolbar .tb-label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0.25rem;
   height: 28px;
-  padding: 0 4px 0 9px;
-  font-size: 12px;
+  padding: 0 0.25rem 0 0.625rem;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
 }
 .board-toolbar button:hover {
@@ -81,7 +81,24 @@
   width: 1px;
   align-self: stretch;
   background: var(--input);
-  margin: 6px 4px;
+  margin: 0.375rem 0.25rem;
+}
+
+/* v0.40: the "Add" before the buttons is the first thing a narrower canvas does without. */
+.board-snug .board-toolbar .tb-label {
+  display: none;
+}
+/* v0.40: a canvas too narrow for the toolbar's words (an open Inspector in a small window)
+   shows icons alone; a narrower one does the same to the status pills. The words leave the
+   screen, not the page, so they stay each button's accessible name. */
+.board-narrow .board-toolbar .tb-word,
+.board-pills-narrow .board-pill-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* v0.30.7: the zoom pill. Bottom-left, because the Inbox's two status pills own the
@@ -96,13 +113,13 @@
   z-index: 5;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px 4px 3px 11px;
+  gap: 0.125rem;
+  padding: 0.125rem 0.25rem 0.125rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--card);
   box-shadow: var(--shadow-sm);
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
   cursor: default;
 }
@@ -113,10 +130,10 @@
 .canvas-zoom-pill button {
   border: none;
   background: none;
-  padding: 4px 9px;
+  padding: 0.25rem 0.625rem;
   border-radius: 999px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--foreground);
 }
 .canvas-zoom-pill button:hover:not(:disabled) {

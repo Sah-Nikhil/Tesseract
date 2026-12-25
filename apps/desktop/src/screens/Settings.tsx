@@ -68,6 +68,8 @@ import { draftChanged } from "../lib/settingsDraft";
 import { RetagBar, RetagCancelButton, useRetagBar } from "../components/RetagProgress";
 import { RetagDialog } from "../components/RetagDialog";
 import { MemoTimingsBar, MemoTimingsCancelButton, MemoTimingsDialog, useMemoTimingsBar } from "../components/MemoTimings";
+import { AI_LEVEL_LABEL, showsLanguageModel, speechModelsLine } from "../lib/speechModels";
+import { LanguagePicker } from "../components/LanguagePicker";
 import { bulkDownloadLabel, bulkDownloadSize, fmtMb, isAbortedDownload, isActiveDownload } from "../lib/modelDownloads";
 import {
   TRANSCRIPTION_MODE_OPTIONS,
@@ -92,6 +94,10 @@ import {
   FORGET_SPELLING_ACTION,
   HINDI_SCRIPT_OPTIONS,
   hindiScriptHint,
+  MEMO_CLEANUP_OPTIONS,
+  PHONE_HAS_ITS_LEVEL,
+  memoCleanupHint,
+  parseMemoCleanup,
   LEARNED_SPELLINGS_EMPTY,
   LEARNED_SPELLINGS_HINT,
   LEARNED_SPELLINGS_LABEL,
@@ -177,21 +183,26 @@ function ModelRow({
 
   const remove = async () => {
     if (!(await confirmAction({ title: `Delete ${model.label}?`, okLabel: "Delete", danger: true }))) return;
-    await api.deleteModel(slot, model.id);
+    setErr(null);
+    try {
+      await api.deleteModel(slot, model.id);
+    } catch (e) {
+      setErr(String(e));
+    }
     onChanged();
   };
 
   return (
-    <div className="px-4 py-2.5 text-[13px]">
+    <div className="px-4 py-3 text-base">
       <div className="flex items-center gap-2.5">
         <span className="min-w-0 flex-1">
           {model.label}
           <span className="text-muted-foreground"> · {fmtMb(model.sizeMb)}</span>
-          {err && <div className="text-xs text-destructive">{err}</div>}
+          {err && <div className="text-sm text-destructive">{err}</div>}
         </span>
         {model.installed ? (
           <>
-            <span className="inline-flex items-center gap-1 text-xs text-success">
+            <span className="inline-flex items-center gap-1 text-sm text-success">
               <Check size={13} /> Installed
             </span>
             <Button
@@ -207,7 +218,7 @@ function ModelRow({
           </>
         ) : downloading ? (
           <span className="inline-flex items-center gap-1">
-            <span className="text-xs whitespace-nowrap text-muted-foreground">
+            <span className="text-sm whitespace-nowrap text-muted-foreground">
               {pct != null ? `${pct}%` : "…"}
             </span>
             <Button
@@ -230,7 +241,7 @@ function ModelRow({
       {downloading && (
         <div className="mt-2">
           <ProgressBar pct={pct} />
-          <div className="mt-1 truncate text-[11px] text-muted-foreground">
+          <div className="mt-1.5 truncate text-xs text-muted-foreground">
             {progress?.file}
             {progress && progress.total > 0
               ? ` — ${fmtMb(progress.downloaded / (1024 * 1024))} / ${fmtMb(progress.total / (1024 * 1024))}`
@@ -454,6 +465,7 @@ function ModelsSection() {
   const qc = useQueryClient();
   const slots = useQuery({ queryKey: ["slots"], queryFn: api.listSlots });
   const status = useQuery({ queryKey: ["modelStatus"], queryFn: api.modelStatus });
+  const speech = useQuery({ queryKey: ["speechModels"], queryFn: api.speechModelsStatus });
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
   const setAiDataDir = useSetAiDataDir();
   // One-tap AI setup: on Windows the "Recommended models" row is the app-lifetime
@@ -487,6 +499,7 @@ function ModelsSection() {
       }));
       if (e.payload.done) {
         void qc.invalidateQueries({ queryKey: ["slots"] });
+        void qc.invalidateQueries({ queryKey: ["speechModels"] });
         // A runtime finished by the installer: the engine rows read this.
         if (e.payload.slot === "server") void qc.invalidateQueries({ queryKey: ["modelStatus"] });
         void qc.invalidateQueries({ queryKey: ["aiSetup"] });
@@ -677,6 +690,33 @@ function ModelsSection() {
       toast.error(`Couldn't save that: ${String(e)}`);
     }
   };
+  // v0.40: applies to memos transcribed from now on; the ones already here keep their words.
+  const memoCleanup = parseMemoCleanup(settings.data?.memoCleanup);
+  const setMemoCleanup = async (v: string) => {
+    try {
+      await api.updateSettings({ memoCleanup: parseMemoCleanup(v) });
+      await qc.invalidateQueries({ queryKey: ["settings"] });
+    } catch (e) {
+      toast.error(`Couldn't save that: ${String(e)}`);
+    }
+  };
+  // v0.40: the languages the user speaks. They decide which speech models are listed here and in the
+  // setup row above; nothing downloads until the user asks.
+  const refetchSpeech = () => {
+    void qc.invalidateQueries({ queryKey: ["speechModels"] });
+    void qc.invalidateQueries({ queryKey: ["aiSetup"] });
+  };
+  const setLanguages = async (languages: string[]) => {
+    // Shown at once, so a second click before the save returns adds to this one.
+    qc.setQueryData<api.SpeechModelsStatus>(["speechModels"], (old) => old && { ...old, languages });
+    try {
+      await api.updateSettings({ speechLanguages: languages });
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+    } catch (e) {
+      toast.error(`Couldn't save that: ${String(e)}`);
+    }
+    refetchSpeech();
+  };
   const setTranscriptionMode = async (v: string) => {
     try {
       await api.updateSettings({ transcriptionMode: asTranscriptionMode(v) });
@@ -694,7 +734,7 @@ function ModelsSection() {
           destructive alert. The transcription engine below is deliberately not:
           it missing means one optional feature is unavailable. */}
       {serverMissing && (
-        <div className={cn(settingsCard, "mb-6 border-destructive bg-danger-subtle text-[13px]")}>
+        <div className={cn(settingsCard, "mb-8 border-destructive bg-danger-subtle text-base")}>
           <div className="flex items-center gap-2.5">
             <TriangleAlert size={15} className="shrink-0 text-destructive" />
             <span className="flex-1">The AI engine isn't installed. Nothing below runs without it.</span>
@@ -724,7 +764,7 @@ function ModelsSection() {
       <SettingsGroup title="Setup">
         <SettingRow
           label="Model folder"
-          hint={<span className="font-mono text-[12px] break-all">{status.data?.aiRootDir ?? "…"}</span>}
+          hint={<span className="font-mono text-sm break-all">{status.data?.aiRootDir ?? "…"}</span>}
           control={
             <>
               {!!settings.data?.aiDataDir && (
@@ -745,7 +785,7 @@ function ModelsSection() {
             label="Recommended models"
             control={
               nothingToGet ? (
-                <span className="inline-flex items-center gap-1 text-xs text-success">
+                <span className="inline-flex items-center gap-1 text-sm text-success">
                   <Check size={13} /> Installed
                 </span>
               ) : bulkBusy ? (
@@ -805,6 +845,20 @@ function ModelsSection() {
           decides what the phone does at capture; the desktop acts on the mark each
           memo carries, so a change applies to memos recorded from then on. */}
       <SettingsGroup title="Voice memos">
+        {speech.data && (
+          <SettingRow label="Languages you speak">
+            <LanguagePicker className="mt-2" chosen={speech.data.languages} onChange={(l) => void setLanguages(l)} />
+            <p className="mt-3 mb-1 text-sm text-muted-foreground">{speechModelsLine(speech.data.models)}</p>
+          </SettingRow>
+        )}
+        {speech.data?.models.map((m) => {
+          const p = progress[`${m.slot}:${m.model.id}`] ?? null;
+          return (
+            showsLanguageModel(m, isActiveDownload(p)) && (
+              <ModelRow key={m.slot} slot={m.slot} model={m.model} progress={p} onChanged={refetchSpeech} />
+            )
+          );
+        })}
         <SettingRow
           label="Phone memos are transcribed by"
           hint={transcriptionModeHint(transcriptionMode)}
@@ -859,6 +913,24 @@ function ModelsSection() {
               </SelectTrigger>
               <SelectContent>
                 {HINDI_SCRIPT_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
+        <SettingRow
+          label={AI_LEVEL_LABEL}
+          hint={`${memoCleanupHint(memoCleanup)} ${PHONE_HAS_ITS_LEVEL}`}
+          control={
+            <Select value={memoCleanup} onValueChange={(v) => void setMemoCleanup(v)} disabled={!settings.data}>
+              <SelectTrigger size="sm" aria-label={AI_LEVEL_LABEL} className="w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {MEMO_CLEANUP_OPTIONS.map((o) => (
                   <SelectItem key={o.value} value={o.value}>
                     {o.label}
                   </SelectItem>
@@ -985,7 +1057,7 @@ function TailscaleRow({ tsAddr, checking }: { tsAddr: string | null; checking: b
       }
     >
       {!connected && open && (
-        <ol className="m-0 mt-3 flex list-none flex-col gap-2.5 p-0 text-[13px]">
+        <ol className="m-0 mt-4 flex list-none flex-col gap-3 p-0 text-base">
           {[
             {
               text: "Install Tailscale on this computer and sign in.",
@@ -999,7 +1071,7 @@ function TailscaleRow({ tsAddr, checking }: { tsAddr: string | null; checking: b
             },
           ].map((s, i) => (
             <li key={s.text} className="flex items-center gap-2.5">
-              <span className="grid size-[22px] shrink-0 place-items-center rounded-full bg-secondary text-[11.5px] font-semibold">
+              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold">
                 {i + 1}
               </span>
               <span className="flex-1">{s.text}</span>
@@ -1092,7 +1164,7 @@ function DeviceRow({
   };
 
   return (
-    <div className={cn("group/row flex items-center gap-3 py-2.5", divider && "border-b border-border")}>
+    <div className={cn("group/row flex items-center gap-3 py-3", divider && "border-b border-border")}>
       {/* v0.27: the same glyph, in the same colour, as the Inbox pill's — the two
           surfaces answer one question and must not answer it differently.
           Disconnected rows stay grey: the state below is history, not a link. */}
@@ -1117,25 +1189,25 @@ function DeviceRow({
                 setEditing(false);
               }
             }}
-            className="h-7 text-[13px]"
+            className="h-7 text-base"
           />
         ) : (
           <div
-            className={cn("truncate text-[13px] font-medium", revoked && "font-normal text-muted-foreground line-through")}
+            className={cn("truncate text-base font-medium", revoked && "font-normal text-muted-foreground line-through")}
             onDoubleClick={() => !revoked && setEditing(true)}
             title={revoked ? undefined : "Double-click to rename"}
           >
             {device.name}
           </div>
         )}
-        <div className="text-[12px] text-muted-foreground">
+        <div className="text-sm text-muted-foreground">
           {platformLabel(device.platform)} ·{" "}
           {revoked ? `disconnected ${fmtDay(device.revokedAt, now)}` : deviceStatusLine(link, device, now)}
           {!revoked && device.connected ? " · connected" : ""}
         </div>
       </div>
       {!revoked && !editing && (
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           {/* Rename stays hover-only, exactly as before (the user asked to keep it).
               Disconnect is always visible (v0.30.3 D5): a control that appears only
               on hover is one most people never find, and this is the one they come
@@ -1357,7 +1429,7 @@ function PhoneSyncSection() {
           <SettingsGroup
             title="Devices"
             aside={
-              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
                 {liveDevices.length} / {cfg.maxDevices}
               </span>
             }
@@ -1407,7 +1479,7 @@ function PhoneSyncSection() {
                 )}
               </div>
             ) : (
-              <p className="m-0 px-4 py-3 text-[13px] text-muted-foreground">No phones connected.</p>
+              <p className="m-0 px-4 py-3 text-base text-muted-foreground">No phones connected.</p>
             )}
 
             <SettingRow
@@ -1457,7 +1529,7 @@ function PhoneSyncSection() {
               }
             >
               {pairing && (
-                <div className="mt-3 flex flex-wrap items-start gap-5">
+                <div className="mt-4 flex flex-wrap items-start gap-6">
                   <div
                     className="size-[180px] shrink-0 overflow-hidden rounded-lg border border-border"
                     // qrcode renders the SVG at a fixed 240px (min_dimensions); force it
@@ -1467,9 +1539,9 @@ function PhoneSyncSection() {
                       __html: pairing.qrSvg.replace("<svg", '<svg style="display:block;width:100%;height:100%"'),
                     }}
                   />
-                  <div className="min-w-[220px] flex-1 text-xs">
-                    <div className="text-[13px] font-medium">Expires in {fmtCountdown(secondsLeft)}</div>
-                    <div className="mt-0.5 text-muted-foreground">Scan it with the Tesseract phone app.</div>
+                  <div className="min-w-[220px] flex-1 text-sm">
+                    <div className="text-base font-medium">Expires in {fmtCountdown(secondsLeft)}</div>
+                    <div className="mt-1 text-muted-foreground">Scan it with the Tesseract phone app.</div>
                     <details className="mt-3">
                       <summary className="cursor-pointer text-muted-foreground select-none">
                         Connection details
@@ -1644,7 +1716,7 @@ function BackupSection() {
             }
           >
             {!!snapshots.data?.length && (
-              <table className="mt-3 w-full border-collapse text-xs">
+              <table className="mt-3 w-full border-collapse text-sm">
                 <thead>
                   <tr className="text-left text-muted-foreground">
                     <th className="pb-1 font-medium">Snapshot</th>
@@ -1770,7 +1842,7 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
           {busy && (
             <div className="mt-3">
               <ProgressBar pct={pct} />
-              <div className="mt-1.5 text-xs text-muted-foreground">
+              <div className="mt-1.5 text-sm text-muted-foreground">
                 {progress ? IMPORT_PHASE_LABEL[progress.phase] : "Starting…"}
                 {progress && progress.total > 0 ? ` — ${progress.done} / ${progress.total}` : ""}
                 {progress?.currentFile ? ` · ${progress.currentFile}` : ""}
@@ -1936,8 +2008,8 @@ export default function Settings({
   return (
     <div className="flex h-screen min-w-0">
       {/* Settings-local sidebar — distinct from the app's icon rail. */}
-      <nav className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border px-2 pt-[32px] pb-4">
-        <h2 className="mx-2.5 mt-0 mb-2 text-[12px] leading-4 font-medium text-muted-foreground">
+      <nav className="flex w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border px-2 pt-8 pb-4">
+        <h2 className="mx-2.5 mt-0 mb-2 text-sm font-medium text-muted-foreground">
           Settings
         </h2>
         {NAV.map((n) => {
@@ -1951,13 +2023,13 @@ export default function Settings({
               // `style.background` directly; `hover:` on the inactive branch is the
               // same effect without React holding the mouse state.
               className={cn(
-                "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md border-none px-2.5 text-left text-[13.5px] transition-colors duration-100",
+                "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border-none px-2.5 text-left text-base transition-colors duration-100",
                 isActive
                   ? "bg-accent-subtle font-medium text-foreground"
                   : "bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
-              <Icon size={15} />
+              <Icon size={16} className="shrink-0" />
               {n.label}
             </button>
           );
@@ -1968,7 +2040,7 @@ export default function Settings({
           centred in the pane (mx-auto), so a wide window doesn't leave it hugging
           the sidebar with empty space on the right. */}
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <main className="mx-auto max-w-[760px] px-10 pt-7 pb-16">
+        <main className="mx-auto max-w-192 px-6 pt-7 pb-12">
           {active.render()}
         </main>
       </div>
@@ -1992,12 +2064,12 @@ function LearnedSpellingsRow() {
   const rows = spellings.data ?? [];
   return (
     <SettingRow label={LEARNED_SPELLINGS_LABEL} hint={LEARNED_SPELLINGS_HINT}>
-      <div className="mt-2 flex flex-col gap-1" data-testid="learned-spellings">
+      <div className="mt-3 flex flex-col gap-2" data-testid="learned-spellings">
         {rows.length === 0 ? (
-          <div className="text-[12px] text-muted-foreground">{LEARNED_SPELLINGS_EMPTY}</div>
+          <div className="text-sm text-muted-foreground">{LEARNED_SPELLINGS_EMPTY}</div>
         ) : (
           rows.map((s) => (
-            <div key={s.word} className="flex items-center justify-between gap-2 text-[13px]">
+            <div key={s.word} className="flex items-center justify-between gap-2 text-base">
               <span>
                 {s.word} → {s.latin}
               </span>

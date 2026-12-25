@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { MODEL_NOTICES, modelNoticeFor, SRAVAANI_NOTICE } from './model-notices';
+import { MODEL_NOTICES, modelNoticeFor, SRAVAANI_15_NOTICE, SRAVAANI_NOTICE } from './model-notices';
 import { CMUDICT_NOTICE, FREQUENCYWORDS_NOTICE, SCOWL_NOTICE } from './word-list-notices';
 import { SPEECH_CANDIDATES, SRAVAANI_10_Q8_0_TC } from './speech-setup';
 
@@ -21,6 +21,19 @@ describe('v0_37 model notices', () => {
     expect(SRAVAANI_NOTICE.citation).toContain('@misc{pulikodan2026sravaani10scalinginclusive,');
     expect(SRAVAANI_NOTICE.citation).toContain('eprint={2608.08235}');
     expect(SRAVAANI_NOTICE.links.map((l) => l.url)).toContain('https://huggingface.co/ARTPARK-IISc/SraVaani-1.0');
+  });
+
+  it('v0_40 SraVaani 1.5 carries its own credit, the MIT text and the citation its card asks for', () => {
+    const { credit, licenceName, licenceText, citation, links } = SRAVAANI_15_NOTICE;
+    expect([licenceName, licenceText.startsWith('SraVaani 1.5 (')]).toEqual(['MIT License', true]);
+    expect(licenceText).toContain('Copyright (c) 2026 ARTPARK-IISc\n\nPermission is hereby granted');
+    expect(licenceText).toContain('shall be included in all\ncopies or substantial portions of the Software.');
+    expect(licenceText).toContain('THE SOFTWARE IS PROVIDED "AS IS"');
+    expect(licenceText.endsWith('SOFTWARE.')).toBe(true);
+    expect(credit).toContain('ARTPARK-IISc');
+    expect(citation).toBe(SRAVAANI_NOTICE.citation);
+    expect(links.map((l) => l.url)).toContain('https://huggingface.co/ARTPARK-IISc/SraVaani-1.5');
+    expect(MODEL_NOTICES).toContain(SRAVAANI_15_NOTICE);
   });
 
   it('v0_37 every notice names real candidates, and each candidate has at most one notice', () => {

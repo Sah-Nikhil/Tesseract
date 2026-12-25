@@ -69,7 +69,7 @@ export function InterruptedRecordingCard({
       <Text variant="caption">
         {canResume
           ? 'The app closed while you were recording. Resume adds to it; Finish keeps it as a memo.'
-          : 'This recording was not saved as a memo yet. Finish tries again.'}
+          : 'This recording could not be saved as a memo yet. Its audio is kept: Finish tries again, and you can record a new one.'}
       </Text>
       <View className="flex-row flex-wrap gap-2">
         {canResume ? <Button size="sm" icon="mic" label="Resume" onPress={onResume} disabled={disabled} /> : null}

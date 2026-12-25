@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { THREE_COLUMNS_MIN, useNarrow } from "../lib/useNarrow";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useQueryClient } from "@tanstack/react-query";
@@ -6,6 +7,7 @@ import { toast } from "sonner";
 import {
   Bot,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Folder as FolderIcon,
   Inbox as InboxIcon,
@@ -175,11 +177,11 @@ function ContentRow({
             )}
           </span>
           <div className="content-row-body">
-            <div className="content-row-title" style={{ display: "flex", alignItems: "center", gap: 5 }}>
+            <div className="content-row-title" style={{ display: "flex", alignItems: "center", gap: "0.375rem" }}>
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {titleFor(object)}
               </span>
-              {object.pinned && <Pin size={12} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
+              {object.pinned && <Pin size={14} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
             </div>
             <div className="content-row-meta">
               <span>{shortDate(object.modifiedAt)}</span>
@@ -263,16 +265,16 @@ function FolderTreeItem({
               }}
             >
               {c.memberCount > 0 ? (
-                isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />
+                isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />
               ) : null}
             </button>
             <span className="folder-glyph" title={c.createdBy === "user" ? "User-created" : "Sync-created"}>
-              <FolderIcon size={14} />
+              <FolderIcon size={16} />
             </span>
             <span className="folder-name">{c.name}</span>
             {/* v0.20: a shelf member is marked in the tree too, so the two views
                 agree about what's on Quick Open without opening the root. */}
-            {c.quickOpenRank != null && <Star size={11} className="folder-star" />}
+            {c.quickOpenRank != null && <Star size={12} className="folder-star" />}
             <span className="folder-count">{c.memberCount}</span>
           </div>
         </ContextMenuTrigger>
@@ -363,6 +365,9 @@ export default function Folders({
   // v0.20 sidebar chrome
   const [filter, setFilter] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // v0.40: the tree gives its room to an open Inspector when there isn't enough for both.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const treeAside = useNarrow(rootRef, THREE_COLUMNS_MIN) && inspectorId !== null;
   const [newCollDialog, setNewCollDialog] = useState(false);
 
   // v0.20 Quick Open shelf reordering. `shelfDragId` is the card being dragged;
@@ -685,18 +690,18 @@ export default function Folders({
         <input type="checkbox" checked={tagSelected.has(t.id)} onChange={() => toggleTagSelected(t.id)} />
       )}
       <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>#{t.name}</span>
-      <span style={{ fontSize: 11, color: "var(--muted-foreground)" }}>{t.count}</span>
+      <span style={{ fontSize: "var(--text-xs)", color: "var(--muted-foreground)" }}>{t.count}</span>
       {!tagSelectMode && (
-        <span style={{ display: "flex", gap: 2 }}>
+        <span style={{ display: "flex", gap: "0.25rem" }}>
           <button
             title="Rename"
             onClick={(e) => {
               e.stopPropagation();
               void renameTag(t);
             }}
-            style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
+            style={{ display: "inline-flex", alignItems: "center" }}
           >
-            <Pencil size={11} />
+            <Pencil size={14} />
           </button>
           <button
             title="Delete"
@@ -704,9 +709,9 @@ export default function Folders({
               e.stopPropagation();
               deleteTag(t);
             }}
-            style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
+            style={{ display: "inline-flex", alignItems: "center" }}
           >
-            <X size={11} />
+            <X size={14} />
           </button>
         </span>
       )}
@@ -756,8 +761,8 @@ export default function Folders({
   };
 
   return (
-    <div className="folders-screen">
-      <aside className={"folders-sidebar" + (sidebarOpen ? "" : " collapsed")}>
+    <div ref={rootRef} className="folders-screen">
+      <aside className={"folders-sidebar" + (sidebarOpen ? "" : " collapsed") + (treeAside ? " aside" : "")}>
         <div className="folders-sidebar-header">
           <span className="folders-sidebar-heading">Vault</span>
           <Button
@@ -804,12 +809,12 @@ export default function Folders({
 
         {/* Client-side filter over data already in hand — no query, no round trip. */}
         <div className="folders-search">
-          <SearchIcon size={13} className="folders-search-icon" />
+          <SearchIcon size={16} className="folders-search-icon" />
           <Input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder={tab === "folders" ? "Search folders…" : "Search tags…"}
-            className="h-8 pl-7 text-[13px]"
+            className="h-8 pl-8.5"
           />
         </div>
 
@@ -831,7 +836,7 @@ export default function Folders({
             >
               <span className="folder-chevron" />
               <span className="folder-glyph">
-                <InboxIcon size={14} strokeWidth={1.75} />
+                <InboxIcon size={16} strokeWidth={1.75} />
               </span>
               <span className="folder-name">Unfiled</span>
               <span className="folder-count">{overview?.unfiledCount ?? 0}</span>
@@ -864,7 +869,7 @@ export default function Folders({
           </div>
         ) : (
           <>
-            <div style={{ display: "flex", gap: 6, alignItems: "center", padding: "6px 10px", fontSize: 12 }}>
+            <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", padding: "0.375rem 1rem 0.5rem", fontSize: "var(--text-sm)" }}>
               <span style={{ color: "var(--muted-foreground)" }}>Sort:</span>
               <button onClick={() => setTagSort("name")} style={{ fontWeight: tagSort === "name" ? 700 : 400 }}>
                 Name
@@ -883,7 +888,7 @@ export default function Folders({
               </button>
             </div>
             {tagSelectMode && tagSelected.size >= 2 && (
-              <div style={{ padding: "0 10px 6px" }}>
+              <div style={{ padding: "0 1rem 0.5rem" }}>
                 <button onClick={openTagMerge}>Merge ({tagSelected.size})…</button>
               </div>
             )}
@@ -897,13 +902,13 @@ export default function Folders({
                   title={`Tags on ${SMALL_TAG_MAX} items or fewer`}
                 >
                   <span>Less used</span>
-                  {smallTagsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  {smallTagsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                   <span className="tag-section-count">{smallTags.length}</span>
                 </button>
               )}
               {smallTagsOpen && smallTags.map(tagRow)}
               {sortedTags.length === 0 && (
-                <div style={{ padding: 10, color: "var(--muted-foreground)", fontSize: 12 }}>No tags yet.</div>
+                <div style={{ padding: "0.625rem", color: "var(--muted-foreground)", fontSize: "var(--text-base)" }}>No tags yet.</div>
               )}
             </div>
           </>
@@ -912,7 +917,7 @@ export default function Folders({
 
       <div className="folders-content">
         <div className="folders-content-header">
-          {!sidebarOpen && (
+          {!sidebarOpen && !treeAside && (
             <Button
               variant="ghost"
               size="icon"
@@ -923,8 +928,13 @@ export default function Folders({
               <PanelLeftOpen size={14} />
             </Button>
           )}
-          <strong style={{ fontSize: 14, fontWeight: "var(--font-weight-semibold)", letterSpacing: "-0.005em" }}>{header.title}</strong>
-          <span style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>
+          {selection.kind !== "root" && (
+            <Button variant="ghost" size="icon" className="-ml-2 size-7" title="Back" onClick={() => setSelection({ kind: "root" })}>
+              <ChevronLeft size={16} />
+            </Button>
+          )}
+          <strong style={{ fontSize: "var(--text-lg)", fontWeight: "var(--font-weight-semibold)", letterSpacing: "-0.005em" }}>{header.title}</strong>
+          <span style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)" }}>
             {selection.kind === "root"
               ? `${header.count} collection${header.count === 1 ? "" : "s"}`
               : `${header.count} object${header.count === 1 ? "" : "s"}`}
@@ -1014,9 +1024,9 @@ export default function Folders({
         ) : (
           <div className="folders-content-list">
             {contentError ? (
-              <div role="alert" style={{ padding: 16, fontSize: 13 }}>
+              <div role="alert" style={{ padding: "1rem", fontSize: "var(--text-base)" }}>
                 <div style={{ color: "var(--destructive)" }}>Couldn't load this list.</div>
-                <div style={{ color: "var(--muted-foreground)", marginTop: 4 }}>{contentError}</div>
+                <div style={{ color: "var(--muted-foreground)", marginTop: "0.25rem" }}>{contentError}</div>
                 <Button variant="outline" size="sm" className="mt-2" onClick={() => void contentQ.refetch()}>
                   Try again
                 </Button>
@@ -1024,7 +1034,7 @@ export default function Folders({
             ) : (
               content.length === 0 &&
               !contentQ.isLoading && (
-                <div style={{ padding: 16, color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</div>
+                <div style={{ padding: "1rem", color: "var(--muted-foreground)", fontSize: "var(--text-base)" }}>Nothing here.</div>
               )
             )}
             {content.map((o) => (
@@ -1090,7 +1100,7 @@ export default function Folders({
               {deleteCollDialog?.collection.memberCount} object(s) become Unfiled. The folder/box itself is removed.
             </DialogDescription>
           </DialogHeader>
-          <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+          <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "var(--text-sm)" }}>
             <input type="checkbox" checked={unpinOnDelete} onChange={(e) => setUnpinOnDelete(e.target.checked)} />
             Let Sync re-file the members
           </label>
@@ -1136,14 +1146,14 @@ export default function Folders({
             {(tagMergeDialog?.tagIds ?? []).map((id) => {
               const t = allTags.find((t) => t.id === id);
               return (
-                <label key={id} style={{ display: "block", fontSize: 13, marginBottom: 4 }}>
+                <label key={id} style={{ display: "block", fontSize: "var(--text-base)", marginBottom: "0.5rem" }}>
                   <input
                     type="radio"
                     checked={tagMergeSurvivor === id}
                     onChange={() => setTagMergeSurvivor(id)}
                   />{" "}
                   {t?.name ?? id}{" "}
-                  <span style={{ color: "var(--muted-foreground)", fontSize: 11 }}>({t?.count ?? 0} uses)</span>
+                  <span style={{ color: "var(--muted-foreground)", fontSize: "var(--text-sm)" }}>({t?.count ?? 0} uses)</span>
                 </label>
               );
             })}

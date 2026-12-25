@@ -17,7 +17,8 @@ and install steps see `run.md` / `local_release.md`; for screenshots, `visual-te
 - A `--no-bundle` build has no third-party notices (v0.36.1): Settings → About → Third-party
   licences says the list is not in this build. To check the list there, run `bun run notices`
   and copy `apps/desktop/src-tauri/THIRD_PARTY_NOTICES.json` beside the test `desktop.exe`
-  (its resource folder). Every `cargo` build needs `$env:CMAKE` set (`docs/ops/run.md` § 0).
+  (its resource folder). For Hindi memos run `bun scripts/build-speech-server.ts` before the build
+  (v0.40); without it the test app has no Hindi engine. Every `cargo` build needs `$env:CMAKE` set (`docs/ops/run.md` § 0).
 - **Never run the installer for a test build.** Tauri's installer and uninstaller kill every
   running `desktop.exe` by name, silently under `/S`, including the real Tesseract (KNOWN_ISSUES
   § v0.30.2; the fix is renaming `mainBinaryName`, a decision still open).

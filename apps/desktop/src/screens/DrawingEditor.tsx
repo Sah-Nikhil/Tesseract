@@ -6,6 +6,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import "@excalidraw/excalidraw/index.css";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ImagePlus } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import * as api from "../lib/api";
 import { titleFor } from "../lib/objectTitle";
@@ -604,7 +605,7 @@ export default function DrawingEditor({
   if (!initial) {
     if (waitError)
       return (
-        <div className="flex flex-col items-start gap-2 p-4 text-[13px]">
+        <div className="flex flex-col items-start gap-2 p-4 text-base">
           <p>This drawing's last changes haven't saved yet: {waitError}</p>
           <div className="flex gap-2">
             <button onClick={() => setRetry((n) => n + 1)}>Try again</button>
@@ -614,18 +615,18 @@ export default function DrawingEditor({
       );
     if (held)
       return (
-        <div className="flex flex-col items-start gap-2 p-4 text-[13px]">
+        <div className="flex flex-col items-start gap-2 p-4 text-base">
           <p role="status">
             {slowWait
               ? "Still saving this drawing. Its last save hasn't finished yet; you can go back and open it again later."
               : "Still saving this drawing…"}
           </p>
-          <button onClick={onBack} className="inline-flex items-center gap-1">
-            <ArrowLeft size={13} /> Back
+          <button onClick={onBack} className="inline-flex items-center gap-1.5">
+            <ArrowLeft size={16} /> Back
           </button>
         </div>
       );
-    return <div style={{ padding: 16 }}>Loading drawing…</div>;
+    return <div className="p-4">Loading drawing…</div>;
   }
 
   return (
@@ -634,32 +635,32 @@ export default function DrawingEditor({
         style={{
           display: "flex",
           alignItems: "center",
-          gap: 10,
-          padding: "8px 12px",
+          gap: "0.625rem",
+          height: "3rem",
+          flexShrink: 0,
+          padding: "0 1rem",
           borderBottom: "1px solid var(--border)",
         }}
       >
-        <button
-          onClick={() => void back()}
-          disabled={saving}
-          style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-        >
+        <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={() => void back()} disabled={saving}>
           {/* v0.31.1: "Back", not "Inbox": since v0.17 this pops the stack, so from a
               Custom Canvas it returns to that canvas. */}
-          <ArrowLeft size={13} /> Back
-        </button>
-        <strong style={{ fontSize: 13, fontWeight: "var(--font-weight-medium)" }}>Drawing</strong>
-        <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+          <ArrowLeft /> Back
+        </Button>
+        <strong style={{ fontSize: "var(--text-lg)", fontWeight: "var(--font-weight-medium)" }}>Drawing</strong>
+        <span style={{ fontSize: "var(--text-sm)", color: "var(--muted-foreground)" }}>
           {saving ? "Saving…" : "Sketch here — saved automatically."}
         </span>
         {/* Fix round 4: in place of Excalidraw's image tool (stored first, then placed). */}
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-mr-2 ml-auto"
           onClick={() => photoInput.current?.click()}
           disabled={saving || locked}
-          style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: "auto" }}
         >
-          <ImagePlus size={13} /> Add photo
-        </button>
+          <ImagePlus /> Add photo
+        </Button>
         <input
           ref={photoInput}
           type="file"

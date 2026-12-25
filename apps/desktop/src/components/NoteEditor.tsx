@@ -875,9 +875,9 @@ export default function NoteEditor({
         <div
           role="status"
           aria-label="Changed on your phone"
-          className="mt-2 flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-[13px]"
+          className="mt-3 flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-base"
         >
-          <Smartphone size={14} className="shrink-0 text-muted-foreground" />
+          <Smartphone size={16} className="shrink-0 text-muted-foreground" />
           <span className="mr-auto">Changed on your phone</span>
           <Button variant="outline" size="sm" disabled={answering} onClick={() => void answerPhone("load")}>
             Load phone's version
@@ -889,9 +889,9 @@ export default function NoteEditor({
       )}
       <div
         style={{
-          fontSize: 11.5,
-          height: 15,
-          marginBottom: 2,
+          fontSize: "var(--text-sm)",
+          lineHeight: "var(--text-sm--line-height)",
+          height: 18,
           color: saveState === "error" ? "var(--destructive)" : "var(--muted-foreground)",
         }}
       >

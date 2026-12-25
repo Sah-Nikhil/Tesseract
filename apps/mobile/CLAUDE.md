@@ -235,6 +235,16 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   80+ min. A timed-out step ends the drain rather than moving on, so two models are never
   loaded at once; the drain then restarts itself after the memo's retry wait, at least 30 s
   (`resumeAfterTimeoutMs`, v0.37), unless the user pressed Stop. Keep every deadline under the wake lock's 2 hours.
+- **A memo over thirty seconds is decoded in pieces** (v0.40, `ai/memoPieces.ts`), because
+  transcribe.cpp's memory grows by about 270 MB per minute of audio. `runTranscribeCpp` cuts it at
+  the quietest 300 ms of each piece's last half, by the desktop's numbers (`pieces` in
+  `hindi_engine.rs`; `scripts/lib/mobile-memo-pieces.test.ts` compares them), decodes the pieces in
+  order on one loaded model and joins them. SraVaani also skips words in long stretches where the voice
+  changes. Thirty seconds or less stays one call on the memo's own WAV. Pieces are temporary WAVs in `cache/speech-pieces/`, one at a time
+  (`ai/memoPieceFiles.ts`), never in the files folder, where the recorder looks for recordings. **Never
+  wait on `setTimeout` inside a step's work:** React Native stops timers while the app is in the
+  background (`JavaTimerManager.onHostPause`), so use `memoPieceFiles.pause()`. whisper.rn's
+  Parakeet still decodes a memo in one pass.
 - **The queue logs to logcat** (v0.31.29): `pipeline:` lines next to `sync:` ones, for every
   drain, pass, wait and step. A new decision in the loop gets a `trace` line.
 - **The service is declared twice** — in the committed `android/` manifest and in
@@ -328,6 +338,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   threshold (`partialAcceptAfter`) is the desktop's Vault-level setting, cached and written back
   by `lib/partial-accept-store.ts` (the generic `lib/synced-setting.ts`, the mode's rules) on
   every `/health` probe; the desktop runs the clock.
+- **One interrupted recording at a time** (v0.40, user 2026-12-24): `beginRecording` refuses a new recording
+  while one waits (`INTERRUPTED_FIRST_TOAST`), the mic dims and says why, and the Stream shows one card,
+  oldest first. Resume, Finish or Discard opens the way again.
 - **A recording cut off by the app's end waits on the Stream; in doubt, keep the audio**
   (v0.37, ADR-0058 2026-12-12 + fix round 1; replaces the 2026-12-08 auto-rescue, which looked
   for `recording_<ms>_<uuid>.wav` and never found anything: audio-studio names each file
@@ -440,7 +453,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `profile.runtimes`. Editing anything under `modules/transcribe-cpp/android/src/main/` or its
   CMake changes the build: `speech-runtime-build.test.ts` fails until the hash is updated, and
   rows on the old string stop counting (the 2026-12-08 WAV-reader fix moved it to
-  `0d8fbe94c46c`: lab-8/lab-9 rows no longer count; lab-10 rows for the armv8 and dotprod variants are loaded since 2026-12-09, so Nemotron is installable; the i8mm rows were dropped with that build on 2026-12-10). SraVaani 1.0 (`tc-sravaani-1.0-q8_0`: kind `parakeet-tdt` on transcribe.cpp, hosted at `V3SPER/sravaani-1.0-gguf`, public since 2026-12-09; the release preflight's `downloads:check` fails on any pinned model URL that does not answer anonymously, as a private repo's 401 would) has lab-10 rows for both variants too and is the Hindi-only pick; its MIT text, credit and citation are `MODEL_NOTICES` (`packages/shared/src/model-notices.ts`, Settings → About → Model notices). The toolchain (module `build.gradle` + the NDK version
+  `0d8fbe94c46c`: lab-8/lab-9 rows no longer count; lab-10 rows for the armv8 and dotprod variants are loaded since 2026-12-09, so Nemotron is installable; the i8mm rows were dropped with that build on 2026-12-10). SraVaani 1.0 (`tc-sravaani-1.0-q8_0`: kind `parakeet-tdt` on transcribe.cpp, hosted at `V3SPER/sravaani-1.0-gguf`, public since 2026-12-09; the release preflight's `downloads:check` fails on any pinned model URL that does not answer anonymously, as a private repo's 401 would) has lab-10 rows for both variants too and was the Hindi-only pick until v0.40 (next bullet); its MIT text, credit and citation are `MODEL_NOTICES` (`packages/shared/src/model-notices.ts`, Settings → About → Model notices). The toolchain (module `build.gradle` + the NDK version
   from React Native's version catalog) is `TRANSCRIBE_CPP_TOOLCHAIN_HASH`; while it equals
   `TRANSCRIBE_CPP_TOOLCHAIN_BASELINE` (the lab-8/9 toolchain) the string has no toolchain part,
   otherwise `+tc.<hash>`. Rows in the extract are keyed by (candidate, `runtimeBuild`), so a lab
@@ -454,6 +467,31 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   build." (`speechLanguageGapNotes`, also shown under the language picker). Only
   `PHONE_SPEECH_CANDIDATES` are installable, resolvable or listed in Settings. Never wire the lab's
   `TranscribeLab` into production (the lab itself no longer calls it).
+- **SraVaani 1.5 is the model whenever Hindi is chosen** (v0.40, user decision of 2026-12-23,
+  ADR-0058). Three general rules decide it, none by model name; English-only picks are unchanged.
+  - **With Hindi chosen, English is judged on Indian-accented English** (`werPctByLanguage['en-IN']`,
+    `speechErrorKeys`), else on plain `en`. SraVaani 1.5 is over the 20 % limit on American readers
+    and well under it on Indian ones.
+  - **Hindi word error is counted in Latin letters**, as the app shows it. In Devanagari a model
+    that writes "television" in Latin is marked wrong for it, and Nemotron comes out ahead: this
+    rule decides the Hindi pick (8.2 % against 10.8 %, `PHONE_LAB_2026_12.md` § 2026-12-24).
+  - **`supersedes`:** an older release stays in the catalog, so SraVaani 1.0 still resolves and runs
+    where it is installed, but takes no role where the newer one qualifies.
+  Only the dotprod build has SraVaani 1.5's row (2026-12-24). On armv8 the picks are the old ones until
+  the larger clip set is run there for both models; `v0_40` tests pin that, so change them with the row.
+  Existing setups keep their model until the user applies setup or takes a suggestion (next bullets).
+  The file is `packages/shared/ai-setup/sravaani-1.5.json`, which the desktop downloads too: change
+  the pin only there. The extract test fails on a file whose weights were not measured.
+- **The setup slider is the AI level: the model, and how much a memo is tidied** (v0.40, ADR-0062 amended
+  2026-12-24, `phoneCleanVersion` in `packages/shared/src/cleanup.ts`). Fast: as heard. Balanced: the safe full stops and
+  capitals, only for a candidate that says `writesPunctuation: false` (SraVaani), never by a model's name.
+  Accurate, whatever the engine: "umm" and spoken corrections go too, and `clean.pending = 0` asks the desktop's AI
+  model to finish the memo after a sync; the pull brings that version back and it replaces the phone's own. The
+  level is the stored one when the memo is transcribed. Only Hindi and English. **A pause alone never ends a sentence** (`sentenceEndsAt`): in doubt there is no full stop, because one
+  at a thinking pause is far worse than a missing one. The rules and lists are the desktop's too: after changing
+  either, run `bun run romanize:parity`, and keep the written pauses in `cleanup-cases.json` at zero wrong ones.
+  An English memo then has a `transcript_original` as well (its words as heard), so "has an original" no longer
+  means Hindi: ask `hasDevanagari` before offering anything about the Hindi script.
 - **Wait is ranked on the cohort self-tuning measures**: lab speech clips of 15 s or more
   (`computeRtfFull`), per language where measured (`computeRtfFullByLanguage`; a language set is
   the mean of its languages), so the memo correction compares like with like. Every row is
@@ -482,7 +520,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   (`ai/transcribeCppSpeech.ts`, pure, jest-tested; production module, auto variant, whisper.rn's
   default threads, the memo's decode language only in the candidate's `'native'` hint mode and in
   the GGUF's own `general.languages` spelling — Nemotron is `'none'` and sends no language, by
-  the 2026-12-10 phone A/B; SraVaani `'native'` —, word-grouped lines, `audioCtx: 0`; failures by
+  the 2026-12-10 phone A/B; SraVaani 1.0 is `'native'`, 1.5 `'none'` (a hint changes nothing there) —, word-grouped lines, `audioCtx: 0`; failures by
   `transcribeCppFailureKind`; threads are the lab's `whisperRnDefaultThreads`; a load result with
   an unknown `libraryVariant` is `ERR_TRANSCRIBE_CPP_RESULT`). A `partial` decode returns
   `incomplete`: (`keepsWavForRerun`; since v0.37.2 never a draft) the text is saved with a mark and the WAV kept
@@ -543,6 +581,17 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   records the memo's capture `languages` (`TranscribeDetail.languages`; absent = `['en']`), and
   speeds are learned only from memos of the chosen language set. The log's read merges early
   records (`ai/timingStore.ts`) instead of racing them.
+- **Setup never names a model to the user** (v0.40, `statusView.ts`): "voice model", "Update", "Keep current". The
+  names are in the licences and the log.
+- **A better model is offered, never installed** (v0.40, `ai/setup/modelOffer.ts`). `evaluateOffer` fills
+  the same card and store slot: the speed suggestion first, else setup's own choice for the stored
+  slider and languages (`setupPick`, the function Apply uses), when it has a lower measured error than
+  the model in use or `supersedes` it. It needs no memos. A phone model nobody
+  measured gets it too, for what setup would choose there. A
+  "Keep" is added to `modelOffersDeclined` (still version 1) and silences that model on both kinds of card until
+  setup is applied again. The card claims fewer wrong words only for
+  languages both models were measured on with the same recordings (the same `werPctByLanguage` key), says
+  "newer" when it replaces the model without a lead, and stays away from Hindi speakers who read Devanagari.
 - **An existing setup changes only while no memo is transcribing** (v0.37, ADR-0058
   2026-12-10, `ai/setup/changeGate.ts`): slider, languages, Apply and Switch are disabled with
   the live count (`useSpeechChangeGate`) and `runApply` returns `queue-busy`. What counts is

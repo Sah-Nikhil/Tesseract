@@ -20,7 +20,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
-  padding: 4px;
+  padding: 0.25rem;
   display: flex;
   flex-direction: column;
   /* v0.20.1: `lib/menuPosition.ts` sets an inline `max-height` when the window is
@@ -36,18 +36,20 @@
   flex: none;
   background: none;
   text-align: left;
-  padding: 5px 8px;
+  padding: 0.375rem 0.5rem;
   border-radius: 4px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 18px;
   color: var(--foreground);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .ctx-menu button svg {
   flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
   color: var(--muted-foreground);
 }
 .ctx-menu button.danger svg {
@@ -60,7 +62,7 @@
 .ctx-menu .ctx-sep {
   flex: none;
   height: 1px;
-  margin: 4px -4px;
+  margin: 0.25rem -0.25rem;
   background: var(--border);
 }
 .ctx-menu button.danger {
@@ -73,6 +75,6 @@
 .ctx-menu .ctx-sep {
   flex: none;
   height: 1px;
-  margin: 4px 2px;
+  margin: 0.25rem 0.125rem;
   background: var(--border);
 }

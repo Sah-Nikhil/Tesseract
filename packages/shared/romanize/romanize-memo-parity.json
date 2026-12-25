@@ -364,7 +364,7 @@
    "script": "latin",
    "overrides": [],
    "output": {
-    "text": "Call pe dilli ki baat",
+    "text": "Call pe Delhi ki baat",
     "segments": null
    }
   },
@@ -1099,6 +1099,1166 @@
      }
     ]
    }
+  },
+  {
+   "original": {
+    "text": "umm मैं कल जाऊंगा वहां से दस बजे नहीं ग्यारह बजे खेल शुरू होगा",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "umm"
+     },
+     {
+      "startMs": 400,
+      "endMs": 1200,
+      "text": "मैं कल जाऊंगा"
+     },
+     {
+      "startMs": 2000,
+      "endMs": 2600,
+      "text": "वहां से दस बजे नहीं"
+     },
+     {
+      "startMs": 2600,
+      "endMs": 4000,
+      "text": "ग्यारह बजे खेल शुरू होगा"
+     }
+    ],
+    "clean": {
+     "words": [
+      "",
+      "मैं",
+      "कल",
+      "जाऊंगा।",
+      "वहां",
+      "से",
+      "",
+      "",
+      "",
+      "ग्यारह",
+      "बजे",
+      "खेल",
+      "शुरू",
+      "होगा।"
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "Main kal jaunga. Wahan se 11 baje khel shuru hoga.",
+    "segments": [
+     {
+      "startMs": 400,
+      "endMs": 1200,
+      "text": "Main kal jaunga."
+     },
+     {
+      "startMs": 2000,
+      "endMs": 2600,
+      "text": "Wahan se"
+     },
+     {
+      "startMs": 2600,
+      "endMs": 4000,
+      "text": "11 baje khel shuru hoga."
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "umm मैं कल जाऊंगा वहां से दस बजे नहीं ग्यारह बजे खेल शुरू होगा",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "umm"
+     },
+     {
+      "startMs": 400,
+      "endMs": 1200,
+      "text": "मैं कल जाऊंगा"
+     },
+     {
+      "startMs": 2000,
+      "endMs": 2600,
+      "text": "वहां से दस बजे नहीं"
+     },
+     {
+      "startMs": 2600,
+      "endMs": 4000,
+      "text": "ग्यारह बजे खेल शुरू होगा"
+     }
+    ],
+    "clean": {
+     "words": [
+      "",
+      "मैं",
+      "कल",
+      "जाऊंगा।",
+      "वहां",
+      "से",
+      "",
+      "",
+      "",
+      "ग्यारह",
+      "बजे",
+      "खेल",
+      "शुरू",
+      "होगा।"
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "Main kal jaunga. Wahan se 11 baje khel shuru hoga.",
+    "segments": [
+     {
+      "startMs": 400,
+      "endMs": 1200,
+      "text": "Main kal jaunga."
+     },
+     {
+      "startMs": 2000,
+      "endMs": 2600,
+      "text": "Wahan se"
+     },
+     {
+      "startMs": 2600,
+      "endMs": 4000,
+      "text": "11 baje khel shuru hoga."
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "umm मैं कल जाऊंगा वहां से दस बजे नहीं ग्यारह बजे खेल शुरू होगा",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "umm"
+     },
+     {
+      "startMs": 400,
+      "endMs": 1200,
+      "text": "मैं कल जाऊंगा"
+     },
+     {
+      "startMs": 2000,
+      "endMs": 2600,
+      "text": "वहां से दस बजे नहीं"
+     },
+     {
+      "startMs": 2600,
+      "endMs": 4000,
+      "text": "ग्यारह बजे खेल शुरू होगा"
+     }
+    ],
+    "clean": {
+     "words": [
+      "",
+      "मैं",
+      "कल",
+      "जाऊंगा।",
+      "वहां",
+      "से",
+      "",
+      "",
+      "",
+      "ग्यारह",
+      "बजे",
+      "खेल",
+      "शुरू",
+      "होगा।"
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "मैं कल जाऊंगा। वहां से ग्यारह बजे खेल शुरू होगा।",
+    "segments": [
+     {
+      "startMs": 400,
+      "endMs": 1200,
+      "text": "मैं कल जाऊंगा।"
+     },
+     {
+      "startMs": 2000,
+      "endMs": 2600,
+      "text": "वहां से"
+     },
+     {
+      "startMs": 2600,
+      "endMs": 4000,
+      "text": "ग्यारह बजे खेल शुरू होगा।"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "umm मैं कल जाऊंगा वहां से दस बजे नहीं ग्यारह बजे खेल शुरू होगा",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 400,
+      "text": "umm"
+     },
+     {
+      "startMs": 400,
+      "endMs": 1200,
+      "text": "मैं कल जाऊंगा"
+     },
+     {
+      "startMs": 2000,
+      "endMs": 2600,
+      "text": "वहां से दस बजे नहीं"
+     },
+     {
+      "startMs": 2600,
+      "endMs": 4000,
+      "text": "ग्यारह बजे खेल शुरू होगा"
+     }
+    ],
+    "clean": {
+     "words": [
+      "",
+      "मैं",
+      "कल",
+      "जाऊंगा।",
+      "वहां",
+      "से",
+      "",
+      "",
+      "",
+      "ग्यारह",
+      "बजे",
+      "खेल",
+      "शुरू",
+      "होगा।"
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "मैं कल जाऊंगा। वहां से ग्यारह बजे खेल शुरू होगा।",
+    "segments": [
+     {
+      "startMs": 400,
+      "endMs": 1200,
+      "text": "मैं कल जाऊंगा।"
+     },
+     {
+      "startMs": 2000,
+      "endMs": 2600,
+      "text": "वहां से"
+     },
+     {
+      "startMs": 2600,
+      "endMs": 4000,
+      "text": "ग्यारह बजे खेल शुरू होगा।"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "so this is a test मुझे दो हज़ार छब्बीस में ठीक है क्या",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "so this is a test"
+     },
+     {
+      "startMs": 900,
+      "endMs": 1500,
+      "text": "मुझे दो हज़ार"
+     },
+     {
+      "startMs": 1500,
+      "endMs": 3000,
+      "text": "छब्बीस में ठीक है क्या"
+     }
+    ],
+    "clean": {
+     "words": [
+      "So",
+      "this",
+      "is",
+      "a",
+      "test.",
+      "मुझे",
+      "दो",
+      "हज़ार",
+      "छब्बीस",
+      "में,",
+      "ठीक",
+      "है",
+      "क्या?"
+     ],
+     "pending": 4
+    }
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "So this is a test. Mujhe 2026 mein, theek hai kya?",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "So this is a test."
+     },
+     {
+      "startMs": 900,
+      "endMs": 3000,
+      "text": "Mujhe 2026 mein, theek hai kya?"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "so this is a test मुझे दो हज़ार छब्बीस में ठीक है क्या",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "so this is a test"
+     },
+     {
+      "startMs": 900,
+      "endMs": 1500,
+      "text": "मुझे दो हज़ार"
+     },
+     {
+      "startMs": 1500,
+      "endMs": 3000,
+      "text": "छब्बीस में ठीक है क्या"
+     }
+    ],
+    "clean": {
+     "words": [
+      "So",
+      "this",
+      "is",
+      "a",
+      "test.",
+      "मुझे",
+      "दो",
+      "हज़ार",
+      "छब्बीस",
+      "में,",
+      "ठीक",
+      "है",
+      "क्या?"
+     ],
+     "pending": 4
+    }
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "So this is a test. Mujhe 2026 mein, theek hai kya?",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "So this is a test."
+     },
+     {
+      "startMs": 900,
+      "endMs": 3000,
+      "text": "Mujhe 2026 mein, theek hai kya?"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "so this is a test मुझे दो हज़ार छब्बीस में ठीक है क्या",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "so this is a test"
+     },
+     {
+      "startMs": 900,
+      "endMs": 1500,
+      "text": "मुझे दो हज़ार"
+     },
+     {
+      "startMs": 1500,
+      "endMs": 3000,
+      "text": "छब्बीस में ठीक है क्या"
+     }
+    ],
+    "clean": {
+     "words": [
+      "So",
+      "this",
+      "is",
+      "a",
+      "test.",
+      "मुझे",
+      "दो",
+      "हज़ार",
+      "छब्बीस",
+      "में,",
+      "ठीक",
+      "है",
+      "क्या?"
+     ],
+     "pending": 4
+    }
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "So this is a test. मुझे दो हज़ार छब्बीस में, ठीक है क्या?",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "So this is a test."
+     },
+     {
+      "startMs": 900,
+      "endMs": 3000,
+      "text": "मुझे दो हज़ार छब्बीस में, ठीक है क्या?"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "so this is a test मुझे दो हज़ार छब्बीस में ठीक है क्या",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "so this is a test"
+     },
+     {
+      "startMs": 900,
+      "endMs": 1500,
+      "text": "मुझे दो हज़ार"
+     },
+     {
+      "startMs": 1500,
+      "endMs": 3000,
+      "text": "छब्बीस में ठीक है क्या"
+     }
+    ],
+    "clean": {
+     "words": [
+      "So",
+      "this",
+      "is",
+      "a",
+      "test.",
+      "मुझे",
+      "दो",
+      "हज़ार",
+      "छब्बीस",
+      "में,",
+      "ठीक",
+      "है",
+      "क्या?"
+     ],
+     "pending": 4
+    }
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "So this is a test. मुझे दो हज़ार छब्बीस में, ठीक है क्या?",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "So this is a test."
+     },
+     {
+      "startMs": 900,
+      "endMs": 3000,
+      "text": "मुझे दो हज़ार छब्बीस में, ठीक है क्या?"
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "chat gpt खोलो",
+    "segments": null,
+    "clean": {
+     "words": [
+      "ChatGPT",
+      "",
+      "खोलो।"
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "ChatGPT kholo.",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "chat gpt खोलो",
+    "segments": null,
+    "clean": {
+     "words": [
+      "ChatGPT",
+      "",
+      "खोलो।"
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "ChatGPT kholo.",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "chat gpt खोलो",
+    "segments": null,
+    "clean": {
+     "words": [
+      "ChatGPT",
+      "",
+      "खोलो।"
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "ChatGPT खोलो।",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "chat gpt खोलो",
+    "segments": null,
+    "clean": {
+     "words": [
+      "ChatGPT",
+      "",
+      "खोलो।"
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "ChatGPT खोलो।",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "मैं कल जाऊंगा",
+    "segments": null,
+    "clean": {
+     "words": [
+      "मैं",
+      "कल।"
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "Main kal jaunga",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "मैं कल जाऊंगा",
+    "segments": null,
+    "clean": {
+     "words": [
+      "मैं",
+      "कल।"
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "Main kal jaunga",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "मैं कल जाऊंगा",
+    "segments": null,
+    "clean": {
+     "words": [
+      "मैं",
+      "कल।"
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "मैं कल जाऊंगा",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "मैं कल जाऊंगा",
+    "segments": null,
+    "clean": {
+     "words": [
+      "मैं",
+      "कल।"
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "मैं कल जाऊंगा",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "मैं कल",
+    "segments": null,
+    "clean": {
+     "words": [
+      "",
+      ""
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "Main kal",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "मैं कल",
+    "segments": null,
+    "clean": {
+     "words": [
+      "",
+      ""
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "Main kal",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "मैं कल",
+    "segments": null,
+    "clean": {
+     "words": [
+      "",
+      ""
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "मैं कल",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "मैं कल",
+    "segments": null,
+    "clean": {
+     "words": [
+      "",
+      ""
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "मैं कल",
+    "segments": null
+   }
+  },
+  {
+   "original": {
+    "text": "we met at the office it was good i think",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "we met at the office"
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "it was good i think"
+     }
+    ],
+    "clean": {
+     "words": [
+      "we",
+      "met",
+      "at",
+      "the",
+      "office.",
+      "it",
+      "was",
+      "good",
+      "I",
+      "think."
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [],
+   "output": {
+    "text": "We met at the office. It was good I think.",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "We met at the office."
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "It was good I think."
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "we met at the office it was good i think",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "we met at the office"
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "it was good i think"
+     }
+    ],
+    "clean": {
+     "words": [
+      "we",
+      "met",
+      "at",
+      "the",
+      "office.",
+      "it",
+      "was",
+      "good",
+      "I",
+      "think."
+     ]
+    }
+   },
+   "script": "latin",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "We met at the office. It was good I think.",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "We met at the office."
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "It was good I think."
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "we met at the office it was good i think",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "we met at the office"
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "it was good i think"
+     }
+    ],
+    "clean": {
+     "words": [
+      "we",
+      "met",
+      "at",
+      "the",
+      "office.",
+      "it",
+      "was",
+      "good",
+      "I",
+      "think."
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [],
+   "output": {
+    "text": "We met at the office. It was good I think.",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "We met at the office."
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "It was good I think."
+     }
+    ]
+   }
+  },
+  {
+   "original": {
+    "text": "we met at the office it was good i think",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "we met at the office"
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "it was good i think"
+     }
+    ],
+    "clean": {
+     "words": [
+      "we",
+      "met",
+      "at",
+      "the",
+      "office.",
+      "it",
+      "was",
+      "good",
+      "I",
+      "think."
+     ]
+    }
+   },
+   "script": "devanagari",
+   "overrides": [
+    [
+     "टेलीविजन",
+     "television"
+    ],
+    [
+     "पुलिस",
+     "police"
+    ],
+    [
+     "दिल्ली",
+     "Delhi"
+    ],
+    [
+     "बिल्ड",
+     "bild"
+    ],
+    [
+     "जीपीटी",
+     "jipiti"
+    ]
+   ],
+   "output": {
+    "text": "We met at the office. It was good I think.",
+    "segments": [
+     {
+      "startMs": 0,
+      "endMs": 900,
+      "text": "We met at the office."
+     },
+     {
+      "startMs": 1900,
+      "endMs": 3000,
+      "text": "It was good I think."
+     }
+    ]
+   }
   }
  ],
  "learn": [
@@ -1289,7 +2449,12 @@
    "original": "थैंक्यू दिल्ली",
    "edited": "thank you Dilli",
    "overrides": [],
-   "output": []
+   "output": [
+    {
+     "word": "दिल्ली",
+     "latin": "Dilli"
+    }
+   ]
   },
   {
    "original": "थैंक्यू दिल्ली",
@@ -1327,12 +2492,7 @@
    "original": "मैं दिल्ली गया",
    "edited": "Main Delhi gaya",
    "overrides": [],
-   "output": [
-    {
-     "word": "दिल्ली",
-     "latin": "Delhi"
-    }
-   ]
+   "output": []
   },
   {
    "original": "मैं दिल्ली गया",
@@ -1849,6 +3009,57 @@
     ]
    ],
    "output": false
+  },
+  {
+   "original": {
+    "text": "umm मैं कल जाऊंगा",
+    "segments": null,
+    "clean": {
+     "words": [
+      "",
+      "मैं",
+      "कल",
+      "जाऊंगा।"
+     ]
+    }
+   },
+   "words": "Main kal jaunga.",
+   "overrides": [],
+   "output": true
+  },
+  {
+   "original": {
+    "text": "umm मैं कल जाऊंगा",
+    "segments": null,
+    "clean": {
+     "words": [
+      "",
+      "मैं",
+      "कल",
+      "जाऊंगा।"
+     ]
+    }
+   },
+   "words": "umm main kal jaunga",
+   "overrides": [],
+   "output": true
+  },
+  {
+   "original": {
+    "text": "umm मैं कल जाऊंगा",
+    "segments": null,
+    "clean": {
+     "words": [
+      "",
+      "मैं",
+      "कल",
+      "जाऊंगा।"
+     ]
+    }
+   },
+   "words": "main kal",
+   "overrides": [],
+   "output": false
   }
  ],
  "classify": [
@@ -2081,12 +3292,6 @@
    "output": "ask"
   },
   {
-   "word": "दिल्ली",
-   "before": "dilli",
-   "latin": "delhi",
-   "output": "ask"
-  },
-  {
    "word": "धन्यवाद",
    "before": "dhanyawad",
    "latin": "dhanyavaad",
@@ -2156,18 +3361,6 @@
    "word": "गाड़ी",
    "before": "gadi",
    "latin": "gaadi",
-   "output": "ask"
-  },
-  {
-   "word": "गुड़गांव",
-   "before": "gudganv",
-   "latin": "gurgaon",
-   "output": "different-word"
-  },
-  {
-   "word": "बेंगलुरु",
-   "before": "bengluru",
-   "latin": "bengaluru",
    "output": "ask"
   },
   {

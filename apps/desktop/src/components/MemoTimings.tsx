@@ -93,7 +93,7 @@ export function MemoTimingsBar({ progress, className }: { progress: api.TimingsP
   return (
     <div className={className} title={`${finished} of ${progress.total} memos`}>
       <Progress value={timingsPercent(progress)} aria-label="Finding timings" />
-      <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">{timingsLabel(progress)}</div>
+      <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">{timingsLabel(progress)}</div>
     </div>
   );
 }
@@ -118,9 +118,9 @@ export function MemoTimingsPanelBlock() {
   const bar = useMemoTimingsBar();
   if (!bar.shown) return null;
   return (
-    <div className={cn(settingsCard, "mb-3")} data-testid="memo-timings-progress">
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="text-[12px] font-medium">Finding memo timings</span>
+    <div className={cn(settingsCard, "mb-4")} data-testid="memo-timings-progress">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-sm font-medium">Finding memo timings</span>
         {bar.active && <MemoTimingsCancelButton onClick={() => void bar.cancel()} disabled={bar.cancelling} />}
       </div>
       <MemoTimingsBar progress={bar.shown} />
@@ -156,7 +156,7 @@ export function MemoTimingsDialog({ open, onOpenChange }: { open: boolean; onOpe
           </DialogDescription>
         </DialogHeader>
         <DialogFooter className="items-center sm:justify-between">
-          <span className="text-[12px] text-muted-foreground tabular-nums" aria-live="polite" data-testid="timings-estimate">
+          <span className="text-sm text-muted-foreground tabular-nums" aria-live="polite" data-testid="timings-estimate">
             {preview.data ? timingsPreviewLine(preview.data) : preview.isError ? "Couldn't count the memos" : "Counting…"}
           </span>
           <div className="flex gap-2">

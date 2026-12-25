@@ -31,6 +31,7 @@ import {
   type LabEngine,
   type LabEntry,
 } from './labCatalog';
+import { MAX_PIECE_SECS, MAX_WHOLE_SECS } from '../memoPieces';
 import { transcribeCpp } from '../transcribeCpp';
 import { LAB_ENGINE_RUNNERS, type LabRun } from './labEngines';
 import { artifactFile, statFile } from './resolver';
@@ -114,6 +115,8 @@ export interface BenchRow {
    *  `hintSent: 'hi-IN'` / `'en-US'` and `languageIgnored: false`. */
   languageHint?: TranscribeCppLanguageHint;
   hintSent?: string | null;
+  /** How many pieces the clip was cut into (`meta.maxPieceSeconds`). */
+  pieces?: number;
   nativeLoadMs?: number;
   nativeComputeMs?: number;
   backend: string | null;
@@ -260,6 +263,10 @@ export async function runLabBenchmark(
         'transcribe.cpp': `production TranscribeCpp module via runTranscribeCpp (the transcribe step's runner): load variant=${variant ?? 'auto'} threads=threads; transcribe languageHint=${hint ?? 'production'} (native: <clip language> in the GGUF's general.languages spelling; none: no language; production: the shipping candidate's mode, else native) (rejected hint -> re-run without, languageIgnored); word-grouped lines; releaseUntilIdle; per-clip step abort at max(120 s, ${LAB_TOO_SLOW_FACTOR} x audio + 60 s)`,
         'whisper.rn/whisper-vadchunk': `Silero VAD (${LAB_VAD_MODEL.filename}, minSilence 300 ms) -> pieces merged under 0.8 s gaps, max 18 s, prev-end cuts (vadChunkPlan.ts) -> transcribeData per piece: language=<clip language> translate=false temperature=0 maxContext=0 audioCtx=0 noTimestamps=<entry> threads=whisper.rn default; one line per piece; no repeat filter`,
       },
+      /** transcribe.cpp, as in the app: a clip over `maxWholeSeconds` is cut into pieces of at most
+       *  `maxPieceSeconds`. */
+      maxWholeSeconds: MAX_WHOLE_SECS,
+      maxPieceSeconds: MAX_PIECE_SECS,
       tooSlowRule: `first clip run computeMs > ${LAB_TOO_SLOW_FACTOR} x audio length -> the model's remaining clips are skipped`,
       languageRule: "a clip whose language the model's catalog entry does not list is skipped (skipped: 'language')",
       clipLanguages: [...new Set(fixtures.cases.map((c) => labClipLanguage(c)))],
@@ -432,6 +439,7 @@ export async function runLabBenchmark(
                 languageIgnored: run.languageIgnored,
                 languageHint: run.languageHint,
                 hintSent: run.hintSent,
+                pieces: run.pieces,
                 nativeLoadMs: run.nativeLoadMs,
                 nativeComputeMs: run.nativeComputeMs,
               }

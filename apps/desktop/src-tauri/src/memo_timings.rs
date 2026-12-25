@@ -263,20 +263,24 @@ pub(crate) fn jobs_waiting(conn: &Connection) -> bool {
 }
 
 /// The next job to run, read fresh each time so a Cancel is never outrun (v0.31.25's
-/// lesson). `seen` holds jobs this drain already tried.
+/// lesson). `seen` holds jobs this drain already tried. `for_clean_up` (v0.40): only the jobs of memos that wait
+/// for the generative model, which needs to know where the speaker paused (`memo_cleanup`).
 pub(crate) fn next_job(
     conn: &Connection,
     seen: &std::collections::HashSet<String>,
+    for_clean_up: bool,
 ) -> Result<Option<(String, String)>, String> {
     let mut stmt = conn
         .prepare(&format!(
             "SELECT j.id, j.object_id FROM sync_jobs j JOIN objects o ON o.id = j.object_id \
              WHERE j.job_type = '{TIMING_JOB}' AND j.status = 'pending' AND o.deleted_at IS NULL \
-             AND j.attempts < ?1 ORDER BY j.attempts, j.rowid LIMIT ?2"
+             AND j.attempts < ?1 \
+             AND (NOT ?3 OR json_extract(o.transcript_original, '$.clean.pending') IS NOT NULL) \
+             ORDER BY j.attempts, j.rowid LIMIT ?2"
         ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![config::MAX_ATTEMPTS, (seen.len() + 1) as i64], |r| {
+        .query_map(params![config::MAX_ATTEMPTS, (seen.len() + 1) as i64, for_clean_up], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })
         .map_err(|e| e.to_string())?
@@ -573,16 +577,26 @@ pub(crate) async fn time_one(app: &AppHandle, id: &str) -> Result<TimingOutcome,
         }
     };
     let pcm = crate::jobs::decode_memo_audio(app, id).await?;
-    let reply = {
-        let guard = state.transcriber.lock().await;
-        let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
-        let language = t.timing_language(&pcm, &languages, original_read.as_deref().unwrap_or(&content)).await;
-        t.transcribe_timed(&pcm, &language).await?
-    };
     // v0.37.1: a Hindi memo shown in Latin is aligned against what Whisper wrote (its original),
     // which is what this re-run writes too.
     let source = align_source(original_read.as_deref(), &content);
-    let segments = match judge(&source, &reply.segments) {
+    let judged = {
+        let mut guard = state.transcriber.lock().await;
+        let t = guard.as_mut().ok_or("the transcription slot is not loaded")?;
+        t.use_hindi_engine(crate::ai::hindi_engine::files(app)).await;
+        let language = t.timing_language(&pcm, &languages, original_read.as_deref().unwrap_or(&content)).await;
+        let first = judge(&source, &t.transcribe_timed(&pcm, &language).await?.segments);
+        // v0.40: words the Hindi engine does not recognise as its own may be Whisper's, from before the
+        // engine was installed or while it was down.
+        match first {
+            Ok(s) => Ok(s),
+            Err(reason) => match t.transcribe_timed_by_whisper(&pcm, &language).await {
+                Some(again) => judge(&source, &again?.segments),
+                None => Err(reason),
+            },
+        }
+    };
+    let segments = match judged {
         Ok(s) => s,
         Err(reason) => return Ok(TimingOutcome::Skipped(reason)),
     };

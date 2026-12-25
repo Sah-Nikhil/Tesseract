@@ -22,7 +22,7 @@ import {
 } from '@/db/queries'
 import { wrapPlainText } from '@/lib/tiptap'
 import { currentHindiScript } from '@/lib/hindi-script-store'
-import { recognizerTranscript } from '@tesseract/shared'
+import { phoneCleanVersion, recognizerTranscript } from '@tesseract/shared'
 import { INCOMPLETE_TRANSCRIPT_REASON } from '@/lib/memo-bubble'
 import { keepsWavForRerun } from '@/lib/transcription-mode'
 import {
@@ -431,7 +431,7 @@ export async function runPipelineQueue(): Promise<void> {
           // to this step, and takes the same transcription step as a recording.
           // v0.37 (ADR-0060): in the languages fixed when the memo was captured, never the
           // setting as it is now, for the reason the mode below is read from the memo.
-          const { transcript, segments, incomplete, modelId } = await modelGate.run(() =>
+          const { transcript, segments, incomplete, unpunctuated, modelId } = await modelGate.run(() =>
             transcribeAudio(wavPath, {
               memoId: row.id,
               languages: row.speechLanguages,
@@ -462,7 +462,15 @@ export async function runPipelineQueue(): Promise<void> {
           // text is kept as the memo's original; the memo shows it, and its lines, in the
           // Vault's Hindi script (Latin by default). English is stored as it is, with no original.
           // Round 3: spelt with the user's learned Latin spellings too.
-          const shown = recognizerTranscript(transcript, segments, await currentHindiScript(), await loadOverrides(db))
+          // v0.40: tidied as far as the phone's AI level says, the one stored now. The words as heard stay in
+          // the original, one tap away on the memo screen; at Accurate the desktop's AI model finishes it.
+          const clean = phoneCleanVersion(transcript, segments, {
+            languages: row.speechLanguages,
+            complete: !incomplete,
+            level: setupStore.get().preference,
+            unpunctuated: unpunctuated === true,
+          })
+          const shown = recognizerTranscript(transcript, segments, await currentHindiScript(), await loadOverrides(db), clean)
           if (incomplete && keepsWavForRerun(row.modeAtCapture, true)) {
             trace(`transcribe ${row.id}: the engine stopped early; saved as incomplete, WAV kept for a re-run`)
             abort.throwIfAborted()

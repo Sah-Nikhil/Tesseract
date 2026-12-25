@@ -495,7 +495,14 @@ export function nextPartIndex(session: RecorderSession, occupied: (name: string)
 export interface InterruptedCard {
   id: string;
   durationMs: number;
+  /** False once Finish was tapped: what is left is Finish again or Discard. */
   canResume: boolean;
+}
+
+/** Whether a new recording has to wait for one of these (v0.40). One whose Finish was tapped and failed is
+ *  decided; its card stays, but a recording that can never be saved must not take the mic with it. */
+export function blocksNewRecording(cards: readonly InterruptedCard[]): boolean {
+  return cards.some((c) => c.canResume);
 }
 
 export function cardFor(session: RecorderSession): InterruptedCard {
@@ -506,6 +513,12 @@ export function cardFor(session: RecorderSession): InterruptedCard {
 export function interruptedLabel(durationMs: number): string {
   return `Recording interrupted at ${formatDuration(durationMs) ?? '0:00'}`;
 }
+
+/** v0.40 (user, 2026-12-24): one interrupted recording at a time, and no new one beside it. Said when
+ *  the mic is tapped while one waits. */
+export const INTERRUPTED_FIRST_TOAST = 'Resume, finish or discard the interrupted recording first.';
+/** Said instead while one of the card's buttons is still at work. */
+export const INTERRUPTED_BUSY_TOAST = 'Still working on the interrupted recording. Try again in a moment.';
 
 /** The toast when the X on a resumed recording dropped only the new part. */
 export const RESUMED_PART_DISCARDED_TOAST = 'Discarded the new part. The earlier recording is still below.';

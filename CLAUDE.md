@@ -70,7 +70,9 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-12-14:** newest phase **v0.36.1** (WhatsApp voice notes upload and are
+- **Snapshot, 2026-12-24:** newest phase **v0.40** (Hindi memos by SraVaani 1.5, the languages choose
+  the speech models and one AI level sets the tidying on both apps, ADR-0062; local branch
+  `desktop-hindi-speech-engine`, not merged; device rows open). Before it v0.37–v0.39 (`ROADMAP.md`), and **v0.36.1** (WhatsApp voice notes upload and are
   transcribed by the desktop via libopus, ADR-0056, desktop builds need CMake; Settings → About →
   Third-party licences; test desktop and phone checks pending), after **v0.34–v0.36**
   (Obsidian-like note editor, note version history on the desktop and phone, the desktop hearing
@@ -144,9 +146,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 58 written (0001–0061); one-line summaries and amendments in
+- ADRs: 59 written (0001–0062); one-line summaries and amendments in
   `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
-  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0062.**
+  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0063.**
 
 ## Rules for working here
 

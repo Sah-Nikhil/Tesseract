@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { THREE_COLUMNS_MIN, useNarrow } from "../lib/useNarrow";
 import { flushSync } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -92,13 +93,13 @@ function NoteRow({
           textOverflow: "ellipsis",
           display: "flex",
           alignItems: "center",
-          gap: 5,
-          fontSize: 13.5,
-          lineHeight: "19px",
+          gap: "0.375rem",
+          fontSize: "var(--text-base)",
+          lineHeight: "var(--text-base--line-height)",
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{title || "New note"}</span>
-        {note.listPinned && <Pin size={12} style={{ flexShrink: 0, marginLeft: "auto", color: "var(--accent-text)" }} />}
+        {note.listPinned && <Pin size={14} style={{ flexShrink: 0, marginLeft: "auto", color: "var(--accent-text)" }} />}
       </div>
         {/* Hover-revealed, as the comment above always said: the `row-actions` class
             this carried had no rule behind it anywhere, so every row drew both icons
@@ -143,9 +144,9 @@ function NoteRow({
         // selected row's `accent-subtle`, the darkest-contrast ground this line sits on.
         className="text-muted-foreground dark:text-[color:color-mix(in_oklch,var(--muted-foreground)_90%,var(--background))]"
         style={{
-          fontSize: 12.5,
-          lineHeight: "18px",
-          marginTop: 1,
+          fontSize: "var(--text-sm)",
+          lineHeight: "var(--text-sm--line-height)",
+          marginTop: "0.125rem",
           overflowWrap: "anywhere",
           display: "-webkit-box",
           WebkitBoxOrient: "vertical",
@@ -209,6 +210,8 @@ export default function Notes({
   // what a restore needs: the editor taken off screen, then remounted under a new key.
   const qc = useQueryClient();
   const [historyOpen, setHistoryOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(rootRef, THREE_COLUMNS_MIN);
   const [previewVersionId, setPreviewVersionId] = useState<string | null>(null);
   // Fix round 7: any restore (this screen's History, or the hide toast from anywhere) draws
   // the modal busy layer below while it runs (`lib/noteRestore.ts` owns the busy state).
@@ -412,9 +415,10 @@ export default function Notes({
   const section = (label: string, rows: TesseractObject[]) =>
     rows.length > 0 && (
       <div>
-        <div className="section-label" style={{ padding: "12px 10px 4px" }}>
+        <div className="section-label" style={{ padding: "1rem 0.625rem 0.375rem" }}>
           {label}
         </div>
+        <div className="flex flex-col gap-0.5">
         {rows.map((n) => (
           <NoteRow
             key={n.id}
@@ -429,30 +433,32 @@ export default function Notes({
             onDelete={() => void remove(n)}
           />
         ))}
+        </div>
       </div>
     );
 
   return (
-    <div style={{ display: "flex", height: "100vh" }}>
-      {/* Sidebar */}
+    <div ref={rootRef} style={{ display: "flex", height: "100vh" }}>
+      {/* Sidebar. Hidden, not unmounted, while a side panel needs its room (v0.40), so the
+          search and the scroll position are there when the panel closes. */}
       <aside
+        className={narrow && (inspectorOpen || (historyOpen && selected)) ? "hidden" : "flex"}
         style={{
           width: 288,
           flexShrink: 0,
           borderRight: "1px solid var(--border)",
-          display: "flex",
           flexDirection: "column",
           overflow: "hidden",
         }}
       >
-        <div style={{ padding: "8px 8px 4px", display: "flex", gap: 6 }}>
+        <div style={{ padding: "0.5rem", display: "flex", gap: "0.5rem" }}>
           <div className="relative min-w-0 flex-1">
-            <SearchIcon size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
+            <SearchIcon size={16} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search notes…"
-              className="pl-7 text-[13px]"
+              className="pl-8.5"
             />
           </div>
           <div style={{ display: "flex" }}>
@@ -484,9 +490,9 @@ export default function Notes({
         {/* overflowX:hidden for the same reason as the editor pane below — `overflowY:auto`
             promotes the other axis to `auto`, so any row that overflows by a pixel gives
             the list a horizontal scrollbar. Rows are ellipsised/wrapped, never scrolled. */}
-        <div style={{ overflowX: "hidden", overflowY: "auto", flex: 1, padding: "0 6px 8px" }}>
+        <div style={{ overflowX: "hidden", overflowY: "auto", flex: 1, padding: "0 0.375rem 0.5rem" }}>
           {filtered.length === 0 && (
-            <p style={{ padding: 10, color: "var(--muted-foreground)" }}>No notes.</p>
+            <p style={{ padding: "0.625rem", color: "var(--muted-foreground)" }}>No notes.</p>
           )}
           {section("Pinned", pinned)}
           {section(pinned.length ? "Notes" : "", rest)}
@@ -502,22 +508,22 @@ export default function Notes({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                height: 44,
+                height: "3rem",
                 flexShrink: 0,
-                padding: "0 12px 0 max(24px, calc((100% - 660px) / 2))",
+                padding: "0 0.75rem 0 max(1.5rem, calc((100% - 660px) / 2))",
                 borderBottom: "1px solid var(--border)",
-                fontSize: 12,
+                fontSize: "var(--text-sm)",
                 color: "var(--muted-foreground)",
               }}
             >
-              <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ display: "flex", alignItems: "center", gap: "0.625rem", minWidth: 0 }}>
                 {backButton}
                 <span>
                   Created {fmtDate(selected.createdAt)} · Modified{" "}
                   {fmtDate(selected.modifiedAt)}
                 </span>
               </span>
-              <span style={{ display: "flex", gap: 2 }}>
+              <span style={{ display: "flex", gap: "0.25rem", flexShrink: 0 }}>
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -559,7 +565,7 @@ export default function Notes({
                 `auto`): a wide note otherwise gave the pane horizontal scroll, and the
                 vertically-sticky toolbar drifted left + clipped its first button when
                 scrolled right. Wide code/tables scroll inside their own boxes. */}
-            <div style={{ flex: 1, overflowX: "hidden", overflowY: "auto", padding: "10px 24px 24px" }}>
+            <div style={{ flex: 1, overflowX: "hidden", overflowY: "auto", padding: "0.75rem 1.5rem 3rem" }}>
               <div style={{ maxWidth: 660, margin: "0 auto" }}>
                 {previewVersionId && (
                   <NoteVersionPreview
@@ -575,7 +581,7 @@ export default function Notes({
                     (`editorOff`), and the remount gets a new key so it starts from the
                     restored text. */}
                 {isNoteHeld(selected.id) && !previewVersionId && (
-                  <div className="text-[13px] text-muted-foreground">
+                  <div className="text-base text-muted-foreground">
                     Still saving this note. It opens again as soon as that finishes.
                   </div>
                 )}
@@ -595,7 +601,7 @@ export default function Notes({
           </>
         ) : (
           <>
-            {backButton && <div style={{ padding: "8px 16px" }}>{backButton}</div>}
+            {backButton && <div style={{ padding: "0.5rem 1rem" }}>{backButton}</div>}
             <div style={{ margin: "auto", color: "var(--muted-foreground)" }}>
               Select or create a note.
             </div>
@@ -628,7 +634,7 @@ export default function Notes({
           aria-label="Restoring a version"
           className="fixed inset-0 z-50 grid place-items-center bg-background/40"
         >
-          <div className="rounded-lg border bg-card px-4 py-2.5 text-[13px] shadow-sm">Restoring version…</div>
+          <div className="rounded-lg border bg-card px-4 py-2.5 text-base shadow-sm">Restoring version…</div>
         </div>
       )}
 

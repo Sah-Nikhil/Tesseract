@@ -19,6 +19,8 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 import { memoDurationMs, mp4DurationMs } from '@/lib/memo-duration';
 import {
+  blocksNewRecording,
+  INTERRUPTED_FIRST_TOAST,
   cardFor,
   EMPTY_RECORDER_STATE,
   exitReasonName,
@@ -490,7 +492,12 @@ function cleanJoinTemps(state: RecorderState): RecorderState {
 }
 
 function visibleCards(state: RecorderState): InterruptedCard[] {
-  return state.interrupted.filter((s) => !inFlight.has(s.id)).map(cardFor);
+  // Oldest first: the Stream shows one at a time (v0.40). One whose Finish failed goes last, so it never
+  // hides the one the mic is waiting for.
+  return state.interrupted
+    .filter((s) => !inFlight.has(s.id))
+    .sort((a, b) => Number(!!a.finishing) - Number(!!b.finishing) || a.startedAt - b.startedAt)
+    .map(cardFor);
 }
 
 /** The recordings waiting on the Stream (a synchronous read of the stored state). */
@@ -551,6 +558,10 @@ export function settleRecorder(nativeClosed: () => boolean): Promise<SettleResul
  * `freshId`. Throws when the write fails (nothing is started) or a recording still marked
  * active cannot be settled because the recorder is not known to be closed. Null when the
  * recording to resume is gone.
+ *
+ * v0.40 (user, 2026-12-24): a new recording is refused (throws `INTERRUPTED_FIRST_TOAST`) while an
+ * interrupted one waits, also one found only now. One being saved by Finish does not count, nor one Finish
+ * could not save (`blocksNewRecording`).
  */
 export function beginRecording(
   resumeId: string | null,
@@ -581,6 +592,11 @@ export function beginRecording(
       session = found;
       state = { ...state, interrupted: state.interrupted.filter((s) => s.id !== resumeId) };
     } else {
+      if (blocksNewRecording(visibleCards(state))) {
+        tryWriteState(state); // what was settled above
+        recorderLog('start refused: an interrupted recording is waiting');
+        throw new Error(INTERRUPTED_FIRST_TOAST);
+      }
       session = { id: freshId, startedAt: now, parts: [], live: null };
     }
     const index = nextPartIndex(session, (name) => workFile(name).exists);

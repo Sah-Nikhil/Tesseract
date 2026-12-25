@@ -18,6 +18,7 @@ import {
   paragraphsDoc,
   parseOriginalColumn,
   ROMANIZER_REVISION,
+  cleanVersion,
   shownTranscript,
   spellingSuggestions,
   type HindiScript,
@@ -1643,7 +1644,7 @@ export async function memoSpellingSuggestions(db: DB, id: string, edited: string
   const pinned = originalSpellings(original);
   const squash = (s: string) => s.split(/\s+/).filter(Boolean).join(' ').toLowerCase();
   if (squash(String(row.content_text ?? '')) !== squash(shownTranscript(original, 'latin', pinned).text)) return [];
-  return spellingSuggestions(original.text, edited, pinned);
+  return spellingSuggestions((cleanVersion(original) ?? original).text, edited, pinned);
 }
 
 /** Round 6: the user said yes to "Always write <word> as '<latin>'?". Stored as a pending push;

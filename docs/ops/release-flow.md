@@ -56,6 +56,15 @@ the Android APK and the best-effort macOS app in parallel → publish. The relea
 publishes only if the Windows and Android builds pass; macOS is
 `continue-on-error` and can never block it.
 
+**The Hindi speech engine (v0.40).** Both release paths compile it before the Windows installer
+(`bun scripts/build-speech-server.ts`, about four minutes): `build-desktop` on the runner and
+`release-desktop.ts` here. The script makes one exe for processors with AVX2 and one for every other
+64-bit PC, and stops the release if either cannot start, computes wrongly, cannot use a folder named in
+Devanagari (as a Windows user name can be), needs a DLL that a fresh Windows lacks, or contains
+instructions its PCs may not have. The notices step inside `tauri build` refuses a Windows installer
+without both. `ci.yml`'s "Hindi speech engine (Windows)" runs the same script when the engine's sources
+change and once a day, so a broken build shows before a tag.
+
 Each artefact ships with its checksum file — `SHA256SUMS.txt`,
 `SHA256SUMS-android.txt`, `SHA256SUMS-macos.txt` — verifiable with
 `sha256sum -c`. The `.sig` files and `latest.json` are the in-app updater's

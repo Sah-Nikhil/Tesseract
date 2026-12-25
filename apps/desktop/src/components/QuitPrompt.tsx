@@ -31,7 +31,7 @@ export default function QuitPrompt() {
         aria-label="Saving your notes before quitting"
         className="fixed inset-0 z-50 grid place-items-center bg-background/40"
       >
-        <div className="rounded-lg border bg-card px-4 py-2.5 text-[13px] shadow-sm">Saving your notes before quitting…</div>
+        <div className="rounded-lg border bg-card px-4 py-2.5 text-base shadow-sm">Saving your notes before quitting…</div>
       </div>
     );
   }

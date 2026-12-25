@@ -3,14 +3,18 @@
 pub mod audio;
 pub mod catalog;
 pub mod chat;
+pub mod cleanup;
 pub mod download;
 pub mod prompts;
 pub mod loanwords;
+pub mod numbers;
 pub mod romanize;
 pub mod heard_language;
+pub mod hindi_engine;
 pub mod scripts;
 pub mod setup;
 pub mod slots;
+pub mod speech_models;
 pub mod transcribe;
 
 use crate::models_host::llama_server_path;

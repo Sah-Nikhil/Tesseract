@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ToolbarButton from "../components/ToolbarButton";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -420,8 +421,12 @@ export default function CustomCanvas({
       if (crumbsBox && toolbarBox) setToolbarStacked(crumbsBox.right + 8 > toolbarBox.left);
     });
     ro.observe(root);
-    const crumbsEl = root.querySelector(".canvas-crumbs");
-    if (crumbsEl) ro.observe(crumbsEl);
+    // v0.40: the canvas and the toolbar too: an Inspector opening narrows the canvas without
+    // changing this element, and the toolbar moved under the breadcrumb.
+    for (const selector of [".canvas-crumbs", ".board", ".board-toolbar"]) {
+      const el = root.querySelector(selector);
+      if (el) ro.observe(el);
+    }
     return () => ro.disconnect();
   }, [canvasName, crumbs.length, viewQ.isSuccess]);
 
@@ -438,14 +443,14 @@ export default function CustomCanvas({
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          gap: 12,
+          gap: "0.75rem",
           color: "var(--muted-foreground)",
         }}
       >
         <LayoutDashboard size={28} strokeWidth={1.5} />
-        <div style={{ fontSize: 14 }}>This canvas is no longer available.</div>
-        <div style={{ fontSize: 12 }}>It may have been moved to Trash.</div>
-        <button className="board-toolbar-like" onClick={onNavigateToBoard} style={{ marginTop: 4 }}>
+        <div style={{ fontSize: "var(--text-base)" }}>This canvas is no longer available.</div>
+        <div style={{ fontSize: "var(--text-sm)" }}>It may have been moved to Trash.</div>
+        <button className="board-toolbar-like" onClick={onNavigateToBoard} style={{ marginTop: "0.25rem" }}>
           Back to Inbox
         </button>
       </div>
@@ -493,16 +498,18 @@ export default function CustomCanvas({
         toolbar={
           <>
             <span className="tb-label">Add</span>
-            <button onClick={() => void newNote()}><FileText size={14} /> Note</button>
-            <button onClick={() => setTodoDialogOpen(true)}><ListTodo size={14} /> Task</button>
-            <button onClick={() => void addFilePicker("image")}><Image size={14} /> Image</button>
-            <button onClick={() => void addFilePicker("pdf")}><FileType2 size={14} /> PDF</button>
-            <button onClick={() => setBookmarkDialogOpen(true)}><Bookmark size={14} /> Bookmark</button>
-            <button onClick={() => void newDrawing()}><PenLine size={14} /> Drawing</button>
+            <ToolbarButton icon={<FileText size={16} />} label="Note" onClick={() => void newNote()} />
+            <ToolbarButton icon={<ListTodo size={16} />} label="Task" onClick={() => setTodoDialogOpen(true)} />
+            <ToolbarButton icon={<Image size={16} />} label="Image" onClick={() => void addFilePicker("image")} />
+            <ToolbarButton icon={<FileType2 size={16} />} label="PDF" onClick={() => void addFilePicker("pdf")} />
+            <ToolbarButton icon={<Bookmark size={16} />} label="Bookmark" onClick={() => setBookmarkDialogOpen(true)} />
+            <ToolbarButton icon={<PenLine size={16} />} label="Drawing" onClick={() => void newDrawing()} />
             <span className="tb-sep" />
             {/* D13: hard cap at 2. Disabled rather than hidden, so the limit is
                 discoverable instead of the button mysteriously not existing. */}
-            <button
+            <ToolbarButton
+              icon={<LayoutDashboard size={16} />}
+              label="Canvas"
               onClick={() => setNewCanvasDialogOpen(true)}
               disabled={depth >= MAX_DEPTH}
               title={
@@ -510,9 +517,7 @@ export default function CustomCanvas({
                   ? "Canvases can only nest two deep"
                   : "New canvas inside this one"
               }
-            >
-              <LayoutDashboard size={14} /> Canvas
-            </button>
+            />
           </>
         }
         chrome={

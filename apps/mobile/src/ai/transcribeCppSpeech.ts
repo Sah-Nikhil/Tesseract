@@ -17,6 +17,8 @@ import {
 } from '@tesseract/shared';
 
 import { wholeMemoSegment } from '../lib/transcript-segments';
+import type { MemoPieceFiles, OpenMemo } from './memoPieceFiles';
+import { findPieceEnd, joinPieces, MAX_PIECE_SECS, needsPieces, PIECE_SAMPLE_RATE, type DecodedPiece } from './memoPieces';
 import { whisperRnDefaultThreads } from './setup/labCatalog';
 
 import type { SpeechEngineRequest, SpeechEngineRun } from './setup/speechEngine';
@@ -102,6 +104,10 @@ export interface TranscribeCppSpeechDeps {
   engine: Pick<TranscribeCpp, 'engineCall' | 'version'>;
   /** The WAV's length from its header; null when it can't be read. */
   wavSeconds: (wavPath: string) => number | null;
+  /** v0.40: the memo's samples and its temporary pieces, for a memo over thirty seconds. */
+  pieces: MemoPieceFiles;
+  /** One line per piece for logcat. Never the memo's words. */
+  log?: (line: string) => void;
   threads?: number;
   /** A forced CPU build (the lab's speed comparison). Absent: the module's auto choice. */
   variant?: TranscribeCppCpuVariant;
@@ -123,7 +129,8 @@ export interface TranscribeCppSpeechRun extends SpeechEngineRun {
   languageHint: TranscribeCppLanguageHint;
   /** The exact hint string handed to the module (`'hi-IN'`); null when no hint was sent. */
   hintSent: string | null;
-  /** The module's own figures (native load, native run wall time), beside the JS wall times. */
+  /** The module's own figures (native load, native run wall time), beside the JS wall times. For a
+   *  memo decoded in pieces the run time is the sum over the pieces. */
   native: { loadMs: number; computeMs: number };
 }
 
@@ -149,6 +156,61 @@ export function transcribeCppRunHint(
   return { mode, hint: transcribeCppHintLanguage(req.language, mode, advertised) };
 }
 
+type LoadedRun = (wavPath: string) => { stop: () => void; promise: Promise<TranscribeCppResult> };
+
+/**
+ * v0.40: a memo over thirty seconds on the loaded model, piece after piece (`memoPieces.ts`). One
+ * temporary WAV exists at a time and is deleted once its piece is decoded, whatever happened. An
+ * abort stops the running piece, or the reading and copying between two. `computeMs` adds up the
+ * decodes only, so it stays comparable with a memo decoded in one pass.
+ */
+function runInPieces(
+  memo: OpenMemo,
+  run: LoadedRun,
+  { pieces, log }: Pick<TranscribeCppSpeechDeps, 'pieces' | 'log'>,
+  abort: SpeechEngineRequest['abort'],
+  now: () => number,
+): { stop: () => void; promise: Promise<{ result: TranscribeCppResult; computeMs: number; pieces: number }> } {
+  let running: ReturnType<LoadedRun> | null = null;
+  const pause = async (): Promise<void> => {
+    await pieces.pause();
+    abort.throwIfAborted();
+  };
+  const secs = (sample: number): string => (sample / PIECE_SAMPLE_RATE).toFixed(1);
+
+  const work = async () => {
+    const done: DecodedPiece[] = [];
+    let computeMs = 0;
+    log?.(`transcribe: ${secs(memo.totalSamples)} s, in pieces of at most ${MAX_PIECE_SECS} s`);
+    for (let start = 0; start < memo.totalSamples; ) {
+      const began = now();
+      const end = await findPieceEnd(memo, start, pause);
+      const found = now();
+      try {
+        const path = await memo.writePiece(start, end, pause);
+        abort.throwIfAborted();
+        const decodeStart = now();
+        running = run(path);
+        const result = await running.promise;
+        const decodeMs = now() - decodeStart;
+        computeMs += decodeMs;
+        done.push({ startSample: start, endSample: end, result });
+        log?.(
+          `transcribe: piece ${done.length} (${secs(start)}-${secs(end)} s): cut ${found - began} ms, copy ${decodeStart - found} ms, ` +
+            `decode ${decodeMs} ms, ${result.transcript.length} chars${result.partial === null ? '' : `, stopped early (${result.partial})`}`,
+        );
+      } finally {
+        running = null;
+        memo.removePiece();
+      }
+      abort.throwIfAborted();
+      start = end;
+    }
+    return { result: joinPieces(done), computeMs, pieces: done.length };
+  };
+  return { stop: () => running?.stop(), promise: work().finally(() => memo.close()) };
+}
+
 /**
  * One transcribe.cpp run as the transcribe step does it: load, transcribe the whole WAV in the
  * memo's decode language (`speechDecodeLanguage`: one code forced, several 'auto' = no hint),
@@ -164,6 +226,9 @@ export function transcribeCppRunHint(
  * Lines: the module's word-grouped lines (Parakeet family) or segments (Whisper family); a family
  * with no timestamps gets one whole-memo line. `audioCtx` is 0: the model saw the whole memo, so
  * the transcript is not a short-window draft. `partial` marks a decode that stopped early.
+ *
+ * v0.40: a memo of at most `MAX_WHOLE_SECS` is one native call on its own WAV, as it always was; a
+ * longer one runs in pieces on the same loaded model (`runInPieces`).
  */
 export async function runTranscribeCpp(
   req: SpeechEngineRequest,
@@ -171,16 +236,18 @@ export async function runTranscribeCpp(
 ): Promise<TranscribeCppSpeechRun> {
   const now = deps.now ?? Date.now;
   const { mode, hint } = transcribeCppRunHint(req, deps.modelLanguages);
-  const call = deps.engine.engineCall(req.modelPath, req.wavPath, {
-    ...(hint ? { language: hint } : {}),
-    ...(deps.threads ? { threads: deps.threads } : {}),
-    ...(deps.variant ? { variant: deps.variant } : {}),
-  });
+  const callFor = (wavPath: string) =>
+    deps.engine.engineCall(req.modelPath, wavPath, {
+      ...(hint ? { language: hint } : {}),
+      ...(deps.threads ? { threads: deps.threads } : {}),
+      ...(deps.variant ? { variant: deps.variant } : {}),
+    });
+  const call = callFor(req.wavPath);
   let loadMs = 0;
   let info: TranscribeCppLoadInfo | null = null;
-  const { result, computeMs } = await runEngineCall<
+  const { result, computeMs, pieces } = await runEngineCall<
     TranscribeCppLoadInfo,
-    { result: TranscribeCppResult; computeMs: number }
+    { result: TranscribeCppResult; computeMs: number; pieces: number }
   >(
     {
       load: async () => {
@@ -193,16 +260,20 @@ export async function runTranscribeCpp(
         // Checked before the run, inside `runEngineCall`'s release scope, so a malformed load
         // result still frees the model.
         checkedLibraryVariant(loaded.libraryVariant);
+        const mapped = (e: unknown): never => {
+          throw mapTranscribeCppError(e);
+        };
+        const memo = deps.pieces.open(req.wavPath);
+        if (memo && needsPieces(memo.totalSamples)) {
+          const job = runInPieces(memo, (wavPath) => callFor(wavPath).start(loaded), deps, req.abort, now);
+          return { stop: job.stop, promise: job.promise.catch(mapped) };
+        }
+        memo?.close();
         const start = now();
         const job = call.start(loaded);
         return {
           stop: job.stop,
-          promise: job.promise.then(
-            (r) => ({ result: r, computeMs: now() - start }),
-            (e: unknown) => {
-              throw mapTranscribeCppError(e);
-            },
-          ),
+          promise: job.promise.then((r) => ({ result: r, computeMs: now() - start, pieces: 1 }), mapped),
         };
       },
       release: (loaded) => call.release(loaded),
@@ -229,6 +300,7 @@ export async function runTranscribeCpp(
     computeMs,
     segments: lines.length > 0 ? lines : wholeMemoSegment(transcript, durationSeconds),
     partial: result.partial !== null,
+    ...(pieces > 1 ? { pieces } : {}),
     libraryVariant,
     // The production string only when the loaded library says it is the pinned, hooked build
     // (review finding 6); an override build is labelled so its rows can never count.

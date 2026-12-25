@@ -75,7 +75,8 @@ pub fn list_slots(app: AppHandle) -> Result<Vec<SlotInfo>, String> {
     // sixth slot added to the enum is invisible here until someone adds it — the
     // cost of that is a slot with no Settings row and therefore no way to download
     // it, which is why `v0_28_every_slot_round_trips_through_its_dir_name` asserts
-    // over the same set.
+    // over the same set. v0.40: `Slot::HindiSpeech` is left out on purpose: it follows
+    // from the user's languages, and is shown with them (`speech_models_status`).
     for slot in [
         Slot::Text,
         Slot::Generative,
@@ -100,6 +101,54 @@ pub fn list_slots(app: AppHandle) -> Result<Vec<SlotInfo>, String> {
         });
     }
     Ok(out)
+}
+
+/// v0.40: the languages the user speaks and the speech models that go with them, for Settings.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechModelsStatus {
+    /// `speech_models::spoken`: the user's answer, or what the Vault's memos say until there is one.
+    pub languages: Vec<&'static str>,
+    /// The languages that have a model of their own on this machine. Whisper writes every other.
+    pub models: Vec<LanguageModelInfo>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageModelInfo {
+    pub language: &'static str,
+    pub name: &'static str,
+    /// The language is one of the user's, so setup lists the model.
+    pub needed: bool,
+    /// The model's slot, for the download, stop and delete commands.
+    pub slot: &'static str,
+    pub model: SlotModelInfo,
+}
+
+#[tauri::command]
+pub fn speech_models_status(app: AppHandle) -> SpeechModelsStatus {
+    use crate::ai::speech_models::{runs_here, spoken, SPECIALISTS};
+    let languages = spoken(&app);
+    let models = SPECIALISTS
+        .iter()
+        .filter(|s| runs_here(&app, s.slot))
+        .filter_map(|s| {
+            let m = slots::models_for(s.slot).first()?;
+            Some(LanguageModelInfo {
+                language: s.language,
+                name: s.name,
+                needed: languages.contains(&s.language),
+                slot: s.slot.dir_name(),
+                model: SlotModelInfo {
+                    id: m.id.to_string(),
+                    label: m.label.to_string(),
+                    size_mb: m.size_mb,
+                    installed: crate::ai::installed_model(&app, s.slot).is_some(),
+                },
+            })
+        })
+        .collect();
+    SpeechModelsStatus { languages, models }
 }
 
 /// v0.10 D6b: queue inspector — counts by job type/status, for the Settings screen.

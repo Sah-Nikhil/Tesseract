@@ -1,5 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { View as NativeView } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { partialAcceptHint, type ObjectType, type TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable, useCSSVariable } from '@/tw';
@@ -15,11 +17,12 @@ import {
   isIncompleteTranscriptMark,
   isWrongScriptMark,
   memoBubbleView,
+  streamPreview,
   WAITING_FOR_DESKTOP_LABEL,
   type MemoStatus,
 } from '@/lib/memo-bubble';
 import { cn } from '@/lib/cn';
-import { TYPE_META } from '@/lib/object-display';
+import { openRouteFor, TYPE_META } from '@/lib/object-display';
 import { usePartialAcceptAfter } from '@/lib/partial-accept-store';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
 import { Attachment } from '@/components/ui/attachment';
@@ -49,6 +52,16 @@ function bubbleText(object: TesseractObject): string {
   if (object.title) return object.title;
   const flat = flattenTiptap(object.content);
   return flat || '(empty)';
+}
+
+/** v0.40 (the user's request of 2026-12-23): a name takes one line, and a long one is shortened in
+ *  the middle, so its end stays readable, like a folder's name on its own screen. */
+function BubbleTitle({ children, className }: { children: string; className?: string }) {
+  return (
+    <Text className={cn('text-foreground', className)} numberOfLines={1} ellipsizeMode="middle">
+      {children}
+    </Text>
+  );
 }
 
 /** A note bubble otherwise looks identical to a plain chat message (default case just
@@ -103,6 +116,47 @@ function IncompleteActions({
       </View>
       {hint ? <Text className="text-muted-foreground text-xs mt-0.5">{hint}</Text> : null}
     </View>
+  );
+}
+
+/**
+ * v0.40: the first lines of a memo's transcript or of a note with no title. "Read more", or a double
+ * tap on the words, opens its own screen, which has all of them.
+ */
+function TextPreview({
+  full,
+  className,
+  readMoreLabel,
+  onOpen,
+}: {
+  full: string;
+  className: string;
+  readMoreLabel: string;
+  onOpen: () => void;
+}) {
+  const { text, cut } = streamPreview(full);
+  const doubleTap = Gesture.Tap().numberOfTaps(2).runOnJS(true).onEnd((_e, success) => {
+    if (success) onOpen();
+  });
+  return (
+    <>
+      <GestureDetector gesture={doubleTap}>
+        <NativeView collapsable={false}>
+          <Text className={className}>{text}</Text>
+        </NativeView>
+      </GestureDetector>
+      {cut ? (
+        <Pressable
+          onPress={onOpen}
+          hitSlop={hitSlopFor(20)}
+          accessibilityRole="button"
+          accessibilityLabel={readMoreLabel}
+          className="mt-0.5 self-start"
+        >
+          <Text className="text-accent-text text-xs font-medium">Read more</Text>
+        </Pressable>
+      ) : null}
+    </>
   );
 }
 
@@ -273,25 +327,23 @@ function VoiceMemoBubble({
       )}
       {/* v0.31.11 (ADR-0050): a memo captured in `desktop` mode says who it is waiting
           on. It has no stage, so there is no status line and nothing to tap. */}
-      {view.body !== 'hidden' && (
+      {view.body === 'transcript' ? (
         // A transcript is for reading, so it's a step stronger than the status lines.
-        <Text
-          className={cn(
-            'mt-1',
-            view.body === 'transcript'
-              ? 'text-[13px] leading-[18px] text-secondary-foreground'
-              : 'text-xs text-muted-foreground',
-          )}
-        >
-          {view.body === 'transcript'
-            ? transcript
-            : view.body === 'waitingForDesktop'
-              ? WAITING_FOR_DESKTOP_LABEL
-              : view.body === 'desktopFailed'
-                ? desktopFailureText(object.desktopTranscribeError ?? '')
-                : 'No transcript'}
+        <TextPreview
+          full={transcript}
+          className="mt-1 text-[13px] leading-[18px] text-secondary-foreground"
+          readMoreLabel="Read more. Opens the memo."
+          onOpen={() => router.push(openRouteFor('voice_memo', object.id))}
+        />
+      ) : view.body !== 'hidden' ? (
+        <Text className="mt-1 text-xs text-muted-foreground">
+          {view.body === 'waitingForDesktop'
+            ? WAITING_FOR_DESKTOP_LABEL
+            : view.body === 'desktopFailed'
+              ? desktopFailureText(object.desktopTranscribeError ?? '')
+              : 'No transcript'}
         </Text>
-      )}
+      ) : null}
       {/* v0.37.2: the desktop gave up on this memo. Nothing on the phone can ask it to run the
           memo again, so the hint says where on the desktop to do it; no tap here. */}
       {view.body === 'desktopFailed' && (
@@ -380,7 +432,16 @@ function CaptureBody({
       return (
         <BubbleContent>
           <NoteLabel />
-          <Text className="text-foreground">{bubbleText(object)}</Text>
+          {object.title ? (
+            <BubbleTitle>{object.title}</BubbleTitle>
+          ) : (
+            <TextPreview
+              full={bubbleText(object)}
+              className="text-foreground"
+              readMoreLabel="Read more. Opens the note."
+              onOpen={() => router.push(openRouteFor('note', object.id))}
+            />
+          )}
         </BubbleContent>
       );
     case 'bookmark':
@@ -392,7 +453,7 @@ function CaptureBody({
       const comment = object.extBookmark?.comment ?? null;
       return (
         <BubbleContent>
-          <Text className="text-foreground font-medium">{heading}</Text>
+          <BubbleTitle className="font-medium">{heading ?? ''}</BubbleTitle>
           {heading !== object.content && object.content && (
             <Text className="text-muted-foreground text-xs mt-1" numberOfLines={1}>
               {object.content}
@@ -411,7 +472,7 @@ function CaptureBody({
       return (
         <BubbleContent>
           <TypeLabel type={object.type} />
-          <Text className="text-foreground">{bubbleText(object)}</Text>
+          <BubbleTitle>{bubbleText(object)}</BubbleTitle>
         </BubbleContent>
       );
     default:

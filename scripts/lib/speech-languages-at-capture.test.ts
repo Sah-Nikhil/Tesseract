@@ -77,7 +77,7 @@ describe("v0_37 the desktop finalises a memo in its speech languages", () => {
   test("v0_37 the transcript and the timing pass both send the memo's language", () => {
     // v0.37.1 (F2): the memo's known languages, from which `Transcriber::memo_language` picks.
     expect(has(jobsRs, "memo_languages(conn, obj_id)?")).toBe(true);
-    expect(has(transcribeRs, "let transcript = match self.transcribe(pcm, &language).await {")).toBe(true);
+    expect(has(transcribeRs, "= match self.transcribe_by(pcm, &language).await {")).toBe(true);
     expect(has(timingsRs, "t.transcribe_timed(&pcm, &language).await?")).toBe(true);
     expect(has(transcribeRs, 'fields.push(("language", language.to_string()));')).toBe(true);
   });
@@ -115,7 +115,7 @@ describe("v0_37_1 a memo with several languages is decoded in one of them", () =
     // check is recorded, or a Hindi memo heard as English is silently an English paraphrase again.
     expect(has(transcribeRs, "settle_language(&body, allowed, picked, |language| self.infer(pcm, heard_fields(language))).await")).toBe(true);
     expect(has(jobsRs, 'record_check(app, "language", LANGUAGE_CHECKS_FILE, &language_check_line(obj_id, &languages, check, now_ms()));')).toBe(true);
-    expect(has(jobsRs, "let transcript = decode.settled?.0;")).toBe(true);
+    expect(has(jobsRs, "let (transcript, language) = decode.settled?;")).toBe(true);
     expect(has(timingsRs, "t.timing_language(&pcm, &languages,")).toBe(true);
     // Neither sends the memo's bare decode rule ('auto' for several) any more.
     expect(has(jobsRs, "t.transcribe(&pcm, &language)")).toBe(false);
@@ -137,8 +137,11 @@ describe("v0_37_1 a memo with several languages is decoded in one of them", () =
 
   test("v0_37_1 the desktop checks the transcript's script and fails a wrong one at once", () => {
     expect(
-      has(transcribeRs, "crate::ai::scripts::settle_script_checked(allowed, &language, transcript, None, |again| self.transcribe(pcm, again)).await"),
+      has(transcribeRs, "crate::ai::scripts::settle_script_checked(&judged, &language, transcript, None, |again| self.transcribe(pcm, again)).await"),
     ).toBe(true);
+    // v0.40: `judged` is the memo's own languages, plus English only when the Hindi engine wrote it.
+    expect(has(transcribeRs, "let judged = scripts_judged(allowed, lines.is_some());")).toBe(true);
+    expect(has(transcribeRs, 'if by_hindi_engine && !judged.contains(&"en") {')).toBe(true);
     expect(has(jobsRs, "crate::ai::scripts::is_wrong_script_message(e)")).toBe(true);
   });
 });

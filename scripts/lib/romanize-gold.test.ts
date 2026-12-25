@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import gold from '../../packages/shared/romanize/gold.json';
 import { romanizeHindi } from '../../packages/shared/src/hindi-script';
-import { goldOutputsHash, MEMO_PARITY_PATH, memoParityJson, PARITY_PATH, parityJson, ROMANIZER_GOLD_HASH } from '../romanize-parity';
+import { CLEANUP_PARITY_PATH, cleanupParityJson, goldOutputsHash, MEMO_PARITY_PATH, memoParityJson, PARITY_PATH, parityJson, ROMANIZER_GOLD_HASH } from '../romanize-parity';
 import { ROMANIZER_REVISION } from '../../packages/shared/src/hindi-script';
 import {
   type GoldRow,
@@ -57,6 +57,10 @@ describe('v0_37_1 the romanizer on the gold set', () => {
 
   test('v0_37_1 romanize-memo-parity.json is what the TypeScript memo rules write (round 3; the Rust test reads it)', () => {
     expect(readFileSync(MEMO_PARITY_PATH, 'utf8').replace(/\r\n/g, '\n')).toBe(memoParityJson());
+  });
+
+  test('v0_40 cleanup-parity.json is what the TypeScript clean-up writes (the Rust test reads it)', () => {
+    expect(readFileSync(CLEANUP_PARITY_PATH, 'utf8').replace(/\r\n/g, '\n')).toBe(cleanupParityJson());
   });
 
   test('v0_37_1 romanize-parity.json is what the TypeScript romanizer writes (the Rust test reads it)', () => {

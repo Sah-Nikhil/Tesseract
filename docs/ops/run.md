@@ -31,6 +31,21 @@ the `CMAKE` user variable at it, once:
 An already-open terminal (or agent shell) doesn't see it; set `$env:CMAKE` to the same path in
 that session instead. GitHub's Windows and macOS runners have CMake on `PATH` already.
 
+**The Hindi speech engine (v0.40).** `bun run dev` works without it, and Whisper then writes Hindi
+memos. To have it in a dev or test build, compile it once, from the repo root:
+
+```powershell
+bun scripts/build-speech-server.ts          # both exes, about four minutes
+bun scripts/build-speech-server.ts avx2     # only the one a processor with AVX2 uses
+```
+
+It needs the CMake above, Visual Studio's C++ tools and the network. The exes land in
+`apps/desktop/src-tauri/resources/bin/`; run it again after changing
+`apps/desktop/native/speech-server`. The sources are unpacked in the temp folder and deleted
+afterwards. While working on the engine, set `SPEECH_SERVER_BUILD_DIR` to a short folder **outside
+the repository** to keep them, which makes a rebuild take seconds. Close the app first if it is using
+the engine: Windows won't replace a running exe.
+
 Mobile-only, in addition to the above:
 
 | Tool | Check it's there | If missing |

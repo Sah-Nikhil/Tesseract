@@ -131,6 +131,11 @@ with no BSD-3 notice and the licence view shows an error. `bun run notices` writ
 on their own, e.g. to look at them or to try the view in `bun run dev`. The build also needs
 CMake for libopus (`docs/ops/run.md` § 0).
 
+**The Hindi speech engine (v0.40).** `release:desktop` first compiles two programs into
+`apps/desktop/src-tauri/resources/bin/` (`scripts/build-speech-server.ts`, about four minutes more)
+and stops if either fails its checks (`release-flow.md`). A `tauri build` by hand with the bundle
+config stops with "resources/bin/ has no speech-server-…" until that script has run.
+
 The env vars only exist in that shell — close it and they're gone, which is the point.
 *Since v0.28.3 they are optional:* `loadSigningEnv` reads them first (CI's source, which a
 local file never overrides) and otherwise dot-sources `scripts/release.secrets.ps1` through
