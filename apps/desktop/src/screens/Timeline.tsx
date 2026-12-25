@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { objectTypeLabel } from "../lib/objectTypeLabel";
-import { forThePage, glide, lessMotion, SCROLL_KEYS, slideIn } from "../lib/glide";
+import { BOUNCE_PX, forThePage, glide, lessMotion, SCROLL_KEYS, slideIn } from "../lib/glide";
 import { previewFor } from "../lib/timelineRow";
 import {
   countEntries,
@@ -339,11 +339,11 @@ export default function Timeline({
       const settle = letHeadingsTravel(target);
       const place = () => {
         const to = placeOf(target) ?? page.scrollTop;
-        makeRoom(to, tailRef.current!.offsetHeight);
+        makeRoom(to + BOUNCE_PX, tailRef.current!.offsetHeight);
         return to;
       };
       let ended = false;
-      const stop = glide(page, place, () => {
+      const stop = glide(page, rowsRef.current!, place, () => {
         ended = true;
         settle();
         arrived();

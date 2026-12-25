@@ -504,25 +504,23 @@ export default function Notes({
           <>
             <header
               style={{
-                display: "flex",
-                justifyContent: "space-between",
+                display: "grid",
+                // Back in the corner, and the dates over the text, or beside Back without the room.
+                gridTemplateColumns: "minmax(max-content, calc((100% - 660px) / 2)) 1fr auto",
                 alignItems: "center",
                 height: "3rem",
                 flexShrink: 0,
-                padding: "0 0.75rem 0 max(1.5rem, calc((100% - 660px) / 2))",
                 borderBottom: "1px solid var(--border)",
                 fontSize: "var(--text-sm)",
                 color: "var(--muted-foreground)",
               }}
             >
-              <span style={{ display: "flex", alignItems: "center", gap: "0.625rem", minWidth: 0 }}>
-                {backButton}
-                <span>
-                  Created {fmtDate(selected.createdAt)} · Modified{" "}
-                  {fmtDate(selected.modifiedAt)}
-                </span>
+              <span style={{ padding: backButton ? "0 0.625rem 0 0.75rem" : "0 0 0 1.5rem" }}>{backButton}</span>
+              <span style={{ minWidth: 0 }}>
+                Created {fmtDate(selected.createdAt)} · Modified{" "}
+                {fmtDate(selected.modifiedAt)}
               </span>
-              <span style={{ display: "flex", gap: "0.25rem", flexShrink: 0 }}>
+              <span style={{ display: "flex", gap: "0.25rem", paddingRight: "0.75rem" }}>
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -600,7 +598,7 @@ export default function Notes({
           </>
         ) : (
           <>
-            {backButton && <div style={{ padding: "0.5rem 1rem" }}>{backButton}</div>}
+            {backButton && <div style={{ padding: "0.5rem 0.75rem" }}>{backButton}</div>}
             <div style={{ margin: "auto", color: "var(--muted-foreground)" }}>
               Select or create a note.
             </div>

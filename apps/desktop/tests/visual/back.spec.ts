@@ -21,6 +21,23 @@ test("v0_31_16 a note opened from a Custom Canvas goes Back to that canvas", asy
   await expect(back).toBeVisible();
   await page.screenshot({ path: "../../screenshots/desktop/notes-back-from-canvas.png" });
 
+  // v0.40.4: Back is in the corner of the pane, as far in as the buttons on the right.
+  const header = page.locator("main header").filter({ has: back });
+  const edges = async () => {
+    const [h, b, t] = [(await header.boundingBox())!, (await back.boundingBox())!, (await header.getByTitle("Move to Trash").boundingBox())!];
+    return [b.x - h.x, h.x + h.width - (t.x + t.width)];
+  };
+  expect(await edges()).toEqual([12, 12]);
+  // The dates stand over the text with the room for it, and beside Back without.
+  const dates = header.getByText(/^Created/);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const text = (await page.locator(".tiptap, .ProseMirror").first().boundingBox())!;
+  expect(Math.abs((await dates.boundingBox())!.x - text.x)).toBeLessThan(8);
+  await page.setViewportSize({ width: 1000, height: 700 });
+  const b = (await back.boundingBox())!;
+  expect((await dates.boundingBox())!.x).toBeCloseTo(b.x + b.width + 10, 0);
+  expect(await edges()).toEqual([12, 12]);
+
   await back.click();
   await expect(page.locator(".board-card").filter({ hasText: "They never named a folder" }).first()).toBeVisible();
   await expect(page.getByPlaceholder("Search notes", { exact: false })).toHaveCount(0);

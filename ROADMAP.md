@@ -6830,8 +6830,8 @@ What the user found while trying the v0.40 test build. No plan file: each item i
 - [x] **Sync's icon is Orbit**, as decided for the Graph (v0.42).
 - [x] **Timeline**: a preview line, pictures and folder on each row, a heading per day with its true count that stays at the top, and a
       calendar of dots for every day since the first item, with a break between years (`timeline_entries`,
-      `components/TimelineCalendar.tsx`). After the user's first try: a jump scrolls there instead of teleporting (`lib/glide.ts`), the
-      calendar no longer springs back, a day's hover card looks like a folder's, opening a row rings its day, and Back returns to
+      `components/TimelineCalendar.tsx`). After the user's first try: a jump scrolls there instead of teleporting (`lib/glide.ts`) and
+      settles with a slight bounce, the calendar no longer springs back, a day's hover card looks like a folder's, opening a row rings its day, and Back returns to
       the same rows.
 - [x] **PDFs and videos open** from the Inbox, Canvases and the Timeline (Search and Folders show them in the Inspector): the opener plugin's permission named no path, so it refused every file and
       nothing said so (`open_attachment`: documents and media inside the Vault only).
@@ -6839,5 +6839,6 @@ What the user found while trying the v0.40 test build. No plan file: each item i
       words (`components/insights/`). The earlier feed of cards, and a first try with rows and counts, read like chores to the user.
 - [x] **Failures by reason**, in plain words, with the original text one click away (`lib/failureReasons.ts`), behind "7 didn't finish"
       on Insights. The Inbox's failed pill opens it directly.
+- [x] **Back on a note** is in the corner of the pane. It was indented with the text, which left a gap beside it in a wide window.
 - [x] **Toggles** have a little depth. **A date range** in Search and the Timeline includes its last day.
 - [ ] Work `user_test.md` § v0.40.4: seen in the browser mock only.

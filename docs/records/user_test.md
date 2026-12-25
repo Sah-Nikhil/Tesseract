@@ -5088,6 +5088,8 @@ Seen in the browser mock with invented data only, until a row is ticked here.
 - [ ] Click a day far back, then a month's name, then today: the list visibly scrolls there, down and up, and stops with that day's
   heading at the very top (today: the top of the page). Turn the wheel on the way, over the list or the calendar: it stops at once and
   obeys you.
+- [ ] A jump goes a touch too far and settles back, softly. Today is at the very top, so a jump there just stops.
+- [ ] Open a note from the Timeline: Back is in the corner of the pane, in a wide window and a narrow one.
 - [ ] Scroll slowly through the Timeline: the date you are reading stays at the top, and rows go under it cleanly.
 - [ ] Where the year changes the calendar has a gap with the year in it. Point at December and January: a straight line each.
 - [ ] Scroll down in the calendar, move the mouse out, wait ten seconds, come back: it is where you left it.
