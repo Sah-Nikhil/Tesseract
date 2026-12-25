@@ -5126,6 +5126,7 @@ a line says otherwise; a tick means seen on that Mac. Plan: `docs/plans/macos-po
 - [ ] A drawing made with a real mouse or the trackpad: the strokes follow the pointer, and the thumbnail is right.
 - [x] A new canvas.
 - [ ] Trackpad: two fingers move the Inbox and a canvas in any direction, a pinch or ⌘ + scroll zooms, and neither moves the page. (Built 2026-12-26: before, two fingers zoomed. Windows keeps its wheel zoom.)
+- [ ] The lock at the bottom left of the Inbox and of a canvas: locked, dragging a card or a box moves the view and nothing else; it is still locked after opening the app again; unlocked, both drag as before. (Built 2026-12-26, every platform.)
 - [x] Quick search (⌘K) and the Search screen, by keyword; no model was installed yet.
 - [x] An `.m4a` and a WhatsApp-style `.ogg` (Opus) load and play. (Muted, through an audio element in the app's window.)
 - [ ] The same two from a voice memo's own player, with sound.

@@ -251,3 +251,42 @@ test("the rail reaches every surface", async ({ page }) => {
   }
   expect(await unhandledCommands(page)).toEqual([]);
 });
+
+test("macOS port the lock keeps cards and boxes in place, and a drag moves the view instead", async ({ page }) => {
+  await open(page);
+  await settled(page);
+  const lock = page.getByRole("button", { name: "Lock cards and boxes in place" });
+  // Where the first card, or box, is on the canvas itself, whatever the view.
+  const place = (selector: string) =>
+    page.locator(selector).first().evaluate((el: HTMLElement) => `${el.style.left} ${el.style.top}`);
+  const drag = async (selector: string) => {
+    const b = (await page.locator(selector).first().boundingBox())!;
+    const from = selector === ".board-box" ? { x: b.x + b.width - 6, y: b.y + 60 } : { x: b.x + 20, y: b.y + 12 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 40, from.y + 30, { steps: 4 });
+    await page.mouse.up();
+    return { was: b, now: (await page.locator(selector).first().boundingBox())! };
+  };
+
+  await lock.click();
+  await expect(lock).toHaveAttribute("aria-pressed", "true");
+  for (const thing of [".board-card", ".board-box"]) {
+    const before = await place(thing);
+    const { was, now } = await drag(thing);
+    expect(await place(thing)).toBe(before);
+    expect(now.x - was.x).toBeCloseTo(40, 0);
+  }
+
+  // Still locked after the app opens again.
+  await page.reload();
+  await settled(page);
+  await expect(lock).toHaveAttribute("aria-pressed", "true");
+
+  await lock.click();
+  for (const thing of [".board-card", ".board-box"]) {
+    const before = await place(thing);
+    await drag(thing);
+    expect(await place(thing)).not.toBe(before);
+  }
+});

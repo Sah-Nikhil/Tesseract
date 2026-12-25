@@ -104,8 +104,8 @@
 /* v0.30.7: the zoom pill. Bottom-left, because the Inbox's two status pills own the
    bottom-right (`.board-pill-dock`). The same shape as `.board-pill` so the three read
    as one family, but kept here rather than in board.css because every canvas has
-   one. Shown only while part of the canvas is off screen; like the status pills it
-   never animates. */
+   one. Its zoom half shows only while part of the canvas is off screen; the lock stays.
+   Like the status pills it never animates. */
 .canvas-zoom-pill {
   position: absolute;
   left: 14px;
@@ -142,4 +142,24 @@
 .canvas-zoom-pill button:disabled {
   color: var(--muted-foreground);
   cursor: default;
+}
+
+/* The lock at the end of the pill (`lib/canvasLock.ts`), on its own while everything is in view. */
+.canvas-zoom-pill.lock-only {
+  padding-left: 0.25rem;
+}
+.canvas-zoom-pill .canvas-lock {
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  min-height: 26px;
+}
+.canvas-zoom-pill .canvas-lock[aria-pressed="true"] {
+  background: var(--secondary);
+  color: var(--accent-text);
+}
+/* Locked: a drag moves the view, so nothing on the canvas offers to be picked up. */
+.board-locked .board-box,
+.board-locked .board-card {
+  cursor: inherit;
 }

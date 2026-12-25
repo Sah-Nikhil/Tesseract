@@ -19,6 +19,7 @@ import {
   type Rect,
   type View,
 } from "../lib/canvasView";
+import { useCanvasLock } from "../lib/canvasLock";
 import { isMacOS } from "../lib/platform";
 import CanvasZoomPill, { type ZoomInfo } from "./CanvasZoomPill";
 import { useNarrow } from "../lib/useNarrow";
@@ -146,7 +147,7 @@ export interface CanvasSurfaceProps {
  *  status pills need the last one beside the zoom pill. */
 const TOOLBAR_LABEL_MIN = 752;
 const TOOLBAR_WORDS_MIN = 704;
-const PILL_WORDS_MIN = 576;
+const PILL_WORDS_MIN = 610;
 
 const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(function CanvasSurface(
   {
@@ -629,6 +630,8 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     };
   }, [applyTransform, cardWidth]);
 
+  const locked = useCanvasLock();
+
   const startPan = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     dragRef.current = {
@@ -642,6 +645,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
   };
 
   const startCardDrag = (e: React.PointerEvent, c: SurfaceCard) => {
+    if (locked) return; // reaches the surface, which pans
     e.stopPropagation();
     if (e.button !== 0) return;
     const start = positions.get(c.id) ?? { x: c.x, y: c.y };
@@ -660,6 +664,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
   };
 
   const startBoxDrag = (e: React.PointerEvent, id: string) => {
+    if (locked) return;
     e.stopPropagation();
     if (e.button !== 0) return;
     const b = boxPos.get(id);
@@ -685,7 +690,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
   return (
     <div
       ref={containerRef}
-      className={"board" + (panning ? " panning" : "") + (toolbarSnug ? " board-snug" : "") + (toolbarNarrow ? " board-narrow" : "") + (pillsNarrow ? " board-pills-narrow" : "")}
+      className={"board" + (panning ? " panning" : "") + (locked ? " board-locked" : "") + (toolbarSnug ? " board-snug" : "") + (toolbarNarrow ? " board-narrow" : "") + (pillsNarrow ? " board-pills-narrow" : "")}
       style={{ flex: 1, minWidth: 0 }}
       onPointerDown={startPan}
       onContextMenu={onSurfaceContextMenu}
@@ -748,6 +753,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
       </div>
 
       <CanvasZoomPill
+        empty={cards.length === 0 && (boxes?.length ?? 0) === 0}
         subscribe={subscribeZoom}
         getInfo={getZoomInfo}
         onFitAll={fitAll}
