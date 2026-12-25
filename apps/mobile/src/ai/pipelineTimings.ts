@@ -40,6 +40,9 @@ export type TranscribeDetail = {
   /** v0.37: the engine stopped early (transcribe.cpp `partial`): its time is not a full decode
    *  of the memo, so the speed learning skips it. */
   partial?: boolean
+  /** v0.40: a memo over 30 s, decoded in this many pieces on one loaded model. `computeMs`
+   *  is the sum of the decodes, so the row is an ordinary one for the speed learning. */
+  pieces?: number
   /** v0.37: transcribe.cpp rejected the language hint and ran again without it, so the compute
    *  time covers two passes. Recorded so a speed figure can be filtered; not skipped today. */
   languageIgnored?: boolean
@@ -159,10 +162,11 @@ export function formatTimingLine(t: PipelineTiming): string {
       ? ` · ENGINE ERROR in ${t.detail.fellBackFrom}, fell back${t.detail.engineError ? `: ${t.detail.engineError}` : ''}`
       : ''
     const partial = t.detail.partial ? ' · stopped early' : ''
+    const pieces = t.detail.pieces ? ` · ${t.detail.pieces} pieces` : ''
     // v0.37.1: a second pass in the memo's language (two passes in these times).
     const again = t.detail.redecodedIn ? ` · decoded again in ${t.detail.redecodedIn}` : ''
     const ignored = t.detail.languageIgnored ? ' · language hint rejected' : ''
-    return `${head} · ${Math.round(t.detail.audioSeconds)}s audio${rt} · ${t.detail.transcriptChars} chars${window}${dropped}${model}${partial}${again}${ignored}${fellBack}`
+    return `${head} · ${Math.round(t.detail.audioSeconds)}s audio${rt} · ${t.detail.transcriptChars} chars${window}${pieces}${dropped}${model}${partial}${again}${ignored}${fellBack}`
   }
   const d = t.detail
   const flags = [

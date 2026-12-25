@@ -153,6 +153,7 @@ export function AiSetupOffer({ onOpenSettings }: { onOpenSettings: () => void })
       return;
     }
     void qc.invalidateQueries({ queryKey: ["slots"] });
+    void qc.invalidateQueries({ queryKey: ["speechModels"] });
     void qc.invalidateQueries({ queryKey: ["modelStatus"] });
   }, [status, qc, onOpenSettings]);
 

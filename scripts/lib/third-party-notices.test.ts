@@ -11,12 +11,17 @@ import {
   BUNDLED_DATA,
   BUNDLED_FONTS,
   BUNDLED_SOURCES,
+  ENGINE_PARTS,
   PREBUILT_LIBRARIES,
   UPSTREAM_LICENCES,
   bundledData,
   bundledFonts,
   bundledJs,
   bundledSources,
+  engineComponents,
+  engineFor,
+  modelNotices,
+  stalePinnedTexts,
   unexpectedBinaries,
   unlistedFonts,
   canonicalTexts,
@@ -30,8 +35,13 @@ import {
   type Component,
   type ShippedCrate,
 } from "./third-party-notices";
+import { ENGINE_EXES } from "./engine-build";
+import { MODEL_NOTICES, SRAVAANI_15_NOTICE } from "../../packages/shared/src/model-notices";
+import { WORD_LIST_NOTICES } from "../../packages/shared/src/word-list-notices";
 
 const ROOT = resolve(import.meta.dir, "../..");
+const WINDOWS = "x86_64-pc-windows-msvc";
+const MAC = "aarch64-apple-darwin";
 
 let dir: string;
 beforeEach(() => {
@@ -189,7 +199,6 @@ function ortCrate(features: string[], distLines: string[]): ShippedCrate {
 }
 
 const WIN = "x86_64-pc-windows-msvc";
-const MAC = "aarch64-apple-darwin";
 const DIST = [
   `none\t${WIN}\thttps://cdn.pyke.io/0/pyke:ort-rs/ms@1.24.2/${WIN}.tar.lzma2\tabc`,
   `cu12\t${WIN}\thttps://cdn.pyke.io/0/pyke:ort-rs/ms@1.24.2/${WIN}+cu12.tar.lzma2\tdef`,
@@ -414,8 +423,43 @@ describe("the repo's wiring", () => {
     expect(words).toContain("SCOWL 2020.12.07");
   });
 
-  test("v0_36_1 resources/bin ships nothing but its README", () => {
-    expect(unexpectedBinaries(join(ROOT, "apps/desktop/src-tauri/resources/bin"))).toEqual([]);
+  test("v0_36_1 resources/bin ships nothing but its README and the Hindi engine (v0.40)", () => {
+    expect(unexpectedBinaries(join(ROOT, "apps/desktop/src-tauri/resources/bin"), WINDOWS)).toEqual([]);
+  });
+
+  test("v0_40 everything in the Hindi engine has the pinned licence text of the version it is built from", () => {
+    const parts = engineComponents(ROOT, join(ROOT, "scripts/licences/upstream"));
+    expect(parts.length).toBe(ENGINE_PARTS.length);
+    const text = (name: string) => parts.find((p) => p.name.startsWith(name))!.files[0]!.text;
+    expect(text("transcribe.cpp")).toContain("The transcribe.cpp authors");
+    expect(text("ggml")).toContain("The ggml authors");
+    expect(text("miniz")).toContain("Rich Geldreich");
+    expect(text("Silero VAD")).toContain("Silero Team");
+    expect(text("llamafile")).toContain("Copyright 2024 Mozilla Foundation");
+    expect(text("YaRN")).toContain("Jeffrey Quesnelle");
+    expect(text("cpp-httplib")).toContain("yhirose");
+    for (const p of parts) expect(p.files[0]!.text).toContain("Permission is hereby granted, free of charge");
+  });
+
+  test("v0_40 the generator lists the engine and refuses a Windows installer without it", () => {
+    const generator = readFileSync(join(ROOT, "scripts/third-party-notices.ts"), "utf8");
+    expect(generator).toContain("...engineFor(TARGET, ROOT");
+    expect(generator).toMatch(/BUNDLING && TARGET\.includes\("-windows-"\) \? missingEngineExes\(bin\) : \[\]/);
+    expect(generator).toMatch(/if \(missing\.length > 0\) \{\s*throw new Error/);
+    expect(engineFor(WINDOWS, ROOT, join(ROOT, "scripts/licences/upstream")).length).toBe(ENGINE_PARTS.length);
+    expect(engineFor(MAC, ROOT, join(ROOT, "scripts/licences/upstream"))).toEqual([]);
+  });
+
+  test("v0_40 the downloaded speech models are listed with licence, credit and citation", () => {
+    const generator = readFileSync(join(ROOT, "scripts/third-party-notices.ts"), "utf8");
+    expect(generator).toContain("...modelNotices(MODEL_NOTICES.filter((n) => !WORD_LIST_NOTICES.includes(n)))");
+    const models = modelNotices(MODEL_NOTICES.filter((n) => !WORD_LIST_NOTICES.includes(n)));
+    expect(models.map((m) => `${m.name} ${m.version} ${m.licence}`)).toContain("SraVaani 1.5 MIT");
+    const files = models.find((m) => m.version === "1.5")!.files.map((f) => f.text);
+    expect(files[0]).toBe(SRAVAANI_15_NOTICE.licenceText);
+    expect(files[1]).toContain(SRAVAANI_15_NOTICE.credit);
+    expect(files[1]).toContain(SRAVAANI_15_NOTICE.citation!);
+    expect(() => modelNotices([{ ...SRAVAANI_15_NOTICE, licenceName: "Some licence" }])).toThrow("no SPDX id");
   });
 });
 
@@ -444,11 +488,33 @@ describe("fonts and bundled binaries", () => {
     ]);
   });
 
-  test("v0_36_1 anything but the README in resources/bin is reported", () => {
+  test("v0_36_1 anything unlisted in resources/bin is reported", () => {
     write("bin/README.md", "");
-    expect(unexpectedBinaries(join(dir, "bin"))).toEqual([]);
+    expect(unexpectedBinaries(join(dir, "bin"), WINDOWS)).toEqual([]);
     write("bin/llama-server.exe", "");
     write("bin/ggml.dll", "");
-    expect(unexpectedBinaries(join(dir, "bin"))).toEqual(["ggml.dll", "llama-server.exe"]);
+    expect(unexpectedBinaries(join(dir, "bin"), WINDOWS)).toEqual(["ggml.dll", "llama-server.exe"]);
+  });
+
+  test("v0_40 the Hindi engine belongs in the Windows installer and nowhere else", () => {
+    for (const exe of ENGINE_EXES) write(`bin/${exe}`, "");
+    expect(unexpectedBinaries(join(dir, "bin"), WINDOWS)).toEqual([]);
+    expect(unexpectedBinaries(join(dir, "bin"), MAC)).toEqual([...ENGINE_EXES].sort());
+  });
+
+  test("v0_40 an engine built from a version with no pinned licence text fails the generator", () => {
+    expect(() => engineComponents(ROOT, join(dir, "empty"))).toThrow("no pinned transcribe.cpp-");
+  });
+
+  test("v0_40 a pinned text that is not the compiled source's is reported", () => {
+    for (const part of ENGINE_PARTS) {
+      if (!part.source) continue;
+      const pinned = engineComponents(ROOT, join(ROOT, "scripts/licences/upstream"), [part])[0]!.files[0]!.text;
+      const asSource = part.source.endsWith(".cpp") ? `${pinned.replace(/^/gm, "// ")}\n\n#include "sgemm.h"\n` : pinned;
+      write(`src/${part.source}`, asSource.replace(/\n/g, "\r\n"));
+    }
+    expect(stalePinnedTexts(ROOT, join(dir, "src"))).toEqual([]);
+    write("src/ggml/LICENSE", "Another licence");
+    expect(stalePinnedTexts(ROOT, join(dir, "src"))).toEqual([expect.stringMatching(/^transcribe\.cpp-.*-ggml-LICENSE\.txt$/)]);
   });
 });

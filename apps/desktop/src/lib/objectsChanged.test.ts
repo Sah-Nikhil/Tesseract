@@ -19,6 +19,7 @@ const NOT_OBJECT_QUERY_KEYS: Record<string, string> = {
   "learned-spellings": "romanize_overrides (v0.37.1 round 6), no Object; a phone change emits settings-changed, which re-reads every query",
   modelStatus: "AI model files",
   slots: "AI model servers",
+  speechModels: "the user's languages and their speech models (v0.40); a new memo only matters to it while the languages were never chosen",
   insightsCount: "a count for the rail badge (refreshed by objects-changed and insights-changed too)",
   failedJobsCount: "the job queue",
   failedJobs: "the job queue",

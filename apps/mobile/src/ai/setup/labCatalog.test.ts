@@ -1,4 +1,4 @@
-import { NEMOTRON_35_STREAMING_Q8_0_TC, PARAKEET_TDT_V3_Q8_0_WRN, SPEECH_CANDIDATES, SRAVAANI_10_Q8_0_TC } from '@tesseract/shared';
+import { NEMOTRON_35_STREAMING_Q8_0_TC, PARAKEET_TDT_V3_Q8_0_WRN, SPEECH_CANDIDATES, SRAVAANI_10_Q8_0_TC, SRAVAANI_15_Q8_0_TC } from '@tesseract/shared';
 
 import {
   isTooSlow,
@@ -179,6 +179,7 @@ describe('v0_37 shipping candidates copied from lab rows', () => {
       [PARAKEET_TDT_V3_Q8_0_WRN, 'wrn:parakeet-tdt-0.6b-v3-q8_0', 'whisper.rn/parakeet'],
       [NEMOTRON_35_STREAMING_Q8_0_TC, 'tc:nemotron-3.5-asr-streaming-0.6b-q8_0', 'transcribe.cpp'],
       [SRAVAANI_10_Q8_0_TC, 'tc:sravaani-1.0-q8_0', 'transcribe.cpp'],
+      [SRAVAANI_15_Q8_0_TC, 'tc:sravaani-1.5-q8_0', 'transcribe.cpp'],
     ] as const;
     for (const [c, labId, engine] of pairs) {
       const e = LAB_CATALOG.find((x) => x.id === labId);
@@ -226,6 +227,7 @@ describe('v0_37 lab language hint (hint=native|none, 2026-12-10)', () => {
     expect(labLanguageHint(nemotron, 'hi')).toBe(NEMOTRON_35_STREAMING_Q8_0_TC.languageHint?.default);
     expect(labLanguageHint(nemotron, 'hi')).toBe('none');
     expect(labLanguageHint(entry('tc:sravaani-1.0-q8_0'), 'hi')).toBe('native');
+    expect(labLanguageHint(entry('tc:sravaani-1.5-q8_0'), 'hi')).toBe('none');
     // A transcribe.cpp model setup does not ship: the translated hint.
     const other = LAB_CATALOG.find((e) => e.engine === 'transcribe.cpp' && e.id.startsWith('tc:whisper-'));
     expect(other && labLanguageHint(other, 'hi')).toBe('native');

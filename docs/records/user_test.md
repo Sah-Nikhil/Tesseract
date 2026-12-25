@@ -5023,3 +5023,35 @@ in the test build's app data folder; a memo Whisper is sure of has none.
 - [ ] The Memo View's line times still work on the re-transcribed Hindi memo (the timing pass uses
   the same language).
   (2026-12-22: the Hindi memo got four timed lines; tapping a line was not tried.)
+
+## v0.40 — Hindi memos by SraVaani, and three levels of clean-up
+
+Any test build made after `bun scripts/build-speech-server.ts` (without the engine files Whisper writes Hindi).
+
+- [ ] First run: after the Vault, one screen asks "Which languages do you speak?" (English ticked, the
+  last one can't be unticked) and for the level of AI (Balanced selected); Back returns to the Vault step;
+  Settings shows the same answers afterwards.
+- [x] An existing Vault with Hindi memos: Settings → AI models has Hindi ticked, setup offers "SraVaani 1.5
+  (Hindi transcription)", 540 MB, as the one missing item, and nothing downloads by itself. (2026-12-23)
+- [x] Its Download button fetches the file; the next Hindi memo is written by SraVaani without a restart,
+  and an English one by Whisper. (2026-12-23)
+- [ ] Stop and resume that download; delete the model: Whisper writes Hindi again, and the line under the
+  languages says so.
+- [ ] Untick Hindi: setup no longer lists the model, an installed one can still be deleted.
+- [ ] Settings → "AI level": each level saves, survives a restart, and changes only memos transcribed
+  afterwards. "Transcribe again" at Accurate cleans up an older memo.
+- [x] Quit: no `speech-server` is left running. (2026-12-23, with no memo in progress)
+- [ ] The same Hindi memo at each level: Fast has every word and no added full stops; Balanced adds
+  full stops and capitals; Accurate also drops "umm" and repeats and applies a spoken correction.
+- [ ] "As heard" on the memo shows every word as spoken, "Cleaned up" goes back, and Copy copies what
+  is shown.
+- [ ] Accurate with the AI model missing: the memo has the Balanced text, nothing is said on it, and
+  the log has one `[clean-up] fell back:` line.
+- [ ] Close the app while Accurate is working on a memo: it goes on after the next launch.
+- [ ] Edit a memo while Accurate is working on it: the edit stays.
+- [ ] Numbers, places and months: a memo with dates, a price and a city shows digits, commas between
+  numbers said in a row, and the usual English spelling.
+- [ ] An English memo is still written by Whisper.
+- [ ] A memo of 25 minutes or more finishes, and its line times are right to the end.
+- [ ] An AI folder under a path in Devanagari: an English memo is transcribed. (Whisper's server and model
+  checked there on 2026-12-24, not the whole app.)

@@ -31,23 +31,8 @@ export interface ModelNotice {
   links: readonly { label: string; url: string }[];
 }
 
-export const SRAVAANI_NOTICE: ModelNotice = {
-  candidateIds: ['tc-sravaani-1.0-q8_0'],
-  title: 'SraVaani 1.0',
-  credit:
-    'SraVaani 1.0 was created by ARTPARK and the SPIRE Lab, Indian Institute of Science. ' +
-    'Tesseract downloads an unofficial transcribe.cpp GGUF conversion of it (Q8_0), with the ' +
-    'weights unchanged apart from the format conversion and quantization.',
-  licenceName: 'MIT License',
-  licenceText: `SraVaani 1.0 (https://huggingface.co/ARTPARK-IISc/SraVaani-1.0, revision
-a7254684e699e464fb70d10ad301e28fa0330cad) is released by ARTPARK-IISc under the
-MIT License, as declared on its model card ("license: mit"). The source
-repository ships no LICENSE file and no copyright line of its own; the
-copyright line below names the model's publisher. The GGUF files in this
-repository are a format conversion and quantization of that model and are
-distributed under the same licence.
-
-MIT License
+/** The MIT text both SraVaani releases are under (their model cards say `license: mit`). */
+const ARTPARK_MIT = `MIT License
 
 Copyright (c) 2026 ARTPARK-IISc
 
@@ -67,8 +52,10 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.`,
-  citation: `@misc{pulikodan2026sravaani10scalinginclusive,
+SOFTWARE.`;
+
+/** The citation both model cards ask for; SraVaani 1.5's names the 1.0 paper too. */
+const SRAVAANI_CITATION = `@misc{pulikodan2026sravaani10scalinginclusive,
       title={SraVaani 1.0: Scaling Inclusive Speech Recognition for Indic Languages},
       author={Sujith Pulikodan and Agneedh Basu and Pavan Kumar J and Pranav D Bhat and Suryansh Shukla and Nihar Desai and Prasanta Kumar Ghosh},
       year={2026},
@@ -76,7 +63,26 @@ SOFTWARE.`,
       archivePrefix={arXiv},
       primaryClass={eess.AS},
       url={https://arxiv.org/abs/2608.08235},
-}`,
+}`;
+
+export const SRAVAANI_NOTICE: ModelNotice = {
+  candidateIds: ['tc-sravaani-1.0-q8_0'],
+  title: 'SraVaani 1.0',
+  credit:
+    'SraVaani 1.0 was created by ARTPARK and the SPIRE Lab, Indian Institute of Science. ' +
+    'Tesseract downloads an unofficial transcribe.cpp GGUF conversion of it (Q8_0), with the ' +
+    'weights unchanged apart from the format conversion and quantization.',
+  licenceName: 'MIT License',
+  licenceText: `SraVaani 1.0 (https://huggingface.co/ARTPARK-IISc/SraVaani-1.0, revision
+a7254684e699e464fb70d10ad301e28fa0330cad) is released by ARTPARK-IISc under the
+MIT License, as declared on its model card ("license: mit"). The source
+repository ships no LICENSE file and no copyright line of its own; the
+copyright line below names the model's publisher. The GGUF files in this
+repository are a format conversion and quantization of that model and are
+distributed under the same licence.
+
+${ARTPARK_MIT}`,
+  citation: SRAVAANI_CITATION,
   links: [
     { label: 'Original model', url: 'https://huggingface.co/ARTPARK-IISc/SraVaani-1.0' },
     { label: 'Paper', url: 'https://arxiv.org/abs/2608.08235' },
@@ -84,8 +90,29 @@ SOFTWARE.`,
   ],
 };
 
+/** v0.40: the Hindi speech model (`ai-setup/sravaani-1.5.json`). */
+export const SRAVAANI_15_NOTICE: ModelNotice = {
+  candidateIds: [],
+  title: 'SraVaani 1.5',
+  credit:
+    'SraVaani 1.5 was released by ARTPARK-IISc, a fine-tune of SraVaani 1.0 (ARTPARK and the SPIRE Lab, ' +
+    'Indian Institute of Science). Tesseract downloads an unofficial transcribe.cpp GGUF conversion of ' +
+    'it (Q8_0), with the weights unchanged apart from the format conversion and quantization.',
+  licenceName: 'MIT License',
+  licenceText: `SraVaani 1.5 (https://huggingface.co/ARTPARK-IISc/SraVaani-1.5) is released by
+ARTPARK-IISc under the MIT License, as declared on its model card
+("license: mit"). The copyright line below names the model's publisher.
+
+${ARTPARK_MIT}`,
+  citation: SRAVAANI_CITATION,
+  links: [
+    { label: 'Original model', url: 'https://huggingface.co/ARTPARK-IISc/SraVaani-1.5' },
+    { label: 'Paper', url: 'https://arxiv.org/abs/2608.08235' },
+  ],
+};
+
 /** Every notice the app shows, in display order. */
-export const MODEL_NOTICES: readonly ModelNotice[] = [SRAVAANI_NOTICE, ...WORD_LIST_NOTICES];
+export const MODEL_NOTICES: readonly ModelNotice[] = [SRAVAANI_15_NOTICE, SRAVAANI_NOTICE, ...WORD_LIST_NOTICES];
 
 /** The notice covering a speech candidate, or null. */
 export function modelNoticeFor(candidateId: string): ModelNotice | null {

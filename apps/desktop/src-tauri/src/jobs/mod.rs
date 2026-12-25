@@ -1320,21 +1320,37 @@ pub(crate) fn queue_desktop_transcript(conn: &Connection, object_id: &str) -> ru
 /// timestamps off), so changed words clear `transcript_segments` (the old ones timed
 /// other words) and `finish_transcribe_job` queues the `segment_memo` job that times the
 /// new ones. Same words keep the stored segments, which still time them.
-pub(crate) fn write_desktop_transcript(
+#[cfg(test)]
+pub(crate) fn write_desktop_transcript(conn: &Connection, obj_id: &str, text: &str, now: i64) -> Result<(), String> {
+    write_cleaned_transcript(conn, obj_id, text, None, crate::ai::cleanup::CleanupLevel::Fast, now)
+}
+
+/// v0.40: [`write_desktop_transcript`] with the recognizer's timed `lines`, when it gave them, and a
+/// Hindi memo's clean version at `level` kept beside the words (`ai::cleanup`).
+pub(crate) fn write_cleaned_transcript(
     conn: &Connection,
     obj_id: &str,
     text: &str,
+    lines: Option<&[crate::models::TranscriptSegment]>,
+    level: crate::ai::cleanup::CleanupLevel,
     now: i64,
 ) -> Result<(), String> {
     // v0.37.2 (review round 2, should-fix 1): the desktop's words and the phone's cleared reason
     // (the memo is `'desktop'` now) commit together, before the job is settled.
     crate::db::in_savepoint(conn, || {
-        write_desktop_transcript_inner(conn, obj_id, text, now)?;
+        write_desktop_transcript_inner(conn, obj_id, text, lines, level, now)?;
         refresh_desktop_transcribe_error(conn, obj_id).map(|_| ()).map_err(|e| e.to_string())
     })
 }
 
-fn write_desktop_transcript_inner(conn: &Connection, obj_id: &str, text: &str, now: i64) -> Result<(), String> {
+fn write_desktop_transcript_inner(
+    conn: &Connection,
+    obj_id: &str,
+    text: &str,
+    lines: Option<&[crate::models::TranscriptSegment]>,
+    level: crate::ai::cleanup::CleanupLevel,
+    now: i64,
+) -> Result<(), String> {
     let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
         .query_row(
             "SELECT content, transcript_by, transcript_original FROM objects WHERE id = ?1",
@@ -1362,12 +1378,26 @@ fn write_desktop_transcript_inner(conn: &Connection, obj_id: &str, text: &str, n
     // the memo's original, and the memo shows it in the Vault's Hindi script (Latin by default);
     // an English transcript has no original and shows as it is.
     // Round 7 (review B2): with the learned spellings that apply now, kept with it.
-    let original =
-        crate::ai::romanize::TranscriptOriginal::pinned(text.trim(), None, &crate::ai::romanize::load_overrides(conn));
+    let words = |t: &str| t.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    // v0.40: lines that are not these words time nothing.
+    let lines = lines.filter(|l| !l.is_empty() && l.iter().flat_map(|s| words(&s.text)).eq(words(text)));
+    let overrides = crate::ai::romanize::load_overrides(conn);
+    let stored_original = stored_original.as_deref().and_then(crate::ai::romanize::TranscriptOriginal::parse);
+    let original = crate::ai::romanize::TranscriptOriginal::pinned(text.trim(), None, &overrides).map(|o| {
+        // The same recognizer text again, without lines this time: the stored ones still time it.
+        let kept = stored_original.as_ref().filter(|s| s.text == o.text).and_then(|s| s.segments.clone());
+        let segments = lines.map(|l| crate::ai::romanize::join_split_phrases(l, &o.own_spellings())).or(kept);
+        let clean = crate::ai::cleanup::by_rules(&o.text, segments.as_deref(), level);
+        crate::ai::romanize::TranscriptOriginal { segments, clean, ..o }
+    });
     let original_json = original.as_ref().map(|o| o.column()).transpose()?;
-    let shown = match &original {
-        Some(o) => o.shown_own(crate::ai::romanize::current_script(conn)).0,
-        None => text.to_string(),
+    let (shown, shown_lines) = match &original {
+        Some(o) => o.shown_own(crate::ai::romanize::current_script(conn)),
+        None => (text.to_string(), None),
+    };
+    let segments_column = match &shown_lines {
+        Some(s) => segments_json(s)?,
+        None => None,
     };
     let text = shown.as_str();
     // v0.37.1 fix round 1 (S1, B3): "the same words" means the same recognizer text, not only
@@ -1375,22 +1405,29 @@ fn write_desktop_transcript_inner(conn: &Connection, obj_id: &str, text: &str, n
     // timed lines, which the timing pass then needs not redo. Different text that happens to
     // display alike (पिता / पीता, both "pita") is new words: rewritten, lines cleared and
     // re-timed, like any change.
-    let same_original = stored_original.as_deref().and_then(crate::ai::romanize::TranscriptOriginal::parse).map(|o| o.text)
-        == original.as_ref().map(|o| o.text.clone());
+    let same_original = stored_original.as_ref().map(|o| &o.text) == original.as_ref().map(|o| &o.text);
     let unchanged = same_original && stored.as_deref().map(flatten_tiptap).as_deref() == Some(text.trim());
     if unchanged {
         let watermark = crate::commands::objects::next_watermark(conn)?;
+        // v0.40: what this run brought besides the words is kept: its lines, and its clean version, which
+        // may be waiting for the model ("Transcribe again" after choosing Accurate).
+        let updated = stored_original
+            .zip(original)
+            .map(|(s, new)| crate::ai::romanize::TranscriptOriginal { segments: new.segments, clean: new.clean, ..s }.column())
+            .transpose()?;
         conn.execute(
-            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1, transcript_original_stale = 0 \
+            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1, transcript_original_stale = 0, \
+               transcript_original = COALESCE(?3, transcript_original), \
+               transcript_segments = COALESCE(?4, transcript_segments) \
              WHERE id = ?2 AND transcript_by IS NOT 'user'",
-            params![watermark, obj_id],
+            params![watermark, obj_id, updated, segments_column],
         )
     } else {
         conn.execute(
-            "UPDATE objects SET content = ?1, transcript_by = 'desktop', transcript_segments = NULL, \
+            "UPDATE objects SET content = ?1, transcript_by = 'desktop', transcript_segments = ?5, \
                transcript_original = ?4, transcript_original_stale = 0, modified_at = MAX(?2, modified_at + 1) \
              WHERE id = ?3 AND transcript_by IS NOT 'user'",
-            params![wrap_plain_text(text), now, obj_id, original_json],
+            params![wrap_plain_text(text), now, obj_id, original_json, segments_column],
         )
     }
     .map_err(|e| e.to_string())?;
@@ -2386,6 +2423,10 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // and enrichment to that.
     let _ = drain_transcriptions(app).await;
 
+    // Phase 1d — v0.40: the generative model goes over Hindi memos waiting for it. Before their titles,
+    // so a title is made from the clean words. Best-effort: the memo already shows the rules' version.
+    let _ = crate::memo_cleanup::drain(app).await;
+
     // Phase 2 — title_summary (generative slot).
     drain_title_summary(app).await?;
 
@@ -2503,7 +2544,9 @@ pub(crate) async fn wait_for_retag_to_yield(app: &AppHandle) {
         let guard = state.db.lock().unwrap();
         guard
             .as_ref()
-            .is_some_and(|c| crate::sync::retag::run_waiting(c) || crate::memo_timings::jobs_waiting(c))
+            .is_some_and(|c| {
+                crate::sync::retag::run_waiting(c) || crate::memo_timings::jobs_waiting(c) || crate::memo_cleanup::any_waiting(c)
+            })
     };
     if !waiting {
         return;
@@ -2963,8 +3006,9 @@ async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio
     // run F2): with several languages, decoded in the most probable of the memo's own languages,
     // never one it wasn't captured in (`Transcriber::transcribe_memo`).
     let decode = {
-        let guard = state.transcriber.lock().await;
-        let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
+        let mut guard = state.transcriber.lock().await;
+        let t = guard.as_mut().ok_or("the transcription slot is not loaded")?;
+        t.use_hindi_engine(crate::ai::hindi_engine::files(app)).await;
         t.transcribe_memo(&pcm, &languages).await
     };
     // v0.37.2 (the user's decision of 2026-12-22): a memo Whisper was not sure is English was also
@@ -2978,6 +3022,7 @@ async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio
         record_check(app, "script", SCRIPT_CHECKS_FILE, &script_check_line(obj_id, &languages, check, now_ms()));
     }
     let transcript = decode.settled?.0;
+    let level = crate::vault::read_config(app).map(|c| c.memo_cleanup).unwrap_or_default();
 
     if transcript.trim().is_empty() {
         // Not an error the user can act on, but not a success either: writing `""`
@@ -3009,7 +3054,8 @@ async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio
     let conn = guard.as_ref().ok_or("no Vault is open")?;
     // v0.31.33 (ADR-0054 amended): no segments; `finish_transcribe_job` queues the job
     // that finds them.
-    write_desktop_transcript(conn, obj_id, &transcript, now_ms())
+    // v0.40: the Hindi engine's words come with their lines, so there is nothing left to find.
+    write_cleaned_transcript(conn, obj_id, &transcript, decode.lines.as_deref(), level, now_ms())
 }
 
 async fn drain_captions(app: &AppHandle) -> Result<(), String> {

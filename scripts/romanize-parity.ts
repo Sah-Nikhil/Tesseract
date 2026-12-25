@@ -58,6 +58,24 @@ export const EDGE_CASES: string[] = [
   'बस कल पर पुल मत आप सारी लेकर कामों वर्षों',
   'चैट',
   'जीपीटी',
+  // v0.40: numbers in digits, and the words that must stay words.
+  'बारह तेरह को, बाईस उन्तीस उन्नीस एकतीस और दो मार्च',
+  'एक से सात तारीख, दो या तीन बजे, दो से पांच दिन, एक बात',
+  'दो हज़ार छब्बीस में उन्नीस सौ सैंतालीस के पाँच सौ बीस',
+  'पाँच लाख, एक करोड़ बीस लाख, बारह लाख पचास हज़ार, दो सौ करोड़, एक लाख एक सौ एक',
+  'पाँच हज़ार दस हज़ार, पच्चीस हज़ार पाँच सौ, दो हज़ार दो सौ, एक सौ बीस हज़ार',
+  'मुझे पाँच सौ दो, पाँच सौ दो रुपये दो, पाँच हज़ार दो',
+  'साढ़े पाँच बजे, पौने एक बजे, सवा दस बजे, ढाई बजे, ढाई घंटे, साढ़े पाँच हज़ार, डेढ़ सौ',
+  'नौ आठ सात छह पाँच चार तीन दो एक शून्य, एक दो तीन',
+  'सौ प्रतिशत, सौ लोग, हज़ार लोग, शून्य, दस।',
+  'एक january को, पाँच % बढ़ा, पाँच  %, दो\nबजे, दो  बजे, पाँच',
+  'ग्यारह पैंतालीस बजे, दस ग्यारह बजे, दो हज़ार दो में, ग्यारह वीं सदी, दो वीं, अठारह सौ उन्नासी',
+  'कोलकाता से मैसूर गया, सूरत अच्छी है',
+  // v0.40 review: a hundred left over by a fraction or a vague count, and ranges, stay words.
+  'साढ़े तीन सौ रुपये, सवा दो सौ रुपये, पौने दो सौ प्रतिशत, कई सौ रुपये, कुछ सौ रुपये, सौ रुपये',
+  'तीन सौ चार सौ रुपये, पाँच सौ छह सौ लोग, एक हज़ार पाँच सौ छह सौ रुपये, पाँच सौ एक हज़ार रुपये, पाँच सौ बीस करोड़',
+  'दो चार सौ रुपये, पाँच सात हज़ार, पाँच दस हज़ार, सबको दो दो हज़ार, पाँच पाँच सौ रुपये दो, दो तीन चार सौ',
+  'पाँच छह हज़ार रुपये, सात आठ सौ रुपये, दस बारह हज़ार, पाँच हज़ार छह सौ, तीन पाँच हज़ार',
   // Round 13: the near match and a Latin word that finishes a name (the device memo of 2026-12-16).
   'अभी चाट GPT खोलो मुझे कल क्लाइन कॉल का सेट अप करना है और लॉयर ने रिक्वार्मेंट्स भेजी हैं',
   'चाट GPT, फिर चाट  GPT और चाट GPT4 इंसान अर्जुन करें',
@@ -98,6 +116,8 @@ export const ROMANIZER_GOLD_HASH: Record<number, string> = {
   7: 'dcca4f5c8dd062935e960e631f7bbc824b9c956a22ed41e39a3113e365a1b965',
   // 8 (v0.37.2): misheard forms of ChatGPT; pinned by an edge case, no gold-set sentence changes.
   8: 'dcca4f5c8dd062935e960e631f7bbc824b9c956a22ed41e39a3113e365a1b965',
+  // 9 (v0.40): numbers in digits, places and months in their English spelling.
+  9: '43a1ac8030369df00f19d70a5bd1343e0d08abd69f78a2cab424953d9456f736',
 };
 
 export function goldOutputsHash(): string {
@@ -140,6 +160,21 @@ export function memoParity() {
       text: 'अभी चैट जी पी टी खोलो',
       segments: [seg(0, 300, 'अभी चैट'), seg(300, 600, 'जी पी'), seg(600, 1000, 'टी खोलो'), seg(1000, 1500, 'अभी')],
     },
+    // v0.40: the clean version: words left out, full stops, capitals after them across lines, a line
+    // with nothing left, a number across two lines; and one that does not fit its words is ignored.
+    {
+      text: 'umm मैं कल जाऊंगा वहां से दस बजे नहीं ग्यारह बजे खेल शुरू होगा',
+      segments: [seg(0, 400, 'umm'), seg(400, 1200, 'मैं कल जाऊंगा'), seg(2000, 2600, 'वहां से दस बजे नहीं'), seg(2600, 4000, 'ग्यारह बजे खेल शुरू होगा')],
+      clean: { words: ['', 'मैं', 'कल', 'जाऊंगा।', 'वहां', 'से', '', '', '', 'ग्यारह', 'बजे', 'खेल', 'शुरू', 'होगा।'] },
+    },
+    {
+      text: 'so this is a test मुझे दो हज़ार छब्बीस में ठीक है क्या',
+      segments: [seg(0, 900, 'so this is a test'), seg(900, 1500, 'मुझे दो हज़ार'), seg(1500, 3000, 'छब्बीस में ठीक है क्या')],
+      clean: { words: ['So', 'this', 'is', 'a', 'test.', 'मुझे', 'दो', 'हज़ार', 'छब्बीस', 'में,', 'ठीक', 'है', 'क्या?'], pending: 4 },
+    },
+    { text: 'chat gpt खोलो', segments: null, clean: { words: ['ChatGPT', '', 'खोलो।'] } },
+    { text: 'मैं कल जाऊंगा', segments: null, clean: { words: ['मैं', 'कल।'] } },
+    { text: 'मैं कल', segments: null, clean: { words: ['', ''] } },
   ];
   const shown = originals.flatMap((original) =>
     (['latin', 'devanagari'] as const).flatMap((script) =>
@@ -194,12 +229,19 @@ export function memoParity() {
     ['चैट जीपीटी में डाला', 'chait jipiti mein dala', []],
     ['कल कूपन पर', 'Kal coupon par', [[normalizeDevanagari('कूपन'), 'cupon']]],
   ];
-  const represents = representsCases.map(([text, words, o]) => ({
-    original: { text, segments: null },
-    words,
-    overrides: o,
-    output: originalRepresents({ text, segments: null }, words, new Map(o)),
-  }));
+  const represents = [
+    ...representsCases.map(([text, words, o]) => ({
+      original: { text, segments: null },
+      words,
+      overrides: o,
+      output: originalRepresents({ text, segments: null }, words, new Map(o)),
+    })),
+    // v0.40: an echo of the clean version, of the heard words, and of neither.
+    ...['Main kal jaunga.', 'umm main kal jaunga', 'main kal'].map((words) => {
+      const original = { text: 'umm मैं कल जाऊंगा', segments: null, clean: { words: ['', 'मैं', 'कल', 'जाऊंगा।'] } };
+      return { original, words, overrides: [], output: originalRepresents(original, words) };
+    }),
+  ];
   // Round 6 (B-1): the classifier on every learning case, and suggestions from whole edits.
   const classify = (learnCaseFile as { cases: { hi: string; edit: string }[] }).cases.flatMap((c) =>
     correctionCandidates(c.hi, c.edit).map((k) => ({ ...k, output: classifyCorrection(k.word, k.before, k.latin) })),

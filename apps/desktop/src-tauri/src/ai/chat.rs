@@ -117,13 +117,14 @@ impl LlamaChat {
         messages: serde_json::Value,
         schema: Option<&str>,
         max_tokens: Option<u32>,
+        temperature: f32,
     ) -> Result<String, String> {
         let base = self.server.endpoint().await?;
         self.server.touch().await;
 
         let mut body = serde_json::json!({
             "messages": messages,
-            "temperature": 0.4,
+            "temperature": temperature,
             // Qwen3: disable thinking mode for short structured tasks (D1). The
             // /no_think prefix in the system prompts is the belt to this suspender.
             "chat_template_kwargs": { "enable_thinking": false }
@@ -165,11 +166,24 @@ impl LlamaChat {
         user: &str,
         schema: &str,
     ) -> Result<serde_json::Value, String> {
+        self.complete_json_with(system, user, schema, None, 0.4).await
+    }
+
+    /// The same with its own length limit and temperature: 0 for an answer that must repeat its
+    /// input (`memo_cleanup`).
+    pub async fn complete_json_with(
+        &self,
+        system: &str,
+        user: &str,
+        schema: &str,
+        max_tokens: Option<u32>,
+        temperature: f32,
+    ) -> Result<serde_json::Value, String> {
         let messages = serde_json::json!([
             { "role": "system", "content": system },
             { "role": "user", "content": user }
         ]);
-        let text = self.chat(messages, Some(schema), None).await?;
+        let text = self.chat(messages, Some(schema), max_tokens, temperature).await?;
         serde_json::from_str(text.trim())
             .map_err(|e| format!("model returned non-JSON despite schema: {e}: {text}"))
     }
@@ -183,7 +197,7 @@ impl LlamaChat {
                 { "type": "text", "text": prompt }
             ] }
         ]);
-        self.chat(messages, None, Some(CAPTION_MAX_TOKENS)).await
+        self.chat(messages, None, Some(CAPTION_MAX_TOKENS), 0.4).await
     }
 
     pub async fn kill_if_idle(&self) {

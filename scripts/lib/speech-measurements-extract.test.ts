@@ -31,6 +31,9 @@ interface Clip {
   error: string | null;
   wordEdits?: number;
   refWords?: number;
+  /** Hindi speech clips: the same edits with both sides in Latin letters, as the app shows them. */
+  latinWordEdits?: number;
+  latinRefWords?: number;
   silenceWords?: number;
   /** Production-module rows only: the build that ran, and a decode that stopped early. */
   runtimeBuild?: string | null;
@@ -55,6 +58,10 @@ interface Row {
   languageHint?: string;
   scored: Run & { meta: string; metaSha256: string; chip: string; ramGb: number };
   speedRuns: Run[];
+  /** A larger clip set, for word error only (2026-12-23: Hindi and Indian-accented English). */
+  accuracy?: Run & { metaSha256: string; chip: string; ramGb: number; modelSha256: string; fixtures: { split: string; sha256: string } };
+  /** Five more languages: word error, and the full-window speed of each where it has enough long clips. */
+  languages?: Run & { metaSha256: string; chip: string; ramGb: number };
 }
 interface Extract {
   rules: { fullWindowMinSeconds: number };
@@ -111,6 +118,22 @@ function buildAllowed(m: SpeechMeasurement): boolean {
   if (m.runtime === "whisper.rn") return m.runtimeBuild === WHISPER_RN_BUILD;
   return m.runtimeBuild === TRANSCRIBE_CPP_LAB_BUILD || isTranscribeCppProductionBuild(m.runtimeBuild);
 }
+/** Every run of a row. */
+const runsOf = (r: Row): Run[] => [r.scored, ...r.speedRuns, ...(r.accuracy ? [r.accuracy] : []), ...(r.languages ? [r.languages] : [])];
+/**
+ * A row's word error for one `werPctByLanguage` key: from the accuracy or the languages run where
+ * one of them holds the group, else from the scored run. Hindi is counted in Latin letters (the extract's
+ * `rules.latinHindi`): a model that writes "television" where the reference has टेलीविज़न heard it.
+ */
+function wordError(r: Row, group: string): number | null {
+  const scoredIn = (clips: Clip[]) => clips.filter((c) => c.group === group && c.wordEdits !== undefined);
+  const large = scoredIn([...(r.accuracy?.clips ?? []), ...(r.languages?.clips ?? [])]);
+  const clips = large.length > 0 ? large : scoredIn(r.scored.clips);
+  const [edits, words] = group === "hi" ? (["latinWordEdits", "latinRefWords"] as const) : (["wordEdits", "refWords"] as const);
+  if (clips.length === 0 || clips.some((c) => c[edits] === undefined || c[words] === undefined)) return null;
+  const sum = (k: "wordEdits" | "refWords" | "latinWordEdits" | "latinRefWords") => clips.reduce((a, c) => a + (c[k] ?? 0), 0);
+  return Math.round((1000 * sum(edits)) / sum(words)) / 10;
+}
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   const m = Math.floor(s.length / 2);
@@ -131,7 +154,7 @@ describe("v0_37 SPEECH_MEASUREMENTS match the checked-in lab extract", () => {
     expect(new Set(extract.rows.map(key)).size).toBe(extract.rows.length);
     for (const r of extract.rows) {
       // Every clip of a production row is from that exact build.
-      for (const run of [r.scored, ...r.speedRuns]) {
+      for (const run of runsOf(r)) {
         for (const c of run.clips) if (c.runtimeBuild) expect(c.runtimeBuild).toBe(r.runtimeBuild);
       }
       expect(r.scored.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -150,9 +173,7 @@ describe("v0_37 SPEECH_MEASUREMENTS match the checked-in lab extract", () => {
       if (!r) throw new Error(`no extract row for ${m.candidateId}`);
       const clips = r.scored.clips;
       for (const [lang, wer] of Object.entries(m.werPctByLanguage)) {
-        const s = clips.filter((c) => c.group === lang && c.wordEdits !== undefined);
-        const pct = (100 * s.reduce((a, c) => a + (c.wordEdits ?? 0), 0)) / s.reduce((a, c) => a + (c.refWords ?? 0), 0);
-        expect(Math.round(pct * 10) / 10).toBe(wer);
+        expect(wordError(r, lang)).toBe(wer);
       }
       const silence = clips.reduce((a, c) => a + (c.silenceWords ?? 0), 0);
       expect(m.inventsWordsOnSilence).toBe(silence > 0);
@@ -164,7 +185,8 @@ describe("v0_37 SPEECH_MEASUREMENTS match the checked-in lab extract", () => {
       const pooled = median(runs.map((run) => rtf(run.clips, ["en", "hi"])).filter((x): x is number => x !== null));
       expect(m.computeRtfFull).toBeCloseTo(pooled, 3);
       for (const [lang, value] of Object.entries(m.computeRtfFullByLanguage ?? {})) {
-        const per = median(runs.map((run) => rtf(run.clips, [lang])).filter((x): x is number => x !== null));
+        const own = r.languages?.clips.some((c) => c.group === lang) ? [r.languages] : runs;
+        const per = median(own.map((run) => rtf(run.clips, [lang])).filter((x): x is number => x !== null));
         expect(value).toBeCloseTo(per, 3);
       }
       expect(buildAllowed(m)).toBe(true);
@@ -175,7 +197,7 @@ describe("v0_37 SPEECH_MEASUREMENTS match the checked-in lab extract", () => {
         expect(m.decode).toContain(`languageHint=${m.languageHint}`);
         // The label matches what every clip ran with, so a hint-on run cannot be filed as a
         // hint-off row (or the other way round) and count for the wrong mode.
-        const modes = new Set([r.scored, ...r.speedRuns].flatMap((run) => run.clips.map(clipHintMode)).filter((x) => x !== null));
+        const modes = new Set(runsOf(r).flatMap((run) => run.clips.map(clipHintMode)).filter((x) => x !== null));
         expect([...modes] as string[]).toEqual([m.languageHint as string]);
       } else {
         expect(m.languageHint).toBeUndefined();

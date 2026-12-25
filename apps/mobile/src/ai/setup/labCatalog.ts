@@ -2,6 +2,7 @@ import {
   isTranscribeCppLanguageHint,
   PHONE_SPEECH_RUNTIME,
   speechCandidate,
+  SRAVAANI_15_Q8_0_TC,
   TRANSCRIBE_CPP_CPU_MARCH,
   transcribeCppLanguageHintFor,
   WHISPER_BASE_Q5_1,
@@ -125,6 +126,13 @@ const PARAKEET_REVISION = '35156454d1a39de06863303dd209fd2bed6ee079';
 
 function hfUrl(repo: string, revision: string, filename: string): string {
   return `https://huggingface.co/${repo}/resolve/${revision}/${filename}`;
+}
+
+/** The repo and commit a pinned Hugging Face URL names (the reverse of `hfUrl`). */
+function hfPin(url: string): { repo: string; revision: string } {
+  const m = /^https:\/\/huggingface\.co\/([^/]+\/[^/]+)\/resolve\/([0-9a-f]{40})\//.exec(url);
+  if (!m?.[1] || !m[2]) throw new Error(`not a pinned Hugging Face URL: ${url}`);
+  return { repo: m[1], revision: m[2] };
 }
 
 /** Our transcribe.cpp GGUF conversion of SraVaani 1.0, pinned to one commit (2026-12-09). */
@@ -791,7 +799,23 @@ const TRANSCRIBE_CPP_ENTRIES: readonly LabEntry[] = [
     languages: ['as', 'bn', 'gu', 'hi', 'kn', 'ml', 'mr', 'ne', 'or', 'pa', 'sa', 'sd', 'ta', 'te', 'en'],
     tier: 2,
   },
-  // Same conversion, Q5_K_M (hosted in the same repo; never run on the phone).
+  // SraVaani 1.5 (v0.40): the file setup ships, read from the candidate rather than restated, so
+  // the lab always measures the bytes a phone downloads (`ai-setup/sravaani-1.5.json`).
+  {
+    id: 'tc:sravaani-1.5-q8_0',
+    engine: 'transcribe.cpp',
+    family: 'sravaani-1.5',
+    quant: 'q8_0',
+    filename: SRAVAANI_15_Q8_0_TC.artifact.filename,
+    url: SRAVAANI_15_Q8_0_TC.artifact.url,
+    ...hfPin(SRAVAANI_15_Q8_0_TC.artifact.url),
+    bytes: SRAVAANI_15_Q8_0_TC.artifact.bytes,
+    sha256: SRAVAANI_15_Q8_0_TC.artifact.sha256,
+    englishCapable: true,
+    languages: ['as', 'bn', 'gu', 'hi', 'kn', 'ml', 'mr', 'ne', 'or', 'pa', 'sa', 'sd', 'ta', 'te', 'en'],
+    tier: 2,
+  },
+  // SraVaani 1.0 again, Q5_K_M (hosted in the same repo; never run on the phone).
   {
     id: 'tc:sravaani-1.0-q5_k_m',
     engine: 'transcribe.cpp',

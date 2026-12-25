@@ -9,6 +9,8 @@ import gold from '../packages/shared/romanize/gold.json';
 import loanGold from '../packages/shared/romanize/gold-loanwords.json';
 import learnCases from '../packages/shared/romanize/learn-cases.json';
 import fleursSample from '../packages/shared/romanize/gold-fleurs-sample.json';
+import numberFile from '../packages/shared/romanize/hi-numbers.json';
+import placeFile from '../packages/shared/romanize/hi-places.json';
 import {
   classifyCorrection,
   correctionCandidates,
@@ -230,7 +232,8 @@ export function scoreLearning(cases: readonly LearnCase[] = LEARN_CASES) {
     words: words.length,
     falseAsks: words.filter((r) => r.asked),
     spellings: spellings.length,
-    missedAsks: spellings.filter((r) => !r.asked),
+    // v0.40: a word the romanizer now writes the way the user corrected it needs no question.
+    missedAsks: spellings.filter((r) => !r.asked && r.before.toLowerCase() !== r.edit.toLowerCase()),
     rows,
   };
 }
@@ -238,16 +241,18 @@ export function scoreLearning(cases: readonly LearnCase[] = LEARN_CASES) {
 /**
  * Round 7 (review S2): the loanword layer on a fresh Hindi sample (`gold-fleurs-sample.json`):
  * every token not labelled as a loanword or a name is a Hindi word, kept Hindi when its
- * romanization with the layer equals the romanizer's without it.
+ * romanization with the layer equals the romanizer's without it. v0.40: a listed place in its
+ * English spelling and a number in digits are meant to change, so they are not counted.
  */
 export function scoreHindiSample(romanize: Romanize = withLoanwords) {
+  const meant = new Set([...Object.keys(placeFile.places), ...Object.keys(numberFile.words)].map(normalizeDevanagari));
   const f = fleursSample as { rows: string[]; notHindi: string[] };
   const notHindi = new Set(f.notHindi);
   let hindi = 0;
   const anglicized: string[] = [];
   for (const row of f.rows) {
     for (const m of row.matchAll(/[\u0900-\u0963\u0971-\u097F][\u0900-\u0963\u0971-\u097F\u200C\u200D]*/g)) {
-      if (notHindi.has(m[0])) continue;
+      if (notHindi.has(m[0]) || meant.has(normalizeDevanagari(m[0]))) continue;
       hindi++;
       if (romanize(m[0]) !== withoutLoanwords(m[0])) anglicized.push(`${m[0]} → ${romanize(m[0])}`);
     }

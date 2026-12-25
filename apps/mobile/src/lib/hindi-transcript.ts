@@ -43,9 +43,13 @@ export function pushedTranscriptOriginal(
   // Round 7: with its pinned spellings, so the desktop shows it spelled the same way.
   return {
     transcriptOriginal: original
-      ? original.spellings
-        ? { text: original.text, segments: original.segments, spellings: original.spellings }
-        : { text: original.text, segments: original.segments }
+      ? {
+          text: original.text,
+          segments: original.segments,
+          ...(original.spellings ? { spellings: original.spellings } : {}),
+          // v0.40: the desktop's clean version goes back with it.
+          ...(original.clean ? { clean: original.clean } : {}),
+        }
       : null,
   };
 }
@@ -96,7 +100,9 @@ export function pulledOriginal(
     // erase this phone's.
     const servedLines = served.segments && served.segments.length > 0 ? served.segments : null;
     const segments = servedLines ?? same?.segments ?? served.segments ?? null;
-    const column = originalColumn(served.text, segments, spellings);
+    // v0.40: a desktop that knows nothing of the clean version serves the same text without it.
+    const clean = served.clean ?? same?.clean ?? null;
+    const column = originalColumn(served.text, segments, spellings, clean);
     // An "original" with no Devanagari is no original: read like `null` below.
     if (column !== null) return { column, stale: 0 };
   }

@@ -16,6 +16,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { ThemePreferenceProvider, useThemeHydrated } from '@/lib/theme-preference';
 import { PairingGate } from '@/components/pairing-gate';
 import { Splash } from '@/components/splash';
+import { sweepMemoPieces } from '@/ai/memoPieceFiles';
 import { runPipelineQueue } from '@/ai/pipeline';
 import { runOrphanAudioSweep } from '@/lib/orphan-audio-sweep';
 import { startAiSetup } from '@/ai/setup/setup';
@@ -85,9 +86,12 @@ function useAiSetupStart(enabled: boolean) {
 }
 
 // v0.37.2: the one clean-up of deleted memos' left-over audio, after the launch like the rest.
+// v0.40: and a piece of a long memo left in the cache folder by a killed transcription.
 function useOrphanAudioSweep(enabled: boolean) {
   useEffect(() => {
-    if (enabled) void runOrphanAudioSweep();
+    if (!enabled) return;
+    sweepMemoPieces();
+    void runOrphanAudioSweep();
   }, [enabled]);
 }
 

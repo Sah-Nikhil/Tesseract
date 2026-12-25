@@ -296,6 +296,8 @@ function mockIsBlank(content: string, format: string): boolean {
   }
 }
 
+const spokenLanguages = () => settings.speechLanguages ?? ["en"];
+
 const COMMANDS: Record<string, Handler> = {
   // --- Vault, objects ---
   vault_status: () => true,
@@ -788,11 +790,21 @@ const COMMANDS: Record<string, Handler> = {
   }),
   model_status: () => vault.MODEL_STATUS,
   list_slots: () => vault.SLOTS,
+  // As in Rust: Hindi has a model of its own, needed while the user speaks it.
+  speech_models_status: () => ({
+    languages: spokenLanguages(),
+    models: [{ ...vault.HINDI_SPEECH, needed: spokenLanguages().includes("hi") }],
+  }),
   download_model: () => null,
   download_llama_server: () => null,
   delete_model: () => null,
   cancel_download: () => null,
-  ai_setup_status: () => vault.AI_SETUP_STATUS,
+  ai_setup_status: () => {
+    const all = vault.AI_SETUP_STATUS;
+    if (spokenLanguages().includes("hi")) return all;
+    const items = all.items.filter((i) => i.slot !== "hindi-speech");
+    return { ...all, items, remainingBytes: items.reduce((n, i) => n + i.remaining, 0) };
+  },
   start_ai_setup: () => ({ ...vault.AI_SETUP_STATUS, phase: "running", runTotal: vault.AI_SETUP_STATUS.remainingBytes }),
   stop_ai_setup: () => ({ ...vault.AI_SETUP_STATUS, phase: "stopped" }),
   pending_jobs_count: () => 3,

@@ -1206,6 +1206,10 @@ pub(crate) fn incoming_original(conn: &Connection, input: &IncomingObject) -> Re
     if let (Some(Some(o)), false) = (&input.transcript_original, pushed_stale) {
         let same = stored.as_ref().filter(|s| s.text == o.text);
         let spellings = o.spellings.clone().or_else(|| same.and_then(|s| s.spellings.clone()));
+        // v0.40: the clean version is this desktop's work. A phone knows it at most as it last pulled it
+        // (perhaps before the model was done, or before "Transcribe again" at Fast took it away), and an
+        // older one pushes the original without it.
+        let clean = same.map_or_else(|| o.clean.clone(), |s| s.clean.clone());
         // Round 11 (review of round 10, finding 4): the same recognizer text pushed without lines
         // (the phone pulled it before this desktop timed it) keeps the lines stored for it.
         // Round 12 (review of round 11, finding 7): pushed with an empty list of lines too. The
@@ -1217,7 +1221,7 @@ pub(crate) fn incoming_original(conn: &Connection, input: &IncomingObject) -> Re
             .or_else(|| same.and_then(|s| s.segments.clone()))
             .or_else(|| o.segments.clone());
         if let Some(t) = TranscriptOriginal::of(&o.text, segments) {
-            let column = TranscriptOriginal { spellings, ..t }.column()?;
+            let column = TranscriptOriginal { spellings, clean, ..t }.column()?;
             return Ok(IncomingOriginal { column: Some(column.clone()), stale: false, supplied: Some(column) });
         }
         // An "original" with no Devanagari is no original: read like `null` below.

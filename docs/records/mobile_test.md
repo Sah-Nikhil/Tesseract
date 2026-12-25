@@ -4346,3 +4346,50 @@ with `0` afterwards). Leave the dialog alone until each row says otherwise. Watc
   Both work as before and no `recorder: crash` line appears.
 - [ ] A fatal JS error while recording stops the mic too. Nothing in the app causes one on demand,
   so this needs a throwaway build that throws from a timer.
+
+## v0.40 — Hindi clean-up on the phone, and SraVaani 1.5 tried in the app
+
+- [ ] A Hindi memo the desktop cleaned up shows the clean text here after a sync, and "As heard" shows
+  the words as spoken.
+- [ ] Switching "Hindi transcripts in" keeps the clean-up.
+
+**SraVaani 1.5 in place of Nemotron** (a throwaway test APK, 2026-12-23, Nothing Phone (3a) Pro; the
+recordings were put in as files). Figures: `docs/plans/v0.40-hindi-model-on-the-desktop.md`.
+
+- [x] A short Hindi, a Hinglish and an English memo are transcribed in Phone mode.
+- [x] A 10-minute memo finishes (109 s, 678 MB of memory left).
+- [x] A 5-minute memo finishes with the app in the background.
+- [ ] A memo recorded with the microphone.
+- [ ] The screen locked during a transcription.
+- [ ] A memo of 20 minutes or more (see the next list).
+
+**Long memos in pieces** (needs an APK built with this change). Watch
+`adb logcat -s TesseractShare` for the `transcribe:` lines and `adb shell dumpsys meminfo` for the
+app's memory (TOTAL RSS and TOTAL SWAP). With Nemotron, and again with SraVaani:
+
+- [ ] A memo of about 28 minutes finishes. Logcat shows `transcribe: … s, in pieces of at most 20 s`,
+  then one `transcribe: piece N (…)` line for each piece, and memory stays level instead of growing.
+  (2026-12-23, SraVaani, with pieces of 120 s: 238 s, level at 1.9 GB; 10 minutes in the background: 81 s.)
+- [ ] The words around the cuts are neither lost nor doubled: play the memo at two of the times
+  between pieces in the logcat lines and read along.
+- [ ] Tapping a line near the end of that memo plays that line.
+- [ ] A memo of 30 seconds or less has no `piece` line and reads as before.
+- [ ] A 10-minute memo finishes with the app in the background and the screen off, without opening the app
+  in between.
+- [ ] The app scrolls and types normally while a long memo is transcribed.
+- [ ] Force-stop the app in the middle of a long memo and open it again: the memo is transcribed from
+  the start, `cache/speech-pieces` holds at most one file, and no "interrupted recording" card
+  appears.
+- [ ] A long Hindi memo is shown in the chosen script from start to end, and "As heard" has all of it.
+
+**Long transcripts on the Stream** (the user's request of 2026-12-23).
+
+- [ ] A long memo shows about four lines ending in "…" and "Read more"; a short one shows all its words
+  and no "Read more".
+- [ ] "Read more" opens the memo's screen with the whole transcript; so does a double tap on the words,
+  on long and short memos. Back returns to the same place in the Stream.
+- [ ] One tap on the words does nothing, and scrolling the Stream by dragging on them works.
+- [ ] An Incomplete memo keeps "Transcribe again" and "Keep this text" under the short text.
+- [ ] A long note with no title is cut the same way, and "Read more" opens the note. A list of many short
+  lines stops after four.
+- [ ] A long title (note, link, file) takes one line and is shortened in the middle.

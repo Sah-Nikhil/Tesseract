@@ -4,6 +4,7 @@ import { initParakeet, initWhisper, initWhisperVad } from 'whisper.rn';
 
 import { createStepAbort } from '../stepAbort';
 import { readGgufLanguages, transcribeCpp } from '../transcribeCpp';
+import { memoPieceFiles } from '../memoPieceFiles';
 import { runTranscribeCpp } from '../transcribeCppSpeech';
 import { runWhisper } from '../transcription';
 import { WAV_HEAD_BYTES, wavDurationSeconds } from '../whisperWindow';
@@ -58,6 +59,9 @@ export interface LabRun {
    *  (`'hi-IN'`; null = no hint). */
   languageHint?: TranscribeCppLanguageHint;
   hintSent?: string | null;
+  /** transcribe.cpp only: how many pieces the clip was cut into (`memoPieces.ts`), as in the app;
+   *  1 when it ran whole. */
+  pieces?: number;
   /** transcribe.cpp only: the module's own load and run times, beside the JS wall times. */
   nativeLoadMs?: number;
   nativeComputeMs?: number;
@@ -222,6 +226,7 @@ const transcribeCppEngine: LabEngineRunner = {
         {
           engine: transcribeCpp,
           wavSeconds: () => header,
+          pieces: memoPieceFiles,
           modelLanguages: readGgufLanguages,
           ...(threads ? { threads } : {}),
           ...(options?.variant ? { variant: options.variant } : {}),
@@ -243,6 +248,7 @@ const transcribeCppEngine: LabEngineRunner = {
         languageIgnored: run.languageIgnored,
         languageHint: run.languageHint,
         hintSent: run.hintSent,
+        pieces: run.pieces ?? 1,
         nativeLoadMs: run.native.loadMs,
         nativeComputeMs: run.native.computeMs,
       };

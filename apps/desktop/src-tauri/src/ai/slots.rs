@@ -13,7 +13,8 @@
 //!
 //! The audio slot's single model is not written here at all. It is read from
 //! `packages/shared/ai-setup/whisper-turbo.json`, the artifact the phone's installer
-//! reads too, so the two apps name one file with one hash.
+//! reads too, so the two apps name one file with one hash. The Hindi speech model (v0.40)
+//! is read the same way, from `packages/shared/ai-setup/sravaani-1.5.json`.
 
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -51,6 +52,12 @@ pub enum Slot {
     /// executable: without it the desktop has no way to transcribe a memo whose WAV
     /// the phone no longer has.
     Audio,
+    /// v0.40: the model that writes Hindi memos (`ai::hindi_engine`), beside Whisper and never
+    /// instead of it. A slot of its own, not a second model of `Audio`: that way it has its own
+    /// folder, download key and delete, and neither model can stand in for the other. Unlike
+    /// the other five it is only for some users: `commands::system::list_slots` leaves it out,
+    /// and one-tap setup lists it when the user speaks Hindi (`ai::speech_models`).
+    HindiSpeech,
 }
 
 impl Slot {
@@ -61,6 +68,7 @@ impl Slot {
             Slot::Captioning => "captioning",
             Slot::Image => "image",
             Slot::Audio => "audio",
+            Slot::HindiSpeech => "hindi-speech",
         }
     }
     pub fn from_str(s: &str) -> Option<Slot> {
@@ -70,6 +78,7 @@ impl Slot {
             "captioning" => Some(Slot::Captioning),
             "image" => Some(Slot::Image),
             "audio" => Some(Slot::Audio),
+            "hindi-speech" => Some(Slot::HindiSpeech),
             _ => None,
         }
     }
@@ -187,22 +196,29 @@ fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
-static AUDIO_MODELS: LazyLock<[ModelSpec; 1]> = LazyLock::new(|| {
-    let a: SharedArtifact = serde_json::from_str(WHISPER_TURBO_JSON)
-        .expect("packages/shared/ai-setup/whisper-turbo.json must parse");
+/// v0.40: the Hindi speech model, SraVaani 1.5 (Q8_0). Every fact about the file is in this
+/// artifact, so moving to another copy of it is an edit to the JSON alone.
+pub(crate) const SRAVAANI_JSON: &str =
+    include_str!("../../../../../packages/shared/ai-setup/sravaani-1.5.json");
+
+static AUDIO_MODELS: LazyLock<[ModelSpec; 1]> =
+    LazyLock::new(|| [shared_model(WHISPER_TURBO_JSON, "Whisper large-v3-turbo (Q5_0) — default")]);
+
+static HINDI_SPEECH_MODELS: LazyLock<[ModelSpec; 1]> =
+    LazyLock::new(|| [shared_model(SRAVAANI_JSON, "SraVaani 1.5 (Hindi transcription)")]);
+
+/// The registry entry of a shared artifact. Tests parse both artifacts, so the `expect` cannot
+/// fire in a build that passed them.
+fn shared_model(json: &str, label: &'static str) -> ModelSpec {
+    let a: SharedArtifact = serde_json::from_str(json).expect("packages/shared/ai-setup must parse");
     let files: &'static [FileSpec] = Box::leak(Box::new([FileSpec {
         filename: leak(a.filename),
         url: leak(a.url),
         sha256: Some(leak(a.sha256)),
         bytes: Some(a.bytes),
     }]));
-    [ModelSpec {
-        id: leak(a.id),
-        label: "Whisper large-v3-turbo (Q5_0) — default",
-        size_mb: (a.bytes + 500_000) / 1_000_000,
-        files,
-    }]
-});
+    ModelSpec { id: leak(a.id), label, size_mb: (a.bytes + 500_000) / 1_000_000, files }
+}
 
 pub fn models_for(slot: Slot) -> &'static [ModelSpec] {
     match slot {
@@ -211,6 +227,7 @@ pub fn models_for(slot: Slot) -> &'static [ModelSpec] {
         Slot::Captioning => CAPTIONING_MODELS,
         Slot::Image => IMAGE_MODELS,
         Slot::Audio => &AUDIO_MODELS[..],
+        Slot::HindiSpeech => &HINDI_SPEECH_MODELS[..],
     }
 }
 
@@ -267,13 +284,28 @@ mod tests {
         assert_eq!(m.size_mb, 574, "the Settings label keeps reading 574 MB");
     }
 
+    /// v0.40: the Hindi model is read from its artifact, field for field, and answers to its own
+    /// slot only: a Whisper id never resolves to it, nor the reverse.
+    #[test]
+    fn v0_40_the_hindi_model_is_its_artifact_in_a_slot_of_its_own() {
+        let a: SharedArtifact = serde_json::from_str(SRAVAANI_JSON).expect("shared artifact parses");
+        let [m] = models_for(Slot::HindiSpeech) else { panic!("one Hindi model") };
+        assert_eq!((m.id, m.label, m.size_mb), (a.id.as_str(), "SraVaani 1.5 (Hindi transcription)", 540));
+        let [f] = m.files else { panic!("one file") };
+        assert_eq!((f.filename, f.url), (a.filename.as_str(), a.url.as_str()));
+        assert_eq!((f.bytes, f.sha256), (Some(a.bytes), Some(a.sha256.as_str())));
+        assert!(find_model(Slot::Audio, m.id).is_none());
+        assert!(find_model(Slot::HindiSpeech, models_for(Slot::Audio)[0].id).is_none());
+        assert_eq!(models_for(Slot::Audio).len(), 1, "Whisper stays the audio slot's only model");
+    }
+
     /// Every model the registry can download names a fixed revision and carries an
     /// exact size and sha256, and the URL serves the declared filename. A URL on
     /// `main` would let upstream change the bytes under a pinned hash; a filename that
     /// differs from the URL's last segment lands where `installed_model` never looks.
     #[test]
     fn v0_37_every_registry_file_is_pinned_and_hashed() {
-        for slot in [Slot::Text, Slot::Generative, Slot::Captioning, Slot::Image, Slot::Audio] {
+        for slot in [Slot::Text, Slot::Generative, Slot::Captioning, Slot::Image, Slot::Audio, Slot::HindiSpeech] {
             for m in models_for(slot) {
                 for f in m.files {
                     let rev = f
@@ -313,6 +345,7 @@ mod tests {
             Slot::Captioning,
             Slot::Image,
             Slot::Audio,
+            Slot::HindiSpeech,
         ] {
             let parsed = Slot::from_str(slot.dir_name());
             assert!(

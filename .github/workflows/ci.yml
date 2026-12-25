@@ -263,3 +263,27 @@ jobs:
           workspaces: apps/desktop/src-tauri
           shared-key: rust-desktop-clippy
       - run: cargo clippy --lib --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
+
+  # v0.40: the desktop's Hindi speech engine, a C++ program release.yml compiles for the
+  # installer. Without this job a broken build would first show after the tag is pushed.
+  # It takes about eight minutes from nothing, so it only builds when something that goes
+  # into the exe has changed since a build that passed (an empty marker in the cache), and
+  # once a day whatever happened, for a new compiler on the runner. The job itself always
+  # runs: release.yml counts a skipped job as a failure.
+  speech-engine:
+    name: Hindi speech engine (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: built
+        with:
+          path: speech-engine-built
+          key: speech-engine-${{ runner.os }}-${{ hashFiles('apps/desktop/native/speech-server/**', 'apps/mobile/modules/transcribe-cpp/android/cmake/**', 'apps/mobile/modules/transcribe-cpp/android/src/main/cpp/**', 'scripts/build-speech-server.ts', 'scripts/lib/engine-build.ts', 'scripts/licences/upstream/transcribe.cpp-*') }}
+      - uses: oven-sh/setup-bun@v2
+      - if: steps.built.outputs.cache-hit != 'true' || github.event_name == 'schedule'
+        run: |
+          bun scripts/build-speech-server.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType File -Force speech-engine-built

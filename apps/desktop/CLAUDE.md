@@ -86,6 +86,10 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `useState`.** The phone can change a setting too (`transcriptionMode`, v0.31.11);
   `App.tsx` refetches that query on the `settings-changed` event, and a copy would keep
   showing the old value.
+- **Speech models follow "Languages you speak"** (v0.40, first run and Settings → AI models, both
+  `components/LanguagePicker.tsx`). Never add a control that picks a speech model by name. The rows
+  come from `speech_models_status`, whose `languages` are the effective ones; `settings.speechLanguages`
+  is `null` until answered.
 - No page descriptions (only Keyboard and Third-party licences have one line). A hint is one
   line; anything longer belongs in an ADR. Every pane renders `PageHeader`.
 - Panes: General (theme, link previews, tag suggestions, Startup & tray), Keyboard, AI models,
@@ -102,8 +106,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `scripts/licences/upstream/` (README there); a new SPDX id fails the generator until it is
   named in `LICENCE_NAMES`. **A new font needs a `BUNDLED_FONTS` entry** with its pinned
   licence: the bundle config runs the generator after `bun run build`, and a font file in
-  `dist/` that no entry covers fails it (so does anything but the README in
-  `resources/bin/`).
+  `dist/` that no entry covers fails it (so does anything in
+  `resources/bin/` but its README and the two `speech-server` builds).
 - **The job queue is not in Settings and must not come back** (v0.30, ADR-0045). It lives in
   `components/BackgroundWorkPanel.tsx` on Insights. Only "Rebuild AI tags" and the
   failure-notification switch stay in Settings, under AI models → Background work. Every

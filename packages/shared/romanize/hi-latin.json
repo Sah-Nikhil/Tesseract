@@ -50,8 +50,8 @@
     "कप": "cup", "कॉल": "call", "पैक": "pack", "डॉक्टर": "doctor", "इंजीनियर": "engineer", "फिल्म": "film",
     "स्लो": "slow", "मिनट": "minute", "बैंक": "bank", "कार्ड": "card", "बिल": "bill", "पेमेंट": "payment",
     "ऑर्डर": "order", "डिलीवरी": "delivery", "पार्टी": "party", "टीम": "team", "मार्केट": "market", "शॉपिंग": "shopping",
-    "वीकेंड": "weekend", "जनवरी": "january", "फरवरी": "february", "मार्च": "march", "अप्रैल": "april",
-    "जून": "june", "जुलाई": "july", "अगस्त": "august", "सितंबर": "september", "अक्टूबर": "october",
-    "नवंबर": "november", "दिसंबर": "december", "मंडे": "monday", "संडे": "sunday", "टीवी": "tv"
+    "वीकेंड": "weekend", "मई": "May", "सितम्बर": "September", "अक्तूबर": "October", "नवम्बर": "November", "दिसम्बर": "December", "जनवरी": "January", "फरवरी": "February", "मार्च": "March", "अप्रैल": "April",
+    "जून": "June", "जुलाई": "July", "अगस्त": "August", "सितंबर": "September", "अक्टूबर": "October",
+    "नवंबर": "November", "दिसंबर": "December", "मंडे": "Monday", "संडे": "Sunday", "टीवी": "tv"
   }
 }

@@ -330,6 +330,18 @@ pub struct VaultConfig {
     /// v0.37.1: when `hindi_script` was last chosen, epoch ms (`0`: never).
     #[serde(default)]
     pub hindi_script_changed_at: u64,
+    /// v0.40: how much a Hindi memo is cleaned up when it is transcribed here: `"fast"` (not at
+    /// all), `"balanced"` (rules, the default) or `"accurate"` (the generative model too). See
+    /// `ai::cleanup`. Read leniently (anything else is Balanced).
+    #[serde(default, deserialize_with = "lenient_memo_cleanup")]
+    pub memo_cleanup: crate::ai::cleanup::CleanupLevel,
+    /// v0.40: the languages the user speaks, as codes (`["en","hi"]`), asked at first run and changed
+    /// in Settings. They decide which speech models are offered (`ai::speech_models`), not what a
+    /// memo may be in: that is each memo's own `speech_languages`, fixed on the phone. `null` (or
+    /// missing) means never answered, and the Vault's memos then answer. Read by the rules of
+    /// `parseSpeechLanguages`: anything else unreadable is English.
+    #[serde(default, deserialize_with = "lenient_speech_languages")]
+    pub speech_languages: Option<Vec<String>>,
     /// v0.31.23: how long the last re-tag run took per Object, in seconds, for the
     /// estimate Rebuild AI tags shows before it starts. Written by the drain
     /// (`jobs::drain_retags`) from `RETAG_TIMING_MIN_SAMPLE` Objects or more; `None`
@@ -654,6 +666,21 @@ fn default_hindi_script() -> String {
 /// Strict: `None` for anything but the two spellings (writers refuse; the file reads leniently).
 pub fn parse_hindi_script(s: &str) -> Option<&'static str> {
     HINDI_SCRIPT_VALUES.iter().copied().find(|v| *v == s)
+}
+
+fn lenient_memo_cleanup<'de, D>(d: D) -> Result<crate::ai::cleanup::CleanupLevel, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(raw).unwrap_or_default())
+}
+
+fn lenient_speech_languages<'de, D>(d: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(crate::ai::speech_models::parse_stored(&serde_json::Value::deserialize(d)?))
 }
 
 fn lenient_hindi_script<'de, D>(d: D) -> Result<String, D::Error>
@@ -1172,6 +1199,11 @@ pub struct SettingsPatch {
     /// v0.30.7: `"readable"` or `"all"`. See `VaultConfig::canvas_open_mode`.
     #[serde(default)]
     pub canvas_open_mode: Option<String>,
+    /// v0.40: see `VaultConfig::memo_cleanup`. An unknown level is refused by serde.
+    pub memo_cleanup: Option<crate::ai::cleanup::CleanupLevel>,
+    /// v0.40: see `VaultConfig::speech_languages`. An unknown code or an empty list is refused.
+    #[serde(default)]
+    pub speech_languages: Option<Vec<String>>,
     /// v0.30.7: the readable floor, clamped on write.
     #[serde(default)]
     pub canvas_readable_zoom: Option<f64>,
@@ -1277,6 +1309,12 @@ fn apply_settings_patch(
     }
     if let Some(v) = patch.notify_job_failures {
         cfg.notify_job_failures = v;
+    }
+    if let Some(v) = patch.memo_cleanup {
+        cfg.memo_cleanup = v;
+    }
+    if let Some(v) = patch.speech_languages {
+        cfg.speech_languages = Some(crate::ai::speech_models::parse_choice(&v)?);
     }
     if let Some(v) = patch.canvas_open_mode {
         // Refused rather than stored: an unknown mode would read as "readable" in
@@ -1544,6 +1582,8 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         close_to_tray_prompt_shown: false,
         notify_job_failures: default_notify_job_failures(),
         canvas_open_mode: default_canvas_open_mode(),
+        memo_cleanup: Default::default(),
+        speech_languages: None,
         canvas_readable_zoom: default_canvas_readable_zoom(),
         transcription_mode: TranscriptionMode::default(),
         transcription_mode_changed_at: 0,
@@ -1745,6 +1785,32 @@ mod tests {
         assert_eq!(patch.import_tag_keys, Some(vec!["Group".to_string(), " Project ".to_string()]));
         let empty: SettingsPatch = serde_json::from_str("{}").unwrap();
         assert!(empty.import_tag_keys.is_none());
+    }
+
+    /// v0.40: "never answered" is kept apart from an answer. A damaged value reads as English (a
+    /// strict read would fail the whole file and open FirstRun); a write of an unknown code is refused.
+    #[test]
+    fn v0_40_speech_languages_read_leniently_and_write_strictly() {
+        let read = |field: &str| {
+            let json = format!(r#"{{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3{field}}}"#);
+            serde_json::from_str::<VaultConfig>(&json).unwrap().speech_languages.map(|l| l.join(" "))
+        };
+        assert_eq!(read(""), None);
+        assert_eq!(read(r#","speechLanguages":null"#), None);
+        for (raw, want) in [(r#"["hi","en","hi","xx",3]"#, "en hi"), ("[]", "en"), (r#""hi""#, "en"), (r#"["ja"]"#, "ja")] {
+            assert_eq!(read(&format!(r#","speechLanguages":{raw}"#)).as_deref(), Some(want), "{raw}");
+        }
+
+        let mut cfg = fresh_config(Path::new("C:/vault"), None);
+        assert_eq!(cfg.speech_languages, None);
+        let mut apply = |patch: &str| {
+            let result = apply_settings_patch(&mut cfg, serde_json::from_str(patch).unwrap()).map(|_| ());
+            (result.is_ok(), serde_json::to_value(&cfg).unwrap()["speechLanguages"].clone())
+        };
+        assert_eq!(apply(r#"{"theme":"light"}"#), (true, serde_json::Value::Null), "another setting is no answer");
+        assert_eq!(apply(r#"{"speechLanguages":["hi","en"]}"#), (true, serde_json::json!(["en", "hi"])));
+        assert_eq!(apply(r#"{"speechLanguages":["en","xx"]}"#), (false, serde_json::json!(["en", "hi"])));
+        assert_eq!(apply(r#"{"speechLanguages":[]}"#), (false, serde_json::json!(["en", "hi"])));
     }
 
     /// v0.14.5: configs written before `aiDataDir` existed must deserialize with

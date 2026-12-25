@@ -72,6 +72,10 @@ export interface MemoSpeedSample {
  * work, so a speed measured under one set says nothing about another. A record without the
  * field (before it was recorded) reads as English, the same rule as a memo with NULL
  * `speech_languages`: every memo before ADR-0060 decoded in English.
+ *
+ * v0.40: a memo decoded in pieces (`TranscribeDetail.pieces`) counts like any other. It loads the
+ * model once and its `computeMs` is the decodes alone, so its compute per audio second is that of
+ * pieces of ten to twenty seconds, nearer to the lab's clips than one pass over a long memo was.
  */
 export function memoSpeedSamples(
   timings: readonly PipelineTiming[],

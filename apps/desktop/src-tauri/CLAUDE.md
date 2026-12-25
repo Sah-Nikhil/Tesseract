@@ -137,6 +137,23 @@ success while doing nothing. The rules below are the ones that have already caus
 - **Five slots:** text embedding, generative, captioning (all `llama-server`), image embedding
   (in-process ONNX), and audio (`whisper-server`, v0.28, ADR-0044). Whisper has no health
   route, so the readiness probe is a parameter (`ReadyProbe`).
+- **Hindi memos have an engine of their own** (v0.40, `ai::hindi_engine`): `speech-server` with
+  SraVaani 1.5, inside the audio slot's `Transcriber`. Whisper is still required: it picks the
+  language, writes every other one, and writes Hindi when this engine is off or fails.
+  - The model is `Slot::HindiSpeech` (`models/hindi-speech/`), never a second model of
+    `Slot::Audio`: `audio_model_path` takes the first `.bin` it finds there. Its file is pinned in
+    `packages/shared/ai-setup/sravaani-1.5.json` and nowhere else.
+  - The engine ships in `resources/bin` as `speech-server-avx2.exe` and `speech-server-x64.exe`
+    (`pick_server`). An installed app has them under `{resource_dir}/resources/bin`. With neither
+    file (a Mac, a dev build) the engine is off and nothing about it is offered.
+  - **Whatever decodes a memo calls `use_hindi_engine(hindi_engine::files(app))` first**: the
+    transcriber lives as long as the app, and this is how an install or a delete takes effect
+    without a restart. A test scans both callers for it.
+  - **The user picks languages, never a model** (`speechLanguages`, `ai::speech_models`): a language
+    with a model of its own is a row of `SPECIALISTS`. The languages decide what is offered and
+    downloaded; an installed model writes its language's memos whether or not it is ticked.
+  - `TESSERACT_HINDI_SPEECH_SERVER` and `TESSERACT_HINDI_SPEECH_MODEL` each replace one file, for
+    tests.
 - **One server, one folder:** `bin/llama` and `bin/whisper`. Both ship `ggml.dll` from
   different, incompatible builds, and sharing a folder broke the other one (v0.28.1). A new
   server gets its own folder. The old shared `bin/` is read only as a fallback, and ignored if

@@ -15,6 +15,7 @@ mod drawing;
 mod insights;
 mod jobs;
 mod link_preview;
+mod memo_cleanup;
 mod memo_timings;
 mod models;
 mod models_host;
@@ -165,6 +166,8 @@ pub fn run() {
                         eprintln!("[tesseract] reaped {killed} orphaned llama-server process(es)");
                     }
                 }
+                // v0.40: the same for the Hindi engine, whichever build of it ran.
+                ai::hindi_engine::sweep_leftovers(&bg);
                 // v0.19.7 D12: same "off the startup path" reasoning as the sweep —
                 // a stale Run key fails silently at boot, where nobody is watching,
                 // so it is repaired on every launch. No-op in a dev build (D11).
@@ -351,6 +354,7 @@ pub fn run() {
             sync::retag::retag_progress,
             sync::retag::cancel_retag,
             commands::system::list_slots,
+            commands::system::speech_models_status,
             ai::download::download_model,
             ai::download::download_llama_server,
             ai::download::download_whisper_server,

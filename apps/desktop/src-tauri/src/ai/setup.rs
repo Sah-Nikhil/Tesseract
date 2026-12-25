@@ -11,6 +11,8 @@
 //!   installed is fetched again — a model counts as installed by its files, a runtime
 //!   by resolving (`models_host::*_server_path`), exactly as the rest of the app reads
 //!   them.
+//! * **A language's own speech model** (v0.40, SraVaani for Hindi) comes after them when the
+//!   user speaks that language and this build can run it (`ai::speech_models`).
 //! * **Size** is exact: pinned bytes for every file, minus what each `.part` already
 //!   holds, plus the runtime archive this machine's GPU selects.
 //! * **Stop** keeps partial files; **Retry**/**Resume** is a new run that skips
@@ -24,7 +26,8 @@
 
 use crate::ai::catalog;
 use crate::ai::download::{self, OnCancel, Progress};
-use crate::ai::slots::{ModelSpec, Slot};
+use crate::ai::slots::{self, ModelSpec, Slot};
+use crate::ai::speech_models::{self, Specialist};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -188,6 +191,14 @@ pub(crate) fn space_needed(items: &[SetupItem]) -> (u64, u64) {
     (remaining, needed)
 }
 
+/// The models of the plan, in install order: every slot's recommended one, then the speech models
+/// the user's languages call for (v0.40).
+pub(crate) fn planned_models(speech: &[&Specialist]) -> Vec<(Slot, &'static ModelSpec)> {
+    let mut models = catalog::recommended_models();
+    models.extend(speech.iter().filter_map(|s| Some((s.slot, slots::models_for(s.slot).first()?))));
+    models
+}
+
 fn runtime_label(runtime: &str) -> &'static str {
     match runtime {
         catalog::LLAMA_RUNTIME => "AI engine",
@@ -209,7 +220,7 @@ fn current_plan(app: &AppHandle) -> Result<Vec<SetupItem>, String> {
         });
     }
     let mut models = Vec::new();
-    for (slot, spec) in catalog::recommended_models() {
+    for (slot, spec) in planned_models(&speech_models::needed(app)) {
         let dir = crate::ai::slot_dir(app, slot)?;
         models.push(ModelView {
             slot,
@@ -448,7 +459,7 @@ async fn run(app: &AppHandle) {
             }
             ItemKind::Model => {
                 let found = Slot::from_str(&item.slot)
-                    .and_then(|s| crate::ai::slots::find_model(s, &item.id).map(|m| (s, m)));
+                    .and_then(|s| slots::find_model(s, &item.id).map(|m| (s, m)));
                 match found {
                     Some((slot, spec)) => download::install_model(app, slot, spec, OnCancel::Keep, &progress).await,
                     None => Err(format!("unknown model {}", item.key)),
@@ -509,7 +520,6 @@ async fn run(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::slots;
 
     fn spec(slot: Slot) -> &'static ModelSpec {
         &slots::models_for(slot)[0]
@@ -600,6 +610,29 @@ mod tests {
         // A second Stop while stopping still names the item, and stays Stopping.
         assert_eq!(request_stop(&mut st), Some(Some("text:x".to_string())));
         assert_eq!(st.phase, Phase::Stopping);
+    }
+
+    /// v0.40: the Hindi model is in the plan, and in its size, only when the user speaks Hindi.
+    #[test]
+    fn v0_40_the_plan_lists_the_hindi_model_only_for_hindi() {
+        let plan = |languages: &[&str]| {
+            let views: Vec<ModelView> = planned_models(&speech_models::models_for_languages(languages, |_| true))
+                .into_iter()
+                .map(|(slot, spec)| ModelView { slot, spec, installed: false, remaining: spec.files.iter().map(|f| f.bytes.unwrap()).sum() })
+                .collect();
+            build_items(&[], &views)
+        };
+        let (without, with) = (plan(&["en", "es"]), plan(&["en", "hi"]));
+        assert!(without.iter().all(|i| i.slot != "hindi-speech"));
+        assert_eq!(with.len(), without.len() + 1);
+        let item = with.last().unwrap();
+        assert_eq!((item.key.as_str(), item.label.as_str()), ("hindi-speech:sravaani-1.5-q8_0", "SraVaani 1.5 (Hindi transcription)"));
+        let bytes = spec(Slot::HindiSpeech).files[0].bytes.unwrap();
+        assert_eq!((item.bytes, item.remaining), (bytes, bytes));
+        assert_eq!(space_needed(&with).0, space_needed(&without).0 + bytes);
+        // `run` finds the model again from the item's own fields.
+        assert!(slots::find_model(Slot::from_str(&item.slot).unwrap(), &item.id).is_some());
+        assert!(with.iter().any(|i| i.slot == "audio"), "beside Whisper, not instead of it");
     }
 
     #[test]

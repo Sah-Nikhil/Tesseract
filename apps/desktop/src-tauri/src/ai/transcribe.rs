@@ -19,6 +19,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::ai::hindi_engine::{self, EngineError, EngineFiles, HindiEngine};
 use crate::ai::heard_language::{heard_fields, settle_language, LanguageCheck};
 use crate::models_host::supervisor::{LlamaServer, ReadyProbe};
 use crate::sync::config;
@@ -32,20 +33,30 @@ pub struct MemoDecode {
     /// v0.37.2: how a memo Whisper was not sure is English was settled; `None` when it was sure,
     /// heard another language, or a decode failed.
     pub language_check: Option<LanguageCheck>,
+    /// v0.40: the timed lines of the transcript, when the Hindi engine wrote it (Whisper is asked for
+    /// none, see `transcribe`).
+    pub lines: Option<Vec<crate::models::TranscriptSegment>>,
 }
 
 /// One transcription slot.
 pub struct Transcriber {
     server: LlamaServer,
     client: reqwest::Client,
+    /// What decodes Hindi instead of Whisper ([`crate::ai::hindi_engine`]); `None` until its model
+    /// is downloaded. Set by [`Transcriber::use_hindi_engine`].
+    hindi: Option<HindiEngine>,
 }
 
 /// The flags `whisper-server` is spawned with, as a pure function so the choices
 /// below are testable without a binary, a model or a subprocess.
+///
+/// v0.40: only the model's file name is passed, and the server is started in the model's folder
+/// ([`LlamaServer::started_in`]). whisper-server reads its arguments in Windows' code page, so a full
+/// path under a user name written in Devanagari never reached it, and no memo was transcribed.
 pub fn whisper_args(model_path: &std::path::Path) -> Vec<String> {
     vec![
         "-m".into(),
-        model_path.to_string_lossy().into_owned(),
+        model_path.file_name().unwrap_or(model_path.as_os_str()).to_string_lossy().into_owned(),
         // Forced English, matching the phone exactly
         // (`apps/mobile/src/ai/transcription.ts` sets `language: 'en'`).
         // Same reason as there: 'auto' mis-detects accented English and
@@ -111,12 +122,65 @@ impl Transcriber {
                     path: "/",
                     accept_any_status: true,
                 },
-            ),
+            )
+            .started_in(model_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."))),
             client: reqwest::Client::builder()
                 .timeout(Duration::from_millis(config::WHISPER_REQUEST_TIMEOUT_MS))
                 .build()
                 .expect("reqwest client"),
+            hindi: None,
         }
+    }
+
+    /// Decode Hindi with these files from now on; `None` leaves it to Whisper. The engine that is
+    /// running is stopped only when the files differ from its own.
+    pub async fn use_hindi_engine(&mut self, files: Option<EngineFiles>) {
+        if self.hindi.as_ref().map(HindiEngine::files) == files.as_ref() {
+            return;
+        }
+        if let Some(old) = self.hindi.take() {
+            eprintln!("[hindi-engine] stopped using {}", old.files().model.display());
+            old.shutdown().await;
+        }
+        self.hindi = files.map(HindiEngine::new);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hindi_files(&self) -> Option<&EngineFiles> {
+        self.hindi.as_ref().map(HindiEngine::files)
+    }
+
+    /// The Hindi engine's reply for a decode in Hindi; `None` when there is no such engine, the
+    /// language is another one, or it is not working (Whisper then decodes the memo as before).
+    ///
+    /// A long memo is decoded in pieces (`hindi_engine::pieces`). Whisper writes a piece the engine
+    /// failed on, so one bad piece doesn't cost the rest. `timed` is what Whisper is asked for then.
+    async fn hindi_reply(&self, pcm: &crate::ai::audio::Pcm, language: &str, timed: bool) -> Option<String> {
+        let engine = self.hindi.as_ref().filter(|_| language == "hi")?;
+        let mut parts = Vec::new();
+        for range in hindi_engine::pieces(&pcm.samples, pcm.sample_rate) {
+            let offset = range.start as f64 / f64::from(pcm.sample_rate.max(1));
+            let piece = crate::ai::audio::Pcm { samples: pcm.samples[range].to_vec(), sample_rate: pcm.sample_rate };
+            let body = match engine.infer(&piece).await {
+                Ok(body) => body,
+                Err(EngineError::Down(e)) => {
+                    eprintln!("[hindi-engine] not working, using Whisper: {e}");
+                    return None;
+                }
+                Err(EngineError::Piece(e)) => {
+                    eprintln!("[hindi-engine] Whisper writes the piece at {offset:.0} s: {e}");
+                    match self.infer(&piece, inference_fields(timed, language)).await {
+                        Ok(body) => body,
+                        Err(e) => {
+                            eprintln!("[hindi-engine] Whisper failed on that piece too: {e}");
+                            return None;
+                        }
+                    }
+                }
+            };
+            parts.push((offset, body));
+        }
+        hindi_engine::join_replies(&parts).map_err(|e| eprintln!("[hindi-engine] {e}")).ok()
     }
 
     /// Transcribe already-decoded audio. Takes [`crate::ai::audio::Pcm`] rather than
@@ -132,8 +196,20 @@ impl Transcriber {
     /// v0.37 (ADR-0060): `language` is the memo's decode language, from
     /// [`decode_language`] — a code, or `"auto"`.
     pub async fn transcribe(&self, pcm: &crate::ai::audio::Pcm, language: &str) -> Result<String, String> {
+        Ok(self.transcribe_by(pcm, language).await?.0)
+    }
+
+    /// [`Transcriber::transcribe`], with its timed lines when the Hindi engine wrote it.
+    async fn transcribe_by(
+        &self,
+        pcm: &crate::ai::audio::Pcm,
+        language: &str,
+    ) -> Result<(String, Option<Vec<crate::models::TranscriptSegment>>), String> {
+        if let Some(body) = self.hindi_reply(pcm, language, false).await {
+            return Ok((parse_transcript(&body)?, Some(parse_segments(&body))));
+        }
         let body = self.infer(pcm, inference_fields(false, language)).await?;
-        parse_transcript(&body)
+        Ok((parse_transcript(&body)?, None))
     }
 
     /// v0.37.1 (device run F2): the language a memo is decoded in, from the codes it was captured
@@ -189,13 +265,16 @@ impl Transcriber {
     /// memo's language and a wrong script were settled, for the record (`jobs`).
     pub async fn transcribe_memo(&self, pcm: &crate::ai::audio::Pcm, allowed: &[&'static str]) -> MemoDecode {
         let (language, language_check) = self.memo_language(pcm, allowed).await;
-        let transcript = match self.transcribe(pcm, &language).await {
+        let (transcript, lines) = match self.transcribe_by(pcm, &language).await {
             Ok(t) => t,
-            Err(e) => return MemoDecode { settled: Err(e), script_check: None, language_check },
+            Err(e) => return MemoDecode { settled: Err(e), script_check: None, language_check, lines: None },
         };
+        let judged = scripts_judged(allowed, lines.is_some());
         let (settled, script_check) =
-            crate::ai::scripts::settle_script_checked(allowed, &language, transcript, None, |again| self.transcribe(pcm, again)).await;
-        MemoDecode { settled, script_check, language_check }
+            crate::ai::scripts::settle_script_checked(&judged, &language, transcript, None, |again| self.transcribe(pcm, again)).await;
+        // A transcript decoded again is not the one these lines time.
+        let lines = lines.filter(|_| script_check.is_none());
+        MemoDecode { settled, script_check, language_check, lines }
     }
 
     /// v0.31.31 (ADR-0054): the timing pass only (`memo_timings`). Asks for
@@ -205,8 +284,18 @@ impl Transcriber {
     /// v0.37: in the memo's language too, or a Hindi transcript would be timed against an
     /// English re-run and never align.
     pub async fn transcribe_timed(&self, pcm: &crate::ai::audio::Pcm, language: &str) -> Result<Transcript, String> {
-        let body = self.infer(pcm, inference_fields(true, language)).await?;
+        let body = match self.hindi_reply(pcm, language, true).await {
+            Some(body) => body,
+            None => self.infer(pcm, inference_fields(true, language)).await?,
+        };
         Transcript::from_reply(&body)
+    }
+
+    /// v0.40: [`Transcriber::transcribe_timed`] by Whisper alone, for a Hindi memo Whisper wrote: the
+    /// Hindi engine's words are too different to time it by. `None` when Whisper did the first run.
+    pub async fn transcribe_timed_by_whisper(&self, pcm: &crate::ai::audio::Pcm, language: &str) -> Option<Result<Transcript, String>> {
+        self.hindi.as_ref().filter(|_| language == "hi")?;
+        Some(self.infer(pcm, inference_fields(true, language)).await.and_then(|body| Transcript::from_reply(&body)))
     }
 
     /// One POST to `/inference` with these text fields after the audio, returning the reply's body.
@@ -256,13 +345,30 @@ impl Transcriber {
         self.server
             .kill_if_idle(Duration::from_millis(config::IDLE_KILL_MS))
             .await;
+        if let Some(h) = &self.hindi {
+            h.kill_if_idle().await;
+        }
     }
 
     // v0.31.1: called on exit by `lib.rs::shutdown_model_servers` (kill_on_drop never
     // runs: the process ends through `process::exit`).
     pub async fn shutdown(&self) {
         self.server.shutdown().await;
+        if let Some(h) = &self.hindi {
+            h.shutdown().await;
+        }
     }
+}
+
+/// The languages whose scripts a transcript may be in. The Hindi engine writes English words in
+/// Latin letters, so a Hindi memo full of them can be mostly Latin and still right; whether the
+/// engine's own script fits was checked piece by piece (`hindi_engine`).
+fn scripts_judged(allowed: &[&'static str], by_hindi_engine: bool) -> Vec<&'static str> {
+    let mut judged = allowed.to_vec();
+    if by_hindi_engine && !judged.contains(&"en") {
+        judged.push("en");
+    }
+    judged
 }
 
 /// The text fields of an `/inference` request, after the audio file, in order. A pure
@@ -556,6 +662,16 @@ pub fn is_speech(transcript: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// v0.40: a Hindi-only memo the Hindi engine wrote mostly in English words is not a wrong
+    /// script; the same text from Whisper still is.
+    #[test]
+    fn v0_40_english_words_from_the_hindi_engine_are_not_a_wrong_script() {
+        let text = "laptop screen का setup और requirements";
+        let fits = |by| crate::ai::scripts::script_fits(text, &scripts_judged(&["hi"], by));
+        assert!(fits(true));
+        assert!(!fits(false));
+    }
+
     /// v0.31.1: sound annotations alone are not speech; speech with annotations is.
     /// The same cases as `apps/mobile/src/ai/speech.test.ts`: the devices must agree.
     #[test]
@@ -584,8 +700,8 @@ mod tests {
         let joined = args.join(" ");
 
         assert!(
-            joined.contains("-m /models/audio/turbo.bin"),
-            "the model path must be passed: {joined}"
+            joined.contains("-m turbo.bin "),
+            "the model's file name must be passed, without its folder (v0.40): {joined}"
         );
         // Forced English. 'auto' mis-detects accented English on both devices, and a
         // divergence here means one memo reads differently depending on which machine

@@ -2,12 +2,22 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { enable as enableAutostart } from "@tauri-apps/plugin-autostart";
 import { homeDir, join } from "@tauri-apps/api/path";
-import { ArrowLeft, FolderOpen, HardDrive } from "lucide-react";
+import { ArrowLeft, FolderOpen, HardDrive, Mic } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  DEFAULT_MEMO_CLEANUP,
+  DEFAULT_SPEECH_LANGUAGES,
+  MEMO_CLEANUP_OPTIONS,
+  type MemoCleanup,
+} from "@tesseract/shared";
 import { useChooseVault } from "../lib/queries";
+import { LanguagePicker } from "@/components/LanguagePicker";
 import { Button } from "@/components/ui/button";
 import { TesseractMark } from "@/components/TesseractMark";
 import { Switch } from "@/components/ui/switch";
 import * as api from "../lib/api";
+import { cn } from "../lib/utils";
 import { isDevBuild, supportsCloseToTray, supportsOneTapAiSetup } from "../lib/platform";
 import { requestAiSetupOffer } from "../lib/aiSetup";
 import {
@@ -24,13 +34,19 @@ import {
 // the "Use default" choice resolves `%USERPROFILE%\TesseractVault` client-side
 // via the same tauri path APIs Rust's `home_dir()` uses) so the "Inside the
 // Vault" AI option can build `{vault}\ai` without waiting on a round trip.
-type Step = "vault" | "ai";
+// v0.40: between them, what the phone's setup asks too (the user's decision of 2026-12-23): the
+// languages the user speaks, from which Tesseract picks the speech models, and the level of AI for
+// voice memos (`memoCleanup`).
+type Step = "vault" | "memos" | "ai";
 
 export default function FirstRun() {
   const chooseVault = useChooseVault();
+  const qc = useQueryClient();
   const [step, setStep] = useState<Step>("vault");
   const [vaultPath, setVaultPath] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  const [languages, setLanguages] = useState<string[]>([...DEFAULT_SPEECH_LANGUAGES]);
+  const [memoCleanup, setMemoCleanup] = useState<MemoCleanup>(DEFAULT_MEMO_CLEANUP);
   // v0.19.7 D2b: close-to-tray still *defaults* off — this only changes where the
   // question is asked. Default-off's real cost is discoverability: the switch lives
   // in Settings → General, and nobody visits Settings to solve a problem they
@@ -49,7 +65,7 @@ export default function FirstRun() {
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir === "string") {
       setVaultPath(dir);
-      setStep("ai");
+      setStep("memos");
     }
   };
 
@@ -61,7 +77,7 @@ export default function FirstRun() {
   const pickDefaultVault = async () => {
     const dir = await join(await homeDir(), "TesseractVault");
     setVaultPath(dir);
-    setStep("ai");
+    setStep("memos");
   };
 
   const finish = async (aiDir: string | null) => {
@@ -85,34 +101,42 @@ export default function FirstRun() {
     // with it; the flag is read by App's `AiSetupOffer`, which only shows on Windows
     // and only when something is missing from the folder chosen below.
     requestAiSetupOffer();
-    chooseVault.mutate(
-      { path: vaultPath, aiDir },
-      {
-        // D2b: written straight after `choose_vault` rather than threaded through it
-        // — that command already creates the Vault, the attachments folder, the AI
-        // folder, opens the DB and writes the first config; it has enough jobs. The
-        // config it just wrote is on disk by the time this runs.
-        //
-        // `closeToTrayPromptShown` is set whichever way the switch was left: the
-        // question *was* asked here, and leaving it off is an answer. That is what
-        // stops the first-Phone-sync-enable prompt asking the same thing a second
-        // time — D2b is "whichever comes first, once", not "both".
-        //
-        // Only on the platforms where the switch is rendered (D17). On macOS nothing
-        // was asked, so nothing is recorded.
-        onSuccess: () => {
-          if (supportsCloseToTray) {
-            void api.updateSettings({
-              closeToTray: keepRunning,
-              // Consulted only on a `--minimized` launch, i.e. the login entry
-              // registered above — inert wherever autostart is off.
-              startMinimized: keepRunning,
-              closeToTrayPromptShown: true,
-            });
-          }
-        },
-      },
-    );
+    // `mutateAsync`, not `mutate` with callbacks: this screen unmounts once the Vault exists, and
+    // React Query drops the callbacks of a component that is gone, which would lose the answers.
+    try {
+      await chooseVault.mutateAsync({ path: vaultPath, aiDir });
+    } catch {
+      return; // shown on the last step through `chooseVault.isError`
+    }
+    // D2b: written straight after `choose_vault` rather than threaded through it
+    // — that command already creates the Vault, the attachments folder, the AI
+    // folder, opens the DB and writes the first config; it has enough jobs. The
+    // config it just wrote is on disk by the time this runs.
+    //
+    // `closeToTrayPromptShown` is set whichever way the switch was left: the
+    // question *was* asked here, and leaving it off is an answer. That is what
+    // stops the first-Phone-sync-enable prompt asking the same thing a second
+    // time — D2b is "whichever comes first, once", not "both".
+    //
+    // Only on the platforms where the switch is rendered (D17). On macOS nothing
+    // was asked, so nothing is recorded.
+    try {
+      await api.updateSettings({
+        speechLanguages: languages,
+        memoCleanup,
+        ...(supportsCloseToTray && {
+          closeToTray: keepRunning,
+          // Consulted only on a `--minimized` launch, i.e. the login entry
+          // registered above — inert wherever autostart is off.
+          startMinimized: keepRunning,
+          closeToTrayPromptShown: true,
+        }),
+      });
+    } catch (e) {
+      toast.error(`Couldn't save your setup choices: ${String(e)}`);
+    }
+    // The app may already have read these, and the setup offer's size depends on the languages.
+    for (const key of ["settings", "speechModels", "aiSetup"]) void qc.invalidateQueries({ queryKey: [key] });
   };
 
   const pickCustomAiFolder = async () => {
@@ -202,6 +226,56 @@ export default function FirstRun() {
     );
   }
 
+  if (step === "memos") {
+    return (
+      // Scrolls when the window is shorter than the step; the auto margin centres it otherwise.
+      <main style={{ display: "flex", height: "100vh", overflowY: "auto", padding: 16 }}>
+        <Empty className="m-auto max-w-lg flex-none border-none md:py-6">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Mic />
+            </EmptyMedia>
+            <EmptyTitle>Which languages do you speak?</EmptyTitle>
+            <EmptyDescription>Tesseract picks its speech models from these.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent className="max-w-md">
+            <LanguagePicker className="justify-center" chosen={languages} onChange={setLanguages} />
+            <div className="mt-3 w-full text-center">
+              <h2 className="m-0 text-[15px] font-medium">How much AI should run on your voice memos?</h2>
+              <p className="mt-1 mb-0 text-[13px] leading-5 text-muted-foreground">
+                For now this changes memos in Hindi, or Hindi mixed with English.
+              </p>
+            </div>
+            <div className="flex w-full flex-col gap-2" role="radiogroup" aria-label="Level of AI">
+              {MEMO_CLEANUP_OPTIONS.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={memoCleanup === o.value}
+                  onClick={() => setMemoCleanup(o.value)}
+                  className={cn(
+                    "w-full rounded-lg border px-3.5 py-2.5 text-left text-[13.5px]",
+                    memoCleanup === o.value ? "border-accent-border bg-accent-subtle" : "hover:bg-secondary",
+                  )}
+                >
+                  <span className="font-medium">{o.label}</span>
+                  <span className="mt-0.5 block text-[13px] leading-5 text-muted-foreground">{o.hint}</span>
+                </button>
+              ))}
+            </div>
+            <Button className="mt-1 w-full" onClick={() => setStep("ai")}>
+              Continue
+            </Button>
+            <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setStep("vault")}>
+              <ArrowLeft /> Back
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </main>
+    );
+  }
+
   return (
     <main
       style={{
@@ -254,7 +328,7 @@ export default function FirstRun() {
             variant="ghost"
             size="sm"
             className="mt-1 text-muted-foreground"
-            onClick={() => setStep("vault")}
+            onClick={() => setStep("memos")}
             disabled={chooseVault.isPending}
           >
             <ArrowLeft /> Back
