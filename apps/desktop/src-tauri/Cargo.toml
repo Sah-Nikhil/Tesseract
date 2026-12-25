@@ -118,6 +118,17 @@ tauri-plugin-single-instance = "2"
 # rendered inside the app is invisible by construction.
 tauri-plugin-notification = "2"
 
+# macOS port: `statvfs` for the free-space check (the crate Tauri already uses).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+# llama.cpp's macOS builds ship as `.tar.gz` (`ai::download::extract_server_tar`).
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+
+# macOS port: `applicationShouldTerminate:` (`macos.rs`). The versions tao already uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
 
 [target.'cfg(windows)'.dependencies]
 # v0.24.12 (the brand pass): the tray glyph ships in two polarities and `tray.rs`

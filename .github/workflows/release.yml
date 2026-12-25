@@ -230,7 +230,10 @@ jobs:
       # build-desktop signs that tarball so the auto-updater can verify it
       # against the pubkey in tauri.conf.json.
       # `--config` writes and bundles the notices for aarch64-apple-darwin, as on Windows.
-      - run: bun --cwd=apps/desktop run tauri build --config src-tauri/tauri.bundle.conf.json --target aarch64-apple-darwin
+      # whisper.cpp publishes no macOS `whisper-server`, so it is compiled here and the
+      # second `--config` puts it inside the app (docs/plans/macos-port.md, D4).
+      - run: bun run whisper:macos
+      - run: bun --cwd=apps/desktop run tauri build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.bundle.macos.conf.json --target aarch64-apple-darwin
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}

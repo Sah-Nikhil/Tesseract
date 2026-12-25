@@ -82,6 +82,9 @@ brag-output/
 # scratch: test builds, patches, APKs
 tmp/
 
+# The Mac's `whisper-server`, compiled by `bun run whisper:macos`.
+apps/desktop/src-tauri/binaries/
+
 # v0.36.1: written by scripts/third-party-notices.ts before every bundled `tauri build`
 # (tauri.bundle.conf.json). Regenerate with `bun run notices`.
 apps/desktop/src-tauri/THIRD_PARTY_NOTICES.txt

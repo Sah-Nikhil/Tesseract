@@ -14,6 +14,7 @@ import {
   comboRejection,
   eventToCombo,
   findConflict,
+  formatCombo,
   resolveKeymap,
   shortcutDef,
   toOverrides,
@@ -102,8 +103,8 @@ function ShortcutRow({
         size="icon"
         onClick={onReset}
         disabled={def.fixed || isDefault}
-        title={`Reset to ${def.defaultCombo}`}
-        aria-label={`Reset ${def.label} to ${def.defaultCombo}`}
+        title={`Reset to ${formatCombo(def.defaultCombo)}`}
+        aria-label={`Reset ${def.label} to ${formatCombo(def.defaultCombo)}`}
         className={cn((def.fixed || isDefault) && "invisible")}
       >
         <RotateCcw size={14} />
@@ -160,7 +161,7 @@ export default function KeyboardSection() {
       }
       const clash = findConflict(keymap, combo, capturing);
       if (clash) {
-        setError({ id: capturing, message: `${combo} is already used by "${shortcutDef(clash)!.label}".` });
+        setError({ id: capturing, message: `${formatCombo(combo)} is already used by "${shortcutDef(clash)!.label}".` });
         return;
       }
       setError(null);

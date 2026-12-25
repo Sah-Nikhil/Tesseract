@@ -553,7 +553,7 @@ export interface AiSetupItem {
 export type AiSetupPhase = "idle" | "running" | "stopping" | "done" | "failed" | "stopped";
 
 export interface AiSetupStatus {
-  /** False off Windows: there is no verified runtime installer there yet. */
+  /** False where no AI engines are pinned for the machine (an Intel Mac). */
   supported: boolean;
   phase: AiSetupPhase;
   items: AiSetupItem[];

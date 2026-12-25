@@ -1,7 +1,7 @@
 # macOS port: from a fresh MacBook to an installed, working Tesseract
 
-**Status (2026-12-25):** planned, nothing built. Written on Windows by reading the code at
-`6351df8f` and the published files; no step here has been run on a Mac.
+**Status (2026-12-25):** code for steps 1, 3b and 4 written on a Mac (branch `Nishant/macDev`); the
+app has **not been opened on a Mac yet**. See [Progress](#progress-2026-12-25).
 **Phase number:** none yet. Take the next free one when work starts (v0.40 to v0.43 are already
 claimed by other branches and drafts).
 **ADR:** ADR-0019 needs an amendment (step 1). Take the next free number in `CLAUDE.md` for anything new.
@@ -56,6 +56,29 @@ Windows. Later releases carry a Mac build that updates itself.
 | Phone sync | The server is not platform-specific. Wi-Fi discovery needs macOS's Local Network permission. | 5 |
 | Backup to a USB drive | Finds drives marked removable; the USB-SSD and "same disk as the Vault" checks are Windows-only (`backup.rs`). | 5 |
 | Updates | v0.17.0's `latest.json` has no Mac entry, so there is nothing for an installed Mac app to update to. | 6 |
+
+## Progress, 2026-12-25
+
+Written on a MacBook Air (M1, 8 GB, macOS 14.8.9). "Checked" here means compiled and tested, not
+seen working on screen.
+
+| Part | State |
+|---|---|
+| Build | `cargo clippy --lib -- -D warnings` passes on macOS. Typecheck, ESLint, the TypeScript suite (1,190) and the mobile suite (1,274) pass. **The Rust suite has not finished a run on macOS yet.** |
+| Quit (step 4.2) | `src/macos.rs` adds `applicationShouldTerminate:` to the app delegate, so ⌘Q, Dock → Quit and log-out go through `close::request`. Not tried. |
+| Close button, Dock, menu bar (4.3, 4.4) | ✕ always hides on a Mac, a Dock click shows the window (`RunEvent::Reopen`), the menu bar icon is a template image and its click opens the menu. Not tried. |
+| Shortcuts and wording (4.1, 4.5) | `shortcutsFor(mac)`: Ctrl becomes ⌘, Alt+1 to 6 becomes ⌘1 to 6. Shown as ⇧⌘N. Tested for both platforms, not tried in the window. |
+| AI setup (3b) | `desktop-macos.json`, `.tar.gz` unpacking that keeps links and run permission, real free disk space, setup on for Apple Silicon. No engine or model has been downloaded through the app. |
+| `whisper-server` (D4) | **Changed from the recommendation:** it is compiled by `bun run whisper:macos` and carried inside the app (`tauri.bundle.macos.conf.json`, `externalBin`) instead of downloaded, because hosting it needs a published release. `otool -L` shows macOS libraries only; minimum macOS 13.3. |
+| Backup (5.5) | Disk images are not offered as drives, and a drive on the Vault's own disk is refused. Not tried with a real drive. |
+| Packaging (2, 5.2, 6.1) | `bun run build:macos`, minimum macOS 13.3, `Info.plist` for the local network, `macos.yml` for pull requests. No bundle has been built yet. |
+
+**Next:** run `bun run test:rust` and fix Mac failures; open the app with a new empty Vault and work
+through steps 1.4 and 4; install the AI through the app and measure memory (step 3a); build, install
+and check step 5; then amend ADR-0019 and add the "macOS port" section to `user_test.md`.
+
+**Keep the checkout, the test Vault and the models out of Documents and Desktop.** With iCloud Drive on,
+macOS uploaded gigabytes of `target/` and turned files inside `.git` into online-only placeholders.
 
 ## Decisions for the user
 

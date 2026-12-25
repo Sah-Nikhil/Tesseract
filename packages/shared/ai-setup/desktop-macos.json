@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "slots": [
+    { "slot": "text", "model": "embeddinggemma-300m-q8", "fixed": true },
+    { "slot": "image", "model": "siglip2-base-patch16-256-vision-fp16", "fixed": true },
+    { "slot": "audio", "model": "whisper-large-v3-turbo-q5_0", "fixed": false },
+    { "slot": "captioning", "model": "smolvlm2-2.2b-q4km", "fixed": false },
+    { "slot": "generative", "model": "qwen3-8b-q4km", "fixed": false }
+  ],
+  "runtimes": [
+    {
+      "runtime": "llama-server",
+      "variant": "metal",
+      "requires": null,
+      "release": "b11247",
+      "filename": "llama-b11247-bin-macos-arm64.tar.gz",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11247/llama-b11247-bin-macos-arm64.tar.gz",
+      "bytes": 11763801,
+      "sha256": "ebf1ccab751a0a972dfb06225bc716174dffb0cf780206c03802e620b21f96e0"
+    }
+  ]
+}

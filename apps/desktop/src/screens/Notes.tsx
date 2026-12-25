@@ -37,6 +37,7 @@ import type { NoteEditorControl } from "../lib/noteSave";
 import { EMPTY_DOC, summarize } from "../lib/tiptap";
 import { defaultSpot } from "../lib/inbox-paste";
 import { confirmAction } from "../lib/confirm";
+import { formatCombo, shortcutDef } from "../lib/shortcuts";
 import NoteEditor from "../components/NoteEditor";
 import { AnimatedInspector } from "../components/Inspector";
 import { NoteHistoryPanel, NoteVersionPreview } from "../components/NoteHistoryPanel";
@@ -459,7 +460,7 @@ export default function Notes({
               variant="outline"
               className="rounded-r-none border-r-0 px-2.5"
               onClick={() => newNote()}
-              title="New note (Ctrl+N)"
+              title={`New note (${formatCombo(shortcutDef("create.note")!.defaultCombo)})`}
             >
               <Plus /> New
             </Button>

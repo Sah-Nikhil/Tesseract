@@ -37,6 +37,8 @@
     "test:mobile": "bun --cwd apps/mobile test",
     "test:visual": "bun run --filter=@tesseract/desktop test:visual",
     "screens:mobile": "bun scripts/mobile-screens.ts",
+    "whisper:macos": "bun scripts/build-whisper-server-macos.ts",
+    "build:macos": "bun scripts/build-macos.ts",
     "notices": "bun scripts/third-party-notices.ts",
     "romanize:parity": "bun scripts/romanize-parity.ts",
     "romanize:eval": "bun scripts/romanize-eval.ts",

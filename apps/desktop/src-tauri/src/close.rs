@@ -232,6 +232,13 @@ static FALLBACKS: AtomicU64 = AtomicU64::new(0);
 /// instead of waiting out the fallback (a ✕ during the first paint or the vault picker).
 static LISTENER_READY: AtomicBool = AtomicBool::new(false);
 
+/// Whether a quit can be held for the editors' saves: the frontend listens, and no close that
+/// ends the app has been carried out yet.
+#[cfg(target_os = "macos")]
+pub(crate) fn can_wait_for_saves() -> bool {
+    LISTENER_READY.load(Ordering::SeqCst) && !QUEUE.lock().unwrap().exiting
+}
+
 /// Hold a close and ask the frontend to save first — now, or when the running close has ended.
 pub(crate) fn request(app: &AppHandle, mode: CloseMode) {
     if !LISTENER_READY.load(Ordering::SeqCst) {
@@ -301,7 +308,15 @@ fn carry_out(app: &AppHandle, mode: CloseMode, shown: u64) {
         // Fix round 12 (review r11, P3-2): ✕ that quits and tray Quit leave through the one exit
         // path (`apps/desktop/CLAUDE.md`), `app.exit(0)`, whose `RunEvent::Exit` stops the model
         // servers. (Before, ✕ destroyed the window and relied on the last window closing.)
-        CloseMode::Close | CloseMode::Quit => app.exit(0),
+        CloseMode::Close | CloseMode::Quit => {
+            // macOS port: a quit AppKit asked for is waiting inside `terminate:`, where
+            // `app.exit(0)` can't end the event loop. Answering it ends in `RunEvent::Exit` too.
+            #[cfg(target_os = "macos")]
+            if crate::macos::answer_quit(app, true) {
+                return;
+            }
+            app.exit(0);
+        }
         // Fix round 13: the same `RunEvent::Exit`, then a fresh start.
         CloseMode::Restart => app.request_restart(),
     }
@@ -334,6 +349,11 @@ pub fn cancel_close(app: AppHandle, seq: u64) -> bool {
     let running = q.is_running(seq);
     let step = q.cancel(seq);
     drop(q);
+    // "Don't quit" also calls off the quit (or log out) macOS is waiting on.
+    #[cfg(target_os = "macos")]
+    if running {
+        crate::macos::answer_quit(&app, false);
+    }
     apply(&app, step);
     running
 }

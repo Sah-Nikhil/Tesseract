@@ -23,12 +23,12 @@ export const isDevBuild = import.meta.env.DEV;
 // On macOS, ✕ leaving the app running *is* the platform default — the Dock icon
 // stays and ⌘Q is the real quit — so a switch offering that behaviour would be
 // explaining the operating system to its own users, and D4's "it's still running"
-// notification would be noise. Phase 3 gives macOS a menu bar item instead; until
-// then the row is not rendered there rather than shipping a switch whose label is
-// wrong on half the platforms it appears on.
+// notification would be noise. `tray::should_hide_on_close` always hides there
+// (docs/plans/macos-port.md, D3).
 export const supportsCloseToTray = !isMacOS;
 
-// One-tap AI setup is Windows-only: macOS has no verified runtime installer yet. Rust
-// is the authority (`AiSetupStatus.supported`, `cfg!(windows)`); this constant only
-// picks first run's wording before that status can be asked for.
-export const supportsOneTapAiSetup = !isMacOS;
+// One-tap AI setup covers Windows and Apple Silicon Macs, which is every desktop build
+// there is (ADR-0019). Rust is the authority (`AiSetupStatus.supported`,
+// `ai::setup::SUPPORTED`); this constant only picks first run's wording before that status
+// can be asked for.
+export const supportsOneTapAiSetup = true;

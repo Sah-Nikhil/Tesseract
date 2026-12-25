@@ -529,7 +529,14 @@ pub(crate) fn runtime_part_path(app: &AppHandle, asset: &catalog::RuntimeAsset) 
 
 /// The archive this machine gets for `runtime`.
 pub(crate) fn runtime_asset_for_machine(runtime: &str) -> Result<&'static catalog::RuntimeAsset, String> {
-    catalog::runtime_asset(runtime, has_nvidia_gpu()).ok_or_else(|| format!("no pinned Windows build for {runtime}"))
+    catalog::runtime_asset(runtime, has_nvidia_gpu()).ok_or_else(|| match runtime {
+        // macOS: nobody publishes a whisper-server, so the app carries its own
+        // (`scripts/build-whisper-server-macos.ts`); there is nothing to download.
+        catalog::WHISPER_RUNTIME if cfg!(target_os = "macos") => {
+            "this build of Tesseract was made without its transcription engine".to_string()
+        }
+        _ => format!("no pinned build of {runtime} for this computer"),
+    })
 }
 
 /// Fetch, verify and unpack a runtime from its pinned archive. Shared by the two
@@ -594,7 +601,7 @@ pub(crate) async fn install_runtime(
     // per-microarchitecture `ggml-cpu-*.dll` variants and picks one at runtime. Each
     // server unpacks into its own directory (v0.28.1) through a staging swap.
     std::fs::create_dir_all(dest.parent().unwrap_or(&dest)).map_err(|e| e.to_string())?;
-    let outcome = extract_server_zip(&part, &dest, server_bin);
+    let outcome = extract_server(&part, &asset.filename, &dest, server_bin);
     if let Err(msg) = outcome {
         ch.send(app, 0, 0, false, Some(msg.clone()));
         return Err(msg);
@@ -629,6 +636,72 @@ pub async fn download_whisper_server(app: AppHandle) -> Result<(), String> {
     install_runtime(&app, catalog::WHISPER_RUNTIME, OnCancel::Discard, &no_progress).await
 }
 
+/// Unpack a runtime archive by its published name: Windows builds are `.zip`, macOS ones
+/// `.tar.gz`.
+fn extract_server(archive: &Path, filename: &str, dest: &Path, server_bin: &str) -> Result<usize, String> {
+    #[cfg(unix)]
+    if filename.ends_with(".tar.gz") {
+        return extract_server_tar(archive, dest, server_bin);
+    }
+    if !filename.ends_with(".zip") {
+        return Err(format!("{filename}: not an archive this build can unpack"));
+    }
+    extract_server_zip(archive, dest, server_bin)
+}
+
+/// Extract `server_bin` and every `.dylib` from a `.tar.gz` into `dest`, flattened (the
+/// programs look for their libraries in their own folder). Staged and swapped like the zip.
+///
+/// * The libraries' version **links** are kept (`libggml.0.dylib` → `libggml.0.25.3.dylib`):
+///   the server names the short one and won't start without it. Only a link to a plain name
+///   that this archive also unpacks is accepted, so nothing can point outside `dest`.
+/// * Bytes are copied unchanged. Each file carries its own signature, and macOS kills an
+///   edited one at launch.
+#[cfg(unix)]
+pub(crate) fn extract_server_tar(tar_path: &Path, dest: &Path, server_bin: &str) -> Result<usize, String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    unpack_and_swap(dest, server_bin, |staging| {
+        let reader = std::fs::File::open(tar_path).map_err(|e| e.to_string())?;
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(reader));
+        let mut extracted = 0;
+        let mut links: Vec<(String, String)> = Vec::new();
+        for entry in archive.entries().map_err(|e| e.to_string())? {
+            let mut entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+            if name != server_bin && !name.ends_with(".dylib") {
+                continue;
+            }
+            let kind = entry.header().entry_type();
+            if kind.is_symlink() {
+                let target = entry.link_name().map_err(|e| e.to_string())?.ok_or("a link with no target")?;
+                let target = target.to_str().ok_or("a link with an unreadable target")?.to_string();
+                if target.is_empty() || target == "." || target == ".." || target.contains('/') {
+                    return Err(format!("{name}: refused a link that leaves the folder ({target})"));
+                }
+                links.push((name, target));
+            } else if kind.is_file() {
+                let to = staging.join(&name);
+                let mut out = std::fs::File::create(&to).map_err(|e| e.to_string())?;
+                std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+                std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+                extracted += 1;
+            }
+        }
+        // After every file, so an entry can never be written through a link.
+        for (name, target) in &links {
+            std::os::unix::fs::symlink(target, staging.join(name)).map_err(|e| format!("{name}: {e}"))?;
+        }
+        for (name, target) in &links {
+            if !staging.join(name).exists() {
+                return Err(format!("{name}: its target {target} is not in the archive"));
+            }
+        }
+        Ok(extracted + links.len())
+    })
+}
+
 /// Extract `server_bin` and every `.dll` from `zip_path` into `dest`, flattened.
 ///
 /// **v0.28.1: through a staging directory, never straight into `dest`.** Writing in
@@ -640,19 +713,7 @@ pub async fn download_whisper_server(app: AppHandle) -> Result<(), String> {
 ///
 /// Returns the number of files extracted.
 pub(crate) fn extract_server_zip(zip_path: &std::path::Path, dest: &std::path::Path, server_bin: &str) -> Result<usize, String> {
-    let parent = dest.parent().ok_or("slot directory has no parent")?;
-    let leaf = dest
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or("slot directory has no name")?;
-    let staging = parent.join(format!("{leaf}.incoming"));
-    let previous = parent.join(format!("{leaf}.previous"));
-
-    // A staging directory left by a crashed run is not evidence of anything; drop it.
-    let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
-
-    let extract = || -> Result<usize, String> {
+    unpack_and_swap(dest, server_bin, |staging| {
         let reader = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(reader).map_err(|e| e.to_string())?;
         let mut extracted = 0;
@@ -671,6 +732,31 @@ pub(crate) fn extract_server_zip(zip_path: &std::path::Path, dest: &std::path::P
             std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
             extracted += 1;
         }
+        Ok(extracted)
+    })
+}
+
+/// The staging half of both extractors: `unpack` fills an empty staging folder and returns
+/// how many files it wrote; the folder then replaces `dest` whole, or not at all.
+fn unpack_and_swap(
+    dest: &Path,
+    server_bin: &str,
+    unpack: impl FnOnce(&Path) -> Result<usize, String>,
+) -> Result<usize, String> {
+    let parent = dest.parent().ok_or("slot directory has no parent")?;
+    let leaf = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("slot directory has no name")?;
+    let staging = parent.join(format!("{leaf}.incoming"));
+    let previous = parent.join(format!("{leaf}.previous"));
+
+    // A staging directory left by a crashed run is not evidence of anything; drop it.
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+
+    let extract = || -> Result<usize, String> {
+        let extracted = unpack(&staging)?;
         if !staging.join(server_bin).exists() {
             return Err(format!("extracted {extracted} file(s) but {server_bin} was not among them"));
         }
@@ -792,9 +878,19 @@ pub(crate) fn free_space_bytes(dir: &std::path::Path) -> u64 {
     if ok != 0 { free } else { u64::MAX } // unknown ⇒ don't block the download
 }
 
-#[cfg(not(windows))]
-pub(crate) fn free_space_bytes(_dir: &std::path::Path) -> u64 {
-    u64::MAX
+#[cfg(unix)]
+pub(crate) fn free_space_bytes(dir: &std::path::Path) -> u64 {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return u64::MAX };
+    // SAFETY: all-zero is a valid `statvfs`; the call fills it on success.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return u64::MAX; // unknown ⇒ don't block the download
+    }
+    // The two fields' widths differ between macOS and Linux.
+    #[allow(clippy::unnecessary_cast)]
+    let free = (st.f_bavail as u64).saturating_mul(st.f_frsize as u64);
+    free
 }
 
 #[cfg(test)]
@@ -879,6 +975,82 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// A `.tar.gz` of files (contents = their own names, not executable) and links, under a
+    /// top folder the way llama.cpp publishes one.
+    #[cfg(unix)]
+    fn tar_of(dir: &Path, files: &[&str], links: &[(&str, &str)]) -> PathBuf {
+        let path = dir.join("archive.tar.gz");
+        let gz = flate2::write::GzEncoder::new(std::fs::File::create(&path).unwrap(), flate2::Compression::fast());
+        let mut w = tar::Builder::new(gz);
+        // Links first: the real archive lists some before the file they name.
+        for (name, target) in links {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Symlink);
+            h.set_size(0);
+            w.append_link(&mut h, format!("llama-b1/{name}"), target).unwrap();
+        }
+        for n in files {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(n.len() as u64);
+            h.set_mode(0o644);
+            w.append_data(&mut h, format!("llama-b1/{n}"), n.as_bytes()).unwrap();
+        }
+        w.into_inner().unwrap().finish().unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn macos_a_tar_unpacks_with_its_links_and_run_permission() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch_dir("tar_ok");
+        let bin = "llama-server";
+        let tar = tar_of(
+            &root,
+            &[bin, "libggml.0.25.3.dylib", "llama-cli", "LICENSE"],
+            &[("libggml.dylib", "libggml.0.dylib"), ("libggml.0.dylib", "libggml.0.25.3.dylib")],
+        );
+        let dest = root.join("llama");
+        assert_eq!(extract_server(&tar, "x.tar.gz", &dest, bin).unwrap(), 4);
+
+        assert_eq!(std::fs::metadata(dest.join(bin)).unwrap().permissions().mode() & 0o777, 0o755);
+        assert!(std::fs::symlink_metadata(dest.join("libggml.0.dylib")).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(dest.join("libggml.dylib")).unwrap(), b"libggml.0.25.3.dylib", "through both links");
+        assert!(!dest.join("llama-cli").exists(), "only the server and its libraries");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn macos_a_bad_tar_is_refused_and_the_old_engine_stays() {
+        let root = scratch_dir("tar_bad");
+        let bin = "llama-server";
+        let dest = root.join("llama");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join(bin), b"the working server").unwrap();
+        for (target, why) in [
+            ("/etc/passwd", "leaves the folder"),
+            ("../whisper/libggml.dylib", "leaves the folder"),
+            ("..", "leaves the folder"),
+            ("libgone.dylib", "is not in the archive"),
+        ] {
+            let tar = tar_of(&root, &[bin], &[("libggml.dylib", target)]);
+            let err = extract_server(&tar, "x.tar.gz", &dest, bin).unwrap_err();
+            assert!(err.contains(why), "{target}: {err}");
+            assert_eq!(std::fs::read(dest.join(bin)).unwrap(), b"the working server");
+        }
+        let tar = tar_of(&root, &["libggml.dylib"], &[]);
+        assert!(extract_server(&tar, "x.tar.gz", &dest, bin).unwrap_err().contains("was not among them"));
+        assert!(!dest.join("libggml.dylib").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Off Windows this answered "unlimited", so a full disk passed every space check.
+    #[test]
+    fn macos_free_space_is_a_real_number() {
+        let free = free_space_bytes(&std::env::temp_dir());
+        assert!(free > 0 && free < 1 << 50, "{free}");
+    }
 
     // ── One-tap AI setup: staging checks and the file locks ──────────────────
 

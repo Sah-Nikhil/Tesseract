@@ -174,6 +174,53 @@ export const PREBUILT_LIBRARIES: PrebuiltLibrary[] = [
 ];
 
 /**
+ * Programs a platform's bundle carries beside the app, with their pinned licence texts. Only
+ * the Mac has one: whisper.cpp publishes no macOS `whisper-server`, so
+ * `scripts/build-whisper-server-macos.ts` compiles it and `tauri.bundle.macos.conf.json`
+ * ships it. Windows downloads its engines after install, so nothing is distributed there.
+ */
+export interface BundledProgram {
+  target: string;
+  name: string;
+  version: string;
+  licence: string;
+  repository: string;
+  /** Pinned licence files in `scripts/licences/upstream/`. */
+  pinned: string[];
+}
+
+/** The whisper.cpp tag, and the commit it names, that the Mac's `whisper-server` is built from. */
+export const WHISPER_CPP = { tag: "b5130", commit: "927cfce34f31707e17f2bff35c349632fb9e2c3a" };
+
+export const BUNDLED_PROGRAMS: BundledProgram[] = [
+  {
+    target: "aarch64-apple-darwin",
+    name: "whisper.cpp (whisper-server)",
+    version: WHISPER_CPP.tag,
+    licence: "MIT",
+    repository: "https://github.com/ggml-org/whisper.cpp",
+    pinned: [`whisper.cpp-${WHISPER_CPP.tag}-LICENSE.txt`, `whisper.cpp-${WHISPER_CPP.tag}-ThirdPartyNotices.txt`],
+  },
+];
+
+/** The programs `target`'s bundle carries, as components. */
+export function bundledPrograms(specs: BundledProgram[], target: string, upstreamDir: string): Component[] {
+  return specs
+    .filter((p) => p.target === target)
+    .map((p) => ({
+      kind: "c",
+      name: p.name,
+      version: p.version,
+      licence: p.licence,
+      repository: p.repository,
+      files: p.pinned.map((file) => ({
+        name: `${file.replace(/\.txt$/, "")} (upstream source)`,
+        text: normalise(readFileSync(join(upstreamDir, file), "utf8")),
+      })),
+    }));
+}
+
+/**
  * Fonts the desktop bundle carries (Vite copies them into `dist/assets/`, which Tauri
  * compiles into the exe). The SIL Open Font License wants its text with every copy. A
  * font file in a built `dist/` that matches no entry fails the generator (`checkDistFonts`),

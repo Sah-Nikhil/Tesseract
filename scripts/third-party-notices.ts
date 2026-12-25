@@ -22,11 +22,13 @@ import { dirname, join, resolve } from "node:path";
 import {
   BUNDLED_DATA,
   BUNDLED_FONTS,
+  BUNDLED_PROGRAMS,
   BUNDLED_SOURCES,
   PREBUILT_LIBRARIES,
   bundledData,
   bundledFonts,
   bundledJs,
+  bundledPrograms,
   bundledSources,
   unexpectedBinaries,
   unlistedFonts,
@@ -89,6 +91,7 @@ function cargoComponents(): Component[] {
     ...listed,
     ...bundledSources(crates, BUNDLED_SOURCES),
     ...prebuiltLibraries(crates, PREBUILT_LIBRARIES, TARGET, join(LICENCES, "upstream")),
+    ...bundledPrograms(BUNDLED_PROGRAMS, TARGET, join(LICENCES, "upstream")),
   ];
 }
 

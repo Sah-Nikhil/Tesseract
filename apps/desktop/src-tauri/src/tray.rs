@@ -81,7 +81,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         // Windows convention: left-click restores, right-click opens the menu.
         // Left-click opening the menu instead would leave no cheap way back in.
-        .show_menu_on_left_click(false)
+        // macOS: a menu bar item opens its menu on any click, and the Dock is the way back.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id.as_ref() {
             "tray_open" => show_main_window(app),
             "tray_sync" => run_sync_from_tray(app),
@@ -97,9 +98,17 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                show_main_window(tray.app_handle());
+                if !cfg!(target_os = "macos") {
+                    show_main_window(tray.app_handle());
+                }
             }
         });
+    // A template image: macOS uses only its shape and colours it for the menu bar, light or
+    // dark, so the two polarities below don't matter there.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.icon_as_template(true);
+    }
 
     // The dedicated tray glyph, in whichever polarity the taskbar needs. Falls back
     // to the bundled window icon if the embedded PNG will not decode — a tray icon
@@ -403,8 +412,11 @@ fn report_sync(app: &AppHandle, message: String) {
 /// Reads `config.json` on every close rather than caching the flag at startup: the
 /// Settings switch writes the config directly, and a cached copy would mean the
 /// switch didn't take effect until relaunch.
+///
+/// macOS always hides: there the red button closes a window, ⌘Q quits, and the Dock icon
+/// brings the window back (docs/plans/macos-port.md, D3). There is no switch for it.
 pub fn should_hide_on_close(app: &AppHandle) -> bool {
-    crate::vault::read_config(app).is_some_and(|c| c.close_to_tray)
+    cfg!(target_os = "macos") || crate::vault::read_config(app).is_some_and(|c| c.close_to_tray)
 }
 
 /// D4: one OS notification, once ever, the first time ✕ hides the window.
@@ -420,6 +432,10 @@ pub fn should_hide_on_close(app: &AppHandle) -> bool {
 pub fn maybe_notify_hidden(app: &AppHandle) {
     use tauri_plugin_notification::NotificationExt;
 
+    // The platform default on macOS (ADR-0026), so there is nothing to explain.
+    if cfg!(target_os = "macos") {
+        return;
+    }
     let Some(mut cfg) = crate::vault::read_config(app) else {
         return;
     };

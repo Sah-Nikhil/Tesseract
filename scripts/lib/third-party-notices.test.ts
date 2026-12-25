@@ -10,11 +10,13 @@ import { join, resolve } from "node:path";
 import {
   BUNDLED_DATA,
   BUNDLED_FONTS,
+  BUNDLED_PROGRAMS,
   BUNDLED_SOURCES,
   PREBUILT_LIBRARIES,
   UPSTREAM_LICENCES,
   bundledData,
   bundledFonts,
+  bundledPrograms,
   bundledJs,
   bundledSources,
   unexpectedBinaries,
@@ -195,6 +197,29 @@ const DIST = [
   `cu12\t${WIN}\thttps://cdn.pyke.io/0/pyke:ort-rs/ms@1.24.2/${WIN}+cu12.tar.lzma2\tdef`,
   `none\t${MAC}\thttps://cdn.pyke.io/0/pyke:ort-rs/ms@1.24.2/${MAC}.tar.lzma2\tghi`,
 ];
+
+describe("macos bundled programs", () => {
+  const upstream = join(import.meta.dir, "../licences/upstream");
+
+  test("macos whisper-server is listed for the Mac build only, with every notice it carries", () => {
+    expect(bundledPrograms(BUNDLED_PROGRAMS, WIN, upstream)).toEqual([]);
+    const [whisper, ...rest] = bundledPrograms(BUNDLED_PROGRAMS, MAC, upstream);
+    expect(rest).toEqual([]);
+    const text = whisper!.files.map((f) => f.text).join("\n");
+    for (const holder of ["The ggml authors", "Yuji Hirose", "Niels Lohmann", "David Reid", "Sean Barrett"]) {
+      expect(text).toContain(holder);
+    }
+  });
+
+  test("macos every program the Mac bundle config ships has an entry, and the base configs name none", () => {
+    const src = join(import.meta.dir, "../../apps/desktop/src-tauri");
+    const bins = (name: string) => JSON.parse(readFileSync(join(src, name), "utf8")).bundle?.externalBin ?? [];
+    expect(bins("tauri.bundle.macos.conf.json")).toEqual(["binaries/whisper-server"]);
+    expect(BUNDLED_PROGRAMS.filter((p) => p.target === MAC).length).toBe(1);
+    // A missing external binary fails every cargo build, clippy and test run.
+    for (const name of ["tauri.conf.json", "tauri.macos.conf.json", "tauri.bundle.conf.json"]) expect(bins(name)).toEqual([]);
+  });
+});
 
 describe("prebuiltLibraries", () => {
   function pins(version: string) {
@@ -387,6 +412,11 @@ describe("the repo's wiring", () => {
       .filter((l) => /tauri build|tauri-action/.test(l));
     expect(builds.length).toBe(2); // Windows and Mac
     for (const line of builds) expect(line).toContain("--config src-tauri/tauri.bundle.conf.json");
+    // The Mac build also carries `whisper-server`, which has to be compiled first.
+    const mac = builds.find((l) => l.includes("aarch64-apple-darwin"))!;
+    expect(mac).toContain("--config src-tauri/tauri.bundle.macos.conf.json");
+    expect(release.indexOf("bun run whisper:macos")).toBeGreaterThan(-1);
+    expect(release.indexOf("bun run whisper:macos")).toBeLessThan(release.indexOf(mac));
     expect(local).toContain('"--config", "src-tauri/tauri.bundle.conf.json"');
   });
 

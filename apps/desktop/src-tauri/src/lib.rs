@@ -15,6 +15,8 @@ mod drawing;
 mod insights;
 mod jobs;
 mod link_preview;
+#[cfg(target_os = "macos")]
+mod macos;
 mod memo_timings;
 mod models;
 mod models_host;
@@ -93,6 +95,12 @@ pub fn run() {
                 }
             };
 
+            // ⌘Q, Dock → Quit and log out save the open editors first, like every other close.
+            #[cfg(target_os = "macos")]
+            if let Err(e) = macos::hook_quit(&app.handle().clone()) {
+                eprintln!("[tesseract] a macOS quit won't wait for saves: {e}");
+            }
+
             // v0.19.7: the window is `"visible": false` in tauri.conf.json so a
             // start-hidden login launch never flashes a window before hiding it.
             // Everything else must therefore show it.
@@ -141,6 +149,7 @@ pub fn run() {
             // v0.7.5 (v0.4 D2): register DirectML for the in-process SigLIP2 session;
             // ort falls back to CPU automatically if DirectML init fails, so this is
             // safe on machines without a DX12 GPU. Process-global, once.
+            #[cfg(windows)]
             let _ = ort::init()
                 .with_execution_providers([ort::ep::DirectML::default().build()])
                 .commit();
@@ -422,6 +431,11 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 shutdown_model_servers(app);
+            }
+            // A click on the Dock icon while the window is hidden brings it back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = event {
+                tray::show_main_window(app);
             }
         });
 }

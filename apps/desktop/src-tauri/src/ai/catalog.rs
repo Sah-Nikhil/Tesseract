@@ -1,7 +1,7 @@
-//! The Windows desktop's AI bundle (one-tap AI setup, 2026-12-05).
+//! The desktop's AI bundle (one-tap AI setup, 2026-12-05).
 //!
-//! Read at compile time from `packages/shared/ai-setup/desktop-windows.json`, which
-//! names two things:
+//! Read at compile time from `packages/shared/ai-setup/desktop-windows.json`, or
+//! `desktop-macos.json` on a Mac, which name two things:
 //!
 //! * **Which model each slot installs**, in install order. These are the registry's
 //!   existing defaults (`slots.rs`), not new choices. `fixed: true` marks the two
@@ -18,6 +18,11 @@
 //! The pins are the releases already measured on the reference machine:
 //! llama.cpp `b11247` (Vulkan x64) and whisper.cpp `b5130` (cuBLAS 12.4 and CPU x64).
 //! Every hash was checked against a full download on 2026-12-05.
+//!
+//! macOS (docs/plans/macos-port.md, 2026-12-25) pins the same llama.cpp release's Metal
+//! build. It lists no `whisper-server`, because whisper.cpp publishes none for macOS: the
+//! app bundles one built from the same `b5130` source
+//! (`scripts/build-whisper-server-macos.ts`).
 
 use crate::ai::slots::{self, Slot};
 use serde::Deserialize;
@@ -25,6 +30,9 @@ use std::sync::LazyLock;
 
 pub(crate) const DESKTOP_WINDOWS_JSON: &str =
     include_str!("../../../../../packages/shared/ai-setup/desktop-windows.json");
+
+pub(crate) const DESKTOP_MACOS_JSON: &str =
+    include_str!("../../../../../packages/shared/ai-setup/desktop-macos.json");
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,8 +77,8 @@ pub const LLAMA_RUNTIME: &str = "llama-server";
 pub const WHISPER_RUNTIME: &str = "whisper-server";
 
 static CATALOG: LazyLock<DesktopCatalog> = LazyLock::new(|| {
-    serde_json::from_str(DESKTOP_WINDOWS_JSON)
-        .expect("packages/shared/ai-setup/desktop-windows.json must parse")
+    let json = if cfg!(target_os = "macos") { DESKTOP_MACOS_JSON } else { DESKTOP_WINDOWS_JSON };
+    serde_json::from_str(json).expect("packages/shared/ai-setup/desktop-*.json must parse")
 });
 
 pub fn desktop_catalog() -> &'static DesktopCatalog {
@@ -155,7 +163,7 @@ mod tests {
 
     #[test]
     fn v0_37_runtime_assets_are_pinned_and_hashed() {
-        let c = desktop_catalog();
+        for (c, suffix) in [(windows(), "-x64.zip"), (macos(), "-macos-arm64.tar.gz")] {
         for a in &c.runtimes {
             assert!(is_hex(&a.sha256, 64), "{}: sha256", a.filename);
             assert!(a.bytes > 1_000_000, "{}: bytes", a.filename);
@@ -164,17 +172,42 @@ mod tests {
                 "{}: the URL must name the pinned release and the declared file",
                 a.url
             );
-            assert!(a.filename.ends_with("-x64.zip"), "{}: x64 archives only", a.filename);
-            assert!(!a.filename.contains("arm64"), "{}", a.filename);
+            assert!(a.filename.ends_with(suffix), "{}: one platform's archives only", a.filename);
+        }
         }
         assert!(runtime_asset(LLAMA_RUNTIME, false).is_some());
         assert!(runtime_asset(LLAMA_RUNTIME, true).is_some());
+    }
+
+    fn windows() -> DesktopCatalog {
+        serde_json::from_str(DESKTOP_WINDOWS_JSON).unwrap()
+    }
+
+    fn macos() -> DesktopCatalog {
+        serde_json::from_str(DESKTOP_MACOS_JSON).unwrap()
+    }
+
+    /// Both files on every platform, since CI's Rust tests run on Windows. The same models
+    /// everywhere: the text and image ones define the Vault's search space.
+    #[test]
+    fn macos_catalog_offers_the_models_windows_does() {
+        let picks = |c: &DesktopCatalog| -> Vec<(String, String, bool)> {
+            c.slots.iter().map(|p| (p.slot.clone(), p.model.clone(), p.fixed)).collect()
+        };
+        assert_eq!(picks(&macos()), picks(&windows()));
+        let m = macos();
+        let llama = pick_runtime(&m.runtimes, LLAMA_RUNTIME, false).unwrap();
+        assert_eq!(llama.variant, "metal");
+        assert_eq!(llama.release, pick_runtime(&windows().runtimes, LLAMA_RUNTIME, false).unwrap().release);
+        assert!(pick_runtime(&m.runtimes, WHISPER_RUNTIME, false).is_none(), "the app carries its own");
     }
 
     /// NVIDIA machines get cuBLAS, everyone else the CPU build — the same split
     /// `download_whisper_server` made from the release listing.
     #[test]
     fn v0_37_whisper_runtime_follows_the_gpu() {
+        let c = windows();
+        let runtime_asset = |runtime: &str, nvidia: bool| pick_runtime(&c.runtimes, runtime, nvidia);
         let cuda = runtime_asset(WHISPER_RUNTIME, true).unwrap();
         assert_eq!(cuda.filename, "whisper-cublas-12.4.0-bin-x64.zip");
         let cpu = runtime_asset(WHISPER_RUNTIME, false).unwrap();

@@ -5,6 +5,13 @@
 // back to `defaultCombo` here, so shipping a better default in a later release
 // isn't blocked by every existing config having pinned the old one.
 
+//
+// macOS (docs/plans/macos-port.md, step 4): the defaults are ⌘ there (`macCombo`) and a combo
+// is drawn with the Mac's symbols. Everything below that depends on the platform takes it as
+// a parameter, so both sets are tested; the stored form is the same on both.
+
+import { isMacOS } from "./platform";
+
 export type ShortcutAction =
   | "nav.board"
   | "nav.notes"
@@ -44,7 +51,7 @@ export interface ShortcutDef {
 // Settings declutter: labels carry no parenthetical and rows no explanatory hint. The
 // two hints that existed ("Opens Notes and creates one", "Uses the system paste
 // gesture — not rebindable") restated the label and the lock icon respectively.
-export const SHORTCUTS: ShortcutDef[] = [
+const WINDOWS_SHORTCUTS: ShortcutDef[] = [
   { id: "nav.board", label: "Go to Inbox", group: "Navigation", defaultCombo: "Alt+1", allowInEditable: true },
   { id: "nav.notes", label: "Go to Notes", group: "Navigation", defaultCombo: "Alt+2", allowInEditable: true },
   { id: "nav.folders", label: "Go to Folders", group: "Navigation", defaultCombo: "Alt+3", allowInEditable: true },
@@ -93,6 +100,23 @@ export const SHORTCUTS: ShortcutDef[] = [
   },
 ];
 
+/**
+ * A Windows default as its Mac one: Ctrl becomes ⌘, written last because that is where
+ * `eventToCombo` puts it. Alt+1…6 becomes ⌘1…6 and not ⌥: ⌥ and a digit types a character
+ * on a Mac (⌥3 is "#" on a British keyboard), and these work while typing.
+ */
+function macCombo(combo: string): string {
+  const parts = comboParts(combo, false);
+  const rest = parts.filter((p) => p !== "Ctrl" && p !== "Alt");
+  return [...rest.slice(0, -1), "Meta", rest[rest.length - 1]].join("+");
+}
+
+export function shortcutsFor(mac: boolean): ShortcutDef[] {
+  return mac ? WINDOWS_SHORTCUTS.map((s) => ({ ...s, defaultCombo: macCombo(s.defaultCombo) })) : WINDOWS_SHORTCUTS;
+}
+
+export const SHORTCUTS: ShortcutDef[] = shortcutsFor(isMacOS);
+
 export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Navigation", "Create", "Editing"];
 
 const BY_ID = new Map(SHORTCUTS.map((s) => [s.id, s]));
@@ -136,19 +160,21 @@ export function eventToCombo(
   return parts.join("+");
 }
 
+const MAC_SYMBOLS: Record<string, string> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Meta: "⌘" };
+
 /** Split a stored combo back into its parts, for rendering as separate <kbd>s. */
-export function comboParts(combo: string): string[] {
+export function comboParts(combo: string, mac: boolean = isMacOS): string[] {
   // Guard the literal "+" binding (`Ctrl++` splits to ["Ctrl", "", ""]).
-  const parts = combo.split("+");
+  let parts = combo.split("+");
   if (parts.length > 1 && parts[parts.length - 1] === "") {
-    return [...parts.slice(0, -2), "+"];
+    parts = [...parts.slice(0, -2), "+"];
   }
-  return parts;
+  return mac ? parts.map((p) => MAC_SYMBOLS[p] ?? p) : parts;
 }
 
-/** Display form — currently identical to storage, kept as a seam for a future Mac ⌘ pass. */
-export function formatCombo(combo: string): string {
-  return combo;
+/** A combo in a sentence or tooltip: `Ctrl+Shift+N`, or `⇧⌘N` on a Mac. */
+export function formatCombo(combo: string, mac: boolean = isMacOS): string {
+  return mac ? comboParts(combo, true).join("") : combo;
 }
 
 export type Keymap = Record<ShortcutAction, string>;
@@ -192,11 +218,14 @@ export function findConflict(map: Keymap, combo: string, self: ShortcutAction): 
 /** Combos we refuse to take over — they'd strand the user or fight the webview. */
 const RESERVED = new Set(["Escape", "Tab", "Enter", "Ctrl+C", "Ctrl+X", "Ctrl+A", "Ctrl+V", "F5", "Backspace", "Delete", "Ctrl+Alt+Del", "Ctrl+Shift+Esc", "Alt+F4", "Ctrl+W"]);
 
-export function comboRejection(combo: string): string | null {
-  if (RESERVED.has(combo)) return `${combo} is reserved by the system.`;
+/** The same for a Mac: its app menu owns these, and ⌘Tab and ⌘Space never reach the page. */
+const RESERVED_MAC = new Set(["Escape", "Tab", "Enter", "Backspace", "Delete", "Meta+Q", "Meta+W", "Meta+H", "Alt+Meta+H", "Meta+M", "Meta+C", "Meta+V", "Meta+X", "Meta+A", "Meta+Tab", "Meta+Space", "Ctrl+Meta+F"]);
+
+export function comboRejection(combo: string, mac: boolean = isMacOS): string | null {
+  if ((mac ? RESERVED_MAC : RESERVED).has(combo)) return `${formatCombo(combo, mac)} is reserved by the system.`;
   // A bare letter/digit with no modifier would swallow typing everywhere.
   if (!/\+/.test(combo) && !/^(F\d{1,2}|Arrow|Home|End|Page)/.test(combo)) {
-    return "Needs at least one modifier (Ctrl, Alt or Shift).";
+    return mac ? "Needs at least one modifier (⌘, ⌥, ⌃ or ⇧)." : "Needs at least one modifier (Ctrl, Alt or Shift).";
   }
   return null;
 }

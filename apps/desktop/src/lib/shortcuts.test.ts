@@ -5,7 +5,9 @@ import {
   comboRejection,
   eventToCombo,
   findConflict,
+  formatCombo,
   resolveKeymap,
+  shortcutsFor,
   toOverrides,
   type Keymap,
 } from "./shortcuts";
@@ -138,6 +140,43 @@ describe("v0_16 conflicts and rejections", () => {
 
   it("v0_16 accepts an ordinary modified combo", () => {
     expect(comboRejection("Ctrl+Shift+B")).toBeNull();
+  });
+});
+
+describe("macos shortcuts", () => {
+  const mac = shortcutsFor(true);
+  const combo = (id: string) => mac.find((s) => s.id === id)!.defaultCombo;
+
+  it("macos defaults use ⌘ where Windows uses Ctrl, and for the numbered screens", () => {
+    expect(combo("search.open")).toBe("Meta+K");
+    expect(combo("nav.settings")).toBe("Meta+,");
+    expect(combo("create.drawing")).toBe("Shift+Meta+N");
+    expect(combo("nav.board")).toBe("Meta+1");
+    for (const s of mac) expect(s.defaultCombo).not.toMatch(/Ctrl|Alt/);
+    expect(shortcutsFor(false).find((s) => s.id === "search.open")!.defaultCombo).toBe("Ctrl+K");
+  });
+
+  it("macos defaults are spelled the way a key press is, or they would never fire", () => {
+    expect(eventToCombo(ev({ code: "KeyN", key: "n", metaKey: true, shiftKey: true }))).toBe(combo("create.drawing"));
+    expect(eventToCombo(ev({ code: "Comma", key: ",", metaKey: true }))).toBe(combo("nav.settings"));
+  });
+
+  it("macos defaults are unique, and none but the paste gesture is reserved", () => {
+    expect(new Set(mac.map((s) => s.defaultCombo)).size).toBe(mac.length);
+    for (const s of mac) {
+      if (s.fixed) continue;
+      expect(comboRejection(s.defaultCombo, true)).toBeNull();
+    }
+    for (const c of ["Meta+Q", "Meta+W", "Meta+H", "Meta+M", "Meta+C", "Meta+V", "Meta+X", "Meta+A"]) {
+      expect(comboRejection(c, true)).toContain("reserved");
+    }
+    expect(comboRejection("N", true)).toContain("⌘");
+  });
+
+  it("macos combos are drawn with the Mac's symbols, in its order", () => {
+    expect(formatCombo("Shift+Meta+N", true)).toBe("⇧⌘N");
+    expect(comboParts("Ctrl+Alt+Shift+Meta++", true)).toEqual(["⌃", "⌥", "⇧", "⌘", "+"]);
+    expect(formatCombo("Ctrl+Shift+N", false)).toBe("Ctrl+Shift+N");
   });
 });
 

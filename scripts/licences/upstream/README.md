@@ -16,6 +16,7 @@ generator, which pins the same versions.
 | `clipboard-win@5.4.1` | [BSL-1.0](https://github.com/DoumanAsh/clipboard-win/blob/3b27cf2bfd1adcfa6e0264eb51c1025ddaf0f342/LICENSE) |
 | Nine `symphonia*` crates at `0.5.5` | [MPL-2.0](https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE) |
 | `sqlite-vec@0.1.9` | [Apache](https://github.com/asg017/sqlite-vec/blob/v0.1.9/LICENSE-APACHE), [MIT](https://github.com/asg017/sqlite-vec/blob/v0.1.9/LICENSE-MIT) (tag `v0.1.9`, commit `e9f598abfa0c06b328d8fe5da9c3760cce74be10`; the archive has no `.cargo_vcs_info.json`) |
+| `whisper.cpp` `b5130` (the Mac bundle's `whisper-server`) | [MIT](https://github.com/ggml-org/whisper.cpp/blob/927cfce34f31707e17f2bff35c349632fb9e2c3a/LICENSE), and the notices of the libraries it compiles in, copied from `examples/server/httplib.h`, `examples/json.hpp`, `examples/miniaudio.h` and `examples/stb_vorbis.c` at the same commit |
 
 ## Left on the canonical text
 

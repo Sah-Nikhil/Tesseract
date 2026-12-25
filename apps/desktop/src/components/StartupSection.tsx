@@ -72,7 +72,7 @@ export default function StartupSection() {
   };
 
   return (
-    <SettingsGroup title="Startup & tray">
+    <SettingsGroup title={supportsCloseToTray ? "Startup & tray" : "Startup"}>
       {supportsCloseToTray && (
         <SettingRow
           label="Keep running in the tray when I close the window"
@@ -117,7 +117,7 @@ export default function StartupSection() {
           "minimized" is ambiguous. The mechanism still passes `--minimized`. */}
       <SettingRow
         indent
-        label="Start hidden in the tray"
+        label={supportsCloseToTray ? "Start hidden in the tray" : "Start with the window hidden"}
         disabled={!autostartOn}
         htmlFor="settings-start-minimized"
         control={

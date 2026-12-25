@@ -81,7 +81,7 @@ import { isSetupRunning } from "../lib/aiSetup";
 import StartupSection from "../components/StartupSection";
 import ThirdPartyLicences from "../components/ThirdPartyLicences";
 import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
-import { supportsCloseToTray } from "../lib/platform";
+import { isMacOS, supportsCloseToTray } from "../lib/platform";
 import * as api from "../lib/api";
 import { confirmAction } from "../lib/confirm";
 import { disconnectWarning } from "../lib/disconnect-warning";
@@ -989,7 +989,9 @@ function TailscaleRow({ tsAddr, checking }: { tsAddr: string | null; checking: b
           {[
             {
               text: "Install Tailscale on this computer and sign in.",
-              action: { label: "Download for Windows", url: "https://tailscale.com/download/windows" },
+              action: isMacOS
+                ? { label: "Download for Mac", url: "https://tailscale.com/download/mac" }
+                : { label: "Download for Windows", url: "https://tailscale.com/download/windows" },
             },
             {
               text: "Install it on your phone with the same account.",
@@ -1493,7 +1495,9 @@ function PhoneSyncSection() {
                       </div>
                       {cfg.allowLanFallback && (
                         <p className="mt-1.5 mb-0 text-muted-foreground">
-                          If Windows asks about firewall access, allow it.
+                          {isMacOS
+                            ? "If macOS asks to find devices on your local network, allow it."
+                            : "If Windows asks about firewall access, allow it."}
                         </p>
                       )}
                     </details>

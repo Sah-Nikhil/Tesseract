@@ -109,6 +109,20 @@ pub fn whisper_server_path(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(res) = app.path().resource_dir() {
         candidates.push(res.join("bin").join(config::WHISPER_SERVER_BIN));
     }
+    // macOS: the app carries its own, beside its executable (`tauri.bundle.macos.conf.json`),
+    // or where `scripts/build-whisper-server-macos.ts` leaves it for a dev build.
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent) {
+            candidates.push(dir.join(config::WHISPER_SERVER_BIN));
+        }
+        #[cfg(debug_assertions)]
+        candidates.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("binaries")
+                .join("whisper-server-aarch64-apple-darwin"),
+        );
+    }
     candidates.push(
         PathBuf::from("resources")
             .join("bin")

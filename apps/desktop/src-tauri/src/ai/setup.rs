@@ -1,4 +1,4 @@
-//! One-tap AI setup for Windows (2026-12-05): the desktop's model bundle installed
+//! One-tap AI setup for Windows and Apple Silicon Macs (2026-12-05): the desktop's model bundle installed
 //! by one action, from first run or Settings.
 //!
 //! This is Settings' old "Download recommended" loop moved out of the screen. That
@@ -31,6 +31,9 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const SETUP_EVENT: &str = "ai-setup-status";
+
+/// The machines `ai::catalog` pins engines for.
+pub const SUPPORTED: bool = cfg!(any(windows, all(target_os = "macos", target_arch = "aarch64")));
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -84,7 +87,7 @@ pub enum Phase {
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupStatus {
-    /// False off Windows: the bundle needs a verified runtime installer there first.
+    /// False where no engines are pinned for the machine ([`SUPPORTED`]).
     pub supported: bool,
     pub phase: Phase,
     pub items: Vec<SetupItem>,
@@ -105,7 +108,7 @@ pub struct SetupStatus {
 impl SetupStatus {
     pub fn idle() -> Self {
         Self {
-            supported: cfg!(windows),
+            supported: SUPPORTED,
             phase: Phase::Idle,
             items: Vec::new(),
             remaining_bytes: 0,
@@ -199,13 +202,19 @@ fn runtime_label(runtime: &str) -> &'static str {
 fn current_plan(app: &AppHandle) -> Result<Vec<SetupItem>, String> {
     let mut runtimes = Vec::new();
     for runtime in [catalog::LLAMA_RUNTIME, catalog::WHISPER_RUNTIME] {
-        let asset = download::runtime_asset_for_machine(runtime)?;
+        // No archive is the macOS transcription engine, which the app carries: normally
+        // present, with nothing to download. A build without it fails that one item, with
+        // the reason, and the rest of the setup goes on.
+        let (asset_bytes, partial) = match download::runtime_asset_for_machine(runtime) {
+            Ok(asset) => (asset.bytes, download::file_len(&download::runtime_part_path(app, asset)?)),
+            Err(_) => (0, 0),
+        };
         runtimes.push(RuntimeView {
             runtime,
             label: runtime_label(runtime),
             present: download::runtime_present(app, runtime),
-            asset_bytes: asset.bytes,
-            partial: download::file_len(&download::runtime_part_path(app, asset)?),
+            asset_bytes,
+            partial,
         });
     }
     let mut models = Vec::new();
@@ -276,8 +285,8 @@ pub fn ai_setup_status(app: AppHandle) -> Result<SetupStatus, String> {
 /// on `ai-setup-status`. Starting while a run is going is a no-op that returns it.
 #[tauri::command]
 pub fn start_ai_setup(app: AppHandle) -> Result<SetupStatus, String> {
-    if !cfg!(windows) {
-        return Err("one-tap AI setup is available on Windows only".into());
+    if !SUPPORTED {
+        return Err("one-tap AI setup is available on Windows and Apple Silicon Macs only".into());
     }
     let state = app.state::<crate::vault::AppState>();
     let run_claim = {

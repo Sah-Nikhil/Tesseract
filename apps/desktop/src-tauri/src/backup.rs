@@ -49,6 +49,7 @@ fn external_drives() -> Vec<DriveInfo> {
         .list()
         .iter()
         .filter(|d| d.is_removable() || on_external_bus(d.mount_point()))
+        .filter(|d| !is_disk_image(d.mount_point()))
         .map(|d| DriveInfo {
             mount_point: d.mount_point().to_string_lossy().to_string(),
             name: d.name().to_string_lossy().to_string(),
@@ -63,6 +64,10 @@ fn external_drives() -> Vec<DriveInfo> {
 /// the Vault. Another partition of the Vault's disk counts too: `E:` and `F:` on
 /// one USB SSD fail together.
 fn holds_vault(vault: &Path, drive: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    if crate::macos::same_physical_disk(vault, drive) {
+        return true;
+    }
     let (Some(v), Some(d)) = (letter_holding(vault), root_letter(drive)) else {
         return false; // a network share, or a folder mount point
     };
@@ -116,6 +121,17 @@ fn on_external_bus(mount_point: &Path) -> bool {
 
 #[cfg(not(windows))]
 fn on_external_bus(_mount_point: &Path) -> bool {
+    false
+}
+
+/// A mounted `.dmg` counts as ejectable on macOS.
+#[cfg(target_os = "macos")]
+fn is_disk_image(mount_point: &Path) -> bool {
+    crate::macos::is_disk_image(mount_point)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_disk_image(_mount_point: &Path) -> bool {
     false
 }
 
