@@ -1094,6 +1094,7 @@ interface VaultConfig {
   notifyJobFailures: boolean;   // v0.20.5 (ADR-0030): OS notification when a background job fails for good. Default true
   canvasOpenMode: "readable" | "all"; // v0.30.7: how the Inbox and every Custom Canvas frame themselves on opening. "readable" fits everything but never zooms out past canvasReadableZoom, centred on the content; "all" is v0.19.8's plain fit. Default "readable". Any other value is refused by update_settings
   canvasReadableZoom: number;   // v0.30.7: the readable floor as a zoom factor. Default 0.75; clamped to 0.2–1 on write (a fit never zooms in past 1:1)
+  mainView: "inbox" | "graph";  // v0.42.1: the screen the app opens on, the first in the sidebar and where Alt+1 goes. The other one has no sidebar entry. Default "inbox", so an upgrade changes nothing. It says nothing about where Objects live: captures land on the Inbox either way. First run asks for it and passes it to `choose_vault` as `mainView` (null leaves it alone). Any other value is refused by update_settings and choose_vault
   retagSecondsPerObject: number | null; // v0.31.23: seconds per Object the last re-tag run took, for the estimate Rebuild AI tags shows before it starts. Written by the drain (`jobs::drain_retags`) from 5+ Objects in one drain, never by Settings; null until then, when `RETAG_SECONDS_PER_OBJECT` (3.6, measured 2026-10-03) is used. Not a setting
   transcriptionModeChangedAt: number;              // v0.31.22 (ADR-0050 amendment): epoch ms, when `transcriptionMode` was last chosen, by whichever side chose it. Stamped by the desktop's clock for a Settings change and by the phone's for a phone change, and the newer of the two wins a conflict — the phone can hold a change made while the desktop was unreachable, and before this it won even when the desktop had been changed more recently. 0 on a config written before v0.31.22, so the first stamped change wins. Two clocks are compared, knowingly; see the ADR's amendment
   partialAcceptAfter: "1h" | "6h" | "24h" | "3d" | "never"; // v0.37 (ADR-0058 amendment 2026-12-08): how long an incomplete phone transcript waits for "Transcribe again" / "Keep this text" before the desktop keeps it as it is (`jobs::accept_stale_partials`, run in the 20 s loop, counted from `objects.transcript_flagged_at`). Default "24h"; unknown values read as the default, writes of unknown values are refused. Served on /health; changed by update_settings or PUT /settings/partial-accept-after
@@ -1228,6 +1229,9 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 #### One-tap AI setup
 
 - Windows first run and Settings use `ai_setup_status`, `start_ai_setup`, and `stop_ai_setup`.
+- **v0.43, desktop only.** `inspect_vault(path) → { aiDir, speechLanguages, memoCleanup, keepRunning } | null` says what a Vault already in a folder
+  has, and `ai_setup_estimate(aiDir, languages) → { pending, remainingBytes, neededBytes, freeBytes } | null` sizes the download before there is a config
+  (`null` off Windows). Both only read. First run sends `aiDir = {vault}\ai` to `choose_vault` for a new Vault unless another place is picked.
   The Tauri commands return `AiSetupStatus`, which includes the phase, per-item progress,
   and remaining download and staging bytes. The `ai-setup-status` event carries the same
   payload while the app installs. Partial files let a later run resume, and installed files
@@ -2107,3 +2111,39 @@ optional, desktop-owned object field, ignored by older peers both ways and never
   Object's first attachment in the computer's own program, only if it is a document or media file inside the
   Vault. The plugin's `open_path` is no longer allowed to the UI: its permission named no path, so it refused
   every file.
+
+### v0.42 — The Vault as a graph (desktop)
+
+No schema change, migration or HTTP route.
+
+- **Tauri command `vault_graph() → VaultGraph`** (`commands/graph.rs`; the type is in
+  `apps/desktop/src/lib/api.ts`). Read-only: one read transaction, five SQL statements whatever the
+  Vault's size, and it never creates the Inbox.
+
+  ```ts
+  type VaultGraph = {
+    inboxId: string | null;            // null until the Inbox is first opened
+    objects: Array<{
+      id: string; type: ObjectType; label: string;
+      canvasId: string | null;         // the surface it is placed on
+      primaryCollectionId: string | null;
+      hostedCanvasId: string | null;   // the surface it hosts (a Custom Canvas, object_ext_canvas)
+    }>;
+    collections: Array<{ id: string; name: string }>;       // empty ones too, by name
+    relationships: Array<Omit<Relationship, "peer">>;       // each stored row once
+  };
+  ```
+
+  - `objects` is every Object not in the Trash, linked or not, ordered by id. `relationships` holds
+    only rows whose two ends are both in `objects`. Pending Insights are not in it.
+  - `label` is what `titleFor` shows, worked out in Rust (after the database lock is released) so
+    that no body, scene, file or embedding is sent. The two are held together by a shared corpus,
+    `src-tauri/fixtures/graph-labels.json`. One difference: every type's label is cut to 240
+    characters, where `titleFor` cuts only a Note's.
+  - The desktop query is `useVaultGraph()`, keyed `["relationships", "vaultGraph"]`, so whatever
+    refreshes the `["relationships"]` root refreshes the graph. `invalidateObjectViews` now
+    refreshes that root too.
+- **`create_relationship(from, to, type, origin)`** now refuses, writing nothing, when `from` and
+  `to` are the same Object or either one is missing or in the Trash, checked in the same savepoint
+  as the insert. A repeat still returns the stored row with its original `origin`. Accepting an
+  Insight has its own writer (`insights/actions.rs`), which is unchanged.

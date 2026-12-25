@@ -29,6 +29,7 @@ use crate::ai::download::{self, OnCancel, Progress};
 use crate::ai::slots::{self, ModelSpec, Slot};
 use crate::ai::speech_models::{self, Specialist};
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -211,26 +212,31 @@ fn runtime_label(runtime: &str) -> &'static str {
 
 /// Read the disk and build the current plan.
 fn current_plan(app: &AppHandle) -> Result<Vec<SetupItem>, String> {
+    plan_in(app, &crate::vault::ai_root(app)?, &speech_models::needed(app))
+}
+
+/// The plan for the AI folder `root`, which need not exist.
+fn plan_in(app: &AppHandle, root: &Path, speech: &[&Specialist]) -> Result<Vec<SetupItem>, String> {
     let mut runtimes = Vec::new();
     for runtime in [catalog::LLAMA_RUNTIME, catalog::WHISPER_RUNTIME] {
         // No archive is the macOS transcription engine, which the app carries: normally
         // present, with nothing to download. A build without it fails that one item, with
         // the reason, and the rest of the setup goes on.
         let (asset_bytes, partial) = match download::runtime_asset_for_machine(runtime) {
-            Ok(asset) => (asset.bytes, download::file_len(&download::runtime_part_path(app, asset)?)),
+            Ok(asset) => (asset.bytes, download::file_len(&download::runtime_part_path_in(root, asset))),
             Err(_) => (0, 0),
         };
         runtimes.push(RuntimeView {
             runtime,
             label: runtime_label(runtime),
-            present: download::runtime_present(app, runtime),
+            present: download::runtime_present_in(app, root, runtime),
             asset_bytes,
             partial,
         });
     }
     let mut models = Vec::new();
-    for (slot, spec) in planned_models(&speech_models::needed(app)) {
-        let dir = crate::ai::slot_dir(app, slot)?;
+    for (slot, spec) in planned_models(speech) {
+        let dir = crate::ai::slot_dir_in(root, slot);
         models.push(ModelView {
             slot,
             spec,
@@ -245,14 +251,59 @@ fn fill_space(app: &AppHandle, st: &mut SetupStatus) {
     let (remaining, needed) = space_needed(&st.items);
     st.remaining_bytes = remaining;
     st.needed_bytes = needed;
-    st.free_bytes = crate::vault::ai_root(app).ok().and_then(|root| {
-        // The folder may not exist yet on a fresh install; measure its nearest parent.
-        let probe = root.ancestors().find(|p| p.exists())?.to_path_buf();
-        match download::free_space_bytes(&probe) {
-            u64::MAX => None,
-            n => Some(n),
-        }
-    });
+    st.free_bytes = crate::vault::ai_root(app).ok().and_then(|root| free_space(&root));
+}
+
+/// Free space where `root` is or will be; `None` when it cannot be read.
+fn free_space(root: &Path) -> Option<u64> {
+    // The folder may not exist yet on a fresh install; measure its nearest parent.
+    let probe = root.ancestors().find(|p| p.exists())?;
+    match download::free_space_bytes(probe) {
+        u64::MAX => None,
+        n => Some(n),
+    }
+}
+
+/// What one-tap setup would download into a folder, before there is a Vault to configure it.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupEstimate {
+    /// Something is not installed yet. Not the same as bytes to download: a complete `.part` still
+    /// has to be checked and moved into place, which only a run does.
+    pub pending: bool,
+    pub remaining_bytes: u64,
+    pub needed_bytes: u64,
+    pub free_bytes: Option<u64>,
+}
+
+/// v0.43: the size first run shows beside its download switch. [`ai_setup_status`] can't say, because
+/// it finds the folder and the languages through the config that choosing the Vault writes.
+/// `ai_dir: None` is the app data folder. `null` where one-tap setup is not available. Reads only,
+/// and off the main thread, because the folder can be on a slow or missing drive.
+#[tauri::command]
+pub async fn ai_setup_estimate(app: AppHandle, ai_dir: Option<String>, languages: Vec<String>) -> Result<Option<SetupEstimate>, String> {
+    if !cfg!(windows) {
+        return Ok(None);
+    }
+    tauri::async_runtime::spawn_blocking(move || estimate(&app, ai_dir, &languages))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(Some)
+}
+
+fn estimate(app: &AppHandle, ai_dir: Option<String>, languages: &[String]) -> Result<SetupEstimate, String> {
+    let root = match ai_dir {
+        Some(dir) => PathBuf::from(dir),
+        None => app.path().app_data_dir().map_err(|e| e.to_string())?,
+    };
+    let spoken = speech_models::spoken_languages(Some(&speech_models::parse_choice(languages)?), None);
+    let speech = speech_models::models_for_languages(&spoken, |slot| speech_models::runs_here(app, slot));
+    Ok(estimate_of(&plan_in(app, &root, &speech)?, free_space(&root)))
+}
+
+fn estimate_of(items: &[SetupItem], free_bytes: Option<u64>) -> SetupEstimate {
+    let (remaining_bytes, needed_bytes) = space_needed(items);
+    SetupEstimate { pending: !all_installed(items), remaining_bytes, needed_bytes, free_bytes }
 }
 
 fn publish(app: &AppHandle, st: &SetupStatus) {
@@ -642,6 +693,17 @@ mod tests {
         // `run` finds the model again from the item's own fields.
         assert!(slots::find_model(Slot::from_str(&item.slot).unwrap(), &item.id).is_some());
         assert!(with.iter().any(|i| i.slot == "audio"), "beside Whisper, not instead of it");
+    }
+
+    /// A run that was stopped after its last byte: nothing to fetch, and still not installed.
+    #[test]
+    fn v0_43_a_downloaded_but_uninstalled_model_is_still_pending() {
+        let plan = |installed| {
+            build_items(&[], &[ModelView { slot: Slot::Text, spec: spec(Slot::Text), installed, remaining: 0 }])
+        };
+        let half = estimate_of(&plan(false), Some(5));
+        assert_eq!((half.pending, half.remaining_bytes, half.free_bytes), (true, 0, Some(5)));
+        assert!(!estimate_of(&plan(true), None).pending);
     }
 
     #[test]

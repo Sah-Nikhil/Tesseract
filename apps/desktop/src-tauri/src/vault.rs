@@ -283,6 +283,12 @@ pub struct VaultConfig {
     /// `normalize_canvas_readable_zoom`; a canvas never fits in past 1:1 anyway.
     #[serde(default = "default_canvas_readable_zoom")]
     pub canvas_readable_zoom: f64,
+    /// v0.42.1: the screen the app opens on and the first one in the sidebar, `"inbox"`
+    /// or `"graph"`. The other one has no sidebar entry. It decides nothing about where
+    /// Objects live: captures land on the Inbox either way. Defaults to the Inbox, so an
+    /// upgrade changes nothing.
+    #[serde(default = "default_main_view")]
+    pub main_view: String,
     /// v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. The
     /// desktop is the source of truth: it serves this on `/health`, and either the
     /// Settings screen (`update_settings`) or the phone
@@ -798,6 +804,21 @@ pub(crate) fn apply_committed_script(
 /// v0.30.7: see `VaultConfig::canvas_open_mode`.
 pub const CANVAS_OPEN_MODES: [&str; 2] = ["readable", "all"];
 
+/// v0.42.1: see `VaultConfig::main_view`.
+pub const MAIN_VIEWS: [&str; 2] = ["inbox", "graph"];
+
+fn check_main_view(v: &str) -> Result<(), String> {
+    if MAIN_VIEWS.contains(&v) {
+        Ok(())
+    } else {
+        Err(format!("unknown main view: {v}"))
+    }
+}
+
+fn default_main_view() -> String {
+    "inbox".into()
+}
+
 fn default_canvas_open_mode() -> String {
     "readable".to_string()
 }
@@ -1029,6 +1050,29 @@ fn write_pointer(pointer: &Path, vault: &Path) -> Result<(), String> {
     write_json_atomically(pointer, &json)
 }
 
+/// What is left of `path` below `root`, or `None` when it is not in there. Windows ignores case and
+/// has a second spelling for every path (`\\?\`), and a stored path can be in either.
+fn path_inside(path: &str, root: &str) -> Option<PathBuf> {
+    fn plain(p: &str) -> PathBuf {
+        match (p.strip_prefix(r"\\?\UNC\"), p.strip_prefix(r"\\?\")) {
+            (Some(share), _) => PathBuf::from(format!(r"\\{share}")),
+            (None, Some(rest)) => PathBuf::from(rest),
+            _ => PathBuf::from(p),
+        }
+    }
+    let same = |a: &std::ffi::OsStr, b: &std::ffi::OsStr| {
+        a == b || (cfg!(windows) && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
+    };
+    let (path, root) = (plain(path), plain(root));
+    let mut parts = path.components();
+    for want in root.components() {
+        if !parts.next().is_some_and(|got| same(got.as_os_str(), want.as_os_str())) {
+            return None;
+        }
+    }
+    Some(parts.as_path().to_path_buf())
+}
+
 /// The mirror inside `dir`, if `dir` is a real Vault (holds `tesseract.db`) and the
 /// mirror parses. `vault_path` is rewritten to `dir` — the folder may have been
 /// moved or copied since the mirror was written, and where it is now is the only
@@ -1040,7 +1084,13 @@ fn read_vault_mirror(dir: &Path) -> Option<VaultConfig> {
     }
     let text = fs::read_to_string(dir.join(VAULT_CONFIG_MIRROR)).ok()?;
     let mut cfg: VaultConfig = serde_json::from_str(&text).ok()?;
-    cfg.vault_path = dir.to_string_lossy().to_string();
+    let was = std::mem::replace(&mut cfg.vault_path, dir.to_string_lossy().to_string());
+    // v0.43: models kept inside the Vault moved with it, so follow them to where they are now.
+    if let Some(moved) = cfg.ai_data_dir.as_deref().and_then(|ai| path_inside(ai, &was)).map(|inside| dir.join(inside)) {
+        if moved.is_dir() {
+            cfg.ai_data_dir = Some(moved.to_string_lossy().to_string());
+        }
+    }
     if cfg.ai_data_dir.as_deref().is_some_and(|ai| !Path::new(ai).is_dir()) {
         cfg.ai_data_dir = None;
     }
@@ -1207,6 +1257,9 @@ pub struct SettingsPatch {
     /// v0.30.7: the readable floor, clamped on write.
     #[serde(default)]
     pub canvas_readable_zoom: Option<f64>,
+    /// v0.42.1: `"inbox"` or `"graph"`. See `VaultConfig::main_view`.
+    #[serde(default)]
+    pub main_view: Option<String>,
     /// v0.31.11 (ADR-0050): `"both"`, `"phone"` or `"desktop"`. A `String`, not the
     /// enum, so an unknown value is refused by `apply_transcription_mode` with a
     /// sentence instead of failing the whole patch inside serde.
@@ -1326,6 +1379,10 @@ fn apply_settings_patch(
     }
     if let Some(v) = patch.canvas_readable_zoom {
         cfg.canvas_readable_zoom = normalize_canvas_readable_zoom(v);
+    }
+    if let Some(v) = patch.main_view {
+        check_main_view(&v)?;
+        cfg.main_view = v;
     }
     if let Some(v) = patch.transcription_mode.as_deref() {
         // v0.31.22: stamped with this machine's clock, so a phone holding an older change
@@ -1481,6 +1538,45 @@ pub fn vault_status(state: State<AppState>) -> bool {
     state.db.lock().unwrap().is_some()
 }
 
+/// What a Vault already in a folder has stored, for the first-run answers it would replace.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExistingVault {
+    /// `None` is the app data folder.
+    pub ai_dir: Option<String>,
+    /// `None` was never answered.
+    pub speech_languages: Option<Vec<String>>,
+    pub memo_cleanup: crate::ai::cleanup::CleanupLevel,
+    pub keep_running: bool,
+}
+
+/// v0.43: the Vault in `path`, or `null` for a folder that is not one. First run asks before
+/// anything is created, so that an answer nobody gave does not replace what the Vault has
+/// (ADR-0046, amended). Reads only.
+///
+/// An error is a folder that could not be read, which is not the same as one without a Vault.
+/// Off the main thread: a network drive that is gone can take many seconds to say so.
+#[tauri::command]
+pub async fn inspect_vault(path: String) -> Result<Option<ExistingVault>, String> {
+    tauri::async_runtime::spawn_blocking(move || existing_vault(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn existing_vault(dir: &Path) -> Result<Option<ExistingVault>, String> {
+    if !dir.join("tesseract.db").try_exists().map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    // A Vault without a readable mirror is adopted with the defaults, so that is what it has.
+    let cfg = read_vault_mirror(dir).unwrap_or_else(|| fresh_config(dir, None));
+    Ok(Some(ExistingVault {
+        ai_dir: cfg.ai_data_dir,
+        speech_languages: cfg.speech_languages,
+        memo_cleanup: cfg.memo_cleanup,
+        keep_running: cfg.close_to_tray,
+    }))
+}
+
 /// First-run setup. `path` is a user-picked directory (via the dialog plugin) or
 /// `None` for the default `%USERPROFILE%\TesseractVault`. Creates the Vault folder
 /// + `attachments/`, opens the DB, and persists the config. (D2)
@@ -1489,13 +1585,19 @@ pub fn vault_status(state: State<AppState>) -> bool {
 /// the user — `None` keeps the original AppData default, `Some(path)` is either
 /// `{vault}\ai` or a fully custom folder (both already resolved by the caller).
 /// Created up front so the very first model download has somewhere to land.
+///
+/// `main_view` (v0.43.1): `None` leaves it as it is, the Inbox or what an existing Vault had.
 #[tauri::command]
 pub fn choose_vault(
     app: AppHandle,
     state: State<AppState>,
     path: Option<String>,
     ai_dir: Option<String>,
+    main_view: Option<String>,
 ) -> Result<String, String> {
+    if let Some(v) = &main_view {
+        check_main_view(v)?; // before anything is created
+    }
     let dir: PathBuf = match path {
         Some(p) => PathBuf::from(p),
         None => {
@@ -1518,8 +1620,14 @@ pub fn choose_vault(
     // v0.37.1 fix round 1 (S3): decided before the open, so the open derives the adopted
     // Vault's memos in its own Hindi script, not the previous or default one.
     let cfg = adopt_or_create(&dir, ai_dir);
+    let cfg = with_main_view(cfg, main_view);
     open_vault(&app, &state, &dir, &cfg.hindi_script)?;
-    write_config(&app, &cfg)?;
+    if let Err(e) = write_config(&app, &cfg) {
+        // v0.43: first run reports this and stays, so `vault_status` must not say there is a Vault.
+        *state.db.lock().unwrap() = None;
+        *state.vault.lock().unwrap() = None;
+        return Err(e);
+    }
     // v0.30.2: an adopted Vault can arrive with Phone sync already on, and nothing
     // else starts the server until the next launch — `init_from_config` found no config
     // and returned before reaching its own start. Found by running the installed
@@ -1530,6 +1638,16 @@ pub fn choose_vault(
     }
 
     Ok(dir.to_string_lossy().to_string())
+}
+
+/// v0.43.1: first run's Board or Map, in the first config that is written. Saved with a second
+/// command it would come too late: the app opens on the setting as soon as the Vault exists. Nothing
+/// is preselected on that page, so an answer is always meant and also wins over an adopted Vault's.
+fn with_main_view(mut cfg: VaultConfig, main_view: Option<String>) -> VaultConfig {
+    if let Some(v) = main_view {
+        cfg.main_view = v;
+    }
+    cfg
 }
 
 /// v0.30.2: FirstRun's config for `dir`. An existing Vault's mirror wins over the
@@ -1585,6 +1703,7 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         memo_cleanup: Default::default(),
         speech_languages: None,
         canvas_readable_zoom: default_canvas_readable_zoom(),
+        main_view: default_main_view(),
         transcription_mode: TranscriptionMode::default(),
         transcription_mode_changed_at: 0,
         partial_accept_after: default_partial_accept_after(),
@@ -1881,6 +2000,48 @@ mod tests {
     }
 
     #[test]
+    fn v0_42_1_old_config_keeps_the_inbox_as_its_main_view() {
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":false}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.main_view, "inbox");
+        assert_eq!(fresh_config(Path::new("C:/vault"), None).main_view, "inbox");
+    }
+
+    #[test]
+    fn v0_43_1_first_runs_view_lands_in_the_first_config() {
+        let fresh = || fresh_config(Path::new("C:/vault"), None);
+        assert_eq!(with_main_view(fresh(), Some("graph".into())).main_view, "graph");
+        assert_eq!(with_main_view(fresh(), None).main_view, "inbox");
+        let mut adopted = fresh();
+        adopted.main_view = "graph".into();
+        assert_eq!(with_main_view(adopted.clone(), None).main_view, "graph");
+        assert_eq!(with_main_view(adopted, Some("inbox".into())).main_view, "inbox");
+        assert!(check_main_view("timeline").is_err());
+        // The command needs an app to run, so its order is read: refused before anything is made,
+        // and in the config before that is written.
+        let src = include_str!("vault.rs").replace("\r\n", "\n");
+        let body = &src[src.find("pub fn choose_vault(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let at = |line: &str| body.find(line).unwrap_or_else(|| panic!("{line}"));
+        assert!(at("check_main_view(v)?;") < at("fs::create_dir_all(&dir)"));
+        assert!(at("with_main_view(cfg, main_view)") < at("write_config(&app, &cfg)"));
+    }
+
+    #[test]
+    fn v0_42_1_main_view_takes_the_two_views_and_nothing_else() {
+        let mut cfg = fresh_config(Path::new("C:/vault"), None);
+        let patch = |v: &str| -> SettingsPatch {
+            serde_json::from_value(serde_json::json!({ "mainView": v })).unwrap()
+        };
+        assert!(apply_settings_patch(&mut cfg, patch("graph")).is_ok());
+        assert_eq!(cfg.main_view, "graph");
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["mainView"], "graph"); // the name the frontend reads
+        assert!(apply_settings_patch(&mut cfg, patch("timeline")).is_err());
+        assert_eq!(cfg.main_view, "graph");
+    }
+
+    #[test]
     fn v0_30_7_readable_zoom_is_clamped_to_what_a_canvas_can_show() {
         assert_eq!(normalize_canvas_readable_zoom(0.6), 0.6);
         assert_eq!(normalize_canvas_readable_zoom(3.0), 1.0);
@@ -2154,6 +2315,63 @@ mod tests {
         write_pointer(&pointer, &empty).unwrap();
         assert!(recover_config_from(&pointer).is_none());
         assert!(recover_config_from(&root.join("never-written.json")).is_none());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn v0_43_first_run_sees_what_a_vault_already_has_and_creates_nothing() {
+        let root = v0_30_2_tmp("inspect");
+        let empty = root.join("not there yet");
+        assert_eq!(existing_vault(&empty), Ok(None));
+        assert!(!empty.exists(), "looking must not create the folder");
+
+        let vault = v0_30_2_vault_in(&root);
+        let bare = existing_vault(&vault).unwrap().expect("a Vault without a mirror");
+        assert_eq!((bare.ai_dir, bare.speech_languages, bare.keep_running), (None, None, false));
+
+        let ai = root.join("ai");
+        fs::create_dir_all(&ai).unwrap();
+        let mut cfg = fresh_config(&vault, Some(ai.to_string_lossy().to_string()));
+        cfg.speech_languages = Some(vec!["hi".into()]);
+        cfg.memo_cleanup = crate::ai::cleanup::CleanupLevel::Accurate;
+        cfg.close_to_tray = true;
+        write_config_to(&vault.join(VAULT_CONFIG_MIRROR), &cfg).unwrap();
+        assert_eq!(
+            existing_vault(&vault),
+            Ok(Some(ExistingVault {
+                ai_dir: cfg.ai_data_dir,
+                speech_languages: cfg.speech_languages,
+                memo_cleanup: cfg.memo_cleanup,
+                keep_running: true,
+            }))
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn v0_43_a_path_is_inside_another_however_windows_writes_it() {
+        let inside = |path: &str, root: &str| path_inside(path, root).map(|p| p.to_string_lossy().replace('/', r"\"));
+        assert_eq!(inside(r"D:\vault\ai", r"D:\Vault"), Some("ai".into()));
+        assert_eq!(inside("d:/Vault/AI/models/", r"D:\Vault\"), Some(r"AI\models".into()));
+        assert_eq!(inside(r"\\?\D:\Vault\ai", r"D:\Vault"), Some("ai".into()));
+        assert_eq!(inside(r"\\nas\share\Vault\ai", r"\\?\UNC\NAS\Share\vault"), Some("ai".into()));
+        assert_eq!(inside(r"D:\Vault2\ai", r"D:\Vault"), None, "a sibling with the same start");
+        assert_eq!(inside(r"E:\Vault\ai", r"D:\Vault"), None);
+        assert_eq!(inside(r"D:\", r"D:\Vault"), None);
+    }
+
+    /// The AI folder is inside the Vault by default now, so moving the Vault moves the models.
+    #[test]
+    fn v0_43_models_inside_a_vault_are_found_after_it_moves() {
+        let root = v0_30_2_tmp("moved_ai");
+        let vault = v0_30_2_vault_in(&root);
+        fs::create_dir_all(vault.join("ai")).unwrap();
+        let old = root.join("old place");
+        let cfg = fresh_config(&old, Some(old.join("ai").to_string_lossy().to_string()));
+        write_config_to(&vault.join(VAULT_CONFIG_MIRROR), &cfg).unwrap();
+        let ai = read_vault_mirror(&vault).expect("mirror").ai_data_dir;
+        assert_eq!(ai.map(PathBuf::from), Some(vault.join("ai")));
         fs::remove_dir_all(&root).ok();
     }
 

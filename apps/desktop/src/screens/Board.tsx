@@ -9,10 +9,8 @@ import { Bookmark, FileText, FileType2, Image, LayoutDashboard, Lock, Orbit, Pen
 import type { CanvasObject, Collection } from "@tesseract/shared";
 import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
-import { requestLinkDrain } from "../lib/linkDrain";
 import {
   invalidateObjectViews,
-  invalidateQueueViews,
   useCanvasObjects,
   useCanvasOpenZoom,
   useCanvasPreviews,
@@ -22,8 +20,9 @@ import {
 import { EMPTY_DOC } from "../lib/tiptap";
 import { BackgroundWorkPill } from "../components/BackgroundWorkPill";
 import { DeviceSyncPill } from "../components/DeviceSyncPill";
+import { FILE_FILTERS, addFilesTo, cascadeFrom } from "../lib/addToInbox";
 import { pasteToInbox } from "../lib/inbox-paste";
-import { CARD_H, CARD_W, freeBoxSpot, useSpawnPoint } from "../lib/spawn";
+import { BOX_H, BOX_W, CARD_H, CARD_W, freeBoxSpot, useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
 import { openFailed } from "../lib/useOpenOutside";
@@ -44,25 +43,7 @@ import BookmarkCard from "../components/BookmarkCard";
 import TextPromptDialog from "../components/TextPromptDialog";
 import TrashCanvasDialog from "../components/TrashCanvasDialog";
 import { confirmAction } from "../lib/confirm";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import "../board.css";
-
-// v0.13 D9: `run_sync`'s typed rejection string for pending import-placement
-// review — parsed here rather than adding a dedicated error type, since the
-// Rust side deliberately keeps it a plain string (see docs/plans/v0.13's D9).
-const UNREVIEWED_IMPORTS_RE = /^UNREVIEWED_IMPORTS:(\d+)$/;
-
-const BOX_W = 480;
-const BOX_H = 360;
 
 export default function Board({
   onOpenNote,
@@ -70,9 +51,10 @@ export default function Board({
   onOpenCanvas,
   onOpenMemo,
   onOpenInsights,
-  onReviewImports,
   onOpenBackgroundWork,
   onOpenPhoneSettings,
+  syncing,
+  onSync,
 }: {
   onOpenNote: (id: string) => void;
   onOpenDrawing: (id: string) => void;
@@ -80,12 +62,13 @@ export default function Board({
   /** v0.18: open a Voice Memo's transcript + player. */
   onOpenMemo: (id: string) => void;
   onOpenInsights?: (id: string) => void;
-  /** Insights, on the first import waiting for an answer. */
-  onReviewImports?: () => void;
   /** Insights, with Background work open. */
   onOpenBackgroundWork?: () => void;
   /** v0.27: where the phone-sync pill's "Open phone sync settings" goes. */
   onOpenPhoneSettings?: () => void;
+  /** Sync, held by `App.tsx` (`lib/useVaultSync.ts`). */
+  syncing: boolean;
+  onSync: () => Promise<void>;
 }) {
   const qc = useQueryClient();
   const inbox = useInbox();
@@ -136,7 +119,6 @@ export default function Board({
   const [menu, setMenu] = useState<CardMenuState | null>(null);
   const [boxMenu, setBoxMenu] = useState<BoxMenuState | null>(null);
   const [preview, setPreview] = useState<ImagePreview | null>(null);
-  const [syncing, setSyncing] = useState(false);
   const [inspectorId, setInspectorId] = useState<string | null>(null);
   const [bookmarkDialogOpen, setBookmarkDialogOpen] = useState(false);
   const [newBoxDialogOpen, setNewBoxDialogOpen] = useState(false);
@@ -149,10 +131,6 @@ export default function Board({
   // which wins over the AI's `ai_title` in titleFor — so this is also how you
   // override an AI-generated voice-memo title. Empty input clears back to the AI one.
   const [renameObjectDialog, setRenameObjectDialog] = useState<{ id: string; title: string } | null>(null);
-  // v0.13 D9: count parsed from run_sync's UNREVIEWED_IMPORTS:<n> rejection —
-  // non-null while the gate dialog is open.
-  const [unreviewedImports, setUnreviewedImports] = useState<number | null>(null);
-
   // v0.6: Inspector peer navigation — a note opens in the Notes editor; anything
   // else just re-targets the Inspector (it doesn't need a card on this canvas).
   const navigateFromInspector = useCallback(
@@ -410,18 +388,7 @@ export default function Board({
   };
   // File picker → native path → Rust copies into the Vault (no IPC bytes).
   const addFilePicker = async (kind: "image" | "pdf") => {
-    const selected = await openDialog({
-      multiple: false,
-      filters:
-        kind === "image"
-          ? [
-              {
-                name: "Images",
-                extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"],
-              },
-            ]
-          : [{ name: "PDF", extensions: ["pdf"] }],
-    });
+    const selected = await openDialog({ multiple: false, filters: FILE_FILTERS[kind] });
     if (!selected || typeof selected !== "string" || !inboxId) return;
     const c = spawnPoint();
     await api.importFilesToVault([selected], inboxId, c.x, c.y);
@@ -492,6 +459,17 @@ export default function Board({
     newDrawing,
     newBox,
     newBookmark: addBookmark,
+    offers: () => ({ place: "the Inbox", canvas: true, box: true }),
+    addFiles: async (paths) => {
+      if (!inboxId) throw new Error("the Inbox hasn't loaded yet");
+      const spotFor = cascadeFrom(spawnPoint());
+      const added = await addFilesTo(inboxId, paths, spotFor);
+      refresh();
+      return added;
+    },
+    addBookmark: confirmAddBookmark,
+    addCanvas: confirmNewCanvas,
+    addBox: confirmNewBox,
     pasteAt: async (data) => {
       if (!inboxId) return null;
       const c = spawnPoint();
@@ -512,49 +490,15 @@ export default function Board({
         newDrawing: () => boardApiRef.current!.newDrawing(),
         newBox: () => boardApiRef.current!.newBox(),
         newBookmark: () => boardApiRef.current!.newBookmark(),
+        offers: () => boardApiRef.current!.offers(),
+        addFiles: (paths) => boardApiRef.current!.addFiles(paths),
+        addBookmark: (url) => boardApiRef.current!.addBookmark(url),
+        addCanvas: (name) => boardApiRef.current!.addCanvas(name),
+        addBox: (name) => boardApiRef.current!.addBox(name),
         pasteAt: (data) => boardApiRef.current!.pasteAt(data),
       }),
     [],
   );
-
-  const doSync = async (allowUnreviewedImports?: boolean) => {
-    // v0.35 Amendment 3: Sync also drains the pending link-reconcile list (not awaited).
-    void requestLinkDrain();
-    setSyncing(true);
-    try {
-      const s = await api.runSync(allowUnreviewedImports);
-      const gen = s.generativeSkipped
-        ? " · AI naming/tags skipped (model not installed)"
-        : ` · ${s.named} named · ${s.tagged} tagged`;
-      const cleaned = s.collectionsCleaned > 0 ? ` · ${s.collectionsCleaned} empty collection cleaned up` : "";
-      // v0.19.5: the one number that says "this pass was blind to N cards". It is
-      // NOT part of `loose`/`filed` — those only count what Sync could see — so it
-      // goes last and only when non-zero, which is the state that needs explaining.
-      const waiting =
-        s.awaitingEmbedding > 0 ? ` · ${s.awaitingEmbedding} still waiting to be embedded` : "";
-      showToast(
-        `${s.embedded} embedded · ${s.filed} filed · ${s.newClusters} new · ${s.loose} loose · ${s.pinnedUntouched} pinned untouched${gen}${cleaned}${waiting}`,
-      );
-      refresh();
-    } catch (e) {
-      // v0.13 D9: pending import-placement insights block Sync until reviewed or
-      // explicitly overridden — every other error keeps the existing toast path.
-      const match = UNREVIEWED_IMPORTS_RE.exec(String(e));
-      if (match) {
-        setUnreviewedImports(Number(match[1]));
-      } else {
-        showToast(`Sync failed: ${String(e)}`);
-      }
-    } finally {
-      setSyncing(false);
-      // v0.30: in `finally`, not beside `refresh()`. Sync drains the queue in step 1
-      // and enqueues an Insights scan in step 10, so the queue has moved whether the
-      // pass succeeded, failed partway, or was refused by the import gate — a
-      // success-only invalidation would leave the pill stale in exactly the cases
-      // worth looking at it.
-      invalidateQueueViews(qc);
-    }
-  };
 
   // v0.19.1: for a card in a box, "pinned" as far as the user is concerned means
   // `boxPlaced` — the box is holding its position.
@@ -693,7 +637,7 @@ export default function Board({
               icon={<Orbit size={16} className={syncing ? "animate-spin" : undefined} />}
               label={syncing ? "Syncing…" : "Sync"}
               disabled={syncing}
-              onClick={() => void doSync()}
+              onClick={() => void onSync()}
             />
           </>
         }
@@ -844,37 +788,6 @@ export default function Board({
         onConfirm={(url) => void confirmAddBookmark(bookmarkUrl(url) ?? url)}
       />
 
-      {/* v0.13 D9: Sync gate — pending import-placement insights block Sync until
-          reviewed (in Insights) or explicitly overridden here. */}
-      <AlertDialog open={unreviewedImports !== null} onOpenChange={(o) => !o && setUnreviewedImports(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Unreviewed import placements</AlertDialogTitle>
-            <AlertDialogDescription>
-              {unreviewedImports} imported folder{unreviewedImports === 1 ? "" : "s"} {unreviewedImports === 1 ? "is" : "are"}{" "}
-              still unpinned and waiting for review in Insights. Sync may re-file them elsewhere before you get to look.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel
-              onClick={() => {
-                setUnreviewedImports(null);
-                onReviewImports?.();
-              }}
-            >
-              Review now
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                setUnreviewedImports(null);
-                void doSync(true);
-              }}
-            >
-              Sync anyway
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }

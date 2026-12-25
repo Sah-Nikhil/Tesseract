@@ -15,12 +15,15 @@ import {
   eventToCombo,
   findConflict,
   formatCombo,
+  inboxOnly,
   resolveKeymap,
   shortcutDef,
+  shortcutLabel,
   toOverrides,
   type Keymap,
   type ShortcutAction,
 } from "../lib/shortcuts";
+import { mainViewOf } from "../lib/mainView";
 import { PageHeader, Kbd, SettingsGroup } from "./settings-ui";
 import { cn } from "../lib/utils";
 
@@ -36,6 +39,7 @@ function ComboDisplay({ combo, dim }: { combo: string; dim?: boolean }) {
 
 function ShortcutRow({
   id,
+  mainView,
   combo,
   capturing,
   error,
@@ -43,6 +47,7 @@ function ShortcutRow({
   onReset,
 }: {
   id: ShortcutAction;
+  mainView: api.MainView;
   combo: string;
   capturing: boolean;
   error: string | null;
@@ -51,12 +56,14 @@ function ShortcutRow({
 }) {
   const def = shortcutDef(id)!;
   const isDefault = combo === def.defaultCombo;
+  const label = shortcutLabel(def, mainView);
+  const onlyInbox = inboxOnly(def, mainView);
 
   return (
     <div className="flex items-center gap-6 px-4 py-3">
       <div className="min-w-0 flex-1">
-        <div className="text-base font-medium">{def.label}</div>
-        {(def.boardOnly || error) && (
+        <div className="text-base font-medium">{label}</div>
+        {(onlyInbox || error) && (
           <div
             className={cn(
               "mt-1 text-sm",
@@ -104,7 +111,7 @@ function ShortcutRow({
         onClick={onReset}
         disabled={def.fixed || isDefault}
         title={`Reset to ${formatCombo(def.defaultCombo)}`}
-        aria-label={`Reset ${def.label} to ${formatCombo(def.defaultCombo)}`}
+        aria-label={`Reset ${label} to ${formatCombo(def.defaultCombo)}`}
         className={cn((def.fixed || isDefault) && "invisible")}
       >
         <RotateCcw size={14} />
@@ -116,6 +123,8 @@ function ShortcutRow({
 export default function KeyboardSection() {
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+
+  const mainView = mainViewOf(settings.data);
 
   const [keymap, setKeymap] = useState<Keymap | null>(null);
   const [capturing, setCapturing] = useState<ShortcutAction | null>(null);
@@ -161,7 +170,7 @@ export default function KeyboardSection() {
       }
       const clash = findConflict(keymap, combo, capturing);
       if (clash) {
-        setError({ id: capturing, message: `${formatCombo(combo)} is already used by "${shortcutDef(clash)!.label}".` });
+        setError({ id: capturing, message: `${formatCombo(combo)} is already used by "${shortcutLabel(shortcutDef(clash)!, mainView)}".` });
         return;
       }
       setError(null);
@@ -172,7 +181,7 @@ export default function KeyboardSection() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [capturing, keymap]);
+  }, [capturing, keymap, mainView]);
 
   if (!keymap) {
     return (
@@ -200,6 +209,7 @@ export default function KeyboardSection() {
               <ShortcutRow
                 key={s.id}
                 id={s.id}
+                mainView={mainView}
                 combo={keymap[s.id]}
                 capturing={capturing === s.id}
                 error={error?.id === s.id ? error.message : null}

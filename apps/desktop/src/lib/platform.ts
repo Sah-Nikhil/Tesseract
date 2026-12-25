@@ -26,9 +26,3 @@ export const isDevBuild = import.meta.env.DEV;
 // notification would be noise. `tray::should_hide_on_close` always hides there
 // (docs/plans/macos-port.md, D3).
 export const supportsCloseToTray = !isMacOS;
-
-// One-tap AI setup covers Windows and Apple Silicon Macs, which is every desktop build
-// there is (ADR-0019). Rust is the authority (`AiSetupStatus.supported`,
-// `ai::setup::SUPPORTED`); this constant only picks first run's wording before that status
-// can be asked for.
-export const supportsOneTapAiSetup = true;

@@ -312,11 +312,12 @@ pub struct TraySyncResult {
     pub notified: bool,
 }
 
-/// The one-line Sync summary, worded to match `Board.tsx`'s toast.
+/// The one-line Sync summary, worded to match the app's own toast (`syncSummary` in
+/// `src/lib/useVaultSync.ts`).
 ///
 /// Pure so it can be tested without a Vault, a model or a window. Two Sync surfaces
 /// disagreeing about what a pass did is the kind of drift that makes a report
-/// unreadable — if the Board's wording changes, this is the other half.
+/// unreadable — if that wording changes, this is the other half.
 pub fn sync_summary_line(s: &crate::sync::SyncSummary) -> String {
     let gen = if s.generative_skipped {
         " · AI naming/tags skipped (model not installed)".to_string()

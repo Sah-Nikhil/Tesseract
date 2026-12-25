@@ -20,8 +20,11 @@ import {
   CircleStop,
   FolderInput,
   Info,
+  Inbox,
   Keyboard,
+  Play,
   ScrollText,
+  Waypoints,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -64,6 +67,7 @@ import {
   historyChoiceLabel,
   historyChoiceValue,
 } from "../lib/noteHistory";
+import { mainViewOf } from "../lib/mainView";
 import { draftChanged } from "../lib/settingsDraft";
 import { RetagBar, RetagCancelButton, useRetagBar } from "../components/RetagProgress";
 import { RetagDialog } from "../components/RetagDialog";
@@ -81,6 +85,7 @@ import KeyboardSection from "../components/KeyboardSection";
 import { AiSetupRow, useAiSetup } from "../components/AiSetup";
 import { isSetupRunning } from "../lib/aiSetup";
 import StartupSection from "../components/StartupSection";
+import { TourDialog } from "../components/onboarding/TourDialog";
 import ThirdPartyLicences from "../components/ThirdPartyLicences";
 import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
 import { isMacOS, supportsCloseToTray } from "../lib/platform";
@@ -307,6 +312,35 @@ function GeneralSection() {
               </ToggleGroupItem>
               <ToggleGroupItem className={segmentedItem} value="system" aria-label="Follow system theme">
                 <Monitor size={14} /> System
+              </ToggleGroupItem>
+            </ToggleGroup>
+          }
+        />
+      </SettingsGroup>
+
+      {/* v0.42.1: one main view at a time. The other has no sidebar entry, so this is where
+          it is switched. Captures land on the Inbox whichever is chosen. */}
+      <SettingsGroup title="Main view">
+        <SettingRow
+          label="Open Tesseract on"
+          hint="The other one leaves the sidebar. Captures still land on the Inbox."
+          control={
+            <ToggleGroup
+              type="single"
+              size="sm"
+              spacing={0.5}
+              className={segmentedGroup}
+              value={mainViewOf(cfg)}
+              onValueChange={(v) => {
+                if (v) void patch({ mainView: v as api.MainView });
+              }}
+              disabled={!cfg}
+            >
+              <ToggleGroupItem className={segmentedItem} value="inbox" aria-label="Inbox as the main view">
+                <Inbox size={14} /> Inbox
+              </ToggleGroupItem>
+              <ToggleGroupItem className={segmentedItem} value="graph" aria-label="Graph as the main view">
+                <Waypoints size={14} /> Graph
               </ToggleGroupItem>
             </ToggleGroup>
           }
@@ -1921,6 +1955,7 @@ function AboutSection() {
   const [checking, setChecking] = useState(false);
   // v0.36.1: the licence list replaces the pane while open; its file is read only then.
   const [licences, setLicences] = useState(false);
+  const [tour, setTour] = useState(false);
   useEffect(() => {
     void getVersion().then(setVersion);
   }, []);
@@ -1953,6 +1988,15 @@ function AboutSection() {
           }
         />
         <SettingRow
+          label="Take the tour again"
+          control={
+            <Button variant="outline" size="sm" onClick={() => setTour(true)}>
+              <Play />
+              Start the tour
+            </Button>
+          }
+        />
+        <SettingRow
           label="Third-party licences"
           hint="Every third-party component Tesseract ships, with its licence texts."
           control={
@@ -1963,6 +2007,7 @@ function AboutSection() {
           }
         />
       </SettingsGroup>
+      <TourDialog open={tour} onOpenChange={setTour} />
     </>
   );
 }

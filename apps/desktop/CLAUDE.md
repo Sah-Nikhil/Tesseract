@@ -116,7 +116,7 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   is `null` until answered.
 - No page descriptions (only Keyboard and Third-party licences have one line). A hint is one
   line; anything longer belongs in an ADR. Every pane renders `PageHeader`.
-- Panes: General (theme, link previews, tag suggestions, Startup & tray), Keyboard, AI models,
+- Panes: General (theme, main view, link previews, tag suggestions, Startup & tray), Keyboard, AI models,
   Phone sync, Backup, Import, About (version and updates; Third-party licences, a sub-view
   that replaces the pane with a Back button, `components/ThirdPartyLicences.tsx`).
 - **Third-party licences (v0.36.1, ADR-0056)** come from `THIRD_PARTY_NOTICES.json`, which
@@ -168,12 +168,21 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   empty canvas (v0.31.1). The **zoom pill** (`CanvasZoomPill.tsx`, bottom-left) shows only while part of
   the canvas is off screen, reads the view through a small store rather than props (a pan
   frame must not re-render every card), and never animates.
+- **One main view, Inbox or Graph** (v0.42.1, `mainView`, read through `mainViewOf`). Only that
+  one is in the rail; go to it with `goHome`, never `reset({ kind: "board" })`, and to the Inbox
+  itself with `openInbox`. With the Graph as main, Ctrl+N opens `components/CreateBar.tsx`
+  everywhere. **A new thing on the Inbox's top bar goes in the create bar too**, and a canvas
+  screen says what it can hold through `BoardActions.offers`. What was just made reaches an open
+  Graph through `lib/graph-actions.ts`.
+- **Sync runs through `lib/useVaultSync.ts`**, held once in `App.tsx` with its import question
+  (`SyncGateDialog`). Never call `api.runSync` from a screen.
 - **Navigation is a stack** (`App.tsx`'s `Route[]`). Rail clicks and Alt+1..6 reset it;
   opening a note, drawing, canvas or memo pushes onto it. The Timeline leaves its filter, rows and scroll
   position on its entry (`TimelineView`, v0.40.4), so Back returns to them.
-- **How an Object opens is decided in six places**: `Board.tsx`, `CustomCanvas.tsx`,
-  `Timeline.tsx`, `Search.tsx`, `Folders.tsx`, and `App.tsx`'s `openFromPopup` (Ctrl+K). A new
-  openable type must be added to all six, before each screen's fallback, or it silently
+- **How an Object opens is decided in seven places**: `Graph.tsx` (the panel's Open), `Board.tsx`, `CustomCanvas.tsx`,
+  `Timeline.tsx`, `Search.tsx`, `Folders.tsx`, and `App.tsx`'s `openFromPopup` (Ctrl+K; while the Graph is on screen it
+  moves to the point instead, v0.42.1). A new
+  openable type must be added to all seven, before each screen's fallback, or it silently
   opens the wrong way. The Timeline and Folders share `lib/useOpenOutside.tsx` for types without a screen of their own.
 - **A file is opened with `api.openAttachment(id)`** (v0.40.4), never the opener plugin's `openPath`, which the UI may not call. Rust
   opens only the endings in `OPENABLE` (`commands/attachments.rs`), inside the Vault.
@@ -253,11 +262,12 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   that screen (`useCollectionMembers`, `useTagMembers`, `useTimeline`) all must.
   `thumbnailPath` is images only; don't swap in `attachmentPath`, which can be a PDF.
 
-## The two pills on the Inbox (v0.27, v0.30)
+## The two status pills (v0.27, v0.30)
 
 - The **sync pill** (`components/DeviceSyncPill.tsx`) says whether the phone is synced; the
   **work pill** (`components/BackgroundWorkPill.tsx`) says what this machine is doing. They
-  sit in `.board-pill-dock`, bottom right, Inbox only.
+  sit in `.board-pill-dock`, bottom right of the Inbox. The sync pill is also in the Graph's
+  bottom strip while the Graph is the main view (v0.42.1); the work pill isn't.
 - **Neither may spin.** The toolbar's Sync button runs the local clustering pass, which has
   nothing to do with the phone, and a spinner here reads as that button. The sync pill's
   glyph pulses in one state (`state.pulse`, while the phone is syncing), by design; the
@@ -378,7 +388,7 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - Tray menu actions run with no window visible: report results the way `report_sync` does
   (notification if hidden, toast if not, never both), and emit an event so open screens
   refresh.
-- `tray::sync_summary_line` repeats `Board.tsx`'s Sync toast wording in Rust. Change both.
+- `tray::sync_summary_line` repeats `lib/useVaultSync.ts`'s Sync toast wording in Rust. Change both.
 - `installer-hooks.nsh` removes the Run key and its `StartupApproved` entry, keyed by
   `productName`, and not during updates. **Any change to it: run
   `scripts/test-installer-hooks.ps1`.**
@@ -386,6 +396,12 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `autostart-on-reinstall` marker, and `tray::restore_autostart_after_reinstall` uses it on the
   next launch (release builds only, 7-day limit). It is not a config field and must not become
   one.
+- **First run creates nothing before "Open Tesseract"** (v0.43). `lib/onboarding.ts` has the order and the rule for a folder that already is
+  a Vault: a question nobody touched is not sent (ADR-0046). A new question goes in `Answers`, and in `Question` if it has a default.
+- **The way into the app is `components/onboarding/Entering.tsx`, mounted beside App**, because FirstRun unmounts once the Vault exists.
+  Until it ends `#root` is `inert` and keys are swallowed in the capture phase. A modifier key alone doesn't skip it: the letter after it
+  would reach the app as a shortcut.
+- **The tour (`components/onboarding/tour/`) shows a sample and never the Vault.** A test bans `lib/api`, `lib/queries` and Tauri there.
 - FirstRun's "Keep Tesseract always running" turns on autostart, start-hidden and
   close-to-tray together. It calls `enable()` before `choose_vault`, while errors can still be
   shown.

@@ -5216,3 +5216,115 @@ a line says otherwise; a tick means seen on that Mac. Plan: `docs/plans/macos-po
 
 **A testing trap:** while the window is on another Space, WebKit pauses closing animations, so a closed dialog looks stuck
 open. Bring the window to the front first.
+
+## v0.42 — Vault graph (desktop)
+
+Use an isolated TesseractTest Vault. See the [graph plan](../plans/v0.42-vault-graph.md)
+for the reference moments and expected interaction.
+
+**2026-12-24, Windows TesseractTest, 1100 × 720 at 150% scale.** The isolated executable
+started with an empty Vault and Sync off. The following checks used synthetic data created
+through the real desktop commands. The checklist below retains the wider release checks.
+
+- [x] Compare every live Object ID with `list_objects` and the incident Relationship IDs
+      of five Objects with `list_relationships`. The snapshot had 253 Objects including
+      two Custom Canvases, 13 Collections and 251 Relationships.
+- [x] Pause the overview and compare two stationary frames. Restart it and verify that
+      rotation resumes. Focus the 100-member Film studies Collection and drag to turn it.
+- [x] Switch through all three groupings. Open the Interaction design Note and the nested
+      Sketches Canvas. Return to the same selection after each.
+- [x] Link Unlinked idea to Desk height. Check the incoming row on Desk height. Cancel
+      removal and verify the link remains. Confirm removal and compare every Relationship,
+      Object body, position, Canvas ID, Primary Collection and pin with the initial state.
+- [x] Record a half turn of Film studies, return to Overview, open Design systems, follow
+      Interaction design and switch to Relationships. The labels stayed upright and the
+      panel remained stationary through the turn.
+
+**Additional release checks**
+
+- [ ] **Whole Vault.** Open Graph (as the main view, or with Show in Graph). Compare the Object count with
+      the live Vault. Check an empty Collection, a nested Custom Canvas and an unlinked Note.
+      A Custom Canvas has one point. Trashed Objects and their Relationships are absent.
+- [ ] **Orbit.** Leave the overview alone, pause and restart rotation, then drag. Zoom and pan.
+      Select a group with at least 100 members. Turn the fan through a half turn. Lines stay
+      attached, labels remain upright and the details panel stays still.
+- [ ] **Places and links.** Switch between Overview, Collections and Relationships. Search for
+      a Note, follow its outgoing and incoming rows, and use Escape to step back. Verify that
+      a Collection membership never offers a Remove Relationship action.
+- [ ] **Return.** Use Show in Graph from the Inspector. Open a Note and return. Open a nested
+      Custom Canvas and return. Check the selected point, camera and position in the list.
+- [ ] **Editing.** Link an unlinked Note to a second one. Check its backlink, cancel one removal,
+      then confirm removal. Ensure both Objects keep their text, Pinning, Filing and Placement.
+      A wikilink should direct you to its source Note.
+- [ ] **Accessibility.** Use keyboard navigation and reduced motion. Check both themes and
+      the collapsed details panel at a narrow width. Toggle auto-rotate and reopen Graph.
+
+## v0.42.1 — Graph or Inbox as the main view (desktop)
+
+Use an isolated TesseractTest Vault. The browser mock covers the clicks and keys; the file
+picker, the real files and the restart are only checked here.
+
+**2026-12-24, Windows TesseractTest, driven by a script.** The setting survived a restart and the
+app opened on the Graph with no Inbox in the sidebar. A Bookmark, Box and Canvas were each
+selected. Three images chosen in the real file picker were lit and listed, landed on separate
+spots, and Ctrl+Z removed them. Sync ran from the header, with no models installed. Nobody has
+yet worked the list below by hand.
+
+- [ ] **Switching.** Settings → General → Main view → Graph. The sidebar's first entry turns
+      into Graph and there is no Inbox. Quit and start again: the app opens on the Graph with no
+      flash of the Inbox. Switch back to Inbox and restart: it opens on the Inbox, with no Graph.
+- [ ] **Create bar.** With Graph as main, press Ctrl+N on the Graph, in a Note while typing, in
+      Folders and in a Drawing. The bar opens each time. Escape closes it and leaves the text alone.
+- [ ] **One of each.** Add a Note, Drawing, Image, PDF, Bookmark, Canvas and Box. Each is
+      selected in the Graph, or opens its editor with a Back to the Graph. Open the Inbox from its
+      point: every card is there, none on top of another.
+- [ ] **Several images.** Pick five in the file picker. All five are lit and named, and listed
+      under Just added. Choose one, then press Escape twice: first the five, then the old view.
+      Ctrl+Z removes the five.
+- [ ] **Sync.** Press Sync in the Graph's header, go to Notes and back while it runs. The button
+      still says Syncing…, the summary appears at the end and the graph shows the new filing.
+- [ ] **Search.** On the Graph, press Ctrl+K and type a word from inside a Note, then a Collection's
+      name. Each result moves the graph to its point. In Notes, the same results open the Note, and
+      the Collection in Folders. Escape gives the caret back to the Note being written.
+- [ ] **Phone sync on the Graph.** With a paired phone, the pill at the bottom right shows the same
+      state as on the Inbox, and Sync now reaches the phone.
+- [ ] **Inbox as main.** Ctrl+N makes a Note at once, the top bar and its Sync work as before.
+
+## v0.42.2 — Large Vaults drawn by the graphics card (desktop)
+
+Needs a Vault of more than 400 Objects; smaller ones are drawn as before.
+
+- [x] **Motion.** 2026-12-25, TesseractTest driven by a script, 150% scale: 10,000 Notes turned at
+      240 fps in the overview and with all of them in one fan. Nothing was drawn at rest.
+- [ ] **Sleep and wake.** Leave a large Vault's Graph open, put the computer to sleep and wake it. The
+      picture is complete, and dragging still turns it. Repeat with the window hidden in the tray.
+- [ ] **A weaker computer.** On integrated graphics, or on battery, a large Vault still turns smoothly.
+- [ ] **A Mac.** The same Vault in the `.dmg` build: the lines and points are there, the names sit beside
+      their points, and it turns smoothly on a Retina screen.
+- [ ] **By hand.** Pinch, wheel, hover and click on a large Vault, in both themes.
+
+## v0.43 — Desktop onboarding (2026-12-25)
+
+A TesseractTest build with a fresh identity, never the real install or Vault (`docs/ops/paired-test-runs.md`). Seen so far in
+the browser mock only.
+
+- [ ] Welcome: the logo builds smoothly from the small cube, and the heading follows.
+- [ ] Each demo plays once. Drag a card, write a note, search for a word of your own, Play again.
+- [ ] The Graph demo: it turns, picks the memo and shows four links. Drag it, click a point, Fit all.
+- [ ] "How do you like to work?": Continue waits for a pick. **Map**: the ending runs, then the Graph opens with no flash of the Inbox.
+      Again with **Board**, which opens the Inbox.
+- [ ] The slider follows the mouse, stops at three places, and the sample memo changes with it.
+- [ ] A new Vault: "Open Tesseract" fades, the logo folds up, the cube flies past, and the Inbox appears. No text or toolbar
+      shows before that. A click skips it.
+- [ ] The Vault holds `ai\`, the download starts by itself, and its size is the one the switch showed.
+- [ ] Point it at an existing Vault with Hindi, Accurate and models elsewhere, and touch none of those: all three stay and nothing
+      downloads again.
+- [ ] Move a Vault with `ai\` inside to another place and point first run at it: the models are found.
+- [ ] A Vault folder that can't be written to: the reason shows on the last page and the answers are still there.
+- [ ] Pick a folder on a network drive that is switched off: the window stays usable, and the folders page says it couldn't be read.
+- [ ] Too little free space: the folders page says so, and the switch is off.
+- [ ] "Keep Tesseract always running" on: it starts at the next login, in the tray.
+- [ ] **Back up now** to an external drive: the copy has no `ai` folder.
+- [ ] Settings → About → Start the tour: it runs, and the Vault is unchanged.
+- [ ] Windows' "Animation effects" off: nothing moves, and the app simply opens.
+- [ ] 800 x 500 window, light and dark: every page fits.

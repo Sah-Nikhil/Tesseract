@@ -57,8 +57,8 @@ test("First run", async ({ page }) => {
     }, 0);
   });
   await page.goto("/");
-  await page.getByText("Vault", { exact: false }).first().waitFor();
-  await page.waitForTimeout(600);
+  await page.getByRole("heading", { name: "Welcome to Tesseract" }).waitFor();
+  await page.waitForTimeout(4000); // the logo builds itself (v0.43)
   await expect(page).toHaveScreenshot("first-run.png");
 });
 

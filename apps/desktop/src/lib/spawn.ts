@@ -109,6 +109,10 @@ export function freeSpot(desired: Point, occupied: Point[], opts: SpawnOptions =
   return desired;
 }
 
+/** The size of a new Collection box. Not the smallest one may get (`MIN_BOX_W` in Rust). */
+export const BOX_W = 480;
+export const BOX_H = 360;
+
 export type Rect = { x: number; y: number; w: number; h: number };
 
 /**

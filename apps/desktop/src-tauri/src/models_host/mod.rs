@@ -6,7 +6,7 @@
 pub mod supervisor;
 
 use crate::sync::config;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use supervisor::LlamaServer;
 use tauri::{AppHandle, Manager};
@@ -27,20 +27,10 @@ fn legacy_flat_bin_dir(app: &AppHandle) -> Option<PathBuf> {
 
 /// Whether the legacy flat directory can still be trusted to serve `bin_name`.
 ///
-/// It can, but only while it holds exactly one server. A directory holding both
-/// executables has had two DLL sets flattened over each other and at most one of them
-/// still works — which one is not knowable from here, so neither is used and both
-/// slots re-download into their own directory.
-fn legacy_flat_is_intact_for(app: &AppHandle, bin_name: &str) -> Option<PathBuf> {
-    let dir = legacy_flat_bin_dir(app)?;
-    legacy_flat_usable(&dir, bin_name).then_some(dir)
-}
-
-/// The pure half of `legacy_flat_is_intact_for`, on a plain path so it can be tested.
-///
 /// `dir` is usable for `bin_name` only while the *other* server is absent from it.
 /// Both present means two DLL sets were flattened over each other and at most one
-/// executable there still works, which is not decidable from the file names.
+/// executable there still works, which is not decidable from the file names, so neither
+/// is used and both slots re-download into their own directory.
 pub(crate) fn legacy_flat_usable(dir: &std::path::Path, bin_name: &str) -> bool {
     let other = if bin_name == config::LLAMA_SERVER_BIN {
         config::WHISPER_SERVER_BIN
@@ -68,25 +58,40 @@ pub fn whisper_server_runtime_dir(app: &AppHandle) -> Option<PathBuf> {
 /// Resolve the llama-server binary, preferring a runtime download in {app_data}/bin,
 /// then the bundled copy (resources/bin/…), with a dev fallback.
 pub fn llama_server_path(app: &AppHandle) -> Option<PathBuf> {
+    server_path_in(app, crate::vault::ai_root(app).ok().as_deref(), "llama", config::LLAMA_SERVER_BIN)
+}
+
+/// Where a server is, for an AI folder that need not be the configured one: first run sizes the
+/// download before there is a config (v0.43).
+pub(crate) fn server_path_in(app: &AppHandle, ai_root: Option<&Path>, own_dir: &str, bin_name: &str) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(rt) = llama_server_runtime_dir(app) {
-        candidates.push(rt.join(config::LLAMA_SERVER_BIN));
-    }
-    // v0.28.1: an install that only ever downloaded llama is still intact where it
-    // is, so it keeps working without re-downloading ~300MB. One that also fetched
-    // whisper is not, and `legacy_flat_is_intact_for` drops it from the list.
-    if let Some(legacy) = legacy_flat_is_intact_for(app, config::LLAMA_SERVER_BIN) {
-        candidates.push(legacy.join(config::LLAMA_SERVER_BIN));
+    if let Some(flat) = ai_root.map(|r| r.join("bin")) {
+        candidates.push(flat.join(own_dir).join(bin_name));
+        // v0.28.1: an install that only ever downloaded llama is still intact where it
+        // is, so it keeps working without re-downloading ~300MB. One that also fetched
+        // whisper is not, and `legacy_flat_usable` drops it from the list.
+        if legacy_flat_usable(&flat, bin_name) {
+            candidates.push(flat.join(bin_name));
+        }
     }
     if let Ok(res) = app.path().resource_dir() {
-        candidates.push(res.join("bin").join(config::LLAMA_SERVER_BIN));
+        candidates.push(res.join("bin").join(bin_name));
+    }
+    // macOS: the app carries its own whisper-server, beside its executable
+    // (`tauri.bundle.macos.conf.json`), or where `scripts/build-whisper-server-macos.ts` leaves
+    // it for a dev build.
+    #[cfg(target_os = "macos")]
+    if own_dir == "whisper" {
+        if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+            candidates.push(dir.join(bin_name));
+        }
+        #[cfg(debug_assertions)]
+        candidates.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries").join("whisper-server-aarch64-apple-darwin"),
+        );
     }
     // dev fallback: run from src-tauri, resources not yet copied
-    candidates.push(
-        PathBuf::from("resources")
-            .join("bin")
-            .join(config::LLAMA_SERVER_BIN),
-    );
+    candidates.push(PathBuf::from("resources").join("bin").join(bin_name));
     candidates.into_iter().find(|p| p.exists())
 }
 
@@ -99,36 +104,7 @@ pub fn llama_server_path(app: &AppHandle) -> Option<PathBuf> {
 /// not a reason to co-locate them: what decides the layout is that each executable
 /// loads its own `ggml.dll` from its own directory.
 pub fn whisper_server_path(app: &AppHandle) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(rt) = whisper_server_runtime_dir(app) {
-        candidates.push(rt.join(config::WHISPER_SERVER_BIN));
-    }
-    if let Some(legacy) = legacy_flat_is_intact_for(app, config::WHISPER_SERVER_BIN) {
-        candidates.push(legacy.join(config::WHISPER_SERVER_BIN));
-    }
-    if let Ok(res) = app.path().resource_dir() {
-        candidates.push(res.join("bin").join(config::WHISPER_SERVER_BIN));
-    }
-    // macOS: the app carries its own, beside its executable (`tauri.bundle.macos.conf.json`),
-    // or where `scripts/build-whisper-server-macos.ts` leaves it for a dev build.
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent) {
-            candidates.push(dir.join(config::WHISPER_SERVER_BIN));
-        }
-        #[cfg(debug_assertions)]
-        candidates.push(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("binaries")
-                .join("whisper-server-aarch64-apple-darwin"),
-        );
-    }
-    candidates.push(
-        PathBuf::from("resources")
-            .join("bin")
-            .join(config::WHISPER_SERVER_BIN),
-    );
-    candidates.into_iter().find(|p| p.exists())
+    server_path_in(app, crate::vault::ai_root(app).ok().as_deref(), "whisper", config::WHISPER_SERVER_BIN)
 }
 
 /// First `.bin` in `{ai_root}/models/audio/` — the same D8 slot-dir convention as

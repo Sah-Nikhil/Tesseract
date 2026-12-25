@@ -8,17 +8,20 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { SHORTCUTS, SHORTCUT_GROUPS, comboParts, type Keymap } from "../lib/shortcuts";
+import type { MainView } from "../lib/api";
+import { SHORTCUTS, SHORTCUT_GROUPS, comboParts, shortcutLabel, type Keymap } from "../lib/shortcuts";
 import { Kbd } from "./settings-ui";
 
 export default function ShortcutsHelp({
   open,
   onOpenChange,
   keymap,
+  mainView,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   keymap: Keymap;
+  mainView: MainView;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -53,7 +56,7 @@ export default function ShortcutsHelp({
                     fontSize: "var(--text-base)",
                   }}
                 >
-                  <span>{s.label}</span>
+                  <span>{shortcutLabel(s, mainView)}</span>
                   <span style={{ display: "inline-flex", gap: "0.25rem", flexShrink: 0 }}>
                     {comboParts(keymap[s.id]).map((p, i) => (
                       <Kbd key={`${p}-${i}`}>{p}</Kbd>

@@ -4,13 +4,13 @@
 // combo, containing only the rows the user actually changed. Anything absent falls
 // back to `defaultCombo` here, so shipping a better default in a later release
 // isn't blocked by every existing config having pinned the old one.
-
 //
 // macOS (docs/plans/macos-port.md, step 4): the defaults are ⌘ there (`macCombo`) and a combo
 // is drawn with the Mac's symbols. Everything below that depends on the platform takes it as
 // a parameter, so both sets are tested; the stored form is the same on both.
 
 import { isMacOS } from "./platform";
+import type { MainView } from "./api";
 
 export type ShortcutAction =
   | "nav.board"
@@ -116,6 +116,21 @@ export function shortcutsFor(mac: boolean): ShortcutDef[] {
 }
 
 export const SHORTCUTS: ShortcutDef[] = shortcutsFor(isMacOS);
+
+/**
+ * v0.42.1: an action's name. Alt+1 goes to whichever view is the main one, and with the Graph
+ * as main Ctrl+N opens the create bar, so two rows are named by the setting.
+ */
+export function shortcutLabel(def: ShortcutDef, mainView: MainView): string {
+  if (mainView === "graph") {
+    if (def.id === "nav.board") return "Go to Graph";
+    if (def.id === "create.note") return "Add something new";
+  }
+  return def.label;
+}
+
+/** v0.42.1: with the Graph as main, "New box" and "New bookmark" open the create bar anywhere. */
+export const inboxOnly = (def: ShortcutDef, mainView: MainView): boolean => !!def.boardOnly && mainView === "inbox";
 
 export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Navigation", "Create", "Editing"];
 

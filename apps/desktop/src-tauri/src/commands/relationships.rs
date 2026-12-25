@@ -33,19 +33,37 @@ fn row_to_relationship(row: &Row) -> rusqlite::Result<Relationship> {
 /// Create an edge (D5: `UNIQUE(from_object_id, to_object_id, type)` makes the second
 /// mechanism's write a no-op). Returns the existing row on conflict rather than erroring,
 /// since "same edge via a second mechanism" is expected, not exceptional.
-#[tauri::command]
-pub fn create_relationship(
-    state: State<AppState>,
-    from: String,
-    to: String,
-    r#type: String,
-    origin: String,
+///
+/// v0.42: both ends must be live, and different, at the moment of the write. The picker's
+/// list can be older than a trash on the phone or in another view, and an edge to a trashed
+/// Object is hidden from every screen, so it would look as if the save had been lost.
+pub(crate) fn create_relationship_core(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    ty: &str,
+    origin: &str,
 ) -> Result<Relationship, String> {
-    conn!(state, c => {
-        let existing: Option<String> = c
+    if from == to {
+        return Err("An Object can't be linked to itself.".to_string());
+    }
+    crate::db::in_savepoint(conn, || {
+        for id in [from, to] {
+            let live: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM objects WHERE id = ?1 AND deleted_at IS NULL)",
+                    [id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if !live {
+                return Err("One of these Objects is in the Trash or no longer exists.".to_string());
+            }
+        }
+        let existing: Option<String> = conn
             .query_row(
                 "SELECT id FROM relationships WHERE from_object_id = ?1 AND to_object_id = ?2 AND type = ?3",
-                params![from, to, r#type],
+                params![from, to, ty],
                 |r| r.get(0),
             )
             .optional()
@@ -55,17 +73,28 @@ pub fn create_relationship(
             Some(id) => id,
             None => {
                 let id = Uuid::now_v7().to_string();
-                c.execute(
+                conn.execute(
                     "INSERT INTO relationships (id, from_object_id, to_object_id, type, origin, created_at) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![id, from, to, r#type, origin, now_ms()],
+                    params![id, from, to, ty, origin, now_ms()],
                 )
                 .map_err(|e| e.to_string())?;
                 id
             }
         };
-        fetch_relationship(c, &id)
+        fetch_relationship(conn, &id)
     })
+}
+
+#[tauri::command]
+pub fn create_relationship(
+    state: State<AppState>,
+    from: String,
+    to: String,
+    r#type: String,
+    origin: String,
+) -> Result<Relationship, String> {
+    conn!(state, c => { create_relationship_core(c, &from, &to, &r#type, &origin) })
 }
 
 #[tauri::command]
@@ -406,6 +435,53 @@ mod tests {
             .unwrap()
             .map(|r| r.unwrap())
             .collect()
+    }
+
+    fn relationship_count(v: &TestVault) -> i64 {
+        v.conn.query_row("SELECT COUNT(*) FROM relationships", [], |r| r.get(0)).unwrap()
+    }
+
+    /// v0.42: a trashed, missing or identical endpoint is refused and writes nothing, on
+    /// either side, even when the same edge is already stored.
+    #[test]
+    fn v0_42_create_relationship_needs_two_live_objects() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        let trashed = make_object(&v.conn, "note", "Trashed");
+        create_relationship_core(&v.conn, &a, &trashed, "blocks", "manual_picker").unwrap();
+        v.conn.execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&trashed]).unwrap();
+
+        for (from, to) in [(&a, &trashed), (&trashed, &a)] {
+            for ty in ["blocks", "relatedTo"] {
+                assert!(create_relationship_core(&v.conn, from, to, ty, "manual_picker").is_err());
+            }
+        }
+        let missing = "gone".to_string();
+        for (from, to) in [(&a, &missing), (&missing, &a), (&a, &a)] {
+            assert!(create_relationship_core(&v.conn, from, to, "relatedTo", "manual_picker").is_err());
+        }
+        assert_eq!(relationship_count(&v), 1, "a refused link must leave no row");
+
+        create_relationship_core(&v.conn, &a, &b, "relatedTo", "manual_picker").unwrap();
+        assert_eq!(relationship_count(&v), 2);
+    }
+
+    /// v0.42: a repeat returns the stored row with the origin it was first made with; the
+    /// reverse direction and another type are Relationships of their own.
+    #[test]
+    fn v0_42_a_repeated_link_keeps_its_first_origin() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        let first = create_relationship_core(&v.conn, &a, &b, "relatedTo", "ai_insight").unwrap();
+        let again = create_relationship_core(&v.conn, &a, &b, "relatedTo", "manual_picker").unwrap();
+        assert_eq!((again.id, again.origin.as_str()), (first.id, "ai_insight"));
+        assert_eq!(relationship_count(&v), 1);
+
+        create_relationship_core(&v.conn, &b, &a, "relatedTo", "manual_picker").unwrap();
+        create_relationship_core(&v.conn, &a, &b, "partOf", "manual_picker").unwrap();
+        assert_eq!(relationship_count(&v), 3);
     }
 
     /// v0.31.1: retype a chip's edge, autosave again: still one edge, the retyped one.

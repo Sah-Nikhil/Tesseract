@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   ArrowDownLeft,
@@ -9,6 +9,7 @@ import {
   Pin,
   PinOff,
   TriangleAlert,
+  Waypoints,
   X,
 } from "lucide-react";
 import { formatDuration, UNTITLED_LABEL } from "@tesseract/shared";
@@ -46,6 +47,7 @@ import {
   SelectValue,
 } from "./ui/select";
 import { jobLabel } from "../lib/jobs";
+import { ShowInGraphContext } from "../lib/showInGraph";
 import { RELATIONSHIP_TYPES, relationshipLabel } from "../lib/relationships";
 import { cn, nativeControl } from "../lib/utils";
 
@@ -500,6 +502,7 @@ export default function Inspector({
   const allObjectsQ = useObjects();
   const hasPendingInsight = useObjectHasPendingInsight(objectId);
   const failedJobs = useObjectFailedJobs(objectId);
+  const showInGraph = useContext(ShowInGraphContext); // v0.42
 
   const createRel = useCreateRelationship(objectId);
   const deleteRel = useDeleteRelationship(objectId);
@@ -740,15 +743,28 @@ export default function Inspector({
           count={outgoing.length}
           action={
             !linking && (
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() => setLinking(true)}
-                title="Link to another Object"
-                className="-mr-1.5 text-muted-foreground hover:text-foreground"
-              >
-                <Link2 size={12} /> Link
-              </Button>
+              <>
+                {showInGraph && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => showInGraph(object.id)}
+                    title="See what this is linked to"
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <Waypoints size={12} /> Show in Graph
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => setLinking(true)}
+                  title="Link to another Object"
+                  className="-mr-1.5 text-muted-foreground hover:text-foreground"
+                >
+                  <Link2 size={12} /> Link
+                </Button>
+              </>
             )
           }
         >

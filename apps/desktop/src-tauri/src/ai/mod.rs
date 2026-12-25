@@ -29,8 +29,12 @@ pub const CAPTIONING_PORT: u16 = 51739;
 /// v0.14.5: resolves through `vault::ai_root` (config override or app_data_dir),
 /// not `app_data_dir()` directly — every model-slot consumer goes through this.
 pub fn slot_dir(app: &AppHandle, slot: Slot) -> Result<PathBuf, String> {
-    let d = crate::vault::ai_root(app)?.join("models").join(slot.dir_name());
-    Ok(d)
+    Ok(slot_dir_in(&crate::vault::ai_root(app)?, slot))
+}
+
+/// [`slot_dir`] under an AI folder that need not be the configured one.
+pub(crate) fn slot_dir_in(ai_root: &std::path::Path, slot: Slot) -> PathBuf {
+    ai_root.join("models").join(slot.dir_name())
 }
 
 /// First registry model whose files are all present in the slot dir (default first,

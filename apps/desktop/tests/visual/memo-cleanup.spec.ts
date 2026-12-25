@@ -57,55 +57,6 @@ for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
     test.use({ theme });
 
-    test(`v0_40 setup asks for the languages and the level of AI, and saves both (${theme})`, async ({ page }) => {
-      await page.addInitScript(() => {
-        const install = window.setInterval(() => {
-          const w = window as unknown as { __saved: unknown[]; __tesseract_mock?: Mock };
-          if (!w.__tesseract_mock) return;
-          window.clearInterval(install);
-          w.__saved = [];
-          let open = false;
-          w.__tesseract_mock.setCommand("vault_status", () => open);
-          // The Vault exists from here on, so the app takes first run's place, as it really does.
-          w.__tesseract_mock.setCommand("choose_vault", () => {
-            open = true;
-            return null;
-          });
-          w.__tesseract_mock.setCommand("update_settings", (a) => {
-            w.__saved.push(a.patch);
-            return null;
-          });
-        }, 0);
-      });
-      await page.goto("/");
-      await page.getByRole("button", { name: "Use default" }).click();
-      await expect(page.getByText("Which languages do you speak?")).toBeVisible();
-      const language = (name: string) => page.getByRole("checkbox", { name });
-      await expect(page.getByRole("checkbox")).toHaveCount(8);
-      await expect(page.getByRole("checkbox", { checked: true })).toHaveText("English");
-      await expect(page.getByRole("radio", { name: /^Balanced/ })).toHaveAttribute("aria-checked", "true");
-      await expect(page.getByText("For memos transcribed on this computer. Your phone has its own AI level.")).toBeVisible();
-      await language("English").click(); // the last one stays
-      await expect(language("English")).toBeChecked();
-      await language("Hindi").click();
-      await page.mouse.move(0, 0);
-      await page.waitForTimeout(300);
-      await page.screenshot({ path: `../../screenshots/desktop/first-run-languages-${theme}.png` });
-      // Everything fits the window the app opens at.
-      await expect(page.getByRole("button", { name: "Back" })).toBeInViewport({ ratio: 1 });
-
-      await page.getByRole("radio", { name: /^Accurate/ }).click();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("button", { name: "Back" }).click();
-      await expect(language("Hindi")).toBeChecked();
-      await expect(page.getByRole("radio", { name: /^Accurate/ })).toHaveAttribute("aria-checked", "true");
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("button", { name: /Default \(app data folder\)/ }).click();
-      await expect
-        .poll(() => page.evaluate(() => (window as unknown as { __saved: unknown[] }).__saved))
-        .toContainEqual(expect.objectContaining({ speechLanguages: ["en", "hi"], memoCleanup: "accurate" }));
-    });
-
     test(`v0_40 Hindi among the languages brings its model, and only offers it (${theme})`, async ({ page }) => {
       await open(page);
       await openModels(page);

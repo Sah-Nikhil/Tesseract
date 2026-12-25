@@ -517,14 +517,27 @@ pub(crate) fn runtime_present(app: &AppHandle, runtime: &str) -> bool {
     }
 }
 
+/// [`runtime_present`] for an AI folder that need not be the configured one.
+pub(crate) fn runtime_present_in(app: &AppHandle, ai_root: &std::path::Path, runtime: &str) -> bool {
+    use crate::sync::config::{LLAMA_SERVER_BIN, WHISPER_SERVER_BIN};
+    let (own_dir, bin) = match runtime {
+        catalog::LLAMA_RUNTIME => ("llama", LLAMA_SERVER_BIN),
+        catalog::WHISPER_RUNTIME => ("whisper", WHISPER_SERVER_BIN),
+        _ => return false,
+    };
+    crate::models_host::server_path_in(app, Some(ai_root), own_dir, bin).is_some()
+}
+
 /// Where a runtime archive is staged: `{ai_root}/bin/.downloads/<asset>.part`. Under the
 /// AI folder rather than the temp dir so a stopped download survives a relaunch and
 /// resumes, and on the same volume as the directory it unpacks into.
 pub(crate) fn runtime_part_path(app: &AppHandle, asset: &catalog::RuntimeAsset) -> Result<PathBuf, String> {
-    Ok(crate::vault::ai_root(app)?
-        .join("bin")
-        .join(".downloads")
-        .join(format!("{}.part", asset.filename)))
+    Ok(runtime_part_path_in(&crate::vault::ai_root(app)?, asset))
+}
+
+/// [`runtime_part_path`] under an AI folder that need not be the configured one.
+pub(crate) fn runtime_part_path_in(ai_root: &std::path::Path, asset: &catalog::RuntimeAsset) -> PathBuf {
+    ai_root.join("bin").join(".downloads").join(format!("{}.part", asset.filename))
 }
 
 /// The archive this machine gets for `runtime`.

@@ -27,8 +27,10 @@ import {
   useDeleteObject,
   useInbox,
   useObjects,
+  useSettings,
   useUpdateObject,
 } from "../lib/queries";
+import { mainViewOf } from "../lib/mainView";
 import { checkpointNoteVersion, isNoteChangedElsewhere } from "../lib/api";
 import { isRestoreStillRunning, restoreNoteVersionAnywhere } from "../lib/noteRestore";
 import { registerRestoreHost } from "../lib/noteEditors";
@@ -307,6 +309,9 @@ export default function Notes({
     );
   };
 
+  // v0.42.1: with the Graph as main, Ctrl+N opens the create bar instead.
+  const graphIsMain = mainViewOf(useSettings().data) === "graph";
+
   // v0.16: Ctrl+N used to be a screen-local listener here. It's now the rebindable
   // `create.note` action, dispatched globally from App.tsx — a shortcut this screen
   // owned privately could never have honoured a rebind made in Settings.
@@ -466,7 +471,7 @@ export default function Notes({
               variant="outline"
               className="rounded-r-none border-r-0 px-2.5"
               onClick={() => newNote()}
-              title={`New note (${formatCombo(shortcutDef("create.note")!.defaultCombo)})`}
+              title={graphIsMain ? "New note" : `New note (${formatCombo(shortcutDef("create.note")!.defaultCombo)})`}
             >
               <Plus /> New
             </Button>

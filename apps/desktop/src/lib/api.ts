@@ -16,6 +16,7 @@ import type {
   Insight,
   NewObject,
   ObjectPatch,
+  ObjectType,
   ObjectVersionResponse,
   ObjectVersionSummary,
   ObjectWithTags,
@@ -36,8 +37,20 @@ export const vaultStatus = () => invoke<boolean>("vault_status");
 
 // v0.14.5: first-run's AI-storage step travels alongside the Vault path — `aiDir`
 // is `null` for the AppData default, `"{vault}\ai"`, or a fully custom folder.
-export const chooseVault = (path: string | null, aiDir: string | null = null) =>
-  invoke<string>("choose_vault", { path, aiDir });
+// v0.43.1: so does the main view, which the app opens on as soon as the Vault exists. `null` leaves it.
+export const chooseVault = (path: string | null, aiDir: string | null = null, mainView: MainView | null = null) =>
+  invoke<string>("choose_vault", { path, aiDir, mainView });
+
+/** v0.43: what a Vault already in a folder has stored. `aiDir: null` is the app data folder, and
+ *  `speechLanguages: null` a question it never answered. */
+export interface ExistingVault {
+  aiDir: string | null;
+  speechLanguages: string[] | null;
+  memoCleanup: MemoCleanup;
+  keepRunning: boolean;
+}
+/** `null` for a folder that is not a Vault; rejects for one that can't be read. Creates nothing. */
+export const inspectVault = (path: string) => invoke<ExistingVault | null>("inspect_vault", { path });
 
 export const createObject = (input: NewObject) =>
   invoke<TesseractObject>("create_object", { input });
@@ -591,6 +604,14 @@ export interface AiSetupStatus {
 
 export const AI_SETUP_EVENT = "ai-setup-status";
 export const aiSetupStatus = () => invoke<AiSetupStatus>("ai_setup_status");
+/** v0.43: what the bundle would download into a folder, before there is a Vault. */
+export type SetupEstimate = Pick<AiSetupStatus, "remainingBytes" | "neededBytes" | "freeBytes"> & {
+  /** Something is not installed yet, even if it has all been downloaded. */
+  pending: boolean;
+};
+/** `null` where one-tap setup is not available. */
+export const aiSetupEstimate = (aiDir: string | null, languages: string[]) =>
+  invoke<SetupEstimate | null>("ai_setup_estimate", { aiDir, languages });
 /** Starts, resumes or retries; returns at once. Rejects with the reason (disk space). */
 export const startAiSetup = () => invoke<AiSetupStatus>("start_ai_setup");
 export const stopAiSetup = () => invoke<AiSetupStatus>("stop_ai_setup");
@@ -614,6 +635,29 @@ export const updateRelationshipType = (id: string, type: RelationshipType) =>
 
 export const listRelationships = (objectId: string) =>
   invoke<RelationshipList>("list_relationships", { objectId });
+
+/** v0.42: every live Object, Collection and Relationship in the Vault, small enough to draw. */
+export type VaultGraph = {
+  /** Null until the Inbox has first been opened: reading the graph never creates it. */
+  inboxId: string | null;
+  objects: Array<{
+    id: string;
+    type: ObjectType;
+    /** What `titleFor` shows, worked out in Rust so no Note body crosses IPC. At most 240
+     *  characters, ending in "…" when cut. */
+    label: string;
+    /** The surface it is placed on: the Inbox, or a Custom Canvas's `hostedCanvasId`. */
+    canvasId: string | null;
+    primaryCollectionId: string | null;
+    /** The surface this Object hosts (a Custom Canvas), else null. */
+    hostedCanvasId: string | null;
+  }>;
+  collections: Array<{ id: string; name: string }>;
+  /** Each stored row once; both ends are always in `objects`. */
+  relationships: Array<Omit<Relationship, "peer">>;
+};
+
+export const vaultGraph = () => invoke<VaultGraph>("vault_graph");
 
 // D2: diffs the note's current wikilink targets against its manual_wikilink edges.
 /** v0.35 Amendment 3: the Notes whose wikilinks still need reconciling (`lib/linkDrain.ts`). */
@@ -850,6 +894,9 @@ export interface VaultConfig {
   // plain fit. Default "readable" at 0.75.
   canvasOpenMode: CanvasOpenMode;
   canvasReadableZoom: number;
+  // v0.42.1: the screen the app opens on and the first in the sidebar; the other one has
+  // no sidebar entry. Read it through `mainViewOf` (`lib/mainView.ts`).
+  mainView: MainView;
   // v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Default
   // "phone" (v0.37.2, ADR-0061: "both" is retired and read as "phone"). The phone can change it too (`PUT /settings/transcription-mode`), which
   // arrives here as `SETTINGS_CHANGED_EVENT`.
@@ -874,6 +921,9 @@ export interface VaultConfig {
 /** v0.30.7: see `VaultConfig.canvasOpenMode`. */
 export type CanvasOpenMode = "readable" | "all";
 
+/** v0.42.1: see `VaultConfig.mainView`. */
+export type MainView = "inbox" | "graph";
+
 /** v0.31.11: see `VaultConfig.transcriptionMode`. */
 export type { TranscriptionMode };
 
@@ -897,6 +947,7 @@ export interface SettingsPatch {
   notifyJobFailures?: boolean; // v0.20.5
   canvasOpenMode?: CanvasOpenMode; // v0.30.7 — anything else is refused
   canvasReadableZoom?: number; // v0.30.7 — clamped to 0.2–1 in Rust
+  mainView?: MainView; // v0.42.1 — anything else is refused
   transcriptionMode?: TranscriptionMode; // v0.31.11, ADR-0050 — anything else is refused
   partialAcceptAfter?: PartialAcceptAfter; // v0.37 — anything else is refused
   hindiScript?: HindiScript; // v0.37.1 — anything else is refused; re-derives every Hindi memo

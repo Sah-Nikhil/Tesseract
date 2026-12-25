@@ -6842,3 +6842,85 @@ What the user found while trying the v0.40 test build. No plan file: each item i
 - [x] **Back on a note** is in the corner of the pane. It was indented with the text, which left a gap beside it in a wide window.
 - [x] **Toggles** have a little depth. **A date range** in Search and the Timeline includes its last day.
 - [ ] Work `user_test.md` § v0.40.4: seen in the browser mock only.
+
+## v0.42 — Explore the Vault as a graph (desktop, built on the Graph branch)
+
+[Plan and interaction model](docs/plans/v0.42-vault-graph.md) · [Native checks](docs/records/user_test.md#v042--vault-graph-desktop)
+
+- [x] Open Graph from the sidebar (since v0.42.1 only while it is the main view) or start from the current Object in the Inspector.
+- [x] Read live Objects, Collections, Canvas hosts and Relationships in one read-only snapshot.
+      Reuse Object IDs for search, the detail panel and navigation.
+- [x] Orbit the whole Vault, switch between Overview, Collections and Relationships, and
+      unfold a selected point into a curved fan. Auto-rotate is optional and honors reduced motion.
+- [x] Follow, create and remove Relationships. Graph gestures leave Placement and Filing intact.
+- [x] Exercise an isolated Windows Vault with 253 Objects, including a nested Custom Canvas,
+      an unlinked Note, an empty Collection and a 100-member Collection.
+- [ ] Check motion and legibility with a representative personal Vault copy. Profile sustained
+      rotation and large focused groups on target hardware before release.
+
+## v0.42.1 — Graph or Inbox as the main view (2026-12-24, desktop, on the Graph branch)
+
+[Decisions and rules](docs/plans/v0.42-vault-graph.md#v0421--graph-or-inbox-as-the-main-view) · [Native checks](docs/records/user_test.md#v0421--graph-or-inbox-as-the-main-view-desktop)
+
+- [x] Settings → General → Main view (`mainView`): the app opens on it, it is first in the
+      sidebar and takes Alt+1. The other one has no sidebar entry. Default Inbox.
+- [x] With the Graph as main, Ctrl+N opens the create bar on every screen, and the Graph's
+      header has New and Sync. With the Inbox as main nothing changes.
+- [x] One new thing is selected in the Graph. Several files are lit together and listed under
+      "Just added". Escape goes back to the view from before.
+- [x] After trying it: one header row without the repeated "Graph" and "Vault", New as a **+**,
+      Lucide's `Orbit` for Sync everywhere, and the phone sync pill on the Graph.
+- [x] One search. The popup lists Collections and, on the Graph, moves to the result; the Graph's
+      own finder is gone.
+- [ ] `user_test.md` § v0.42.1 worked through in a TesseractTest build.
+
+- [x] Independent review (GPT-6.2 Sol medium): seven findings, five fixed. Left as they are: no
+      **Show** when adding on an open Canvas, where the card is already in view, and Details
+      staying shut in a narrow window, as for any other selection.
+
+**Suite:** cargo 814, bun 736, jest 784, all passing; 306 Playwright specs (browser mock).
+Typecheck and lint pass. A TesseractTest build kept the setting across a restart, opened on the
+Graph, selected a new Bookmark, Box and Canvas, lit three images picked in the real file picker,
+undid them with Ctrl+Z and ran Sync (no models installed there).
+
+## v0.42.2 — Large Vaults drawn by the graphics card (2026-12-25, desktop, on the Graph branch)
+
+[What changed and the measurements](docs/plans/v0.42-vault-graph.md#v0422--large-vaults-drawn-by-the-graphics-card-2026-12-25)
+
+- [x] WebGL2 for the lines and points of a Vault over 400 points or 800 lines, with the 2D
+      painter as the fallback. No new dependency.
+- [x] 10,000 Objects in one fan: a frame costs 0.8 to 1.3 ms, from 9.5 to 16 ms. 240 fps in a
+      TesseractTest build with 10,000 real Notes.
+- [x] A fan of more than 700 lines draws them fainter, so it stays a gradient (the user's choice).
+- [x] Independent review (GPT-6.3 Astra): three P2 and five P3, all fixed. A card that can't hold the
+      picture is let go of and asked again later, at most three times a visit.
+- [x] Rebased onto v0.40, v0.40.4 and v0.43 (2026-12-25): the Graph uses their text and spacing steps,
+      opens PDFs and videos through `open_attachment`, and Search lists Collections in `QuickSearch`.
+- [ ] `user_test.md` § v0.42.2: sleep and wake, a computer without a strong graphics card, a Mac.
+
+**Suite (2026-12-25, on v0.43):** cargo 1064, bun 1485, jest 1341 (3890); 451 Playwright specs
+(browser mock).
+
+## v0.43 — Desktop onboarding (2026-12-25, desktop)
+
+First run is one flow: Welcome, a tour with live demos, the choices, the folders, and an animated way
+into the app. Plan: `docs/plans/v0.43-desktop-onboarding.md`. Built on `v0.40.4-desktop-polish`, before
+the Graph (v0.42) was under it.
+
+- [x] **Welcome and the way in**: the logo builds itself from its smallest cube, and folds back into it before the
+      app opens (`components/onboarding/`). Nothing of the app shows until it ends; a click or a key skips it.
+- [x] **The tour**: Capture, Voice memos and Search, each playing once and then free to try. Again from Settings → About.
+- [x] **How do you talk?**: languages, and the AI level as a slider with a sample memo beside it.
+- [x] **Let's set up shop**: the AI models go inside the Vault by default, and the download is a switch with its size,
+      worked out before the Vault exists (`ai_setup_estimate`). The pop-up after setup is gone.
+- [x] **A folder that already is a Vault keeps its settings** unless a question was answered (`inspect_vault`,
+      ADR-0046 amended). Before, first run replaced its languages with English.
+- [x] **Models inside a Vault are found after the Vault moves.** The mirror named the old place.
+- [x] **Fixes from the review** (GPT-6.2 Sol, 14 findings, all fixed): the folder is read again just before setup, a folder
+      that is slow or can't be read holds Continue and says so, no download when the languages weren't saved, starting at
+      login follows the switch both ways, and `vault_status` no longer says yes when the config could not be written.
+- [x] **Board or Map** ("How do you like to work?") and the tour's **Graph** part (v0.43.1, once v0.42 was under it). The answer goes
+      through `choose_vault`, because the app opens on the setting as soon as the Vault exists. The tour draws the app's own Graph.
+- [ ] Work `user_test.md` § v0.43: seen in the browser mock only.
+
+**Suite (2026-12-25):** cargo 1065, bun 1487, browser 453 (with v0.42 and v0.43.1), jest not run (no phone change).
