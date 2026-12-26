@@ -110,8 +110,8 @@ android {
         applicationId 'com.v3sper.tesseract'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 17000
-        versionName "0.17.0"
+        versionCode 20000
+        versionName "0.20.0"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
