@@ -1,0 +1,501 @@
+Privacy
+Privacy at the Core
+Use Cases
+For Teams
+Download on your Mac
+Backed by
+Combinator
+Hand off the work
+you're already doing.
+
+On-device AI that understands
+your entire life overnight.
+
+Sentient picks up tasks on your computer with
+its own cursor. And drafts replies in your voice in
+two taps.
+
+Download on your Mac
+Try the Windows alpha
+Sidekick
+
+Hand off a task
+
+Just click your notch to let Sentient take over your work with its own mouse cursor. It already knows what's going on in your life.
+
+Double Tap
+
+Draft the right reply
+
+Double tap your right ⌘ key and Sentient writes what you'd have written, because it knows your life. Don't waste your morning replying to 15 emails.
+
+15,000+
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+0
+1
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+0
+1
+2
+3
+4
+5
+,
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+0
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+0
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+0
++
+
+Mac users.
+And counting.
+
+r/
+
+Top post of the month
+
+r/macapps · launch reception
+
+“Just gave it an award, best app concept in a while”
+u/Ok-Rest-5321
+r/macapps
+“Been kicking the tires around with this today and loving it.”
+u/BinaryLiturgy
+r/macapps
+“love love love this … this seems like a simple setup”
+u/broad101
+r/macapps
+“finally an app that looks like some effort has been put into building this”
+u/Soft_Yesterday5746
+r/macapps
+“Wait this is incredible!”
+u/AceReviewer
+r/macapps
+“Just gave it an award, best app concept in a while”
+u/Ok-Rest-5321
+r/macapps
+“Been kicking the tires around with this today and loving it.”
+u/BinaryLiturgy
+r/macapps
+“love love love this … this seems like a simple setup”
+u/broad101
+r/macapps
+“finally an app that looks like some effort has been put into building this”
+u/Soft_Yesterday5746
+r/macapps
+“Wait this is incredible!”
+u/AceReviewer
+r/macapps
+z
+z
+Z
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+0
+2
+3
+4
+5
+6
+7
+8
+9
+0
+1
+2
+3
+:
+5
+6
+7
+8
+9
+0
+1
+2
+3
+4
+5
+0
+9
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+0
+am
+It did the catching up
+while you slept.
+Notes
+Emails
+Messages
+MON
+10
+Calendar
+Files
+Screenshots
+
+Sentient’s on-device
+model reads your local
+sources.
+
+Your knowledge comes together overnight, ready to
+help with the day ahead.
+
+Notes
+Messages
+Emails
+Calendar
+Screenshots
+Files
+Knowledge
+On your Mac
+README.md
+Apple silicon.md
+Mac setup.md
+Interface taste.md
+writingstyle.md
+Personal knowledge
+
+Their interests connect Apple hardware, local AI, cognitive science, philosophy, and product design. Past explorations included open-source tools and research into Apple-platform internals.
+
+The technical curiosity is practical. A chip's advertised capability matters less than which accelerators software can actually use. A larger model is not automatically preferable if a smaller one responds sooner, fits the available memory, and produces useful results. These distinctions recur in Apple Silicon and Local AI.
+
+Example notes · Personal details omitted
+
+One understanding
+Three ways to get on
+with life.
+
+Sidekick
+
+finish this for me
+
+When you ask.
+Sidekick
+
+command
+
+In two taps.
+Double Tap
+
+Overdue
+
+·
+
+Gmail
+
+You ghosted Carl.
+
+You're free Wednesday at 1. I've drafted your yes and included the venue quote that came in yesterday.
+
+Reply & add to your calendar
+
+Before you ask.
+Proactive intelligence
+When you ask.
+Sidekick
+In two taps.
+Double Tap
+Before you ask.
+Proactive intelligence
+
+01 · SIDEKICK
+
+“Finish this for me”
+
+Sidekick uses your computer like you do with its own
+cursor. And it knows everything going on in your life
+to take over instantly.
+
+01
+Finish applications
+02
+Fill out forms
+03
+Unsubscribe from junk email
+04
+Order items
+05
+Book flights
+Play demo
+
+02 · DOUBLE TAP
+
+Exactly what you’d have
+written.
+In two taps.
+
+Double Tap ⌘ draws from your entire personal
+context to write the reply you would have written. In 2
+seconds.
+
+01
+Reply to queries
+02
+Reply to coworkers
+03
+Don’t ghost people
+Play demo
+
+03 · PROACTIVE INTELLIGENCE
+
+A head start.
+Before you even ask.
+
+Wake up to useful work noticed, researched, and
+prepared. Review it, then decide what happens next.
+
+OVERDUE · 3 DAYS · GMAIL
+
+You ghosted Carl.
+
+Carl asked to meet Wednesday at 1 about the event.
+You’re free then, I checked. I’ve drafted your yes,
+and included the venue quote that came in
+yesterday.
+
+Reply & add the
+meeting to your cal?
+
+read the draft
+
+RENEWS TOMORROW · $119 · COMPUTER USE
+
+You signed up for Canva Pro to make one birthday invite.
+
+It’s going to renew tomorrow for $119 for the year.
+You signed up just to make that invite you’d sent
+out.
+
+Shall I cancel it for you?
+
+read the plan
+
+THIS WEEKEND · COMPUTER USE
+
+You still need to book your train to New York.
+
+Your trip to New York is this weekend, but you still
+haven’t booked the Amtrak. The best one I found:
+$30, two hours, gets in at 11 AM, right as your hotel
+check-in opens.
+
+Shall I book it for you?
+
+read the plan
+
+DUE FRIDAY · 11 RECEIPTS · GMAIL
+
+Your Denver trip expenses are due Friday. The receipts are everywhere.
+
+Two flights, the Marriott, six Ubers and a
+conference dinner, scattered across three weeks of
+inbox. I can upload and fill out everything for you, so you can just click submit.
+
+File my expenses
+
+read the plan
+
+GROUP PLAN · RESEARCHED · WHATSAPP
+
+The Hawaii trip needs to leave the group chat.
+
+You four have been circling July dates for days. I
+found three flight options and two houses that fit
+everyone’s dates and the $1,500 budget Jake
+mentioned. Priced list drafted for the group.
+
+Send it to
+the group
+
+read the message
+
+Personal AI.
+Privacy at its core.
+
+Sentient understands your local sources on your Mac. You choose the AI that puts that understanding to work, and the knowledge it builds belongs to you.
+
+On-device understanding.
+
+Your selected files, conversations, notes, Apple Mail, and Apple Calendar are analyzed on your Mac.
+
+Your choice of AI.
+
+Use your ChatGPT or Claude plan, an API provider, or a compatible local model. Double Tap can run locally too.
+
+Knowledge you own.
+
+Readable, editable files in a folder on your Mac. Sharing with other AIs is optional.
+
+See how we protect your privacy
+
+Open-source app and infrastructure.
+
+See how it works
+The work between the work adds up.
+
+Customer follow-ups. Project updates. Forms, meetings, loose ends. Give your startup a little more room to do its actual work.
+
+Sentient for Teams
+Before you
+make it yours.
+
+Privacy, control, and getting started.
+
+Privacy at the core
+
+Privacy & control
+
+How is Sentient free? What’s the catch?
+
+Sentient runs most of its AI on your own Mac, which keeps our costs low. Our business model is enterprise: companies pay for work integrations and support, while you get a free, open-source personal assistant.
+
+Your data isn’t how we make money. If you choose to connect a paid AI account or provider, their charges are separate from Sentient.
+
+Does Sentient record everything I do?
+
+No. Sentient doesn’t continuously record your screen. It learns from the sources you enable, like your notes, messages, and files.
+
+When you ask Sidekick to do something or use Double Tap, Sentient can capture screenshots to understand what’s on screen. Sidekick also uses screenshots while carrying out your task.
+
+What actually leaves my Mac?
+
+Sentient’s on-device model reads your local sources on your Mac, and your knowledge base stays there.
+
+If you choose a cloud AI, it receives context for the feature you’re using. That can include summaries, knowledge, or screenshots during computer use. Double Tap’s built-in cloud service also processes your screen and knowledge to draft a reply; you can choose a local model instead.
+
+You choose your AI provider, and sharing your knowledge with other AI apps is optional.
+
+Explore how privacy works
+Can I choose what Sentient learns about me?
+
+Yes. You choose which supported sources Sentient analyzes, and you can change those choices in Settings.
+
+You can also inspect and edit what it has learned. During setup, Sentient saves selected examples of your writing to help replies sound like you; those are yours to inspect and edit too.
+
+Can I see, change, or delete what it knows?
+
+All of it. Open Sentient’s Knowledge window to read, correct, or remove what it has learned about you.
+
+Underneath, it’s ordinary text files in a folder on your Mac. You can open them yourself, keep a copy, or use them with other tools. If you’ve enabled cloud sharing, changes carry over when it syncs.
+
+Can I run Sentient 100% offline?
+
+Yes, including Double Tap. With enough RAM, you can use a compatible local model for the more demanding AI work too, instead of connecting your ChatGPT or Claude account.
+
+Once you’ve downloaded the models and selected them in Settings, the AI work can happen entirely on your Mac. Tasks like browsing websites or sending email still need an internet connection. The amount of RAM you’ll need depends on the model you choose.
+
+Using Sentient
+
+Can Sentient use my computer just like I do?
+
+Yes. Sidekick can see what’s on screen, click buttons, type, and move between your apps and browser to carry out a task. That’s what we mean by computer use.
+
+Ask it to fill out an application, organize receipts, or turn notes into tasks. It brings your context into the apps you already use, so you don’t have to explain everything from scratch.
+
+Will it send messages or do things without asking me?
+
+Sentient can prepare suggestions overnight, but it waits for your approval before acting on them. Double Tap writes a draft for you to review and send.
+
+When you hand a task to Sidekick, you’re asking it to take the steps needed to complete that task. It can then click, type, and work across your apps on your behalf.
+
+Why does Sentient need Full Disk Access?
+
+macOS protects the local databases used by apps like Apple Notes, Messages, and WhatsApp. Full Disk Access lets Sentient read those sources on your Mac so it can understand your context.
+
+That permission doesn’t itself upload anything. What’s shared with an AI provider depends on the features and provider you choose.
+
+When does Sentient do daily processing?
+
+Every night at 3 AM, as long as Sentient is open in your menu bar and your Mac is plugged in. It reads what’s new, updates your knowledge, and prepares suggestions for the morning.
+
+Your Mac can be asleep with its lid closed: Sentient wakes it quietly for the run, then lets it go back to sleep.
+
+What devices does it run on?
+
+An Apple silicon Mac, M1 or newer, running macOS 15.4 or later. The built-in on-device model works with 8 GB of RAM.
+
+Running an additional, larger local model may require more memory. Windows is in alpha. Join the invite list to request access.
+
+Try the Windows alpha
+Use FINAL_1000 in-app.
+Keep Sentient free for life.
+
+Enterprise will pay for support and connectors
+
+Sentient OS
+
+Your Mac, a little more sentient.
+
+Download on your Mac
+Try the Windows alpha
+brew install --cask sentient-os-labs/tap/sentient-os
+Home
+Privacy
+Use Cases
+For Teams
+Contact
+© 2026 Sentient OS, Inc.
+Privacy Policy

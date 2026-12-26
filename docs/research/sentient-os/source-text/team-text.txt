@@ -1,0 +1,202 @@
+Sentient OS
+Privacy at the Core
+Use Cases
+For Teams
+Download for macOS
+Your team has
+better things to do.
+
+Get through replies, hand off repetitive tasks, and catch the follow-ups that slip. Sentient brings your context into the apps you already use.
+
+Download for macOS
+Talk to the founders
+
+For the people keeping everything moving.
+
+Clear the morning pile
+Hand off the busywork
+Catch the loose ends
+
+Double Tap
+
+15 unreads each morning.
+Get back your time.
+
+An informed draft, right in the conversation. Get through your replies without starting every one from scratch.
+
+Any update on the rollout?
+Where did we land on this?
+Can you send a quick recap?
+Can we move tomorrow’s meeting?
+Your conversation
+T
+A teammate
+Just now
+Any update on the rollout?
+
+Draft a reply informed by the latest project context.
+
+Project notes
+First group live. Final QA pass pending.
+
+Double Tap
+Unsent draft
+
+The first group is live and we’re watching the feedback. The remaining blocker is the final QA pass. I’ll share the next update once that’s complete.
+
+Review it. Make it yours. Send.
+⌘
+⌘
+
+Illustrated conversation
+·
+Select an example to explore
+
+Sidekick
+
+“Finish this for me.”
+
+The report. The customer update. Another form.
+Hand off the steps in the apps you already use.
+
+File my expenses
+Update the CRM
+Finish this form
+●
+Sentient OS
+File   Edit   View
+10:24 AM
+Sidekick
+What can I take over?
+↵
+Expenses
+×
++
+workspace.example/expenses
+Reports / Drafts
+Draft
+Conference travel
+
+Three receipts. One less thing on your list.
+
+Expense
+Amount
+Receipt
+01
+Add expense
+—
+Add receipt
+02
+Add expense
+—
+Add receipt
+03
+Add expense
+—
+Add receipt
+Total
+$0.00
+Changes stay in this draft
+Save draft
+Sidekick
+
+A little handoff. A lot off your plate.
+
+Watch it work
+
+Illustrative demo
+Works in your apps. Leaves you in control.
+
+Proactive intelligence
+
+Ready before you ask.
+
+Follow-ups to send. A trial to cancel. Expenses to file.
+Sentient notices the loose ends and offers to take over.
+
+Sentient OS
+Analysis
+Knowledge
+Give AIs Knowledge
+
+Good morning.
+
+Here’s what I can take off your plate.
+
+FOLLOW-UP · LAST WEEK · GMAIL
+
+That proposal went quiet.
+
+You sent Linden Studio the proposal last week. I’ve drafted a follow-up with the revised scope and an offer to walk it through.
+
+Should I send it?
+read the draft
+
+RENEWS TOMORROW · COMPUTER USE
+
+That trial becomes a bill tomorrow.
+
+The tool you tried for the launch renews tomorrow. You haven’t used it since the project wrapped. I can cancel it before you’re charged.
+
+Shall I cancel it?
+read the plan
+
+PROMISED YESTERDAY · GMAIL
+
+Maya is waiting on that update.
+
+The first group is live, and the final QA pass is in. I’ve pulled the progress into the customer update you promised yesterday.
+
+Send the update?
+read the draft
+
+DUE FRIDAY · 3 RECEIPTS · GMAIL
+
+Your expenses are due Friday.
+
+The receipts are scattered across your inbox. I found the flight, hotel, and dinner. I can fill the report and attach them, so you just review and submit.
+
+File my expenses
+read the plan
+
+TOMORROW · 10 AM · RESEARCHED
+
+Tomorrow’s kickoff needs an agenda.
+
+I’ve gathered the open questions, the revised scope, and the decisions you still need to make. Your agenda is ready to send ahead of the call.
+
+Send the agenda?
+read the brief
+A GIFT FROM YOUR SENTIENT
+For You
+Computer use
+Tell me what you want me to DO
+
+Private by design.
+
+Illustrative demo · Try an action or open a draft.
+
+Reset demo
+
+On-device understanding.
+
+Your selected local sources are analyzed on your Mac.
+
+Your choice of AI.
+
+Use ChatGPT, Claude, an API provider, or a compatible local model.
+
+You stay in control.
+
+Double Tap drafts stay unsent. Proactive suggestions wait for your approval.
+
+Explore privacy at the core
+
+A little more room for your team’s real work.
+
+For a limited time, our first teams get all of Sentient for free.
+Download for macOS
+Talk to the founders
+Sentient OS
+Privacy Policy
+Our GitHub

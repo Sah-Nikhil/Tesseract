@@ -1,0 +1,22 @@
+Sentient OS -> https://sentient-os.ai/
+Privacy at the Core -> https://sentient-os.ai/privacy-core
+Use Cases -> https://sentient-os.ai/
+For Teams -> https://sentient-os.ai/team
+ -> https://github.com/Sentient-OS-Labs/sentient-os
+Download for macOS -> https://sentient-os.ai/download
+Privacy -> https://sentient-os.ai/privacy-core
+ -> https://github.com/Sentient-OS-Labs/sentient-os
+Privacy at the Core -> https://sentient-os.ai/privacy-core
+Use Cases -> https://sentient-os.ai/
+For Teams -> https://sentient-os.ai/team
+ -> https://github.com/Sentient-OS-Labs/sentient-os
+Download for macOS -> https://sentient-os.ai/download
+← BACK HOME -> https://sentient-os.ai/
+feedback@sentient-os.ai -> mailto:feedback@sentient-os.ai
+OpenAI API data controls -> https://developers.openai.com/api/docs/guides/your-data
+OpenAI privacy policy -> https://openai.com/policies/privacy-policy/
+Anthropic privacy policy -> https://www.anthropic.com/legal/privacy
+Vercel analytics privacy -> https://vercel.com/docs/analytics/privacy-policy
+TelemetryDeck privacy FAQ -> https://telemetrydeck.com/docs/guides/privacy-faq/
+Sentient source code -> https://github.com/Sentient-OS-Labs
+← BACK HOME -> https://sentient-os.ai/
