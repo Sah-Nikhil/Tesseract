@@ -106,7 +106,7 @@ export default function ObjectCard({
           <DrawingThumb content={o.content} drawingId={o.id} />
         </div>
       ) : (
-        <div className="card-body">
+        <div className="card-body" data-title={titleFor(o)}>
           <div className="card-title">{titleFor(o)}</div>
           {snippetFor(o) && <div className="card-snippet">{snippetFor(o)}</div>}
         </div>

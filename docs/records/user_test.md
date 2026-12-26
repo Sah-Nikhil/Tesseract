@@ -5128,6 +5128,7 @@ a line says otherwise; a tick means seen on that Mac. Plan: `docs/plans/macos-po
 - [ ] Trackpad: two fingers move the Inbox and a canvas in any direction, a pinch or ⌘ + scroll zooms, and neither moves the page. (Built 2026-12-26: before, two fingers zoomed. Windows keeps its wheel zoom.)
 - [ ] The lock at the bottom left of the Inbox and of a canvas: locked, dragging a card or a box moves the view and nothing else; it is still locked after opening the app again; unlocked, both drag as before. (Built 2026-12-26, every platform.)
 - [ ] Double-click a box, and a box inside a box: the view glides in until it fills the window. Double-click the empty canvas, or the same box again: everything is back in view. Double-clicking a card still opens it. (Built 2026-12-26, every platform.)
+- [ ] Zoom out of a big Inbox: note titles alone, then the names of boxes and the boxes inside them, then only the outer boxes' names, readable at every distance; loose cards stay. **Fit all** shows a big Inbox whole (down to 5%). Zoom in and it all comes back. (Built 2026-12-26, every platform.)
 - [x] Quick search (⌘K) and the Search screen, by keyword; no model was installed yet.
 - [x] An `.m4a` and a WhatsApp-style `.ogg` (Opus) load and play. (Muted, through an audio element in the app's window.)
 - [ ] The same two from a voice memo's own player, with sound.

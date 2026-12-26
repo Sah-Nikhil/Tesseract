@@ -13,7 +13,9 @@ import {
   zoomAtCursor,
   contentInView,
   zoomTo,
+  boxNesting,
   sameView,
+  zoomDetail,
   viewBetween,
   wheelView,
   type WheelInput,
@@ -486,5 +488,36 @@ describe("macOS port: viewBetween", () => {
 
   test("macOS port with no zoom change it is a plain move", () => {
     expect(viewBetween({ x: 0, y: 0, zoom: 1 }, { x: 100, y: 40, zoom: 1 }, 0.5)).toEqual({ x: 50, y: 20, zoom: 1 });
+  });
+});
+
+describe("macOS port: zoom levels", () => {
+  test("macOS port more is drawn the closer the view is", () => {
+    expect([0.05, 0.24, 0.25, 0.44, 0.45, 0.69, 0.7, 0.75, 3].map(zoomDetail)).toEqual([
+      "boxes",
+      "boxes",
+      "inner",
+      "inner",
+      "titles",
+      "titles",
+      "full",
+      "full",
+      "full",
+    ]);
+  });
+
+  test("macOS port a box is inside another only when all of it is", () => {
+    const m = boxNesting([
+      { id: "big", x: 0, y: 0, w: 1000, h: 600 },
+      { id: "in", x: 20, y: 60, w: 400, h: 300 },
+      { id: "deep", x: 40, y: 100, w: 200, h: 100 },
+      { id: "half", x: 900, y: 60, w: 400, h: 300 },
+      { id: "twin", x: 900, y: 60, w: 400, h: 300 },
+    ]);
+    expect(m.get("big")).toEqual({ inside: false, holds: true });
+    expect(m.get("in")).toEqual({ inside: true, holds: true });
+    expect(m.get("deep")).toEqual({ inside: true, holds: false });
+    expect(m.get("half")).toEqual({ inside: false, holds: false });
+    expect(m.get("twin")).toEqual({ inside: false, holds: false });
   });
 });

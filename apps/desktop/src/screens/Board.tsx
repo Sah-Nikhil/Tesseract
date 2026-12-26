@@ -27,7 +27,7 @@ import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
 import { openFailed } from "../lib/useOpenOutside";
 import { useFileDrop } from "../lib/use-file-drop";
-import { hitTestBoxByOverlap as hitTestByOverlap } from "../lib/canvasView";
+import { hitTestBoxByOverlap as hitTestByOverlap, INBOX_ZOOM_RANGE } from "../lib/canvasView";
 import { AnimatedInspector } from "../components/Inspector";
 import CanvasSurface, {
   type CanvasSurfaceHandle,
@@ -88,10 +88,6 @@ export default function Board({
   // v0.30.7: Settings → General → how a canvas frames itself on opening.
   const openZoom = useCanvasOpenZoom();
 
-  const cards = useMemo(
-    () => objects.map((o) => ({ id: o.id, x: o.canvasX ?? 100, y: o.canvasY ?? 100 })),
-    [objects],
-  );
   const boxes = useMemo<SurfaceBox[]>(
     () =>
       collections
@@ -99,6 +95,15 @@ export default function Board({
         .map((c) => ({ id: c.id, ...c.canvasBox! })),
     [collections],
   );
+  const cards = useMemo(() => {
+    const drawn = new Set(boxes.map((b) => b.id));
+    return objects.map((o) => ({
+      id: o.id,
+      x: o.canvasX ?? 100,
+      y: o.canvasY ?? 100,
+      boxed: !!o.primaryCollectionId && drawn.has(o.primaryCollectionId),
+    }));
+  }, [objects, boxes]);
   const objectById = useMemo(() => new Map(objects.map((o) => [o.id, o])), [objects]);
   const collectionById = useMemo(() => new Map(collections.map((c) => [c.id, c])), [collections]);
 
@@ -574,6 +579,7 @@ export default function Board({
         ref={surfaceRef}
         cards={cards}
         boxes={boxes}
+        zoomRange={INBOX_ZOOM_RANGE}
         autoFit={openZoom.ready}
         fitMinZoom={openZoom.minZoom}
         renderCard={(id) => {
@@ -600,7 +606,7 @@ export default function Board({
                   definition a change you cannot see. Without a mark, "why isn't this
                   one tidying?" has no answer anywhere on screen. */}
               {c?.layoutLocked && <Lock size={10} className="box-label-lock" />}
-              {c?.name}
+              <span className="box-name">{c?.name}</span>
             </span>
           );
         }}

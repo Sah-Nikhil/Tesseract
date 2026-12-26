@@ -348,3 +348,64 @@ test("macOS port a double-click on a box zooms into it, and one on the empty can
   await rest();
   expect(await everything()).toBe(false);
 });
+
+test("macOS port zooming out leaves the names of the boxes, and zooming in brings the notes back", async ({ page }) => {
+  await open(page);
+  await settled(page);
+  // Two boxes inside Research, which nothing in the made-up Vault has.
+  await page.evaluate(async () => {
+    const box = [...document.querySelectorAll<HTMLElement>(".board-box")].find((b) => b.textContent?.includes("Research"))!;
+    const [x, y, w, h] = [box.style.left, box.style.top, box.style.width, box.style.height].map(parseFloat);
+    const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: object) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    for (const [i, name] of ["Retrieval", "Vector maths"].entries())
+      await invoke("create_collection", { name, x: x + 24 + (i * (w - 24)) / 2, y: y + 64, w: (w - 72) / 2, h: h - 88 });
+  });
+  await rail(page, "Notes");
+  await rail(page, "Inbox");
+  await settled(page);
+  const inner = page.locator(".board-box").filter({ hasText: "Vector maths" });
+  const board = (await page.locator(".board").boundingBox())!;
+  const detail = () => page.locator(".board-world").getAttribute("data-detail");
+  const name = page.locator(".box-name").filter({ hasText: "Research" });
+  const filed = page.locator(".board-card.boxed").first();
+  const loose = page.locator(".board-card:not(.boxed)").first();
+  const zoom = async (to: string, deltaY: number) => {
+    await page.mouse.move(board.x + board.width / 2, board.y + board.height / 2);
+    await page.keyboard.down("Control");
+    for (let i = 0; i < 60 && (await detail()) !== to; i++) {
+      await page.mouse.wheel(0, deltaY);
+      await page.waitForTimeout(20);
+    }
+    await page.keyboard.up("Control");
+    expect(await detail()).toBe(to);
+    await page.waitForTimeout(250);
+  };
+  const seen = (l: typeof filed) => l.evaluate((el) => getComputedStyle(el).opacity);
+  const textHeight = () => name.evaluate((el) => parseFloat(getComputedStyle(el).fontSize) * (el.getBoundingClientRect().width / (el as HTMLElement).offsetWidth));
+
+  await zoom("titles", 20);
+  expect(await seen(filed)).toBe("1");
+  await expect(page).toHaveScreenshot("board-zoom-titles.png");
+  await zoom("inner", 20);
+  expect(await seen(inner)).toBe("1");
+  await expect(page).toHaveScreenshot("board-zoom-inner.png");
+  await zoom("boxes", 20);
+  expect(await seen(filed)).toBe("0");
+  expect(await seen(inner)).toBe("0");
+  expect(await seen(loose)).toBe("1");
+  // The name stays large enough to read, and inside its box.
+  expect(await textHeight()).toBeGreaterThan(9);
+  const box = (await page.locator(".board-box").filter({ hasText: "Research" }).boundingBox())!;
+  const text = (await name.boundingBox())!;
+  expect(text.x).toBeGreaterThanOrEqual(box.x);
+  expect(text.x + text.width).toBeLessThanOrEqual(box.x + box.width);
+  expect(text.y).toBeGreaterThanOrEqual(box.y - 1);
+  expect(text.y + text.height).toBeLessThanOrEqual(box.y + box.height + 1);
+  await expect(page).toHaveScreenshot("board-zoom-boxes.png");
+
+  // A double-click where a hidden card lies reaches the box, and the notes come back.
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(500);
+  expect(["titles", "full"]).toContain(await detail());
+  expect(await seen(filed)).toBe("1");
+});

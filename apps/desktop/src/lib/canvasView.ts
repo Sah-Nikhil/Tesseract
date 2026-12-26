@@ -22,6 +22,9 @@ export type Rect = { x: number; y: number; w: number; h: number };
 
 /** The clamp the Inbox has always used. */
 export const DEFAULT_ZOOM_RANGE: [number, number] = [0.2, 3];
+/** The Inbox goes further out than a Custom Canvas: its boxes keep readable names at any distance
+ *  (`zoomDetail`), so a big one can still be seen whole. */
+export const INBOX_ZOOM_RANGE: [number, number] = [0.05, 3];
 /** One wheel notch. Matches the board's long-standing feel — don't retune casually. */
 export const ZOOM_STEP = 1.1;
 
@@ -100,6 +103,27 @@ export function wheelView(
     return zoomBy(view, cx, cy, Math.exp(-step * (e.ctrlKey ? 0.01 : 0.004)), range);
   }
   return { ...view, x: view.x - e.deltaX * unit, y: view.y - e.deltaY * unit };
+}
+
+/**
+ * How much of the Inbox is drawn, by zoom, like a map: far out only the outer boxes' names, then the
+ * names of the boxes inside them, then card titles, then everything. The styles are in `board.css`.
+ */
+export type ZoomDetail = "boxes" | "inner" | "titles" | "full";
+export function zoomDetail(zoom: number): ZoomDetail {
+  return zoom < 0.25 ? "boxes" : zoom < 0.45 ? "inner" : zoom < 0.7 ? "titles" : "full";
+}
+
+/** For each box, whether it lies inside another one, and whether others lie inside it. */
+export function boxNesting(boxes: readonly (Rect & { id: string })[]): Map<string, { inside: boolean; holds: boolean }> {
+  const m = new Map(boxes.map((b) => [b.id, { inside: false, holds: false }]));
+  for (const a of boxes)
+    for (const b of boxes)
+      if (a.w * a.h < b.w * b.h && a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h) {
+        m.get(a.id)!.inside = true;
+        m.get(b.id)!.holds = true;
+      }
+  return m;
 }
 
 /** The closest a double-click on a box brings it: past 1:1, a small box still can't fill the window

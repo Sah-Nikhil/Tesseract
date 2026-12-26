@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -15,7 +16,9 @@ import {
   TOOLBAR_INSET,
   BOX_FOCUS_MAX_ZOOM,
   sameView,
+  boxNesting,
   viewBetween,
+  zoomDetail,
   wheelView,
   zoomBy,
   zoomTo,
@@ -41,7 +44,8 @@ import "./canvas-surface.css";
  * into a box means) stays in the screen that renders it.
  */
 
-export type SurfaceCard = { id: string; x: number; y: number };
+/** `boxed`: it is filed in a box, so far out the box's name stands for it (`zoomDetail`). */
+export type SurfaceCard = { id: string; x: number; y: number; boxed?: boolean };
 export type SurfaceBox = { id: string; x: number; y: number; w: number; h: number };
 type Pos = { x: number; y: number };
 
@@ -299,12 +303,25 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
   }, []);
   useEffect(() => stopGlide, [stopGlide]);
 
+  /** Tells the styles how far out the view is. `--zoom` moves in 6% steps, so a pinch doesn't restyle
+   *  every card on every frame. Written to the DOM, like the transform, so nothing re-renders. */
+  const hasBoxes = boxes !== undefined;
+  const shownZoom = useRef(0);
+  const showDetail = useCallback((zoom: number) => {
+    const stepped = 1.06 ** Math.round(Math.log(zoom) / Math.log(1.06));
+    if (stepped === shownZoom.current || !worldRef.current) return;
+    shownZoom.current = stepped;
+    worldRef.current.style.setProperty("--zoom", stepped.toFixed(4));
+    worldRef.current.dataset.detail = zoomDetail(stepped);
+  }, []);
+
   const paintView = useCallback(() => {
     const v = viewRef.current;
     if (worldRef.current)
       worldRef.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`;
+    if (hasBoxes) showDetail(v.zoom);
     publishViewRef.current();
-  }, []);
+  }, [hasBoxes, showDetail]);
   /** Show `viewRef` now. Whoever sets the view outranks one that is still gliding. */
   const applyTransform = useCallback(() => {
     stopGlide();
@@ -559,7 +576,9 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
         viewAdjusted.current = true;
         const p = positionsRef.current.get(id) ?? { x: card.x, y: card.y };
         const r = containerRef.current?.getBoundingClientRect();
-        const { zoom } = viewRef.current;
+        // Too far out, a card in a box isn't drawn (`zoomDetail`): come close enough to see it.
+        const drawn = !card.boxed || ["titles", "full"].includes(zoomDetail(viewRef.current.zoom));
+        const zoom = drawn ? viewRef.current.zoom : 0.75;
         // Solve `world * zoom + offset = viewport centre` for the card's centre.
         // Height is the fallback estimate the drag path already uses — a card's
         // real height isn't knowable without measuring, and being ~20px off
@@ -685,6 +704,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
   }, [applyTransform, cardWidth]);
 
   const locked = useCanvasLock();
+  const nesting = useMemo(() => boxNesting([...boxPos.values()]), [boxPos]);
 
   const startPan = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -767,8 +787,10 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
           return (
             <div
               key={b.id}
-              className="board-box"
-              style={{ left: b.x, top: b.y, width: b.w, height: b.h }}
+              className={
+                "board-box" + (nesting.get(b.id)?.inside ? " inside" : "") + (nesting.get(b.id)?.holds ? " holds" : "")
+              }
+              style={{ left: b.x, top: b.y, width: b.w, height: b.h, "--w": `${b.w}px`, "--h": `${b.h}px` } as React.CSSProperties}
               onPointerDown={(e) => startBoxDrag(e, b.id)}
               onDoubleClick={(e) => {
                 e.stopPropagation();
@@ -791,7 +813,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
           return (
             <div
               key={c.id}
-              className={"board-card" + (flashId === c.id ? " board-card-flash" : "")}
+              className={"board-card" + (c.boxed ? " boxed" : "") + (flashId === c.id ? " board-card-flash" : "")}
               // v0.19.8: how `contentRects` maps a measured element back to its
               // card. Nothing else reads it.
               data-card-id={c.id}

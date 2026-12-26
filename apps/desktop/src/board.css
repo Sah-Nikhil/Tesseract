@@ -44,6 +44,67 @@
   flex-shrink: 0;
 }
 
+/* Zoom levels (`zoomDetail`, written on `.board-world` by CanvasSurface). `--zoom` undoes the canvas's
+   scale, so a name keeps its size on screen; `--w`/`--h` keep it inside its box. */
+.board-world[data-detail] .board-card.boxed,
+.board-world[data-detail] .board-box {
+  transition: opacity 140ms ease-out;
+}
+/* Far out: cards give way to the name of the box they are in. A loose card stays, having no name to
+   stand for it. Nothing hidden can be clicked, so a double-click reaches the box. */
+.board-world:is([data-detail="boxes"], [data-detail="inner"]) .board-card.boxed,
+.board-world[data-detail="boxes"] .board-box.inside {
+  opacity: 0;
+  pointer-events: none;
+}
+.board-world:is([data-detail="boxes"], [data-detail="inner"]) .board-box {
+  border-width: calc(1px / var(--zoom));
+}
+.board-world:is([data-detail="boxes"], [data-detail="inner"]) .box-label {
+  inset: 0;
+  justify-content: center;
+  padding: 0 4%;
+  text-align: center;
+  font-size: min(var(--text-xl) / var(--zoom), var(--w) * 0.13, var(--h) * 0.4);
+  line-height: 1.1;
+  color: var(--foreground);
+}
+.board-world:is([data-detail="boxes"], [data-detail="inner"]) .box-label-lock {
+  display: none;
+}
+.box-label .box-name {
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+/* One step closer, a box that holds others moves its name to the top, above theirs. */
+.board-world[data-detail="inner"] .board-box.holds .box-label {
+  inset: 10px 24px auto;
+  justify-content: flex-start;
+  padding: 0;
+  font-size: min(var(--text-lg) / var(--zoom), 2.875rem);
+  color: var(--muted-foreground);
+}
+/* Closer still: note titles, large enough to read, over the whole card. */
+.board-world[data-detail="titles"] .box-label {
+  top: 16px;
+  font-size: min(var(--text-base) / var(--zoom), 1.75rem);
+  line-height: 1.15;
+}
+.board-world[data-detail="titles"] .board-card .card-body::after {
+  content: attr(data-title);
+  position: absolute;
+  inset: 0;
+  padding: 0.4375rem 0.75rem;
+  background: var(--canvas-card);
+  font-size: calc(var(--text-base) * 1.6);
+  line-height: 24px;
+  font-weight: var(--font-weight-medium);
+  overflow: hidden;
+}
+
 .board-lightbox {
   position: fixed;
   inset: 0;
