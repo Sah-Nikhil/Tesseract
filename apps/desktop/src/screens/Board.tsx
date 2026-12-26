@@ -104,6 +104,17 @@ export default function Board({
       boxed: !!o.primaryCollectionId && drawn.has(o.primaryCollectionId),
     }));
   }, [objects, boxes]);
+  // Everything lying in a box, the boxes inside it included: its size, shown when zoomed out.
+  const countIn = useMemo(
+    () =>
+      new Map(
+        boxes.map((b) => [
+          b.id,
+          cards.filter((c) => c.boxed && c.x >= b.x && c.y >= b.y && c.x < b.x + b.w && c.y < b.y + b.h).length,
+        ]),
+      ),
+    [boxes, cards],
+  );
   const objectById = useMemo(() => new Map(objects.map((o) => [o.id, o])), [objects]);
   const collectionById = useMemo(() => new Map(collections.map((c) => [c.id, c])), [collections]);
 
@@ -607,6 +618,7 @@ export default function Board({
                   one tidying?" has no answer anywhere on screen. */}
               {c?.layoutLocked && <Lock size={10} className="box-label-lock" />}
               <span className="box-name">{c?.name}</span>
+              <span className="box-count">{countIn.get(id) ?? 0}</span>
             </span>
           );
         }}

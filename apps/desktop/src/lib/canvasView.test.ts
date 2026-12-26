@@ -493,7 +493,7 @@ describe("macOS port: viewBetween", () => {
 
 describe("macOS port: zoom levels", () => {
   test("macOS port more is drawn the closer the view is", () => {
-    expect([0.05, 0.24, 0.25, 0.44, 0.45, 0.69, 0.7, 0.75, 3].map(zoomDetail)).toEqual([
+    expect([0.05, 0.37, 0.38, 0.52, 0.53, 0.71, 0.72, 0.75, 3].map(zoomDetail)).toEqual([
       "boxes",
       "boxes",
       "inner",

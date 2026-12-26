@@ -190,7 +190,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   `theme` is the source, and localStorage `tesseract-theme` keeps a copy so the first frame
   doesn't flash). Mobile follows `prefers-color-scheme`, forced with
   `Appearance.setColorScheme` (`src/lib/theme-preference.tsx`).
-- Fonts are per app: desktop bundles Geist, mobile bundles Switzer
+- Fonts are per app: desktop bundles Geist (and Newsreader, for box names on the canvas only: `--font-title`), mobile bundles Switzer
   (`apps/mobile/assets/fonts/`). Mobile's `global.css` maps `.font-medium`, `.font-semibold`
   and `.font-bold` to different font *files*, because React Native never fakes a weight —
   without that, every heading renders at normal weight.

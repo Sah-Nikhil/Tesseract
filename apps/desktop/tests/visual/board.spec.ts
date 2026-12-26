@@ -385,6 +385,10 @@ test("macOS port zooming out leaves the names of the boxes, and zooming in bring
 
   await zoom("titles", 20);
   expect(await seen(filed)).toBe("1");
+  // Three lines at most: on a tall card the title once went on below its "…".
+  const titles = await page.locator(".board-card .card-body").evaluateAll((els) => els.map((el) => parseFloat(getComputedStyle(el, "::after").height)));
+  expect(titles.length).toBeGreaterThan(0);
+  expect(Math.max(...titles)).toBeLessThanOrEqual(3 * 22 + 16);
   await expect(page).toHaveScreenshot("board-zoom-titles.png");
   await zoom("inner", 20);
   expect(await seen(inner)).toBe("1");

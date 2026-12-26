@@ -25,22 +25,32 @@ const ALLOWED: { path: string; text: string; why: string }[] = [
   },
   {
     path: "board.css",
-    text: "font-size: min(var(--text-xl) / var(--zoom), var(--w) * 0.13, var(--h) * 0.4)",
+    text: "font-size: min(var(--text-xl) * 1.16 / var(--zoom), var(--h) * 0.4)",
     why: "the Inbox zoomed out: a step of the scale, enlarged to undo the canvas's own shrinking",
   },
   {
     path: "board.css",
-    text: "font-size: min(var(--text-lg) / var(--zoom), 2.875rem)",
+    text: "font-size: calc(var(--text-xs) / var(--zoom))",
     why: "the Inbox zoomed out: a step of the scale, enlarged to undo the canvas's own shrinking",
   },
   {
     path: "board.css",
-    text: "font-size: min(var(--text-base) / var(--zoom), 1.75rem)",
+    text: "font-size: min(var(--text-xl) * 1.1 / var(--zoom), 2.875rem)",
     why: "the Inbox zoomed out: a step of the scale, enlarged to undo the canvas's own shrinking",
   },
   {
     path: "board.css",
-    text: "font-size: calc(var(--text-base) * 1.6)",
+    text: "font-size: min(var(--text-lg) / var(--zoom), var(--h) * 0.4)",
+    why: "the Inbox zoomed out: a step of the scale, enlarged to undo the canvas's own shrinking",
+  },
+  {
+    path: "board.css",
+    text: "font-size: min(var(--text-xl) / var(--zoom), 1.875rem)",
+    why: "the Inbox zoomed out: a step of the scale, enlarged to undo the canvas's own shrinking",
+  },
+  {
+    path: "board.css",
+    text: "font-size: calc(var(--text-base) * 1.43)",
     why: "the Inbox zoomed out: a step of the scale, enlarged to undo the canvas's own shrinking",
   },
 ];

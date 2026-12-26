@@ -111,7 +111,7 @@ export function wheelView(
  */
 export type ZoomDetail = "boxes" | "inner" | "titles" | "full";
 export function zoomDetail(zoom: number): ZoomDetail {
-  return zoom < 0.25 ? "boxes" : zoom < 0.45 ? "inner" : zoom < 0.7 ? "titles" : "full";
+  return zoom < 0.38 ? "boxes" : zoom < 0.53 ? "inner" : zoom < 0.72 ? "titles" : "full";
 }
 
 /** For each box, whether it lies inside another one, and whether others lie inside it. */
