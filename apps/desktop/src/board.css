@@ -81,7 +81,8 @@
   justify-content: flex-start;
   gap: calc(0.1875rem / var(--zoom)) calc(0.5rem / var(--zoom));
   padding: calc(min(0.875rem / var(--zoom), var(--h) * 0.18)) calc(1rem / var(--zoom));
-  font-size: min(var(--text-xl) * 1.16 / var(--zoom), var(--h) * 0.4);
+  /* `nameFits`: the largest size at which every box like this one holds its name in two lines. */
+  font-size: min(var(--text-xl) * 1.16 * var(--step, 1) / var(--zoom), (var(--name-w) - 2rem / var(--zoom)) / var(--em, 1), var(--name-h) * 0.4);
   font-weight: 470;
   letter-spacing: -0.016em;
   line-height: 1.1;
@@ -111,10 +112,12 @@
 /* A loose card has no box to stand for it: it stays, as a quiet blank card. */
 .board-world:is([data-detail="boxes"], [data-detail="inner"]) .board-card:not(.boxed) {
   background: var(--secondary);
+}
+.board-world:is([data-detail="boxes"], [data-detail="inner"]) .board-card:not(.boxed, .picked) {
   border-color: transparent;
   box-shadow: none;
 }
-.board-world:is([data-detail="boxes"], [data-detail="inner"]) .board-card:not(.boxed) > * {
+.board-world:is([data-detail="boxes"], [data-detail="inner"]) .board-card > * {
   visibility: hidden;
 }
 /* One step closer, a box that holds others is the tray they lie in, its name above them. */
@@ -128,7 +131,7 @@
   font-size: min(var(--text-xl) * 1.1 / var(--zoom), 2.875rem);
 }
 .board-world[data-detail="inner"] .board-box.inside > .box-label {
-  font-size: min(var(--text-lg) / var(--zoom), var(--h) * 0.4);
+  font-size: min(var(--text-lg) / var(--zoom), (var(--name-w) - 2rem / var(--zoom)) / var(--em, 1), var(--name-h) * 0.4);
   color: color-mix(in oklch, var(--foreground) 80%, transparent);
 }
 /* Closer still: titles alone, large enough to read. */

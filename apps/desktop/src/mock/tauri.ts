@@ -19,7 +19,17 @@
  * `docs/records/user_test.md` is where a claim about the real app gets settled.
  */
 
-import type { FilterSpec, NewObject, ObjectPatch, Relationship, RelationshipType, TesseractObject } from "@tesseract/shared";
+import type {
+  FilterSpec,
+  Insight,
+  NewObject,
+  ObjectPatch,
+  Relationship,
+  RelationshipSuggestionPayload,
+  RelationshipType,
+  StoredTie,
+  TesseractObject,
+} from "@tesseract/shared";
 import { normalizeDevanagari, parseOriginalColumn, spellingSuggestions } from "@tesseract/shared";
 
 /** v0.37.1 round 6: the mock Vault's learned spellings (newest first). */
@@ -170,7 +180,9 @@ let clipboardText = "https://example.com/pasted-link";
 const objects = vault.OBJECTS.map((o) => ({ ...o }));
 const collections = vault.COLLECTIONS.map((c) => ({ ...c }));
 const tags = vault.TAGS.map((t) => ({ ...t }));
-let relationships = vault.RELATIONSHIPS.map(({ peer: _peer, ...r }) => ({ ...r }));
+/** v0.44: what a found tie says besides its type. */
+type Said = Partial<Pick<StoredTie, "strength" | "oneWay" | "kind" | "reason">>;
+let relationships: (Omit<Relationship, "peer"> & Said)[] = vault.RELATIONSHIPS.map(({ peer: _peer, ...r }) => ({ ...r }));
 let nextRelationship = 1;
 let insights = vault.INSIGHTS.map((i) => ({ ...i }));
 let devices = vault.DEVICES.map((d) => ({ ...d }));
@@ -214,6 +226,28 @@ function timelineRows(f: FilterSpec): TesseractObject[] {
     .filter((o) => !f.tags?.length || f.tags.some((t) => vault.OBJECT_TAGS[o.id]?.includes(t)))
     .filter((o) => o.createdAt >= (f.dateFrom ?? -Infinity) && o.createdAt <= (f.dateTo ?? Infinity))
     .sort((x, y) => y.createdAt - x.createdAt);
+}
+
+/** v0.44: approving a found tie keeps what it said, and its id. */
+function storeTie(i: Insight) {
+  const { from, to, suggestedType: type, strength, oneWay, kind, reason } = i.payload as RelationshipSuggestionPayload;
+  relationships = [
+    ...relationships,
+    { id: i.id, fromObjectId: from, toObjectId: to, type, origin: "ai_insight", createdAt: vault.FIXED_NOW, strength, oneWay, kind, reason },
+  ];
+}
+function inboxTies(): StoredTie[] {
+  const here = new Set(active().filter((o) => o.canvasId === vault.INBOX_CANVAS_ID).map((o) => o.id));
+  const said = (x: Said) => ({ strength: x.strength ?? null, oneWay: x.oneWay ?? null, kind: x.kind ?? null, reason: x.reason ?? null });
+  return [
+    ...relationships.map((r): StoredTie => ({
+      id: r.id, status: "approved", byHand: r.origin !== "ai_insight", from: r.fromObjectId, to: r.toObjectId, type: r.type, ...said(r),
+    })),
+    ...insights.filter((i) => i.kind === "relationship_suggestion" && i.status === "pending").map((i): StoredTie => {
+      const p = i.payload as RelationshipSuggestionPayload;
+      return { id: i.id, status: "pending", byHand: false, from: p.from, to: p.to, type: p.suggestedType, ...said(p) };
+    }),
+  ].filter((t) => here.has(t.from) && here.has(t.to));
 }
 
 /** A stored row as Rust lists it, with the summary of the Object at its other end. */
@@ -996,10 +1030,34 @@ const COMMANDS: Record<string, Handler> = {
   merge_tags: () => null,
   delete_tag: () => null,
 
+  // --- Ties on the Inbox (v0.44) ---
+  inbox_ties: () => inboxTies(),
+  // What Rust calls the undo is opaque to the screen; here it is both tables as they were.
+  approve_ties: (a) => {
+    const undo = { insights, relationships };
+    const found = insights.filter((i) => (a.ids as string[]).includes(i.id) && i.kind === "relationship_suggestion");
+    found.forEach(storeTie);
+    insights = insights.filter((i) => !found.includes(i));
+    return { count: found.length, ...undo };
+  },
+  remove_ties: (a) => {
+    const undo = { insights, relationships };
+    const ids = new Set(inboxTies().filter((t) => !t.byHand && (a.ids as string[]).includes(t.id)).map((t) => t.id));
+    insights = insights.filter((i) => !ids.has(i.id));
+    relationships = relationships.filter((r) => !ids.has(r.id));
+    return { count: ids.size, ...undo };
+  },
+  restore_ties: (a) => {
+    ({ insights, relationships } = a.undo as { insights: typeof insights; relationships: typeof relationships });
+    return null;
+  },
+
   // --- Insights ---
   list_insights: () => insights,
   pending_insights_count: () => insights.filter((i) => i.status === "pending").length,
   approve_insight: (a) => {
+    const found = insights.find((i) => i.id === a.id);
+    if (found?.kind === "relationship_suggestion") storeTie(found);
     insights = insights.filter((i) => i.id !== a.id);
     return null;
   },

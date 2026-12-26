@@ -27,7 +27,7 @@ import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
 import { openFailed } from "../lib/useOpenOutside";
 import { useFileDrop } from "../lib/use-file-drop";
-import { hitTestBoxByOverlap as hitTestByOverlap, INBOX_ZOOM_RANGE } from "../lib/canvasView";
+import { boxNesting, hitTestBoxByOverlap as hitTestByOverlap, INBOX_ZOOM_RANGE } from "../lib/canvasView";
 import { AnimatedInspector } from "../components/Inspector";
 import CanvasSurface, {
   type CanvasSurfaceHandle,
@@ -36,13 +36,19 @@ import CanvasSurface, {
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
 import { useRetagObjects } from "../components/RetagProgress";
 import BoxContextMenu, { type BoxMenuState } from "../components/BoxContextMenu";
-import ObjectCard, { titleFor } from "../components/ObjectCard";
+import ObjectCard, { snippetFor, titleFor } from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
 import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
 import BookmarkCard from "../components/BookmarkCard";
 import TextPromptDialog from "../components/TextPromptDialog";
 import TrashCanvasDialog from "../components/TrashCanvasDialog";
 import { confirmAction } from "../lib/confirm";
+import TieLayer, { PANEL_W } from "../components/TieLayer";
+import TieLegend from "../components/TieLegend";
+import BoardMenu from "../components/BoardMenu";
+import { useBoardTies } from "../lib/useBoardTies";
+import { foundIn, pendingIn, type Picked } from "../lib/ties";
+import { nameFits } from "../lib/boxNames";
 import "../board.css";
 
 export default function Board({
@@ -178,6 +184,69 @@ export default function Board({
     (x: number, y: number, w: number, h: number): string | null =>
       hitTestByOverlap(surfaceRef.current?.getBoxes() ?? [], { x, y, w, h }),
     [],
+  );
+
+  // v0.44: what is tied to the card or box that was clicked.
+  const boxOf = useMemo(() => new Map(objects.map((o) => [o.id, member.has(o.id) ? member.get(o.id)! : o.primaryCollectionId])), [objects, member]);
+  const tied = useBoardTies(collectionById, boxOf);
+  const [grabbed, setGrabbed] = useState(false);
+  const [panelSide, setPanelSide] = useState<"left" | "right">("left");
+  const [boardMenu, setBoardMenu] = useState<{ x: number; y: number } | null>(null);
+  const { pick: pickTies, picked, place } = tied;
+  const pick = useCallback(
+    (p: Picked | null, anyway?: boolean) => {
+      const s = surfaceRef.current;
+      const at = p && (p.kind === "card" ? place.cards : place.boxes).get(p.id);
+      if (s && at && !picked) {
+        // The panel opens on the side away from what was clicked, and stays there until it closes.
+        const v = s.getView();
+        const half = s.worldCenter().x * v.zoom + v.x;
+        setPanelSide((at.x + at.w / 2) * v.zoom + v.x < half ? "right" : "left");
+      }
+      pickTies(p, anyway);
+    },
+    [pickTies, place, picked],
+  );
+  const pickAnyway = useCallback((p: Picked | null) => pick(p, true), [pick]);
+  const titleOf = useCallback((id: string) => { const o = objectById.get(id); return o ? titleFor(o) : ""; }, [objectById]);
+  const textOf = useCallback((id: string) => { const o = objectById.get(id); return o ? snippetFor(o) : ""; }, [objectById]);
+  const alsoText = (id: string) => {
+    const a = tied.also.get(id);
+    const name = a && collectionById.get(a.box)?.name;
+    return name ? `also ${name}${a.sure ? "" : "?"}` : undefined;
+  };
+  useEffect(() => {
+    if (!picked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role=dialog], [role=alertdialog], .ctx-menu")) pickTies(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picked, pickTies]);
+  const removeWaiting = async () => {
+    const these = pendingIn(tied.ties);
+    const n = these.length;
+    if (await confirmAction({ title: n === 1 ? "Remove 1 unapproved tie?" : `Remove all ${n} unapproved ties?`, description: "They won’t be suggested again. Ties you approved or made yourself stay.", okLabel: "Remove" }))
+      tied.remove(these);
+  };
+  const removeFound = async () => {
+    const these = foundIn(tied.ties);
+    const n = these.length;
+    if (await confirmAction({ title: n === 1 ? "Remove 1 AI tie?" : `Remove all ${n} AI ties?`, description: "Also the ones you approved. They won’t be suggested again. Ties you made yourself stay.", okLabel: "Remove" }))
+      tied.remove(these);
+  };
+  // v0.44: how large each box's name may be when zoomed out; boxes of one kind share a size.
+  const names = useMemo(() => {
+    const all = boxes.map((b) => ({ ...b, name: collectionById.get(b.id)?.name ?? "" }));
+    const nest = boxNesting(all);
+    return new Map([...nameFits(all.filter((b) => !nest.get(b.id)!.inside), true), ...nameFits(all.filter((b) => nest.get(b.id)!.inside), false)]);
+  }, [boxes, collectionById]);
+  const boxStyle = useCallback(
+    (id: string) => {
+      const n = names.get(id);
+      return (n ? { "--step": n.step, "--em": n.em.toFixed(3), "--name-w": `${n.w}px`, "--name-h": `${n.h}px` } : {}) as React.CSSProperties;
+    },
+    [names],
   );
 
   // Seed local membership from the DB (merge new ids, never clobber).
@@ -574,15 +643,18 @@ export default function Board({
 
   // Close menu on outside interaction.
   useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
+    if (!menu && !boardMenu) return;
+    const close = () => {
+      setMenu(null);
+      setBoardMenu(null);
+    };
     window.addEventListener("pointerdown", close);
     window.addEventListener("keydown", close);
     return () => {
       window.removeEventListener("pointerdown", close);
       window.removeEventListener("keydown", close);
     };
-  }, [menu]);
+  }, [menu, boardMenu]);
 
   return (
     <div style={{ display: "flex", height: "100vh" }}>
@@ -600,14 +672,15 @@ export default function Board({
             return (
               <ObjectCard
                 object={o}
+                also={alsoText(o.id)}
                 body={<CanvasCardBody object={o} preview={previewById.get(o.id)} />}
               />
             );
           // v0.17.2: renders the cached preview when there is one, the URL when
           // there isn't — no branch on "has it been fetched yet" needed here.
           if (o.type === "bookmark")
-            return <ObjectCard object={o} body={<BookmarkCard object={o} />} />;
-          return <ObjectCard object={o} />;
+            return <ObjectCard object={o} also={alsoText(o.id)} body={<BookmarkCard object={o} />} />;
+          return <ObjectCard object={o} also={alsoText(o.id)} />;
         }}
         renderBox={(id) => {
           const c = collectionById.get(id);
@@ -618,7 +691,7 @@ export default function Board({
                   one tidying?" has no answer anywhere on screen. */}
               {c?.layoutLocked && <Lock size={10} className="box-label-lock" />}
               <span className="box-name">{c?.name}</span>
-              <span className="box-count">{countIn.get(id) ?? 0}</span>
+              <span className={"box-count" + (tied.why.has(id) ? " why" : "")}>{tied.why.get(id) ?? countIn.get(id) ?? 0}</span>
             </span>
           );
         }}
@@ -639,6 +712,20 @@ export default function Board({
           // there.
           const c = collectionById.get(id);
           if (c) setBoxMenu({ x: e.clientX, y: e.clientY, collection: c });
+        }}
+        onPick={pick}
+        onGrab={setGrabbed}
+        onLayout={tied.onLayout}
+        lit={tied.lit}
+        focusInset={picked ? (panelSide === "left" ? { left: PANEL_W, right: 0 } : { left: 0, right: PANEL_W }) : undefined}
+        boxStyle={boxStyle}
+        pillEnd={<TieLegend />}
+        onSurfaceContextMenu={(e) => {
+          // The empty canvas only: menus, panels and the toolbar lie over it.
+          const el = e.target as HTMLElement;
+          if (!el.classList.contains("board") && !el.classList.contains("board-world")) return;
+          e.preventDefault();
+          setBoardMenu({ x: e.clientX, y: e.clientY });
         }}
         toolbar={
           <>
@@ -694,6 +781,35 @@ export default function Board({
                 onRename={(c) => setRenameBoxDialog({ id: c.id, name: c.name })}
                 onRelayout={(c) => void relayoutBox(c)}
                 onToggleLock={(c) => void toggleBoxLock(c)}
+              />
+            )}
+
+            {boardMenu && (
+              <BoardMenu
+                at={boardMenu}
+                waiting={pendingIn(tied.ties).length}
+                found={foundIn(tied.ties).length}
+                onClose={() => setBoardMenu(null)}
+                onRemoveWaiting={() => void removeWaiting()}
+                onRemoveFound={() => void removeFound()}
+              />
+            )}
+
+            {picked && (
+              <TieLayer
+                surface={surfaceRef}
+                place={place}
+                picked={picked}
+                touches={tied.touches}
+                why={tied.why}
+                names={names}
+                side={panelSide}
+                hidden={grabbed}
+                titleOf={titleOf}
+                textOf={textOf}
+                onPick={pickAnyway}
+                onApprove={tied.approve}
+                onRemove={tied.remove}
               />
             )}
 

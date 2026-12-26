@@ -28,6 +28,7 @@ export default function CanvasZoomPill({
   getInfo,
   onFitAll,
   onActualSize,
+  end,
 }: {
   /** Nothing on the canvas, so nothing to find and nothing to lock. */
   empty: boolean;
@@ -35,6 +36,8 @@ export default function CanvasZoomPill({
   getInfo: () => ZoomInfo;
   onFitAll: () => void;
   onActualSize: () => void;
+  /** v0.44: what a screen adds after the lock (the Inbox: the "?" for its lines). */
+  end?: React.ReactNode;
 }) {
   const info = useSyncExternalStore(subscribe, getInfo);
   const locked = useCanvasLock();
@@ -70,6 +73,7 @@ export default function CanvasZoomPill({
       >
         {locked ? <Lock size={14} /> : <LockOpen size={14} />}
       </button>
+      {end}
     </div>
   );
 }

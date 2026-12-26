@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +20,7 @@ import {
   boxNesting,
   viewBetween,
   zoomDetail,
+  steppedZoom,
   wheelView,
   zoomBy,
   zoomTo,
@@ -48,6 +50,14 @@ import "./canvas-surface.css";
 export type SurfaceCard = { id: string; x: number; y: number; boxed?: boolean };
 export type SurfaceBox = { id: string; x: number; y: number; w: number; h: number };
 type Pos = { x: number; y: number };
+/** v0.44: where everything is now, in world px, with the cards measured. */
+export type SurfaceLayout = { boxes: SurfaceBox[]; cards: Map<string, Rect> };
+/** v0.44: what stays bright while the rest steps back. */
+export type SurfaceLit = {
+  cards: ReadonlySet<string>;
+  boxes: ReadonlySet<string>;
+  picked: { kind: "card" | "box"; id: string };
+};
 
 type Drag =
   | { kind: "pan"; sx: number; sy: number; vx: number; vy: number }
@@ -104,6 +114,10 @@ export interface CanvasSurfaceHandle {
    * as a deliberate action too. No-op on an empty canvas.
    */
   fitToContent(): void;
+  /** v0.44: called after every change of the view, in the same frame. Returns the way to stop. */
+  subscribeView(fn: (v: View) => void): () => void;
+  /** v0.44: glide until these are on screen, no closer than `maxZoom`, clear of `inset` px at each side. */
+  showRects(rects: Rect[], opts: { maxZoom: number; inset?: { left: number; right: number } }): void;
 }
 
 export interface CanvasSurfaceProps {
@@ -124,6 +138,20 @@ export interface CanvasSurfaceProps {
   onCardContextMenu?: (id: string, e: React.MouseEvent) => void;
   onBoxContextMenu?: (id: string, e: React.MouseEvent) => void;
   onSurfaceContextMenu?: (e: React.MouseEvent) => void;
+
+  /** v0.44: a click (never the end of a drag) on a card or a box, or `null` on the empty canvas. */
+  onPick?: (picked: { kind: "card" | "box"; id: string } | null) => void;
+  /** v0.44: a card or box is being dragged (`true`), or was let go. */
+  onGrab?: (grabbed: boolean) => void;
+  /** v0.44: after cards or boxes changed place. */
+  onLayout?: (layout: SurfaceLayout) => void;
+  lit?: SurfaceLit | null;
+  /** v0.44: px at each side that a double-clicked box keeps clear of. */
+  focusInset?: { left: number; right: number };
+  /** v0.44: extra CSS variables on a box (the Inbox: how large its name may be). */
+  boxStyle?: (id: string) => React.CSSProperties;
+  /** v0.44: slot — the end of the zoom pill */
+  pillEnd?: React.ReactNode;
 
   /** slot — inside `.board-toolbar` */
   toolbar?: React.ReactNode;
@@ -172,6 +200,13 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     onCardContextMenu,
     onBoxContextMenu,
     onSurfaceContextMenu,
+    onPick,
+    onGrab,
+    onLayout,
+    lit,
+    focusInset,
+    boxStyle,
+    pillEnd,
     toolbar,
     overlay,
     chrome,
@@ -209,8 +244,12 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
 
   // Callbacks are read through a ref inside the global pointer listeners, so the
   // listeners register once instead of on every parent render.
-  const cbRef = useRef({ onCardMoved, onBoxMoved });
-  cbRef.current = { onCardMoved, onBoxMoved };
+  const cbRef = useRef({ onCardMoved, onBoxMoved, onGrab, onLayout });
+  cbRef.current = { onCardMoved, onBoxMoved, onGrab, onLayout };
+  /** v0.44: this press became a drag or a pan, so the click that ends it picks nothing. */
+  const travelled = useRef(false);
+  const veilRef = useRef<HTMLDivElement>(null);
+  const viewListeners = useRef(new Set<(v: View) => void>());
 
   // Last position each card arrived with from the server, so a *server-side* move
   // can be told apart from a stale refetch. See the effect below.
@@ -303,12 +342,11 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
   }, []);
   useEffect(() => stopGlide, [stopGlide]);
 
-  /** Tells the styles how far out the view is. `--zoom` moves in 6% steps, so a pinch doesn't restyle
-   *  every card on every frame. Written to the DOM, like the transform, so nothing re-renders. */
+  /** Tells the styles how far out the view is (`steppedZoom`). Written to the DOM, like the transform, so nothing re-renders. */
   const hasBoxes = boxes !== undefined;
   const shownZoom = useRef(0);
   const showDetail = useCallback((zoom: number) => {
-    const stepped = 1.06 ** Math.round(Math.log(zoom) / Math.log(1.06));
+    const stepped = steppedZoom(zoom);
     if (stepped === shownZoom.current || !worldRef.current) return;
     shownZoom.current = stepped;
     worldRef.current.style.setProperty("--zoom", stepped.toFixed(4));
@@ -320,6 +358,11 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     if (worldRef.current)
       worldRef.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`;
     if (hasBoxes) showDetail(v.zoom);
+    if (veilRef.current && containerRef.current) {
+      const { clientWidth: w, clientHeight: h } = containerRef.current;
+      veilRef.current.style.transform = `translate(${-v.x / v.zoom}px, ${-v.y / v.zoom}px) scale(${w / v.zoom}, ${h / v.zoom})`;
+    }
+    for (const l of viewListeners.current) l(v);
     publishViewRef.current();
   }, [hasBoxes, showDetail]);
   /** Show `viewRef` now. Whoever sets the view outranks one that is still gliding. */
@@ -352,6 +395,10 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     [stopGlide, paintView],
   );
   useEffect(() => applyTransform(), [applyTransform]);
+  const veiled = !!lit;
+  useLayoutEffect(() => {
+    if (veiled) paintView();
+  }, [veiled, paintView]);
 
   // The DOM half (subtract the surface's own offset) stays here; the arithmetic
   // half is `lib/canvasView.ts`, where it's unit-testable (Commit B).
@@ -375,21 +422,34 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
    * the world's `scale()` transform does not affect. Falls back to the drag
    * path's estimates for anything not in the DOM yet.
    */
-  const contentRects = useCallback((): Rect[] => {
+  const cardRects = useCallback((): Map<string, Rect> => {
     const measured = new Map<string, { w: number; h: number }>();
     const els = worldRef.current?.querySelectorAll<HTMLElement>(".board-card[data-card-id]");
     for (const el of els ?? []) {
       const id = el.dataset.cardId;
       if (id) measured.set(id, { w: el.offsetWidth, h: el.offsetHeight });
     }
-    const rects: Rect[] = cardsRef.current.map((c) => {
-      const p = positionsRef.current.get(c.id) ?? { x: c.x, y: c.y };
-      const m = measured.get(c.id);
-      return { x: p.x, y: p.y, w: m?.w || cardWidth, h: m?.h || 120 };
-    });
+    return new Map(
+      cardsRef.current.map((c) => {
+        const p = positionsRef.current.get(c.id) ?? { x: c.x, y: c.y };
+        const m = measured.get(c.id);
+        return [c.id, { x: p.x, y: p.y, w: m?.w || cardWidth, h: m?.h || 120 }];
+      }),
+    );
+  }, [cardWidth]);
+  const contentRects = useCallback((): Rect[] => {
+    const rects = [...cardRects().values()];
     for (const b of boxPosRef.current.values()) rects.push({ x: b.x, y: b.y, w: b.w, h: b.h });
     return rects;
-  }, [cardWidth]);
+  }, [cardRects]);
+
+  // v0.44: after the commit, so the cards are measured where they now are.
+  const wantsLayout = onLayout !== undefined;
+  useEffect(() => {
+    if (!wantsLayout) return;
+    const live = new Set((boxes ?? []).map((b) => b.id));
+    cbRef.current.onLayout?.({ boxes: [...boxPos.values()].filter((b) => live.has(b.id)), cards: cardRects() });
+  }, [wantsLayout, positions, boxPos, boxes, cardRects]);
 
   const viewportSize = useCallback(() => {
     const r = containerRef.current?.getBoundingClientRect();
@@ -472,15 +532,22 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     if (next) glideTo(next);
   }, [contentRects, viewportSize, glideTo, zoomRange]);
 
+  /** The view that shows these between what covers the two sides. */
+  const fitBeside = useCallback(
+    (rects: Rect[], maxZoom: number, inset = { left: 0, right: 0 }): View | null => {
+      const { w, h } = viewportSize();
+      const room = Math.max(w / 3, w - inset.left - inset.right);
+      const v = fitView(rects, { w: room, h }, { range: zoomRange, maxZoom, topInset: TOOLBAR_INSET });
+      return v && { ...v, x: v.x + (room === w - inset.left - inset.right ? inset.left : 0) };
+    },
+    [viewportSize, zoomRange],
+  );
+
   /** A double-click on a box: that box fills the window. Again on the same one: back to everything. */
   const focusBox = (id: string) => {
     const b = boxPos.get(id);
     if (!b) return;
-    const next = fitView([b], viewportSize(), {
-      range: zoomRange,
-      maxZoom: BOX_FOCUS_MAX_ZOOM,
-      topInset: TOOLBAR_INSET,
-    });
+    const next = fitBeside([b], BOX_FOCUS_MAX_ZOOM, focusInset);
     if (!next) return;
     if (sameView(viewRef.current, next)) fitAll();
     else glideTo(next);
@@ -568,6 +635,17 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
           return cur ? new Map(prev).set(id, { ...cur, ...b }) : prev;
         }),
       fitToContent,
+      subscribeView: (fn) => {
+        viewListeners.current.add(fn);
+        fn(viewRef.current);
+        return () => {
+          viewListeners.current.delete(fn);
+        };
+      },
+      showRects: (rects, { maxZoom, inset }) => {
+        const next = fitBeside(rects, maxZoom, inset);
+        if (next) glideTo(next);
+      },
       revealCard: (id) => {
         const card = cardsRef.current.find((c) => c.id === id);
         if (!card) return;
@@ -594,7 +672,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
         flashTimer.current = setTimeout(() => setFlashId(null), 1600);
       },
     }),
-    [clientToWorld, worldCenter, applyTransform, cardWidth, fitToContent],
+    [clientToWorld, worldCenter, applyTransform, cardWidth, fitToContent, fitBeside, glideTo],
   );
 
   // Native wheel listener (passive:false): zoom on Windows, move or zoom on a Mac (`wheelView`).
@@ -651,6 +729,8 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     const onMove = (e: PointerEvent) => {
       const d = dragRef.current;
       if (!d) return;
+      const far = Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 3;
+      if (far) travelled.current = true;
       if (d.kind === "pan") {
         viewRef.current = {
           ...viewRef.current,
@@ -666,7 +746,10 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
       const zoom = viewRef.current.zoom;
       d.lastX = d.startX + (e.clientX - d.sx) / zoom;
       d.lastY = d.startY + (e.clientY - d.sy) / zoom;
-      if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 3) d.moved = true;
+      if (far && !d.moved) {
+        d.moved = true;
+        cbRef.current.onGrab?.(true);
+      }
       if (d.el) {
         d.el.style.left = d.lastX + "px";
         d.el.style.top = d.lastY + "px";
@@ -681,6 +764,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
         return;
       }
       if (!d.moved) return;
+      cbRef.current.onGrab?.(false);
       const { id, lastX: x, lastY: y } = d;
       if (d.kind === "card") {
         setPositions((prev) => new Map(prev).set(id, { x, y }));
@@ -766,7 +850,13 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
       ref={containerRef}
       className={"board" + (panning ? " panning" : "") + (locked ? " board-locked" : "") + (toolbarSnug ? " board-snug" : "") + (toolbarNarrow ? " board-narrow" : "") + (pillsNarrow ? " board-pills-narrow" : "")}
       style={{ flex: 1, minWidth: 0 }}
-      onPointerDownCapture={stopGlide}
+      onPointerDownCapture={() => {
+        stopGlide();
+        travelled.current = false;
+      }}
+      onClick={(e) => {
+        if (!travelled.current && (e.target === e.currentTarget || e.target === worldRef.current)) onPick?.(null);
+      }}
       onPointerDown={startPan}
       onDoubleClick={(e) => {
         // The empty canvas only, not the toolbar or a window over it.
@@ -788,10 +878,13 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
             <div
               key={b.id}
               className={
-                "board-box" + (nesting.get(b.id)?.inside ? " inside" : "") + (nesting.get(b.id)?.holds ? " holds" : "")
+                "board-box" + (nesting.get(b.id)?.inside ? " inside" : "") + (nesting.get(b.id)?.holds ? " holds" : "") +
+                (lit?.boxes.has(b.id) ? " lit" : "") +
+                (lit?.picked.id === b.id ? " picked" : "")
               }
-              style={{ left: b.x, top: b.y, width: b.w, height: b.h, "--w": `${b.w}px`, "--h": `${b.h}px` } as React.CSSProperties}
+              style={{ left: b.x, top: b.y, width: b.w, height: b.h, "--w": `${b.w}px`, "--h": `${b.h}px`, ...boxStyle?.(b.id) } as React.CSSProperties}
               onPointerDown={(e) => startBoxDrag(e, b.id)}
+              onClick={() => !travelled.current && onPick?.({ kind: "box", id: b.id })}
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 focusBox(b.id);
@@ -807,18 +900,23 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
           );
         })}
 
+        {/* v0.44: one sheet between what steps back and what stays bright, instead of a fade on
+            every card. Sized with the view (`paintView`). */}
+        {lit && <div ref={veilRef} className="board-veil" />}
+
         {/* Cards */}
         {cards.map((c) => {
           const p = positions.get(c.id) ?? { x: c.x, y: c.y };
           return (
             <div
               key={c.id}
-              className={"board-card" + (c.boxed ? " boxed" : "") + (flashId === c.id ? " board-card-flash" : "")}
+              className={"board-card" + (c.boxed ? " boxed" : "") + (flashId === c.id ? " board-card-flash" : "") + (lit?.cards.has(c.id) ? " lit" : "") + (lit?.picked.id === c.id ? " picked" : "")}
               // v0.19.8: how `contentRects` maps a measured element back to its
               // card. Nothing else reads it.
               data-card-id={c.id}
               style={{ left: p.x, top: p.y }}
               onPointerDown={(e) => startCardDrag(e, c)}
+              onClick={() => !travelled.current && onPick?.({ kind: "card", id: c.id })}
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 onCardDoubleClick?.(c.id, e);
@@ -843,6 +941,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
         getInfo={getZoomInfo}
         onFitAll={fitAll}
         onActualSize={actualSize}
+        end={pillEnd}
       />
 
       {chrome}

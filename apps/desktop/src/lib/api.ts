@@ -25,6 +25,7 @@ import type {
   RelationshipType,
   RelationshipOrigin,
   SearchResults,
+  StoredTie,
   Tag,
   TagCount,
   TesseractObject,
@@ -692,6 +693,19 @@ export const addTag = (objectId: string, name: string) =>
 
 export const removeTag = (objectId: string, tagId: string) =>
   invoke<void>("remove_tag", { objectId, tagId });
+
+// --- Ties on the Inbox (v0.44) ---
+
+/** What an answer changed, as it was before. Only `count` is for the screen: hand the rest back whole. */
+export type TieUndo = { count: number } & Record<string, unknown>;
+/** Every Relationship and every pending `relationship_suggestion` with both ends on the Inbox. */
+export const inboxTies = () => invoke<StoredTie[]>("inbox_ties");
+/** Approve found ties, as approving their Insights does. One already answered elsewhere is skipped. */
+export const approveTies = (ids: string[]) => invoke<TieUndo>("approve_ties", { ids });
+/** Deny or remove found ties for good: they are never suggested again. One made by hand is left alone. */
+export const removeTies = (ids: string[]) => invoke<TieUndo>("remove_ties", { ids });
+/** Undo either: puts the rows back exactly as they were. */
+export const restoreTies = (undo: TieUndo) => invoke<void>("restore_ties", { undo });
 
 // --- Insights (v0.7) ---
 

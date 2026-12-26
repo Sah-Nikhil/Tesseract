@@ -114,6 +114,9 @@ export function zoomDetail(zoom: number): ZoomDetail {
   return zoom < 0.38 ? "boxes" : zoom < 0.53 ? "inner" : zoom < 0.72 ? "titles" : "full";
 }
 
+/** The zoom the styles follow: 6% steps, so a pinch doesn't restyle every card on every frame. */
+export const steppedZoom = (zoom: number): number => 1.06 ** Math.round(Math.log(zoom) / Math.log(1.06));
+
 /** For each box, whether it lies inside another one, and whether others lie inside it. */
 export function boxNesting(boxes: readonly (Rect & { id: string })[]): Map<string, { inside: boolean; holds: boolean }> {
   const m = new Map(boxes.map((b) => [b.id, { inside: false, holds: false }]));

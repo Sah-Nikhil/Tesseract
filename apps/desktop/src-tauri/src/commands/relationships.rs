@@ -114,10 +114,15 @@ pub fn delete_relationship(state: State<AppState>, id: String) -> Result<(), Str
 /// to look missing to the next autosave, which added a second, `relatedTo` edge beside
 /// it. Now the retyped edge is the user's, like a picker link: the chip no longer adds
 /// or removes it.
+///
+/// v0.44: a found Relationship's word and direction described the old type, so a new type drops
+/// them and the Inbox shows the type's own.
 pub(crate) fn update_relationship_type_core(conn: &Connection, id: &str, ty: &str) -> Result<(), String> {
     conn.execute(
         "UPDATE relationships SET type = ?1, \
-           origin = CASE WHEN origin = 'manual_wikilink' AND ?1 <> type THEN 'manual_picker' ELSE origin END \
+           origin = CASE WHEN origin = 'manual_wikilink' AND ?1 <> type THEN 'manual_picker' ELSE origin END, \
+           kind = CASE WHEN ?1 <> type THEN NULL ELSE kind END, \
+           one_way = CASE WHEN ?1 <> type THEN NULL ELSE one_way END \
          WHERE id = ?2",
         params![ty, id],
     )

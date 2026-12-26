@@ -23,6 +23,7 @@ import {
   useInbox,
   invalidateObjectViews,
   invalidateQueueViews,
+  invalidateTies,
 } from "./lib/queries";
 import * as api from "./lib/api";
 import { getSettings } from "./lib/api";
@@ -397,8 +398,7 @@ export default function App() {
   // without this a dismissed card stayed up and approving it failed.
   useEffect(() => {
     const un = listen<string>(api.INSIGHTS_CHANGED_EVENT, () => {
-      void qc.invalidateQueries({ queryKey: ["insights"] });
-      void qc.invalidateQueries({ queryKey: ["insightsCount"] });
+      invalidateTies(qc); // v0.44: a suggestion dismissed on the phone leaves the Inbox too
     });
     return () => void un.then((f) => f());
   }, [qc]);

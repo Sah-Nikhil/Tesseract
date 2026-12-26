@@ -210,6 +210,13 @@ fn sort_pair(a: &str, b: &str) -> (String, String) {
     }
 }
 
+/// The one `dedupe_key` of a pair, whichever way round it is found. A row under it, whatever its
+/// status, stops the pair being suggested again (`ties::remove_ties_core` relies on that).
+pub(crate) fn relationship_key(a: &str, b: &str) -> String {
+    let (a, b) = sort_pair(a, b);
+    format!("relationship_suggestion:{a}:{b}")
+}
+
 /// One full pass: D4 (both spaces) + D5 + D6. Returns count of newly-inserted insights.
 pub fn run(conn: &Connection) -> Result<usize, String> {
     let ctx = InsightScanCtx::new(conn);
@@ -345,8 +352,7 @@ fn detect_relationships(ctx: &InsightScanCtx) -> rusqlite::Result<usize> {
                 continue; // similarity alone is noise (D5 rationale)
             }
 
-            let (sa, sb) = sort_pair(&a, &b);
-            let key = format!("relationship_suggestion:{sa}:{sb}");
+            let key = relationship_key(&a, &b);
             let payload = serde_json::json!({
                 "from": a, "to": b, "suggestedType": "relatedTo",
                 "similarity": sim, "evidence": evidence,
