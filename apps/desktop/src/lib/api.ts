@@ -361,6 +361,19 @@ export const assignToCollection = (
   collectionId: string | null,
 ) => invoke<void>("assign_to_collection", { objectId, collectionId });
 
+// --- Choosing a box for a loose note (v0.48, ADR-0067) ---
+
+export interface BoxChoice {
+  objectId: string;
+  /** The boxes that suit it, best first, each with the boxes inside it, best first. */
+  boxes: { id: string; parts: string[] }[];
+}
+
+export const boxChoices = () => invoke<BoxChoice[]>("box_choices");
+
+/** "It belongs in no box": not asked again, nor filed by Sync, until its words change. */
+export const leaveLoose = (objectId: string, leave: boolean) => invoke<void>("leave_loose", { objectId, leave });
+
 // --- Custom Canvas (v0.17, ADR-0020) ---
 
 // Creates all three rows in one transaction: the `canvases` row (kind='custom'),

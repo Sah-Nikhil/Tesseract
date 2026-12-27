@@ -54,6 +54,7 @@ export default function TieLayer({
   hidden,
   titleOf,
   textOf,
+  ask,
   onPick,
   onApprove,
   onRemove,
@@ -70,6 +71,8 @@ export default function TieLayer({
   hidden: boolean;
   titleOf: (card: string) => string;
   textOf: (card: string) => string;
+  /** v0.48: the boxes the picked card could go into. */
+  ask?: React.ReactNode;
   onPick: (p: Picked | null) => void;
   onApprove: (ties: InboxTie[]) => void;
   onRemove: (ties: InboxTie[]) => void;
@@ -364,6 +367,7 @@ export default function TieLayer({
         place={place}
         titleOf={titleOf}
         textOf={textOf}
+        ask={ask}
         side={side}
         hot={hot}
         onHot={setHot}

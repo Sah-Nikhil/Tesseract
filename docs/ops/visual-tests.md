@@ -23,6 +23,9 @@ cd apps/desktop && bunx playwright test   # the same thing, with Playwright's ow
 cd apps/desktop && bun run tour           # record a walkthrough video instead
 ```
 
+Without Playwright's own browser, point it at any Chromium on the machine (v0.48), for example
+`TESSERACT_TEST_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`. It opens with an empty profile of its own.
+
 The first run of any working copy writes the baselines and reports each one as a
 failure (`A snapshot doesn't exist … writing actual`). That is normal. Run it again
 and it passes.

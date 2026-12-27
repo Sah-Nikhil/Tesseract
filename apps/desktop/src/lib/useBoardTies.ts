@@ -18,13 +18,18 @@ import {
   touchesOf,
   type Picked,
 } from "./ties";
-import { dropUndo, pushUndo, type UndoEntry } from "./undo";
+import { toastUndo } from "./undoToast";
 
 const NO_TIES: InboxTie[] = [];
 const count = (n: number) => (n === 1 ? "1 tie" : `${n} ties`);
 
-/** v0.44: the Inbox's ties, what is picked, and the answers to them. `boxOf`: the box a card is filed in. */
-export function useBoardTies(collections: ReadonlyMap<string, Collection>, boxOf: ReadonlyMap<string, string | null>) {
+/** v0.44: the Inbox's ties, what is picked, and the answers to them. `boxOf`: the box a card is filed in.
+ *  `asks` (v0.48): a card with boxes to choose from can be picked too, tied to something or not. */
+export function useBoardTies(
+  collections: ReadonlyMap<string, Collection>,
+  boxOf: ReadonlyMap<string, string | null>,
+  asks: (card: string) => boolean,
+) {
   const qc = useQueryClient();
   const shown = useShowTies();
   const stored = useInboxTies(true).data ?? NO_TIES;
@@ -41,8 +46,8 @@ export function useBoardTies(collections: ReadonlyMap<string, Collection>, boxOf
   );
   const ties = useMemo(() => tiesOnBoard(stored, place), [stored, place]);
   // What was picked can be trashed, or its box deleted, while it is picked.
-  const picked = shown && asked && (asked.kind === "card" ? place.cards : place.boxes).has(asked.id) ? asked : null;
-  const touches = useMemo(() => (picked ? touchesOf(ties, place, picked) : []), [ties, place, picked]);
+  const picked = asked && (shown || (asked.kind === "card" && asks(asked.id))) && (asked.kind === "card" ? place.cards : place.boxes).has(asked.id) ? asked : null;
+  const touches = useMemo(() => (shown && picked ? touchesOf(ties, place, picked) : []), [shown, ties, place, picked]);
   const lit = useMemo(() => (picked ? litBy(place, picked, touches.slice(0, MAX_LINES)) : null), [place, picked, touches]);
   const also = useMemo(() => (shown ? alsoOf(ties, place) : new Map<string, never>()), [shown, ties, place]);
 
@@ -60,8 +65,8 @@ export function useBoardTies(collections: ReadonlyMap<string, Collection>, boxOf
   /** A click. On something with no ties it only puts the last pick away. `anyway`: the panel's own
    *  steps, which show a box even when it is tied to nothing. */
   const pick = useCallback(
-    (p: Picked | null, anyway = false) => setAsked(p && (anyway || touchesOf(ties, place, p).length > 0) ? p : null),
-    [ties, place],
+    (p: Picked | null, anyway = false) => setAsked(p && (anyway || (p.kind === "card" && asks(p.id)) || touchesOf(ties, place, p).length > 0) ? p : null),
+    [ties, place, asks],
   );
 
   const answer = useCallback(
@@ -81,22 +86,12 @@ export function useBoardTies(collections: ReadonlyMap<string, Collection>, boxOf
       }
       invalidateTies(qc);
       if (done.count === 0) return; // answered on the phone or in Insights meanwhile
-      const entry: UndoEntry = {
+      toastUndo(`${approve ? "Approved" : "Removed"} ${count(done.count)}`, {
         route: "board",
         label: `${approve ? "Approve" : "Remove"} ${count(done.count)}`,
         undo: async () => {
           await api.restoreTies(done);
           invalidateTies(qc);
-        },
-      };
-      pushUndo(entry);
-      toast(`${approve ? "Approved" : "Removed"} ${count(done.count)}`, {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            if (!dropUndo(entry)) return;
-            void Promise.resolve(entry.undo()).catch((e) => toast.error(`Couldn’t undo: ${String(e)}`));
-          },
         },
       });
     },

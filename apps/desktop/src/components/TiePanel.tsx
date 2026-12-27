@@ -12,6 +12,7 @@ export default function TiePanel({
   place,
   titleOf,
   textOf,
+  ask,
   side,
   hot,
   onHot,
@@ -26,6 +27,7 @@ export default function TiePanel({
   place: Place;
   titleOf: (card: string) => string;
   textOf: (card: string) => string;
+  ask?: React.ReactNode;
   side: "left" | "right";
   hot: string | null;
   onHot: (key: string | null) => void;
@@ -90,7 +92,9 @@ export default function TiePanel({
       {text && <p className="tie-text">{text}</p>}
       {!isCard && <p className="tie-text">{inside === 1 ? "1 item" : `${inside} items`}</p>}
 
-      <h3>{touches.length > 0 ? "Tied to" : "Tied to nothing"}</h3>
+      {ask}
+
+      {(touches.length > 0 || !ask) && <h3>{touches.length > 0 ? "Tied to" : "Tied to nothing"}</h3>}
       {rows.map((t, i) => (
         <TieRow
           key={t.key}

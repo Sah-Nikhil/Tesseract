@@ -20,6 +20,9 @@ import {
 import { EMPTY_DOC } from "../lib/tiptap";
 import { BackgroundWorkPill } from "../components/BackgroundWorkPill";
 import { DeviceSyncPill } from "../components/DeviceSyncPill";
+import { FilePill } from "../components/FilePill";
+import BoxChoices from "../components/BoxChoices";
+import { useBoxChoices } from "../lib/useBoxChoices";
 import { FILE_FILTERS, addFilesTo, cascadeFrom } from "../lib/addToInbox";
 import { pasteToInbox } from "../lib/inbox-paste";
 import { BOX_H, BOX_W, CARD_H, CARD_W, freeBoxSpot, useSpawnPoint } from "../lib/spawn";
@@ -192,13 +195,30 @@ export default function Board({
 
   // v0.44: what is tied to the card or box that was clicked.
   const boxOf = useMemo(() => new Map(objects.map((o) => [o.id, member.has(o.id) ? member.get(o.id)! : o.primaryCollectionId])), [objects, member]);
-  const tied = useBoardTies(collectionById, boxOf);
+  // v0.48 (ADR-0067): the loose notes the organiser wasn't sure about. `showAsked` below.
+  const showAskedRef = useRef<(id: string | null) => void>(() => {});
+  const asking = useBoxChoices({
+    collections: collectionById,
+    boxOf,
+    moved: (id, box) => setMember((prev) => new Map(prev).set(id, box)),
+    positionOf: (id) => {
+      const o = objectById.get(id);
+      return o && o.canvasX != null && o.canvasY != null ? { x: o.canvasX, y: o.canvasY } : null;
+    },
+    putBack: (id, at) => surfaceRef.current?.setCardPosition(id, at.x, at.y),
+    makeBox: (name, near) => createBoxNear(name, near ?? worldCenter()),
+    show: (id) => showAskedRef.current(id),
+  });
+  const { boxesFor, stop: stopAsking } = asking;
+  const tied = useBoardTies(collectionById, boxOf, useCallback((id: string) => boxesFor(id).length > 0, [boxesFor]));
   const [grabbed, setGrabbed] = useState(false);
   const [panelSide, setPanelSide] = useState<"left" | "right">("left");
   const [boardMenu, setBoardMenu] = useState<{ x: number; y: number } | null>(null);
   const { pick: pickTies, picked, place } = tied;
   const pick = useCallback(
     (p: Picked | null, anyway?: boolean) => {
+      // Closing the panel, or clicking something else, ends going through the loose notes.
+      stopAsking();
       const s = surfaceRef.current;
       const at = p && (p.kind === "card" ? place.cards : place.boxes).get(p.id);
       if (s && at && !picked) {
@@ -209,9 +229,17 @@ export default function Board({
       }
       pickTies(p, anyway);
     },
-    [pickTies, place, picked],
+    [pickTies, place, picked, stopAsking],
   );
   const pickAnyway = useCallback((p: Picked | null) => pick(p, true), [pick]);
+  showAskedRef.current = (id) => {
+    if (!id) return pickTies(null);
+    setPanelSide("right");
+    pickTies({ kind: "card", id }, true);
+    const r = place.cards.get(id);
+    if (r) surfaceRef.current?.showRects([r], { maxZoom: 1, inset: { left: 0, right: PANEL_W } });
+  };
+  const askedAbout = picked?.kind === "card" ? boxesFor(picked.id) : [];
   const titleOf = useCallback((id: string) => { const o = objectById.get(id); return o ? titleFor(o) : ""; }, [objectById]);
   const textOf = useCallback((id: string) => { const o = objectById.get(id); return o ? snippetFor(o) : ""; }, [objectById]);
   const alsoText = (id: string) => {
@@ -222,11 +250,11 @@ export default function Board({
   useEffect(() => {
     if (!picked) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role=dialog], [role=alertdialog], .ctx-menu")) pickTies(null);
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role=dialog], [role=alertdialog], .ctx-menu")) pick(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [picked, pickTies]);
+  }, [picked, pick]);
   const removeWaiting = async () => {
     const these = pendingIn(tied.ties);
     const n = these.length;
@@ -523,15 +551,17 @@ export default function Board({
   };
 
   const newBox = () => setNewBoxDialogOpen(true);
-  const confirmNewBox = async (name: string) => {
-    const c = worldCenter();
+  const createBoxNear = (name: string, c: { x: number; y: number }) => {
     // v0.31.1: clear of every box and card, not the raw view centre (which is often
     // inside another box's frame).
     const spot = freeBoxSpot({ x: c.x - BOX_W / 2, y: c.y - BOX_H / 2 }, BOX_W, BOX_H, [
       ...boxes.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h })),
       ...cards.map((p) => ({ x: p.x, y: p.y, w: CARD_W, h: CARD_H })),
     ]);
-    const coll = await api.createCollection(name, spot.x, spot.y, BOX_W, BOX_H);
+    return api.createCollection(name, spot.x, spot.y, BOX_W, BOX_H);
+  };
+  const confirmNewBox = async (name: string) => {
+    const coll = await createBoxNear(name, worldCenter());
     refresh();
     // A Collection isn't an Object, so `delete_object` doesn't apply — the inverse
     // is `delete_collection`, with `unpinMembers: false` (a brand-new box is empty).
@@ -818,6 +848,20 @@ export default function Board({
                 hidden={grabbed}
                 titleOf={titleOf}
                 textOf={textOf}
+                ask={
+                  askedAbout.length > 0 && (
+                    <BoxChoices
+                      boxes={askedAbout}
+                      all={collectionById}
+                      countIn={countIn}
+                      left={asking.running ? asking.waiting.length : undefined}
+                      busy={asking.busy}
+                      onFile={(box, name) => void asking.file(picked.id, box, name)}
+                      onNew={(name) => void asking.fileInNew(picked.id, name)}
+                      onLeave={() => void asking.leave(picked.id)}
+                    />
+                  )
+                }
                 onPick={pickAnyway}
                 onApprove={tied.approve}
                 onRemove={tied.remove}
@@ -836,6 +880,7 @@ export default function Board({
                 this machine is doing. The work pill renders nothing while the queue
                 is idle (D7), so on a healthy Vault this is the v0.27 layout. */}
             <div className="board-pill-dock">
+              <FilePill waiting={asking.waiting.length} onStart={asking.start} />
               <BackgroundWorkPill onOpenInsights={() => onOpenBackgroundWork?.()} />
               <DeviceSyncPill onOpenPhoneSettings={() => onOpenPhoneSettings?.()} />
             </div>

@@ -5429,3 +5429,20 @@ the boxes, the parts, that a second Sync changes nothing, and that a box taken a
       comes back.
 - [ ] Open the app on a Vault from v0.46. The parts called Development or Marketing get new names at the next Sync.
 - [ ] On a Mac, write ten notes and leave the app open. It gets warm at most, not hot.
+
+## v0.48 — One click for the notes the organiser isn't sure about (2026-12-28)
+
+Use the test app, on a Vault with four boxes or more. **Not checked: Windows, the phone.**
+
+- [ ] Press Sync. Fewer notes are filed than before, and those are right. The corner says how many are left: "8 to file".
+- [ ] Click a loose card. It asks "Where does it go?" and shows one to five boxes. The right one is mostly among them.
+- [ ] Click one. The card goes in, a message says so, and Undo puts it back where it was.
+- [ ] Click "to file". It goes from note to note after each answer; press 1, 2 or 3 instead of clicking.
+- [ ] File three notes about one new matter into a new box ("New box…"). The next note about it is offered that box first.
+- [ ] A box with boxes inside shows them under its name. One click on one files the note there.
+- [ ] "Leave loose" on a note. It isn't asked about again, and Sync doesn't file it. Change its words: it is asked about again.
+- [ ] "Another box…" lists every other box.
+- [ ] In a Vault with three boxes or fewer nothing is asked.
+- [ ] Turn "Show ties" off. A loose card still asks.
+- [ ] Settings → General → Organising on: file two notes and wait two minutes. Nothing you filed moves.
+- [ ] In a small window (800x500) nothing in the corners overlaps.

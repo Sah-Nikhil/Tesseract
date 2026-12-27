@@ -70,6 +70,7 @@ default was wrong.
 | 0064 | **Sync groups notes by several clues.** Meaning read twice by the small model, a map of 152 topics and shared names are added up, and groups join by the average over all their notes. DBSCAN is the fallback. Filed, Pinned and tagged Objects are handled as before; all of it runs on the computer. |
 | 0065 | **Sync checks a group before it makes a box.** Groups are temporary; each note must lean clearly to its own, an auditor adds loose notes that plainly belong, and in doubt a note stays loose. A note that names a Project goes to its box, which is split into Parts (boxes inside it) from six notes up. The generative model only says which names are projects and which part a note is about, once each, and rests between calls on a Mac. |
 | 0066 | **The organiser sorts again when something happens.** Events in the database start the same whole sort as the Sync button; off until switched on. The generative model reads notes and decides nothing; the boxes inside a box are found from the notes, not from a list; notes of different boxes get suggested lines. Amends 0003, builds on 0065 |
+| 0067 | **The organiser files only what it is sure of, and offers boxes for the rest.** One to five likely boxes, one click, after IBM's SwiftFile. The choices are never stored, so each answer counts for the next note. "Leave loose" is remembered. Nothing is asked below four boxes. |
 
 ## Reserved — do not reuse or renumber
 
@@ -90,4 +91,4 @@ describes. Its being a gap is why v0.24 took 0036.
   cleartext LAN fallback like `/search` (v0.35). Amended 2026-12-01 (Amendment 8): a title
   alone makes a Note non-empty, and a rename on its own is a version.
 
-**Next free number: 0067.**
+**Next free number: 0068.**

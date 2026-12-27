@@ -6,6 +6,7 @@ use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use tauri::{AppHandle, Manager};
 
 /// How many notes are read before their readings are saved, so a stopped Sync keeps its work.
@@ -46,6 +47,26 @@ impl Readings {
 
     pub(super) fn reading_of(&self, id: &str) -> Option<&[f32]> {
         self.notes.get(id).map(|n| n.reading.as_slice())
+    }
+
+    fn add_minds(&mut self, app: &AppHandle) -> Option<()> {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref()?;
+        for (id, note) in &mut self.notes {
+            note.mind = super::minds::stored(conn, id, &hash(&note.text)).ok().flatten();
+        }
+        Some(())
+    }
+
+    /// Changes whenever `read` would give another answer for these notes.
+    pub(super) fn stamp(&self, objs: &[Obj]) -> u64 {
+        let mut h = std::hash::DefaultHasher::new();
+        for o in objs {
+            let note = self.notes.get(&o.id);
+            (&o.id, note.map(|n| (&n.text, n.mind.is_some()))).hash(&mut h);
+        }
+        h.finish()
     }
 
     /// The average note.
@@ -142,6 +163,20 @@ fn gather(conn: &Connection) -> Result<(HashMap<String, Note>, Waiting), String>
 /// Makes whatever readings are missing. `None` sends Sync to the older method: the small model
 /// isn't installed or won't answer, or the Vault is past `grouping::MAX_NOTES`.
 pub(super) async fn prepare(app: &AppHandle) -> Option<Readings> {
+    let mut read = by_the_small_model(app).await?;
+    super::minds::read_for_sync(app).await;
+    read.add_minds(app)?;
+    Some(read)
+}
+
+/// The same without loading the generative model: a note it has not read yet goes without.
+pub(super) async fn at_hand(app: &AppHandle) -> Option<Readings> {
+    let mut read = by_the_small_model(app).await?;
+    read.add_minds(app)?;
+    Some(read)
+}
+
+async fn by_the_small_model(app: &AppHandle) -> Option<Readings> {
     let state = app.state::<AppState>();
     let (mut notes, waiting) = gather(state.db.lock().unwrap().as_ref()?).ok()?;
     if notes.is_empty() && waiting.is_empty() || notes.len() + waiting.len() > grouping::MAX_NOTES {
@@ -160,13 +195,6 @@ pub(super) async fn prepare(app: &AppHandle) -> Option<Readings> {
             notes.insert(id.clone(), Note { text: text.clone(), reading, mind: None });
         }
     }
-    super::minds::read_for_sync(app).await;
-    let guard = state.db.lock().unwrap();
-    let conn = guard.as_ref()?;
-    for (id, note) in &mut notes {
-        note.mind = super::minds::stored(conn, id, &hash(&note.text)).ok().flatten();
-    }
-    drop(guard);
     Some(Readings { notes, topics })
 }
 
@@ -198,6 +226,10 @@ async fn read_once(app: &AppHandle, kept: &'static tokio::sync::OnceCell<Vec<Vec
     .cloned()
 }
 
+/// For the tests of `choices`.
+#[cfg(test)]
+pub(super) use tests::{add, reword, vault};
+
 #[cfg(test)]
 mod tests {
     use super::super::algorithmic_pass_with;
@@ -210,7 +242,7 @@ mod tests {
     }
 
     /// `per` notes near each of `about`, each with a direction of its own.
-    fn vault(about: &[usize], per: usize) -> (TestVault, Vec<String>, Readings) {
+    pub(in crate::sync) fn vault(about: &[usize], per: usize) -> (TestVault, Vec<String>, Readings) {
         let v = TestVault::new();
         let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
         let (mut ids, mut notes) = (Vec::new(), HashMap::new());
@@ -226,6 +258,24 @@ mod tests {
             }
         }
         (v, ids, Readings { notes, topics: topics() })
+    }
+
+    /// One more Inbox note, pointing where `entries` say.
+    pub(in crate::sync) fn add(conn: &Connection, r: &mut Readings, text: &str, entries: &[(usize, f32)]) -> String {
+        let inbox = crate::commands::canvas::ensure_inbox(conn).unwrap();
+        let id = make_object(conn, "note", text);
+        conn.execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, id]).unwrap();
+        let mut vec = embedding_vec(entries);
+        normalize(&mut vec);
+        seed_embedding(conn, &id, &vec);
+        // As `gather` has it, so that an answer about these words is found again.
+        let text = crate::jobs::embed_input_for(conn, &id).unwrap().unwrap().trim().to_string();
+        r.notes.insert(id.clone(), Note { text, reading: vec, mind: None });
+        id
+    }
+
+    pub(in crate::sync) fn reword(r: &mut Readings, id: &str, text: &str) {
+        r.notes.get_mut(id).unwrap().text = text.into();
     }
 
     fn boxes(conn: &Connection) -> HashMap<String, Option<String>> {

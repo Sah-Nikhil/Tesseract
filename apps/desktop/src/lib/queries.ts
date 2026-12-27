@@ -55,7 +55,13 @@ export const invalidateObjectViews = (qc: QueryClient) => {
   // v0.42: the Vault graph lives under this root, and trashing or restoring an Object
   // changes the Relationships its peers show.
   void qc.invalidateQueries({ queryKey: ["relationships"] });
+  // v0.48: what a loose note is offered follows from what is in the boxes now.
+  void qc.invalidateQueries({ queryKey: ["boxChoices"] });
 };
+
+/** v0.48 (ADR-0067). Also asked every so often: a new note is ready once it has been read, and
+ *  nothing tells the screen when. */
+export const useBoxChoicesQuery = () => useQuery({ queryKey: ["boxChoices"], queryFn: api.boxChoices, refetchInterval: 30_000 });
 
 export const useVaultStatus = () =>
   useQuery({ queryKey: ["vault"], queryFn: api.vaultStatus });

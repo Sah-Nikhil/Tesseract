@@ -6999,3 +6999,25 @@ Branch `Nishant/macDev`; `backup/before-keyword-bank` (local) is the state befor
 
 **Suite (2026-12-27):** cargo 1123, bun 1532, jest 1353, lint and typecheck clean; the browser specs were not run (no test browser
 on this Mac), so the new Settings row was not looked at.
+
+## v0.48 — One click for the notes the organiser isn't sure about (2026-12-28, desktop)
+
+After IBM's SwiftFile. Decision: ADR-0067. Schema and arithmetic: `IMPLEMENTATION_PLAN.md` § v0.48. Branch `Nishant/macDev`;
+`backup/before-box-choices` (local) is the state before it.
+
+- [x] **A sort files only what it is sure of** (`grouping::only_sure`).
+- [x] **Boxes to choose from** for every other loose note, one to five, with the boxes inside them (`sync/choices.rs`). In the
+      Inbox: click the card, or the "to file" pill to go through them one by one. Keys 1 to 5 work too.
+- [x] **Every answer counts for the next note.** In a test the right box was offered 0.86 of the time after 10 answers and 0.96
+      after 100.
+- [x] **"Leave loose"** is remembered (migration 0041).
+- [x] The browser specs run in any Chromium on the machine (`TESSERACT_TEST_BROWSER`).
+- [x] Run in a test build on copies of two Vaults (the panel itself was seen in the browser mock only). 16 notes, 3 boxes: the
+      same boxes as v0.47, nothing asked. 112 invented notes: 51 filed by itself, 9 of them wrong (v0.47: 68 and 15). All 61 loose
+      notes had something to offer, 3.2 boxes on average; of the 43 whose box existed, 37 were offered it, 22 of them first.
+- [ ] Work `user_test.md` § v0.48.
+
+Suite: cargo 1130 (1 ignored), bun 1532, jest 1353, typecheck and lint clean; six deliberate breaks of the Rust each failed a
+new test. Browser specs: 457 passed, 12 failed. Ten of those fail the same way on the commit before (`editor.spec.ts` 73, 103,
+147 and 205 in both themes, `onboarding.spec.ts:214`, `phone-edits.spec.ts:2724`), `tour.spec.ts` wants Playwright's ffmpeg,
+and `board-inspector.png` differed because the click now opens the new panel.

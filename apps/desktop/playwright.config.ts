@@ -60,6 +60,8 @@ export default defineConfig({
         // because a layout that only holds at 1400px wide is a layout nobody has.
         viewport: { width: 1100, height: 720 },
         deviceScaleFactor: 1,
+        // v0.48: any Chromium on this machine (Chrome, Brave, Edge), for one without Playwright's own.
+        launchOptions: { executablePath: process.env.TESSERACT_TEST_BROWSER || undefined },
       },
     },
   ],

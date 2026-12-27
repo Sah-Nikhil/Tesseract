@@ -88,6 +88,9 @@ const MIGRATION_0039: &str = include_str!("migrations/0039_note_minds.sql");
 // v0.47 (ADR-0066): the events that make the organiser sort again.
 const MIGRATION_0040: &str = include_str!("migrations/0040_organiser_events.sql");
 
+// v0.48 (ADR-0067): the notes the user wants in no box.
+const MIGRATION_0041: &str = include_str!("migrations/0041_left_loose.sql");
+
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, MIGRATION_0001),
@@ -130,10 +133,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (38, MIGRATION_0038),
     (39, MIGRATION_0039),
     (40, MIGRATION_0040),
+    (41, MIGRATION_0041),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 40;
+pub(crate) const LATEST_VERSION: i64 = 41;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -1941,7 +1945,7 @@ mod tests {
         assert_eq!(objects, 1);
         let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(uv, 33);
-        assert_eq!(LATEST_VERSION, 40);
+        assert_eq!(LATEST_VERSION, 41);
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two

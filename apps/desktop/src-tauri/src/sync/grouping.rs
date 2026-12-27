@@ -324,6 +324,26 @@ impl Bars {
     }
 }
 
+/// How much better than any other box a note must suit one before it is filed there without
+/// asking (ADR-0067). Below it the note stays loose and the user is offered boxes for it.
+const SURE_LEAD: f32 = 0.30;
+/// The most boxes a loose note is offered, and how far behind the best one another may be. Always
+/// offering three showed as many and had the right one among them less often.
+const CHOICES: usize = 5;
+const CHOICE_NEAR: f32 = 0.25;
+/// A box is also judged by the notes in it most like the one being filed: one box often holds
+/// more than one subject.
+const NEAREST: usize = 3;
+
+/// A box a loose note could go into.
+pub struct Offer {
+    pub group: usize,
+    /// How well it suits, for comparing one note's choices with another's.
+    pub suits: f32,
+    /// The boxes inside it, best first.
+    pub parts: Vec<usize>,
+}
+
 /// How much less alike notes look for being few.
 fn few(notes: usize) -> f32 {
     2.0 * (1.0 / (notes.max(2) as f32 - 1.0) - 1.0 / 30.0).max(0.0)
@@ -343,6 +363,16 @@ impl Judge<'_> {
     /// How well a note suits a group. `None`: there is nobody else in it.
     fn suits(&self, i: usize, group: &Group) -> Option<f32> {
         Some(self.alike.mean_to(i, &group.notes)? + KEYWORD_WEIGHT * self.keywords.share(i, group))
+    }
+
+    /// How high a box comes among those offered for a note.
+    fn offers(&self, i: usize, group: &Group) -> Option<f32> {
+        let mut near: Vec<f32> = group.notes.iter().filter(|&&j| j != i).map(|&j| self.alike.at(i, j)).collect();
+        near.sort_by(|a, b| b.total_cmp(a));
+        near.truncate(NEAREST);
+        let nearest = near.iter().sum::<f32>() / near.len().max(1) as f32;
+        let whole = self.alike.mean_to(i, &group.notes)?;
+        Some((whole + nearest) / 2.0 + KEYWORD_WEIGHT * self.keywords.share(i, group))
     }
 }
 
@@ -957,6 +987,24 @@ fn place_loose(judge: &Judge, of: Sorted, held: &[bool], bars: Bars) -> Sorted {
         .collect()
 }
 
+/// Leaves loose every note that would go somewhere new without plainly belonging there. A group
+/// that is not a box yet becomes one with the notes that are sure, if they are enough.
+fn only_sure(judge: &Judge, mut of: Sorted, home: &[Option<usize>], held: &[bool], least: usize) -> Sorted {
+    let groups = judge.groups(&of);
+    let unsure: Vec<usize> = (0..of.len())
+        .filter(|&i| !held[i] && of[i] != home[i])
+        .filter(|&i| {
+            of[i].is_some_and(|g| {
+                let (own, next) = lean(judge, &groups, i, g);
+                own - next < SURE_LEAD
+            })
+        })
+        .collect();
+    unsure.into_iter().for_each(|i| of[i] = None);
+    drop_small(&mut of, held, least);
+    of
+}
+
 /// Temporary groups, checks, auditor, over again until nothing moves.
 fn settle(agreed: &Matrix, judge: &Judge, home: &[Option<usize>], held: &[bool], least: usize, bars: Bars) -> Vec<Place> {
     let fresh = home.iter().flatten().max().map_or(0, |m| m + 1);
@@ -978,7 +1026,8 @@ fn settle(agreed: &Matrix, judge: &Judge, home: &[Option<usize>], held: &[bool],
             break;
         }
     }
-    now.into_iter()
+    only_sure(judge, now, home, held, least)
+        .into_iter()
         .map(|g| match g {
             None => Place::Loose,
             Some(g) if g < fresh => Place::Box(g),
@@ -1004,6 +1053,40 @@ impl Reading {
         let alike = self.alike();
         let judge = Judge { alike: &alike, keywords: &self.keywords };
         settle(&crowds(&alike, least), &judge, home, held, least, Bars::of(self.base.n))
+    }
+
+    /// The boxes each note without one could go into, best first: only those nearly as good as the
+    /// best, so a clear case shows one or two and a hard one up to `CHOICES`. `now` is the box of
+    /// every note as it stands, so what the user chose a moment ago counts already; `part` is the
+    /// box inside it, if the note is in one.
+    pub fn choices(&self, now: &[Option<usize>], part: &[Option<usize>]) -> Vec<Vec<Offer>> {
+        let alike = self.alike();
+        let judge = Judge { alike: &alike, keywords: &self.keywords };
+        let (groups, parts) = (judge.groups(now), judge.groups(part));
+        // Every note of a part is in the same box.
+        let of = |p: &Group| p.notes.first().and_then(|&n| now[n]);
+        let best_first = |i: usize, of: &mut dyn Iterator<Item = (usize, &Group)>| {
+            let mut near: Vec<(f32, usize)> = of.filter_map(|(g, group)| Some((judge.offers(i, group)?, g))).collect();
+            near.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            near
+        };
+        (0..now.len())
+            .map(|i| {
+                if now[i].is_some() {
+                    return Vec::new();
+                }
+                let near = best_first(i, &mut groups.iter().map(|(&g, group)| (g, group)));
+                let best = near.first().map_or(0.0, |n| n.0);
+                near.into_iter()
+                    .take(CHOICES)
+                    .take_while(|n| best - n.0 <= CHOICE_NEAR)
+                    .map(|(suits, g)| {
+                        let mut inside = parts.iter().filter(|(_, p)| of(p) == Some(g)).map(|(&p, group)| (p, group));
+                        Offer { suits, group: g, parts: best_first(i, &mut inside).into_iter().map(|p| p.1).collect() }
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// The lines worth asking the user about, clearest first: from a note that has just left a box
@@ -1213,6 +1296,50 @@ mod tests {
         let mut held = [false; 7];
         held[6] = true;
         assert_eq!(place_loose(&by_likeness(&near(0.1)), put, &held, STRICT)[6], None, "the user pinned it loose");
+    }
+
+    #[test]
+    fn v0_48_only_a_sure_note_goes_somewhere_new() {
+        // 6 is like the first three by 0.7, and like the others by `third`.
+        let near = |third: f32| {
+            Matrix::build(7, move |i, j| match (i.max(j), i.min(j)) {
+                (a, b) if a == b => 1.0,
+                (6, b) if b < 3 => 0.7,
+                (6, _) => third,
+                (a, b) if (a < 3) == (b < 3) => 0.9,
+                _ => 0.0,
+            })
+        };
+        let put = vec![Some(0), Some(0), Some(0), Some(1), Some(1), Some(1), Some(0)];
+        let mut home = put.clone();
+        home[6] = None;
+        let go = |third: f32, home: &[Option<usize>], held: &[bool; 7]| only_sure(&by_likeness(&near(third)), put.clone(), home, held, 3)[6];
+        assert_eq!(go(0.7 - SURE_LEAD - 0.01, &home, &[false; 7]), Some(0));
+        assert_eq!(go(0.7 - SURE_LEAD + 0.01, &home, &[false; 7]), None);
+        assert_eq!(go(0.7 - SURE_LEAD + 0.01, &put, &[false; 7]), Some(0), "in that box already");
+        let mut held = [false; 7];
+        held[6] = true;
+        assert_eq!(go(0.7 - SURE_LEAD + 0.01, &home, &held), Some(0), "the user put it there");
+        // A group nobody has a box for yet needs enough notes that are sure.
+        let torn = Matrix::build(6, |i, j| if i == j { 1.0 } else if (i < 3) == (j < 3) { 0.6 } else if i.max(j) == 5 { 0.5 } else { 0.0 });
+        let all = [Some(0), Some(0), Some(0), Some(1), Some(1), Some(1)];
+        assert_eq!(only_sure(&by_likeness(&torn), all.to_vec(), &[None; 6], &[false; 6], 3), [Some(0), Some(0), Some(0), None, None, None]);
+    }
+
+    #[test]
+    fn v0_48_a_box_is_offered_for_the_notes_in_it_that_are_most_like_this_one() {
+        // Box 0 holds two subjects, and the loose note 8 is about the second. Box 1 is a little like all of it.
+        let m = Matrix::build(9, |i, j| match (i.max(j), i.min(j)) {
+            (a, b) if a == b => 1.0,
+            (8, b) if b < 3 => -0.5,
+            (8, b) if b < 6 => 0.8,
+            (8, _) => 0.25,
+            _ => 0.0,
+        });
+        let judge = by_likeness(&m);
+        let (two, one) = (judge.keywords.group((0..6).collect()), judge.keywords.group(vec![6, 7]));
+        assert!(judge.suits(8, &two) < judge.suits(8, &one));
+        assert!(judge.offers(8, &two) > judge.offers(8, &one));
     }
 
     #[test]

@@ -210,6 +210,8 @@ function base64Of(bytes: number[]): string {
   return btoa(bin);
 }
 
+const leftLoose = new Set<string>();
+const partsOf = (id: string) => collections.filter((c) => c.partOf === id).map((c) => c.id);
 const find = (id: string) => objects.find((o) => o.id === id);
 const active = () => objects.filter((o) => o.deletedAt === null);
 
@@ -835,6 +837,18 @@ const COMMANDS: Record<string, Handler> = {
   },
   place_object_in_box: () => null,
 
+  // --- Choosing a box for a loose note (v0.48) ---
+  // Two loose notes, always offered the same boxes: what Rust learns from an answer can't be seen here.
+  box_choices: () =>
+    ["obj-note-review", "obj-task-release"]
+      .filter((id) => !leftLoose.has(id) && active().some((o) => o.id === id && o.primaryCollectionId === null))
+      .map((objectId) => ({ objectId, boxes: [{ id: "col-shipping", parts: [] }, { id: "col-writing", parts: [] }, { id: "col-research", parts: partsOf("col-research") }] })),
+  leave_loose: (a) => {
+    if (a.leave) leftLoose.add(a.objectId as string);
+    else leftLoose.delete(a.objectId as string);
+    return null;
+  },
+
   // --- Custom Canvas (v0.17, ADR-0020) ---
   create_custom_canvas: (a) => {
     const row = {
@@ -1081,7 +1095,11 @@ const COMMANDS: Record<string, Handler> = {
       .map((o) => ({ ...o, tags: vault.tagsOf(o.id) }));
   },
   merge_collections: () => null,
-  delete_collection: () => null,
+  delete_collection: (a) => {
+    const at = collections.findIndex((c) => c.id === a.id);
+    if (at >= 0) collections.splice(at, 1);
+    return null;
+  },
 
   // --- Trash ---
   list_trash: () =>

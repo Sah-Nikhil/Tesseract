@@ -363,6 +363,8 @@ pub fn run() {
             memo_timings::cancel_memo_timings,
             commands::system::model_status,
             sync::run_sync,
+            sync::choices::box_choices,
+            sync::choices::leave_loose,
             sync::retag::retag_preview,
             sync::retag::start_retag,
             sync::retag::retag_progress,

@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-12-25T06:24:58.583Z — 3890/3890 passed, 0 failed
+**Last run:** 2026-12-27T18:57:05.376Z — 4015/4015 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -1466,4 +1466,27 @@ script overwrites — it always reflects the most recent run, pass or fail.
     (pass) v0_17 canvasView > v0_17 hitTestBox returns the first match, not the smallest [0.03ms]
     ```
   - Triage: Duplicate of the preceding failure. The Bun run had one failing test. The summary parser also matched the words in a passing v0_39 test title. The rerun reports 724 pass and 0 fail in Bun.
+
+## Run 2026-12-27T18:43:17.482Z — 1 failed / 4014 passed (cargo 1/1130, bun 0/1532, jest 0/1353)
+
+- [x] **[v0.35]** `commands::versions::tests::v0_35_every_note_content_writer_records_a_version` (cargo)
+  - Error:
+    ```text
+    thread 'commands::versions::tests::v0_35_every_note_content_writer_records_a_version' (4921573) panicked at src/commands/versions.rs:2620:9:
+    content writers that record no Note version (ADR-0055): [
+        "readings.rs: fn v0_45_a_box_is_named_from_its_notes_own_words() {",
+    ]
+    all: [
+        "romanize.rs: pub fn rederive_one(conn: &Connection, id: &str, script: HindiScript) -> Result<bool, String> {",
+        "objects.rs: fn insert_object_inner(conn: &Connection, input: &NewObject) -> rusqlite::Result<String> {",
+        "objects.rs: fn patch_object_inner(",
+        "objects.rs: fn set_memo_transcript_inner(conn: &Connection, id: &str, text: &str, now: i64) -> Result<TesseractObject, String> {",
+        "objects.rs: fn upsert_object_inner(conn: &Connection, input: &IncomingObject) -> Result<TesseractObject, String> {",
+        "mod.rs: pub(crate) fn import_obsidian_core(",
+        "readings.rs: fn v0_45_a_box_is_named_from_its_notes_own_words() {",
+        "mod.rs: fn write_desktop_transcript_inner(",
+        "mod.rs: async fn drain_inner(app: &AppHandle) -> Result<usize, String> {",
+        "mod.rs: fn store_caption(",
+    ```
+  - Triage: Fixed. `readings::tests` had become `pub(super)`, and the scan only knows a plain `mod tests`, so it read test code as app code. It is plain again.
 

@@ -180,10 +180,10 @@ export interface CanvasSurfaceProps {
 
 /** v0.40: canvas widths, in px, below which something steps aside. The Inbox toolbar is the
  *  longest: 699px, 725 while it says "Syncing…", 37 less without its "Add" label. The two
- *  status pills need the last one beside the zoom pill. */
+ *  status pills and "n to file" (v0.48) need the last one beside the zoom pill. */
 const TOOLBAR_LABEL_MIN = 752;
 const TOOLBAR_WORDS_MIN = 704;
-const PILL_WORDS_MIN = 610;
+const PILL_WORDS_MIN = 760;
 
 /** How long a double-click or "Fit all" takes to move the view. */
 const GLIDE_MS = 260;

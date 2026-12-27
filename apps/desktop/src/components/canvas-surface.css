@@ -89,7 +89,7 @@
   display: none;
 }
 /* v0.40: a canvas too narrow for the toolbar's words (an open Inspector in a small window)
-   shows icons alone; a narrower one does the same to the status pills. The words leave the
+   shows icons alone, and the status pills do the same. The words leave the
    screen, not the page, so they stay each button's accessible name. */
 .board-narrow .board-toolbar .tb-word,
 .board-pills-narrow .board-pill-label {

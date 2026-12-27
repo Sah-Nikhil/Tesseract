@@ -30,6 +30,7 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - **A mutation fired from a mount effect must use `mutateAsync`** in a try/catch/finally.
   `mutate(vars, { onSuccess })` can lose its callbacks in React StrictMode, which left Search
   stuck on "Searching…" forever.
+- **A step the user can take back is said with `toastUndo`** (`lib/undoToast.ts`, v0.48): one Undo for the toast and Ctrl+Z.
 - **A failed load must show an error** (toast it). An error that looks like "no results" is
   worse than useless.
 - **Copy image** exists only in the image preview (`components/ImageLightbox.tsx`). It calls the

@@ -2260,3 +2260,17 @@ Replaces § v0.46's six groupings and its fixed parts; its projects, checks and 
   than usual (≥ 3.5: strong), at most two a note; and a note that moved, to the note most like it in the box it left (weak below 3).
   Each is a pending `relationship_suggestion` with `"by": "organiser"`; an unanswered one goes when both notes share a box.
 - A sort sets `synced_at` only on notes that move. No route or payload changed; `SYNC_PROTOCOL` stays 1.
+
+### v0.48 — Boxes to choose from (desktop, ADR-0067)
+
+- **Desktop schema:** `0041_left_loose.sql` (`user_version` → 41): `left_loose(object_id PRIMARY KEY → objects ON DELETE CASCADE,
+  text_hash)`, the notes the user wants in no box. A trigger on `objects` deletes a note's row when it is filed; **a migration that
+  rebuilds `objects` must make it again.** A sort holds such a note loose while `text_hash` is that of its words.
+- **`grouping::only_sure`**, after § v0.47's settling: a note that is not in that box already needs a lead of 0.30, and a new group
+  needs three such notes to become a box.
+- **`Reading::choices`:** a box's score is half the mean likeness to its notes, half that to the three most like the note, + 0.15 ·
+  its keywords. At most five, none more than 0.25 behind the best. The boxes inside each are ranked the same way among themselves.
+- **`sync/choices.rs`:** `box_choices` → `{ objectId, boxes: { id, parts }[] }[]`, the clearest note first; empty below four boxes.
+  It makes the small model's missing readings and never loads the generative model. Comparing the notes is kept in memory until a
+  note comes, goes or changes. `leave_loose(objectId, leave)`. Filing is `assign_to_collection`, as for a drag.
+- Tauri commands only: no route or payload changed; `SYNC_PROTOCOL` stays 1.

@@ -14,9 +14,13 @@
 //!   names a project                  the project's box (`projects`)
 //!   anything else                    temporary groups → checks → auditor (`grouping`)
 //!
+//! Only a note that plainly belongs somewhere new is filed there. For any other the user is offered
+//! three boxes to choose from (`choices`, v0.48, ADR-0067).
+//!
 //! A box with enough notes is then looked into for smaller ones inside it (`parts`, v0.47), and
 //! notes of different boxes that have to do with each other get a suggested line (`links`).
 
+pub(crate) mod choices;
 pub mod config;
 mod grouping;
 pub(crate) mod events;
@@ -365,46 +369,48 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
     algorithmic_pass_with(conn, None)
 }
 
+/// The Inbox Objects that Search has read, with their vectors as they came.
+fn load_objs(conn: &Connection, inbox: &str) -> Result<Vec<Obj>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT o.id, o.pinned, o.filed_by_user, o.primary_collection_id, \
+             vec_to_json(e.embedding) \
+             FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
+             WHERE o.deleted_at IS NULL AND o.canvas_id = ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([inbox], |r| {
+            let id: String = r.get(0)?;
+            let pinned: i64 = r.get(1)?;
+            let filed: i64 = r.get(2)?;
+            let coll: Option<String> = r.get(3)?;
+            let json: String = r.get(4)?;
+            Ok((id, pinned != 0, filed != 0, coll, json))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, pinned, filed, coll, json) = row.map_err(|e| e.to_string())?;
+        let mut vec: Vec<f32> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        normalize(&mut vec);
+        out.push(Obj {
+            id,
+            pinned,
+            filed,
+            coll,
+            vec,
+        });
+    }
+    Ok(out)
+}
+
 /// The pass itself. With `readings` the grouping of ADR-0064 decides; without them,
 /// centroids and DBSCAN do. Everything around that choice is the same either way.
 fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings>) -> Result<PassOutcome, String> {
     let inbox = ensure_inbox(conn).map_err(|e| e.to_string())?;
 
-    // Load text-embedded Inbox objects.
-    let mut objs: Vec<Obj> = {
-        let mut stmt = conn
-            .prepare(
-                "SELECT o.id, o.pinned, o.filed_by_user, o.primary_collection_id, \
-                 vec_to_json(e.embedding) \
-                 FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
-                 WHERE o.deleted_at IS NULL AND o.canvas_id = ?1",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([&inbox], |r| {
-                let id: String = r.get(0)?;
-                let pinned: i64 = r.get(1)?;
-                let filed: i64 = r.get(2)?;
-                let coll: Option<String> = r.get(3)?;
-                let json: String = r.get(4)?;
-                Ok((id, pinned != 0, filed != 0, coll, json))
-            })
-            .map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, pinned, filed, coll, json) = row.map_err(|e| e.to_string())?;
-            let mut vec: Vec<f32> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-            normalize(&mut vec);
-            out.push(Obj {
-                id,
-                pinned,
-                filed,
-                coll,
-                vec,
-            });
-        }
-        out
-    };
+    let mut objs = load_objs(conn, &inbox)?;
 
     // Before the centring below: `grouping` centres its own copies.
     let read = readings.and_then(|r| r.read(&objs));
@@ -693,6 +699,7 @@ fn sort_by_readings(
 ) -> Result<Vec<String>, String> {
     let nested = parts::inside(conn).map_err(|e| e.to_string())?;
     let known = projects::load(conn).map_err(|e| e.to_string())?;
+    let alone = choices::left_loose(conn, readings).map_err(|e| e.to_string())?;
     let mut boxes: Vec<String> = Vec::new();
     // Notes are sorted among whole boxes; the parts of a project come after.
     let mut number = |id: &str| {
@@ -709,12 +716,15 @@ fn sort_by_readings(
         let mine = o.membership_is_users();
         let tag = assigned.get(&o.id).cloned().flatten().filter(|_| !mine);
         let project = readings.text_of(&o.id).and_then(|t| projects::named(t, &known)).filter(|_| !mine && tag.is_none());
+        let alone = !mine && tag.is_none() && alone.contains(&o.id);
+        let project = project.filter(|_| !alone);
         home.push(match (&tag, project) {
             (Some(t), _) => Some(number(t)),
             (_, Some(p)) => Some(number(&p.box_id)),
+            _ if alone => None,
             _ => was[home.len()],
         });
-        held.push(mine || tag.is_some() || project.is_some());
+        held.push(mine || tag.is_some() || project.is_some() || alone);
         tagged.push(tag);
     }
 
