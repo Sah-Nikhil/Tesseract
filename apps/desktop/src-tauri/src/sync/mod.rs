@@ -1,4 +1,5 @@
-//! The Sync pass (v0.4). Button-triggered (ADR-0003), embeddings + classical ML
+//! The Sync pass (v0.4). Button-triggered (ADR-0003), or by an event when the user switched
+//! that on (`events`, ADR-0066). Embeddings + classical ML
 //! only (ADR-0008). Put each unpinned Object in the existing Collection it suits, then
 //! look for new groups among the leftovers; pinned Objects never move (ADR-0002).
 //! v0.45 (ADR-0064): `grouping` decides who belongs together, from two readings of each
@@ -13,10 +14,15 @@
 //!   names a project                  the project's box (`projects`)
 //!   anything else                    temporary groups → checks → auditor (`grouping`)
 //!
-//! A project's box with enough notes is then split into parts, a box each inside it.
+//! A box with enough notes is then looked into for smaller ones inside it (`parts`, v0.47), and
+//! notes of different boxes that have to do with each other get a suggested line (`links`).
 
 pub mod config;
 mod grouping;
+pub(crate) mod events;
+mod links;
+pub(crate) mod minds;
+pub(crate) mod parts;
 pub(crate) mod projects;
 mod readings;
 pub mod retag;
@@ -236,33 +242,7 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
     crate::jobs::wait_for_retag_to_yield(app).await;
     let embedded = crate::jobs::drain_embeddings(app).await.unwrap_or(0);
 
-    // v0.45 (ADR-0064): the second reading of each note. `None` = the older method.
-    let readings = readings::prepare(app).await;
-    // v0.46 (ADR-0065): which names are projects, and which part of one a note is about.
-    if let Some(r) = &readings {
-        projects::prepare(app, r).await;
-    }
-
-    // 2..8: the algorithmic pass — pure CPU work under the DB lock (no await).
-    // Scoped so the lock drops before the async generative tail.
-    let PassOutcome {
-        filed,
-        new_clusters,
-        loose,
-        pinned_untouched,
-        new_collection_ids,
-        collections_cleaned,
-        awaiting_embedding,
-    } = {
-        let state = app.state::<AppState>();
-        let guard = state.db.lock().unwrap();
-        let conn = guard.as_ref().ok_or("vault not initialized")?;
-        algorithmic_pass_with(conn, readings.as_ref())?
-    }; // DB lock drops here
-
-    // 9. v0.5 generative tail: name new clusters + suggest tags — Sync-only writes
-    // (D2). Skips gracefully when the generative model isn't installed (§5.5).
-    let (named, tagged, generative_skipped) = generative_tail(app, &new_collection_ids).await;
+    let (pass, named, tagged, generative_skipped) = organise(app, true).await?;
 
     // 10. v0.7 D1: queue an Insights scan — Sync just changed the landscape. Drained
     // by the periodic background loop (or the next Sync's own embeddings drain).
@@ -276,16 +256,66 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
 
     Ok(SyncSummary {
         embedded,
-        filed,
-        new_clusters,
-        loose,
-        pinned_untouched,
-        awaiting_embedding,
+        filed: pass.filed,
+        new_clusters: pass.new_clusters,
+        loose: pass.loose,
+        pinned_untouched: pass.pinned_untouched,
+        awaiting_embedding: pass.awaiting_embedding,
         named,
         tagged,
         generative_skipped,
-        collections_cleaned,
+        collections_cleaned: pass.collections_cleaned,
     })
+}
+
+/// Sorts every note, names what is new and looks inside the boxes that grew: what the Sync button
+/// and an event (`events`) both do. `tags`: also suggest Tags, which only the button does.
+/// The caller holds `sync_running`. Returns the pass, boxes named, notes tagged, and whether the
+/// generative model was missing.
+async fn organise(app: &AppHandle, tags: bool) -> Result<(PassOutcome, usize, usize, bool), String> {
+    let state = app.state::<AppState>();
+    // What happens from here on is the next run's reason.
+    let seen = state.db.lock().unwrap().as_ref().map_or(0, events::newest);
+
+    // v0.45 (ADR-0064): the second reading of each note. `None` = the older method.
+    let readings = readings::prepare(app).await;
+    // v0.46 (ADR-0065): which names are projects.
+    if let Some(r) = &readings {
+        projects::prepare(app, r).await;
+    }
+
+    // 2..8: the algorithmic pass — pure CPU work under the DB lock (no await).
+    // Scoped so the lock drops before the async generative tail.
+    let mut pass = {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        algorithmic_pass_with(conn, readings.as_ref())?
+    }; // DB lock drops here
+
+    // 9. v0.5 generative tail: name new clusters + suggest tags — Sync-only writes
+    // (D2). Skips gracefully when the generative model isn't installed (§5.5).
+    let (named, tagged, generative_skipped) = if tags || !pass.new_collection_ids.is_empty() {
+        generative_tail(app, &pass.new_collection_ids, tags).await
+    } else {
+        (0, 0, false)
+    };
+
+    // v0.47 (ADR-0066): a box that formed or grew just now is looked at for smaller ones inside
+    // it. Each look is remembered, so this happens once per change and ends here.
+    if let Some(r) = &readings {
+        if parts::look(app, r).await {
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            let again = algorithmic_pass_with(conn, readings.as_ref())?;
+            (pass.filed, pass.loose) = (again.filed, again.loose);
+            pass.moved += again.moved;
+        }
+    }
+
+    if let Some(conn) = state.db.lock().unwrap().as_ref() {
+        events::done(conn, seen).map_err(|e| e.to_string())?;
+    }
+    Ok((pass, named, tagged, generative_skipped))
 }
 
 /// The counters Sync's algorithmic pass produces, consumed by `SyncSummary`.
@@ -293,6 +323,8 @@ pub(crate) struct PassOutcome {
     pub filed: usize,
     pub new_clusters: usize,
     pub loose: usize,
+    /// v0.47: notes that are somewhere else now than before.
+    pub moved: usize,
     pub pinned_untouched: usize,
     pub new_collection_ids: Vec<String>,
     pub collections_cleaned: usize,
@@ -569,7 +601,7 @@ fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings
     // `pinned` (only `set_pinned` writes that) and never `filed_by_user`, which by
     // definition records a *user* filing (ADR-0024).
     let mut filed = 0usize;
-    let mut loose = 0usize;
+    let (mut loose, mut moved) = (0usize, 0usize);
     for o in &objs {
         if o.membership_is_users() {
             continue;
@@ -585,6 +617,12 @@ fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings
         // Notes list, Folders' Recent and Search on every Sync run, for a change that
         // is only about where the Object lives. `next_watermark` per row (not one for
         // the batch) keeps the pull's watermarks strictly increasing.
+        // v0.47: only for a note that moves, now that a sort can run after any event: a phone
+        // pulls everything whose `synced_at` rose.
+        if target == o.coll {
+            continue;
+        }
+        moved += 1;
         conn.execute(
             "UPDATE objects SET primary_collection_id = ?1, synced_at = ?2 WHERE id = ?3",
             params![target, crate::commands::objects::next_watermark(conn)?, o.id],
@@ -598,6 +636,7 @@ fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings
         }
     }
 
+    links::drop_needless(conn).map_err(|e| e.to_string())?;
     materialize(conn, &inbox, &objs).map_err(|e| e.to_string())?;
 
     // 8. v0.8 D6: sweep empty sync-created Collections (never a user-created one —
@@ -634,6 +673,7 @@ fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings
         filed,
         new_clusters,
         loose,
+        moved,
         pinned_untouched,
         new_collection_ids,
         collections_cleaned,
@@ -651,7 +691,7 @@ fn sort_by_readings(
     readings: &readings::Readings,
     assigned: &mut HashMap<String, Option<String>>,
 ) -> Result<Vec<String>, String> {
-    let nested = projects::inside(conn).map_err(|e| e.to_string())?;
+    let nested = parts::inside(conn).map_err(|e| e.to_string())?;
     let known = projects::load(conn).map_err(|e| e.to_string())?;
     let mut boxes: Vec<String> = Vec::new();
     // Notes are sorted among whole boxes; the parts of a project come after.
@@ -663,20 +703,32 @@ fn sort_by_readings(
         })
     };
     let (mut home, mut held, mut tagged) = (Vec::new(), Vec::new(), Vec::new());
+    let mut was: Vec<Option<usize>> = Vec::new();
     for o in objs {
+        was.push(o.coll.as_deref().map(&mut number));
         let mine = o.membership_is_users();
         let tag = assigned.get(&o.id).cloned().flatten().filter(|_| !mine);
         let project = readings.text_of(&o.id).and_then(|t| projects::named(t, &known)).filter(|_| !mine && tag.is_none());
         home.push(match (&tag, project) {
             (Some(t), _) => Some(number(t)),
             (_, Some(p)) => Some(number(&p.box_id)),
-            _ => o.coll.as_deref().map(&mut number),
+            _ => was[home.len()],
         });
         held.push(mine || tag.is_some() || project.is_some());
         tagged.push(tag);
     }
 
     let places = read.sort(&home, &held, config::MIN_CLUSTER_SIZE);
+    let now: Vec<Option<usize>> = places
+        .iter()
+        .map(|p| match p {
+            grouping::Place::Box(b) => Some(*b),
+            grouping::Place::New(g) => Some(boxes.len() + g),
+            grouping::Place::Loose => None,
+        })
+        .collect();
+    let ids: Vec<&str> = objs.iter().map(|o| o.id.as_str()).collect();
+    links::suggest(conn, &ids, &read.lines(&was, &now), |i| was[i].map(|b| boxes[b].as_str())).map_err(|e| e.to_string())?;
 
     let mut taken: HashSet<String> = other_collection_names(conn, "")?.iter().map(|n| n.to_lowercase()).collect();
     let mut new: BTreeMap<usize, String> = BTreeMap::new();
@@ -709,7 +761,7 @@ fn sort_by_readings(
         })
         .collect();
     let fixed: Vec<bool> = objs.iter().zip(&tagged).map(|(o, t)| o.membership_is_users() || t.is_some()).collect();
-    projects::split(conn, objs, readings, &mut target, &fixed).map_err(|e| e.to_string())?;
+    parts::split(conn, objs, readings, &mut target, &fixed).map_err(|e| e.to_string())?;
 
     for (o, t) in objs.iter().zip(target).filter(|(o, _)| !o.membership_is_users()) {
         assigned.insert(o.id.clone(), t);
@@ -736,12 +788,15 @@ async fn generative_ready(app: &AppHandle) -> bool {
 /// v0.5 §5.5: cluster naming + tag suggestion, run only as Sync steps (D2).
 /// Returns (named, tagged, skipped). Never blocks clustering — any failure or a
 /// missing model degrades to the v0.4 behavior.
-async fn generative_tail(app: &AppHandle, new_collection_ids: &[String]) -> (usize, usize, bool) {
+async fn generative_tail(app: &AppHandle, new_collection_ids: &[String], tags: bool) -> (usize, usize, bool) {
     if !generative_ready(app).await {
         return (0, 0, true); // generative model not installed — skip, don't block
     }
 
     let named = name_new_clusters(app, new_collection_ids).await.unwrap_or(0);
+    if !tags {
+        return (named, 0, false);
+    }
     // v0.14 D10: Sync's own pass is un-scoped (whole-vault candidates, capped by
     // MAX_TAG_OBJECTS_PER_SYNC). v0.31.23: it skips an Object with a re-tag job waiting
     // (`TagScope::Sync`); the job (`retag::retag_one`) tags that one.
@@ -2072,7 +2127,7 @@ pub(crate) fn normalize_tag(raw: &str) -> String {
 fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> Result<(), String> {
     // Members per collection (post-assignment).
     // v0.46: a part's notes count for the box it is in, which lays its parts out itself.
-    let nested = projects::inside(conn).map_err(|e| e.to_string())?;
+    let nested = parts::inside(conn).map_err(|e| e.to_string())?;
     let mut members: HashMap<String, usize> = HashMap::new();
     for c in objs.iter().filter_map(|o| o.coll.as_ref()) {
         *members.entry(nested.get(c).map_or(c, |(of, _)| of).clone()).or_default() += 1;
@@ -2182,7 +2237,7 @@ fn holds(a: Bounds, b: Bounds) -> bool {
 /// the user has them, and so is a box the user locked or pinned a card in.
 fn make_room(conn: &Connection, inbox: &str, before: &HashMap<String, Bounds>) -> Result<(), String> {
     // v0.46: a box inside another neither pushes nor is pushed; it rides with the one it is in.
-    let nested = projects::inside(conn).map_err(|e| e.to_string())?;
+    let nested = parts::inside(conn).map_err(|e| e.to_string())?;
     let rides = |id: &str, on: &str| nested.get(id).is_some_and(|(of, _)| of == on);
     let (mut now, fixed) = {
         let mut stmt = conn

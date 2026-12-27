@@ -23,6 +23,8 @@ pub struct AppState {
     /// readiness contract and a file-upload request shape — the supervision is
     /// shared, the protocol is not.
     pub transcriber: tokio::sync::Mutex<Option<crate::ai::transcribe::Transcriber>>,
+    /// v0.47 (ADR-0066): the generative model as a reader. Set only while Sync reads new notes.
+    pub reader: tokio::sync::Mutex<Option<crate::models_host::NoteReader>>,
     /// v0.4 D2 / v0.7.5: in-process SigLIP2 vision encoder (no subprocess).
     pub image_embedder: tokio::sync::Mutex<Option<crate::models_host::ImageEmbedder>>,
     pub sync_running: std::sync::atomic::AtomicBool,
@@ -79,6 +81,7 @@ impl AppState {
             generative: tokio::sync::Mutex::new(None),
             captioner: tokio::sync::Mutex::new(None),
             transcriber: tokio::sync::Mutex::new(None),
+            reader: tokio::sync::Mutex::new(None),
             image_embedder: tokio::sync::Mutex::new(None),
             sync_running: std::sync::atomic::AtomicBool::new(false),
             draining: std::sync::atomic::AtomicBool::new(false),
@@ -189,6 +192,10 @@ pub struct VaultConfig {
     /// device can then aim this machine at its own network.
     #[serde(default = "default_allow_private_link_previews")]
     pub allow_private_link_previews: bool,
+    /// v0.47 (ADR-0066): sort the Inbox again by itself when something changed
+    /// (`sync::events`), instead of only when Sync is pressed. Off by default (ADR-0003).
+    #[serde(default)]
+    pub organise_by_itself: bool,
     /// v0.19.4 (ADR-0024): may a Sync pass suggest tags for an Object the user has
     /// filed into a Collection by hand? Defaults **on** — filing something should not
     /// cost you the AI, which is the whole premise of separating `filed_by_user` from
@@ -1218,6 +1225,9 @@ pub struct SettingsPatch {
     /// v0.24.11: the Settings switch for previewing addresses on your own network.
     #[serde(default)]
     pub allow_private_link_previews: Option<bool>,
+    /// v0.47: the Settings switch for sorting without the Sync button.
+    #[serde(default)]
+    pub organise_by_itself: Option<bool>,
     /// v0.19.4: the Settings switch for tag suggestions on hand-filed Objects.
     #[serde(default)]
     pub suggest_tags_for_filed: Option<bool>,
@@ -1332,6 +1342,9 @@ fn apply_settings_patch(
     }
     if let Some(v) = patch.allow_private_link_previews {
         cfg.allow_private_link_previews = v;
+    }
+    if let Some(v) = patch.organise_by_itself {
+        cfg.organise_by_itself = v;
     }
     if let Some(v) = patch.suggest_tags_for_filed {
         cfg.suggest_tags_for_filed = v;
@@ -1681,6 +1694,7 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         theme: default_theme(),
         fetch_link_previews: default_fetch_link_previews(),
         allow_private_link_previews: default_allow_private_link_previews(),
+        organise_by_itself: false,
         suggest_tags_for_filed: default_suggest_tags_for_filed(),
         import_tag_keys: default_import_tag_keys(),
         ai_data_dir: ai_dir,

@@ -6978,3 +6978,24 @@ Branch `Nishant/macDev`; `backup/before-project-boxes` (local) is the state befo
 - [ ] Work `user_test.md` § v0.46.
 
 **Suite (2026-12-27):** cargo 1113, bun 1532, jest 1353; browser specs for the board, ties and main view only (41).
+
+## v0.47 — The organiser sorts when something happens (2026-12-27, desktop)
+
+Nothing about the boxes is fixed in advance any more. Decision: ADR-0066. Schema and arithmetic: `IMPLEMENTATION_PLAN.md` § v0.47.
+Branch `Nishant/macDev`; `backup/before-keyword-bank` (local) is the state before it.
+
+- [x] **Events** (`sync/events.rs`, migration 0040): filing, tagging, pinning or deleting a note, a note being ready, or a box
+      forming starts a sort a minute later. Off until switched on in Settings → General → Organising.
+- [x] **The generative model reads each note once, in the background**, and writes nothing (`sync/minds.rs`, migration 0039).
+- [x] **Groups are voted on by 18 groupings of two kinds**, and a group's own keywords count (`sync/grouping.rs`). On three hidden
+      sets 0.27–0.29 of the boxed notes are in the wrong box; v0.46 had 0.31.
+- [x] **The boxes inside a box come from the notes**, not from a list of nine (`sync/parts.rs`, `grouping::inside`).
+- [x] **Lines** between notes of different boxes, and from a note that moved to the box it left (`sync/links.rs`).
+- [x] **Seen in the real app** on a Mac, on copies: 16 real notes sorted from nothing (14 boxed, all right; Tesseract holds Reel
+      Development and Smart Organization), 112 invented ones, and a box taken apart that was put right 85 s later without a click.
+- [ ] A box inside a box inside a box (Tesseract, Marketing, Reels). One level only.
+- [ ] A bank of heading words that learns by itself.
+- [ ] Work `user_test.md` § v0.47.
+
+**Suite (2026-12-27):** cargo 1123, bun 1532, jest 1353, lint and typecheck clean; the browser specs were not run (no test browser
+on this Mac), so the new Settings row was not looked at.

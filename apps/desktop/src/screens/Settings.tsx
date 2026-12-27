@@ -471,6 +471,23 @@ function GeneralSection() {
         />
       </SettingsGroup>
 
+      {/* v0.47 (ADR-0066): the organiser runs after an event as well as on Sync. */}
+      <SettingsGroup title="Organising">
+        <SettingRow
+          label="Keep the Inbox sorted by itself"
+          hint="Sorts again a minute after something changes, without pressing Sync. Notes you filed or pinned yourself never move."
+          htmlFor="settings-organise-by-itself"
+          control={
+            <Switch
+              id="settings-organise-by-itself"
+              checked={cfg?.organiseByItself ?? false}
+              disabled={!cfg}
+              onCheckedChange={(c) => void patch({ organiseByItself: c })}
+            />
+          }
+        />
+      </SettingsGroup>
+
       {/* v0.19.4 (ADR-0024): the global half of the tag-suggestion switch for
           hand-filed Objects. The per-Collection override lives on the Folder. */}
       <SettingsGroup title="Tags">

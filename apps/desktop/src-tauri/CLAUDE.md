@@ -297,13 +297,19 @@ success while doing nothing. The rules below are the ones that have already caus
   A page that answers 200 with an error or bot-check title fails its preview
   (`link_preview::error_page_title`).
 
-## Which box a note goes in (v0.45–v0.46, ADR-0064, ADR-0065)
+## Which box a note goes in (v0.45–v0.47, ADR-0064–0066)
 
 - **The routes are at the top of `sync/mod.rs`; the first that applies decides.** Nothing is written to the Canvas before
   the temporary groups have been checked. In doubt a note stays loose: any change here is judged by the share of boxed
   notes in the *wrong* box first, and by how many are boxed second.
 - **Never let the generative model say which box a note belongs in.** Tried and worse (ADR-0065). It says which names are
-  projects and which part a note is about, each once (`projects`, `note_parts`).
+  projects, names boxes, and its state after a note is a clue (`minds`).
+- **Nothing about boxes or parts may be a fixed list.** `ideas.txt` only shows the model how exact a name should be.
+- **An event starts a whole sort** (`events::follow`), never a partial one: tried and worse. The events come from triggers
+  (migration 0040); a migration that rebuilds `objects`, `object_tags`, `collections`, `sync_jobs` or `note_minds` must make
+  them again.
+- **Two 8B servers don't fit in 16 GB**: the second fails with "Compute error". Anything that loads one goes through
+  `make_room_for`.
 - **A box can be inside another** (`collections.part_of`, one level). Code that sizes, moves, counts, sweeps or deletes a
   box must take its parts along; call `layout_box`, which lays out the whole.
 - **`generative_stream` rests between calls on a Mac** (`REST`). Don't call the model around it.

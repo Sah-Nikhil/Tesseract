@@ -122,7 +122,8 @@ _Avoid_: pinned box, frozen, locked Collection
 
 **Sync**:
 The process the user starts with a button. It files Objects the user hasn't filed, draws and
-labels the Canvas boxes, and creates new Collections when it finds a group. The only automatic
+labels the Canvas boxes, and creates new Collections when it finds a group. If the user switches
+it on, it also runs by itself after a change (ADR-0066). The only automatic
 process that changes an Object's Primary Collection or Tags. It skips a Pinned Object
 completely and only the Collection of a Filed one.
 _Avoid_: Organize, categorize (as the name of the process)

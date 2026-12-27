@@ -830,6 +830,7 @@ export const SETTINGS: VaultConfig = {
   serverPort: 8787,
   backupRetention: 5,
   theme: "dark",
+  organiseByItself: false,
   fetchLinkPreviews: true,
   // v0.24.11 flipped both of these off by default (ADR-0039 / ADR-0032).
   allowPrivateLinkPreviews: false,

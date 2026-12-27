@@ -69,6 +69,7 @@ default was wrong.
 | 0063 | **The Inbox shows found ties before they are approved.** Clicking a card or a box shows its ties; one that waits is marked and changes nothing until approved. A waiting tie is a pending `relationship_suggestion` Insight, an approved one a Relationship, so there is no second system. A removed pair never comes back; "Remove all" also takes approved AI ties, with Undo, never those made by hand. "Tie" is the screen's word, Relationship the data's |
 | 0064 | **Sync groups notes by several clues.** Meaning read twice by the small model, a map of 152 topics and shared names are added up, and groups join by the average over all their notes. DBSCAN is the fallback. Filed, Pinned and tagged Objects are handled as before; all of it runs on the computer. |
 | 0065 | **Sync checks a group before it makes a box.** Groups are temporary; each note must lean clearly to its own, an auditor adds loose notes that plainly belong, and in doubt a note stays loose. A note that names a Project goes to its box, which is split into Parts (boxes inside it) from six notes up. The generative model only says which names are projects and which part a note is about, once each, and rests between calls on a Mac. |
+| 0066 | **The organiser sorts again when something happens.** Events in the database start the same whole sort as the Sync button; off until switched on. The generative model reads notes and decides nothing; the boxes inside a box are found from the notes, not from a list; notes of different boxes get suggested lines. Amends 0003, builds on 0065 |
 
 ## Reserved — do not reuse or renumber
 
@@ -89,4 +90,4 @@ describes. Its being a gap is why v0.24 took 0036.
   cleartext LAN fallback like `/search` (v0.35). Amended 2026-12-01 (Amendment 8): a title
   alone makes a Note non-empty, and a rename on its own is a version.
 
-**Next free number: 0065.**
+**Next free number: 0067.**

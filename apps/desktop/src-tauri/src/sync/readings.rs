@@ -14,6 +14,8 @@ const SAVE_EVERY: usize = 64;
 struct Note {
     text: String,
     reading: Vec<f32>,
+    /// The generative model's state of mind (`minds`), once it has read the note.
+    mind: Option<Vec<f32>>,
 }
 
 pub(super) struct Readings {
@@ -42,12 +44,23 @@ impl Readings {
         self.text_of(id).map(hash)
     }
 
-    /// The sorting reading of these notes, against each other.
-    pub(super) fn compared(&self, objs: &[&Obj]) -> Vec<Vec<f32>> {
-        let mut vecs: Vec<Vec<f32>> =
-            objs.iter().map(|o| self.notes.get(&o.id).map_or_else(|| o.vec.clone(), |n| n.reading.clone())).collect();
-        super::mean_center(&mut vecs);
-        vecs
+    pub(super) fn reading_of(&self, id: &str) -> Option<&[f32]> {
+        self.notes.get(id).map(|n| n.reading.as_slice())
+    }
+
+    /// The average note.
+    pub(super) fn ordinary(&self) -> Vec<f32> {
+        let mut mean = vec![0.0; super::config::EMBED_DIM];
+        for n in self.notes.values() {
+            mean.iter_mut().zip(&n.reading).for_each(|(m, x)| *m += x / self.notes.len() as f32);
+        }
+        mean
+    }
+
+    /// `parts::idea_inputs`, read once while the app is open.
+    pub(super) async fn ideas(&self, app: &AppHandle) -> Option<Vec<Vec<f32>>> {
+        static READ: tokio::sync::OnceCell<Vec<Vec<f32>>> = tokio::sync::OnceCell::const_new();
+        read_once(app, &READ, super::parts::idea_inputs()).await
     }
 
     /// Every note read together, in the order of `objs` (whose vectors are not centred yet).
@@ -63,11 +76,12 @@ impl Readings {
         let doc: Vec<Vec<f32>> = objs.iter().map(|o| o.vec.clone()).collect();
         let second: Vec<Vec<f32>> =
             objs.iter().map(|o| self.notes.get(&o.id).map_or_else(|| o.vec.clone(), |n| n.reading.clone())).collect();
-        Some(grouping::read(&texts, &doc, &second, &self.topics))
+        let minds: Vec<Option<&[f32]>> = objs.iter().map(|o| self.notes.get(&o.id)?.mind.as_deref()).collect();
+        Some(grouping::read(&texts, &doc, &second, &minds, &self.topics))
     }
 }
 
-fn hash(text: &str) -> String {
+pub(super) fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
@@ -117,7 +131,7 @@ fn gather(conn: &Connection) -> Result<(HashMap<String, Note>, Waiting), String>
         let text = text.trim().to_string();
         match stored(conn, &id, &hash(&text)).map_err(|e| e.to_string())? {
             Some(reading) => {
-                known.insert(id, Note { text, reading });
+                known.insert(id, Note { text, reading, mind: None });
             }
             None => waiting.push((id, text)),
         }
@@ -143,9 +157,16 @@ pub(super) async fn prepare(app: &AppHandle) -> Option<Readings> {
             let Ok(mut reading) = answer else { continue };
             normalize(&mut reading);
             let _ = store(conn, id, &hash(text), &reading);
-            notes.insert(id.clone(), Note { text: text.clone(), reading });
+            notes.insert(id.clone(), Note { text: text.clone(), reading, mind: None });
         }
     }
+    super::minds::read_for_sync(app).await;
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref()?;
+    for (id, note) in &mut notes {
+        note.mind = super::minds::stored(conn, id, &hash(&note.text)).ok().flatten();
+    }
+    drop(guard);
     Some(Readings { notes, topics })
 }
 
@@ -162,8 +183,12 @@ async fn ask(app: &AppHandle, texts: &[String]) -> Option<Vec<Result<Vec<f32>, S
 /// The topic map is the same for every Vault, so it is read once while the app is open.
 async fn topic_readings(app: &AppHandle) -> Option<Vec<Vec<f32>>> {
     static READ: tokio::sync::OnceCell<Vec<Vec<f32>>> = tokio::sync::OnceCell::const_new();
-    READ.get_or_try_init(|| async {
-        let answers = ask(app, &grouping::topic_inputs()).await.ok_or(())?;
+    read_once(app, &READ, grouping::topic_inputs()).await
+}
+
+async fn read_once(app: &AppHandle, kept: &'static tokio::sync::OnceCell<Vec<Vec<f32>>>, texts: Vec<String>) -> Option<Vec<Vec<f32>>> {
+    kept.get_or_try_init(|| async {
+        let answers = ask(app, &texts).await.ok_or(())?;
         let mut vecs: Vec<Vec<f32>> = answers.into_iter().collect::<Result<_, _>>().map_err(|_| ())?;
         vecs.iter_mut().for_each(|v| normalize(v));
         Ok::<_, ()>(vecs)
@@ -196,7 +221,7 @@ mod tests {
                 let mut vec = embedding_vec(&[(k, 1.0), (300 + ids.len(), 0.5)]);
                 normalize(&mut vec);
                 seed_embedding(&v.conn, &id, &vec);
-                notes.insert(id.clone(), Note { text: "a note".into(), reading: vec });
+                notes.insert(id.clone(), Note { text: "a note".into(), reading: vec, mind: None });
                 ids.push(id);
             }
         }
@@ -231,9 +256,16 @@ mod tests {
         let (v, _, r) = vault(&[0, 40, 90], 4);
         algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
         let before = boxes(&v.conn);
+        // v0.47: nor does it date a single note for the phone, or give a reason to sort again.
+        v.conn.execute_batch("UPDATE objects SET synced_at = 7; DELETE FROM organiser_events").unwrap();
         let out = algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
-        assert_eq!((out.new_clusters, out.collections_cleaned), (0, 0));
+        assert_eq!((out.new_clusters, out.collections_cleaned, out.moved), (0, 0, 0));
         assert_eq!(boxes(&v.conn), before);
+        let (dated, events): (i64, i64) = v
+            .conn
+            .query_row("SELECT (SELECT COUNT(*) FROM objects WHERE synced_at <> 7), (SELECT COUNT(*) FROM organiser_events)", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((dated, events), (0, 0));
     }
 
     #[test]
@@ -274,7 +306,7 @@ mod tests {
             let mut vec = embedding_vec(&[(0, 1.0), (300 + ids.len() + n, 0.5)]);
             normalize(&mut vec);
             seed_embedding(&v.conn, &id, &vec);
-            r.notes.insert(id, Note { text: "a note".into(), reading: vec });
+            r.notes.insert(id, Note { text: "a note".into(), reading: vec, mind: None });
         }
         algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
         let mut s = v.conn.prepare("SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections").unwrap();
@@ -338,8 +370,8 @@ mod tests {
         (v, ids, r)
     }
 
-    /// Six notes that name one project, whose vectors lie near three different topics, and three
-    /// more of the first topic that don't. The project is known; every note has its part.
+    /// Up to six notes that name one project, whose vectors lie near three different topics, and as
+    /// many that don't. The project is known, and a look has given each of its notes a part.
     fn project_vault(named: usize) -> (TestVault, Vec<String>, Readings) {
         let (v, ids, mut r) = vault(&[0, 40, 90], 4);
         v.conn.execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('p', 'Tesseract', 'sync', 0)", []).unwrap();
@@ -353,7 +385,7 @@ mod tests {
 
     fn answer(conn: &Connection, r: &Readings, id: &str, part: &str) {
         conn.execute(
-            "INSERT OR REPLACE INTO note_parts (object_id, text_hash, first, second) VALUES (?1, ?2, ?3, 'Other')",
+            "INSERT OR REPLACE INTO note_parts (object_id, box_id, text_hash, part) VALUES (?1, 'p', ?2, ?3)",
             params![id, r.hash_of(id).unwrap(), part],
         )
         .unwrap();
@@ -372,7 +404,7 @@ mod tests {
         assert_eq!([of(0), of(1), of(4)], [Some("Tesseract · Development"); 3]);
         assert_eq!([of(5), of(8), of(9)], [Some("Tesseract · Marketing"); 3]);
         let whole = at(&v.conn, "p");
-        let parts: Vec<String> = super::super::projects::inside(&v.conn).unwrap().into_keys().collect();
+        let parts: Vec<String> = super::super::parts::inside(&v.conn).unwrap().into_keys().collect();
         assert_eq!(parts.len(), 2);
         for p in &parts {
             assert!(inside_box(at(&v.conn, p), whole), "{:?} in {whole:?}", at(&v.conn, p));
@@ -394,11 +426,50 @@ mod tests {
     }
 
     #[test]
-    fn v0_46_a_small_project_has_no_parts() {
-        let (v, ids, r) = project_vault(5);
+    fn v0_47_a_box_is_looked_at_when_it_has_grown_and_only_once() {
+        let (v, ids, r) = vault(&[0], 10);
+        v.conn.execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('b', 'Box', 'sync', 0)", []).unwrap();
+        let put = |n: std::ops::Range<usize>| {
+            for id in &ids[n] {
+                v.conn.execute("UPDATE objects SET primary_collection_id = 'b' WHERE id = ?1", [id]).unwrap();
+            }
+        };
+        let due = || super::super::parts::due(&v.conn, &r).unwrap().len();
+        put(0..5);
+        assert_eq!(due(), 0, "too small");
+        put(5..7);
+        assert_eq!(due(), 1);
+        let seen = ids[..7].to_vec();
+        super::super::parts::keep(&v.conn, "b", &seen, &vec![None; 7], &r).unwrap();
+        assert_eq!(due(), 0, "nothing new");
+        put(7..9);
+        assert_eq!(due(), 0, "two more are not a different box");
+        put(9..10);
+        assert_eq!(due(), 1);
+        v.conn.execute("UPDATE collections SET created_by = 'user'", []).unwrap();
+        assert_eq!(due(), 0, "the user's own box is theirs to divide");
+    }
+
+    #[test]
+    fn v0_47_a_part_seen_again_keeps_its_box_and_a_name_from_the_old_list_is_replaced() {
+        let (v, ids, r) = project_vault(6);
         algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
-        assert_eq!(boxes(&v.conn)[&ids[0]].as_deref(), Some("Tesseract"));
-        assert!(super::super::projects::inside(&v.conn).unwrap().is_empty());
+        let mine: Vec<String> = [0, 1, 4, 5, 8, 9].map(|n: usize| ids[n].clone()).to_vec();
+        let of = |n: usize| -> (String, String) {
+            v.conn
+                .query_row("SELECT c.id, c.name FROM objects o JOIN collections c ON c.id = o.primary_collection_id WHERE o.id = ?1", [&ids[n]], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap()
+        };
+        let (dev, marketing) = (of(0), of(5));
+        // What the migration does to a box named from the fixed list.
+        v.conn.execute("UPDATE collections SET part = NULL WHERE id = ?1", [&marketing.0]).unwrap();
+        let look = ["Engine", "Engine", "Engine", "Reels", "Reels", "Reels"].map(|p| Some(p.to_string()));
+        super::super::parts::keep(&v.conn, "p", &mine, &look, &r).unwrap();
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert_eq!(of(0), dev, "the same notes: the same box, by the name it had");
+        assert_eq!(of(5), (marketing.0, "Tesseract · Reels".to_string()));
     }
 
     #[test]
@@ -419,12 +490,17 @@ mod tests {
     fn v0_46_a_project_box_stays_while_only_its_parts_hold_notes_and_goes_with_them() {
         let (v, ids, r) = project_vault(6);
         algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        // Two more notes joined them, which no look has seen yet.
+        for id in ids.iter().filter(|id| boxes(&v.conn)[*id].as_deref() == Some("Tesseract")) {
+            answer(&v.conn, &r, id, "Marketing");
+        }
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
         let direct: i64 = v.conn.query_row("SELECT COUNT(*) FROM objects WHERE primary_collection_id = 'p'", [], |r| r.get(0)).unwrap();
         assert_eq!(direct, 0, "every note is in a part, and the box is still there");
         at(&v.conn, "p");
-        for n in [0, 1, 4, 5, 8, 9] {
-            v.conn.execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&ids[n]]).unwrap();
-        }
+        v.conn
+            .execute("UPDATE objects SET deleted_at = 1 WHERE primary_collection_id IN (SELECT id FROM collections WHERE part_of = 'p')", [])
+            .unwrap();
         algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
         let left: i64 = v.conn.query_row("SELECT (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM collections WHERE id = 'p' OR part IS NOT NULL)", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0, "swept with its parts, and the project may come back");

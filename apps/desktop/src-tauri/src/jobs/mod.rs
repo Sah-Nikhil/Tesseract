@@ -1716,6 +1716,12 @@ pub(crate) async fn make_room_for(app: &AppHandle, keep: &str) {
             t.shutdown().await;
         }
     }
+    // The same weights as the generative slot, loaded another way: never both.
+    if keep != "reading" {
+        if let Some(r) = state.reader.lock().await.as_ref() {
+            r.shutdown().await;
+        }
+    }
 }
 
 fn claim(conn: &Connection, job_type: &str, limit: usize) -> Result<Vec<(String, String)>, String> {

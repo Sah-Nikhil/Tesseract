@@ -75,8 +75,8 @@ of truth.
 - **macOS port, 2026-12-25** (no phase number; branch `Nishant/macDev`, v0.40 merged in, not merged to
   `main`): runs on an Apple Silicon Mac, installed from its own `.dmg`. All five AI models work there;
   a real log-out, a real phone and USB backup are still to check (`user_test.md` § "macOS port"; plan `docs/plans/macos-port.md`).
-- **On that branch since, 2026-12-27:** v0.41–**v0.46** (`ROADMAP.md`); v0.45–v0.46 are the smart organiser
-  (ADR-0064, ADR-0065), device rows open.
+- **On that branch since, 2026-12-27:** v0.41–**v0.47** (`ROADMAP.md`); v0.45–v0.47 are the smart organiser
+  (ADR-0064–0066), device rows open.
 - **Snapshot, 2026-12-24:** newest phase **v0.40** (Hindi memos by SraVaani 1.5, the languages choose
   the speech models and one AI level sets the tidying on both apps, ADR-0062; local branch
   `desktop-hindi-speech-engine`, not merged; device rows open). Before it v0.37–v0.39 (`ROADMAP.md`), and **v0.36.1** (WhatsApp voice notes upload and are
@@ -154,9 +154,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 62 written (0001–0065); one-line summaries and amendments in
+- ADRs: 63 written (0001–0066); one-line summaries and amendments in
   `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
-  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0066.**
+  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0067.**
 
 ## Rules for working here
 

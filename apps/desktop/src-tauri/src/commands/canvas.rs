@@ -733,7 +733,7 @@ pub fn rename_collection(state: State<AppState>, id: String, name: String) -> Re
 
 /// v0.46: the parts of a project carry its name in front of their own, so they follow it.
 pub(crate) fn rename_collection_core(conn: &Connection, id: &str, name: &str) -> Result<(), String> {
-    let sep = crate::sync::projects::PART_SEPARATOR;
+    let sep = crate::sync::parts::PART_SEPARATOR;
     conn.execute(
         "UPDATE collections SET name = ?1 || substr(name, (SELECT length(p.name) FROM collections p WHERE p.id = ?2) + 1) \
          WHERE part_of = ?2 AND substr(name, 1, (SELECT length(p.name) + ?4 FROM collections p WHERE p.id = ?2)) \

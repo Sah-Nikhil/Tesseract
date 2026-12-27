@@ -851,6 +851,8 @@ export interface VaultConfig {
   // read `undefined`.
   backupRetention: number;
   theme: "dark" | "light" | "system";
+  // v0.47 (ADR-0066): sort the Inbox again when something changed, not only on Sync. Default false.
+  organiseByItself: boolean;
   // v0.17.2 (ADR-0022): fetch a pasted bookmark's title + thumbnail automatically.
   // Default true. Off leaves queued jobs pending rather than cancelling them, so
   // switching it back on previews everything pasted meanwhile.
@@ -949,6 +951,7 @@ export interface SettingsPatch {
   backupRetention?: number;
   theme?: "dark" | "light" | "system";
   fetchLinkPreviews?: boolean; // v0.17.2, ADR-0022
+  organiseByItself?: boolean; // v0.47, ADR-0066
   allowPrivateLinkPreviews?: boolean; // v0.24.11, ADR-0039
   suggestTagsForFiled?: boolean; // v0.19.4, ADR-0024
   importTagKeys?: string[];

@@ -1087,6 +1087,7 @@ interface VaultConfig {
   allowLanFallback: boolean;     // v0.21 D14, **default flipped to FALSE in v0.24.11**. On = bind 0.0.0.0 + advertise over mDNS, as since v0.10. Off = bind the detected Tailscale address alone and skip mDNS, so the port is not present on the LAN at all (stronger than "present and refusing"). WHILE ON, THAT PATH IS UNENCRYPTED — a LAN observer reads the sync and lifts a bearer token that never expires. Off with no Tailscale address is a refusal to start, not a silent fallback (D15). The default flip costs no upgrade: `write_config` serialises every field, so an existing config carries an explicit value and `#[serde(default)]` fires only for a missing one
   backupRetention: number;       // default 3, min 1 — snapshot count kept per D9
   theme: "dark" | "light" | "system"; // default "system" — UI overhaul (post-v0.12); localStorage mirrors it for flash-free boot
+  organiseByItself: boolean;    // v0.47 (ADR-0066): sort the Inbox again a minute after an event (`organiser_events`), not only on Sync. Default false
   fetchLinkPreviews: boolean;   // v0.17.2 (ADR-0022): fetch a pasted Bookmark's og:title/og:image once and cache them locally. Default true. Gates the `fetch_link_preview` DRAIN, not the enqueue — jobs queued while off run when it's switched on
   allowPrivateLinkPreviews: boolean; // v0.24.11 (ADR-0039): may a preview be fetched from an address on this machine or this network — loopback, RFC1918, unique-local, link-local (incl. 169.254.169.254), or the CGNAT range Tailscale uses? Default FALSE. Relaxes the ADDRESS check only; the http(s) scheme allowlist is not a setting. Public URLs are unaffected either way, so this governs self-hosted bookmarks alone — and it is off because a bookmark's URL can be written by a paired phone, which makes an unguarded fetch a request the desktop makes on the phone's behalf into a network the phone cannot reach
   suggestTagsForFiled: boolean; // v0.19.4 (ADR-0024): may Sync propose tags for Objects the user filed into a Collection by hand? Default true — filing shouldn't cost you the AI, which is the premise of splitting `filed_by_user` off `pinned`. ANDed with the per-Collection `collections.suggest_tags`. Narrower than it reads: `TAG_SPARSE_THRESHOLD = 2` already excludes any Object with 2+ tags, and an explicit Pin silences suggestions on its own
@@ -2230,3 +2231,32 @@ Replaces how § v0.45 joins notes; its clues, readings and names stay.
 - **`ai/chat.rs`:** on macOS `GENERATIVE_PARALLEL` is 1 and `generative_stream` rests twice a call's length (10 s at most)
   before the next one. Windows: 2 and no rest, as before.
 
+### v0.47 — Sorting on events, and boxes found inside boxes (desktop, ADR-0066)
+
+Replaces § v0.46's six groupings and its fixed parts; its projects, checks and auditor stay.
+
+- **Desktop schema:** `0039_note_minds.sql` (`user_version` → 39):
+  - `note_minds(object_id PRIMARY KEY → objects ON DELETE CASCADE, text_hash, scale, state)`: the generative model's state after a
+    note, 4096 little-endian i16, each a share of `scale`. Empty: the model refused the text. A cache.
+  - `note_parts` is made again as `(object_id PRIMARY KEY, box_id → collections ON DELETE CASCADE, text_hash, part)`: what the
+    last look at that box said. `collections.part` becomes NULL on every part from the old list, so the next look may rename it.
+- **Desktop schema:** `0040_organiser_events.sql` (`user_version` → 40): `organiser_events(seq, kind, what, at)`, written by
+  triggers on `note_minds`, `sync_jobs`, `objects`, `object_tags` and `collections`; one row per kind and thing, the newest kept.
+  **A migration that rebuilds one of those tables must make its triggers again.**
+- **`sync/events.rs`:** the background loop calls `follow` every 20 s. With `organiseByItself` on, it sorts when the last event is
+  60 s old or the first 10 minutes old, holding `sync_running`. `organise` is the shared body of Sync and an event; it deletes the
+  events up to the one that was newest when it began. The screen hears `tray-sync-finished`, only when a note moved.
+- **`sync/minds.rs`:** `NoteReader` is llama-server with `--embedding --pooling last`. Notes unchanged for 60 s are read in the
+  background, up to 60 s a turn; Sync reads what is missing for up to 45 s.
+- **`sync/grouping.rs`:** likeness as in § v0.45 without its joining, plus `2 · (1/(n−1) − 1/30)` for few notes, mixed half and
+  half with the likeness of the states (mean removed, 32 strongest directions turned down). *Draft*: 9 runs of Louvain on a web of
+  nearest notes (40% of the vote) and 9 of constant-Potts at three bars (60%); groups of ≥ 0.6 agreement. A group takes over a box
+  when half of it is there or the user's own notes are. *Check and auditor*: likeness to the group + 0.15 · its keywords ≥ 0.35,
+  lead ≥ 0.10 (0.15 from 100 notes); 0.25 and 0.03 for the box a note is in.
+- **`grouping::inside`** divides a box of ≥ 6 notes when 3 are new: shared words, the small model's readings and the generative
+  model's two states (`reader_inputs_inside`) on one scale, average linkage down to 0.9 spreads, a pair needs 1.3, and the parts
+  must hold 30% of the box. Three boxes per sort.
+- **`Reading::lines` and `sync/links.rs`:** notes of different boxes that share a word few notes use and are ≥ 3 spreads more alike
+  than usual (≥ 3.5: strong), at most two a note; and a note that moved, to the note most like it in the box it left (weak below 3).
+  Each is a pending `relationship_suggestion` with `"by": "organiser"`; an unanswered one goes when both notes share a box.
+- A sort sets `synced_at` only on notes that move. No route or payload changed; `SYNC_PROTOCOL` stays 1.

@@ -213,6 +213,9 @@ pub fn run() {
                         }
                     }
                     let _ = jobs::drain_embeddings(&bg).await;
+                    // v0.47 (ADR-0066): new notes are read here, so Sync finds them ready.
+                    sync::minds::read_in_background(&bg).await;
+                    sync::events::follow(&bg).await;
                     // v0.31.23: a drain hands back after `RETAG_PHASE_BUDGET_MS` of
                     // re-tagging; while a run has jobs left, come back for them soon.
                     {
@@ -497,6 +500,9 @@ async fn stop_model_servers(app: &tauri::AppHandle) {
             if let Some(t) = state.transcriber.lock().await.take() {
                 t.shutdown().await;
             }
+            if let Some(r) = state.reader.lock().await.take() {
+                r.shutdown().await;
+            }
         })
         .await;
     }
@@ -514,7 +520,7 @@ mod tests {
         assert!(run.contains("tauri::RunEvent::Exit"), "run() must handle RunEvent::Exit");
         assert!(run.contains("shutdown_model_servers(app)"), "and stop the model servers there");
         let body = src.split("fn shutdown_model_servers").nth(1).unwrap();
-        for slot in ["embedder", "generative", "captioner", "transcriber"] {
+        for slot in ["embedder", "generative", "captioner", "transcriber", "reader"] {
             assert!(body.contains(&format!("state.{slot}")), "{slot} must be shut down on exit");
         }
     }

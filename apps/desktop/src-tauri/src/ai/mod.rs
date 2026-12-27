@@ -59,6 +59,14 @@ pub fn make_generative(app: &AppHandle) -> Option<LlamaChat> {
     ))
 }
 
+/// v0.47 (ADR-0066): the generative model as a reader, if it is installed.
+pub fn make_reader(app: &AppHandle) -> Option<crate::models_host::NoteReader> {
+    let bin = llama_server_path(app)?;
+    let dir = slot_dir(app, Slot::Generative).ok()?;
+    let spec = installed_model(app, Slot::Generative)?;
+    Some(crate::models_host::NoteReader::new(bin, &dir.join(spec.files[0].filename)))
+}
+
 /// v0.28 (ADR-0044): build the audio-slot host, if both halves are installed.
 ///
 /// Returns `None` when either the `whisper-server` binary or the weights are

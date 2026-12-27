@@ -5409,3 +5409,23 @@ boxes, no box over another, no invented project). The second Sync changed nothin
 - [ ] Delete the project's box in Folders and press Sync. The box does not come back.
 - [ ] Put every note of a box Sync made in the Trash and press Sync. It works, and the box is gone.
 - [ ] On a Mac, write ten notes and leave the app open. It gets warm at most, not hot.
+
+## v0.47 — The organiser sorts when something happens (2026-12-27)
+
+Use the test app. **Not checked: Windows, the phone, and the look of a line made by a move (no note moved between boxes in the runs).**
+
+Seen once on a Mac by Claude, 2026-12-27, in the real app with the real models, on a copy of 16 real notes and on 112 invented ones:
+the boxes, the parts, that a second Sync changes nothing, and that a box taken apart is put right without a click.
+
+- [ ] Press Sync. Boxes and the boxes inside them have names that fit your notes; none is from a list.
+- [ ] Press Sync again with nothing new. Nothing moves, and it takes a second or two.
+- [ ] Write a note about nothing else you have. Press Sync. It stays loose.
+- [ ] Settings → General → Organising → switch on "Keep the Inbox sorted by itself". Write a note that fits a box and wait three
+      minutes. It goes in by itself, and a message says so.
+- [ ] Drag a card into another box and wait. It stays, and notes like it may follow.
+- [ ] Drag a card out of its box, then pin it. It stays out.
+- [ ] Switch it off, change something and wait three minutes. Nothing moves until you press Sync.
+- [ ] Zoom out in the Inbox. A line the organiser found says why in its reason. Say yes to one and no to another; the second never
+      comes back.
+- [ ] Open the app on a Vault from v0.46. The parts called Development or Marketing get new names at the next Sync.
+- [ ] On a Mac, write ten notes and leave the app open. It gets warm at most, not hot.

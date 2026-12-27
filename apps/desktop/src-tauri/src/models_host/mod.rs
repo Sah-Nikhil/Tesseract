@@ -284,6 +284,112 @@ impl TextEmbedder {
     }
 }
 
+/// How long the model rests after reading a note, as a multiple of the time the note took. A Mac
+/// without a fan warms up otherwise.
+const READ_REST: f32 = if cfg!(target_os = "macos") { 0.6 } else { 0.0 };
+/// One token more than a note's cut (`READ_CHARS`) can need.
+const READ_CTX: usize = 2048;
+const READ_CHARS: usize = 900;
+
+/// The generative model as a **reader** (v0.47, ADR-0066). It is given a note and the start of the
+/// answer to "which folder would you keep it in?", and stopped there: its state at that point is
+/// what it made of the note. Nothing is written, so a note takes a fraction of a second.
+///
+/// The same weights as `ai::chat::LlamaChat` under another switch, so only one of the two may be
+/// running: the caller makes room first, and drops this when the reading is done.
+pub struct NoteReader {
+    server: LlamaServer,
+    client: reqwest::Client,
+}
+
+/// Qwen3's chat layout, with its thinking already closed and its answer begun.
+fn reader_chat(asked: &str, answer: &str) -> String {
+    format!(
+        "<|im_start|>system\nYou file one person's notes.<|im_end|>\n<|im_start|>user\n{asked}<|im_end|>\n<|im_start|>assistant\n\
+         <think>\n\n</think>\n\n{answer}: "
+    )
+}
+
+fn one_line(note: &str) -> String {
+    truncate_chars(&note.split_whitespace().collect::<Vec<_>>().join(" "), READ_CHARS).to_string()
+}
+
+/// What the reader is shown to say which box a note is for.
+pub(crate) fn reader_input(note: &str) -> String {
+    let asked = format!("A note:\n\"\"\"{}\"\"\"\nName the folder this person would keep it in: 1 to 3 words, exact.", one_line(note));
+    reader_chat(&asked, "Folder")
+}
+
+/// The same for the smaller boxes inside `folder`: told only its name, and shown what else is in it.
+pub(crate) fn reader_inputs_inside(folder: &str, others: &[String], note: &str) -> [String; 2] {
+    let note = one_line(note);
+    let list: Vec<String> = others.iter().map(|o| format!("- {o}")).collect();
+    [
+        format!(
+            "A note from the folder \"{folder}\":\n\"\"\"{note}\"\"\"\nName the smaller folder inside \"{folder}\" this person would \
+             keep it in: 1 to 3 words, exact."
+        ),
+        format!(
+            "The folder \"{folder}\" holds these notes:\n{}\n\nOne of them:\n\"\"\"{note}\"\"\"\nThe folder is getting full. Name the \
+             smaller folder inside \"{folder}\" for this note: 1 to 3 words, exact.",
+            list.join("\n")
+        ),
+    ]
+    .map(|asked| reader_chat(&asked, "Smaller folder"))
+}
+
+impl NoteReader {
+    pub fn new(server_bin: PathBuf, model_path: &Path) -> Self {
+        let ctx = READ_CTX.to_string();
+        let args = [
+            "-m",
+            &model_path.to_string_lossy(),
+            "--embedding",
+            // The state after the last token, not an average over the note.
+            "--pooling",
+            "last",
+            "-c",
+            &ctx,
+            "-b",
+            &ctx,
+            "-ub",
+            &ctx,
+            "-np",
+            "1",
+            "-ngl",
+            "99",
+        ];
+        Self {
+            server: LlamaServer::new(
+                server_bin,
+                args.map(str::to_string).to_vec(),
+                crate::ai::GENERATIVE_PORT,
+                "reading",
+                Duration::from_mins(2),
+            ),
+            client: reqwest::Client::builder().timeout(Duration::from_mins(2)).build().expect("reqwest client"),
+        }
+    }
+
+    /// The state after one input. The inner `Err` is one the server refuses for good.
+    pub async fn read(&self, input: String) -> Result<Result<Vec<f32>, String>, String> {
+        let base = self.server.endpoint().await?;
+        self.server.touch().await;
+        let begun = Instant::now();
+        let answer = match post_embeddings(&self.client, &format!("{base}/v1/embeddings"), vec![input]).await {
+            Ok(mut vs) => vs.pop().map(Ok).ok_or_else(|| "reading response was short".to_string())?,
+            Err(EmbedFailure::TooLarge(e)) => Err(e),
+            Err(EmbedFailure::Other(e)) => return Err(e),
+        };
+        tokio::time::sleep(begun.elapsed().mul_f32(READ_REST)).await;
+        Ok(answer)
+    }
+
+    pub async fn shutdown(&self) {
+        self.server.shutdown().await;
+    }
+}
+
 /// What llama-server says when one input needs more tokens than its physical batch
 /// (`EMBED_UBATCH`): "input (2646 tokens) is too large to process. increase the physical
 /// batch size (current batch size: 2048)".
