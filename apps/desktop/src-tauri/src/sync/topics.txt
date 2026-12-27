@@ -1,0 +1,152 @@
+Health|Sleep|sleeping late, staying up, insomnia, waking up tired, bedtime, naps
+Health|Gym|lifting weights, reps and sets, skipping or going to the gym, building muscle
+Health|Running|a run, jogging, distance and pace, marathon training
+Health|Sports|playing a match, football, cricket, badminton, practice with the team
+Health|Eating Well|diet, protein, cutting sugar, eating healthier meals
+Health|Doctor Visits|a doctor's advice, test results, prescriptions, check-ups, vitamins
+Health|Illness and Pain|fever, injury, headache, something hurts, recovering
+Health|Medicines|tablets, doses, taking medicine on time
+Health|Low Energy|exhausted, no energy, burnt out, can't focus
+Health|Mental Health|anxiety, stress, feeling low, therapy
+Health|Meditation|breathing, mindfulness, calming down
+Health|Screen Time|too much scrolling, phone addiction, staying off the phone
+Self|Habits|building a routine, streaks, being consistent, breaking a habit
+Self|Goals|what I want to achieve this year, targets, long-term plans
+Self|Productivity|getting things done, planning the day, deep work, wasting time
+Self|Journal|how today felt, reflecting on myself
+Self|Confidence|self-doubt, believing in myself, fear of failing
+Self|Dreams|a strange dream last night
+Self|Faith|prayer, temple, church, mosque, festivals, spirituality
+Self|Clothes and Style|outfits, shopping for clothes, haircut, skincare
+Family|Parents|mum, dad, calling my parents, visiting home
+Family|Grandparents|grandmother, grandfather, their stories and care
+Family|Siblings|my brother or sister, their school, a promise to them
+Family|Children|my kids, school pick-up, bedtime, parenting
+Family|Family Events|a birthday, a function, a gathering at home
+Family|Elder Care|looking after an ageing parent or grandparent
+Family|Pets|the dog, the cat, the vet
+People|Friends|hanging out with friends, meeting up, missing someone
+People|Relationships|a partner, dating, a breakup, an argument
+People|Weddings|a wedding invitation, wedding shopping, marriage plans
+People|Keeping in Touch|haven't replied, should call someone, drifting apart
+People|Gifts|what to buy someone, a present
+People|Neighbours|the people next door, the housing society
+Money|Spending|spent too much, the monthly budget, account balance
+Money|Bills|electricity, rent, phone bill, due dates
+Money|Saving and Investing|mutual funds, shares, SIP, savings
+Money|Loans and Debts|money I owe or someone owes me, EMI, repaying
+Money|Taxes|filing returns, tax documents, deductions
+Money|Subscriptions|cancelling or paying for monthly services
+Money|Insurance|a policy, a claim, a premium
+Home|Cooking|a recipe, ingredients, trying a dish
+Home|Groceries|a shopping list, vegetables, supermarket
+Home|Repairs|plumber, electrician, something broken in the house
+Home|Moving House|finding a flat, packing, landlord, deposit
+Home|Decorating|furniture, curtains, paint, room layout
+Home|Cleaning|laundry, chores, tidying up
+Home|Gardening|plants, watering, soil, balcony garden
+Home|Vehicles|the car, the bike, service, petrol, licence
+Travel|Trip Plans|where to go, itinerary, when to travel
+Travel|Tickets|train or flight booking, waitlist, boarding
+Travel|Hotels|a place to stay, room rates, hostel
+Travel|Mountains|trekking, altitude, cold-weather gear, hill roads
+Travel|Beaches|the sea, a coastal holiday, swimming
+Travel|Packing|what to carry, luggage
+Travel|Visas|passport, visa application, embassy
+Career|Job Search|applying for jobs, openings, campus placement
+Career|Resume|writing or cutting down a CV, cover letter
+Career|Interviews|interview rounds, mock interview, questions they asked
+Career|Online Tests|a timed hiring test, assessment link, qualifying round
+Career|Job Offers|accepting an offer, salary negotiation, joining date
+Career|Referrals|someone recommending me at a company, networking
+Career|Career Choices|which path to take, switching jobs, advice about work
+Career|Freelancing|a client project, a quote, getting paid for work
+Career|Internships|summer internship, trainee work
+Work|Meetings|discussion points, action items, a call with the team
+Work|Deadlines|due by Friday, submission date, running late
+Work|Managers and Colleagues|my boss, a coworker, office politics
+Work|Clients|a customer's request, a client meeting, follow-up
+Work|Presentations|slides, a talk, a pitch deck
+Work|Hiring|interviewing candidates, building a team
+Work|Emails|a reply to send, a message to draft
+Startup|Startup Ideas|a product idea, a problem worth solving
+Startup|Co-founders|equity split, disagreements with a co-founder, roles
+Startup|User Interviews|what a potential user told me, feedback from people
+Startup|Product Demo|showing the product, a demo that went well or crashed
+Startup|Fundraising|investors, accelerators, pitching, seed money
+Startup|Pricing|how much to charge, plans, one-time or monthly
+Startup|Launch|waitlist, landing page, releasing to the public
+Startup|Finding Users|first users, retention, people who come back daily
+Startup|Product Positioning|one-line description, who the product is for
+Business|Suppliers|minimum order, bulk price, manufacturer, samples
+Business|Packaging|boxes, pouches, labels, damaged in transit
+Business|Shipping|courier rates, delivery, returns
+Business|Orders|new orders, repeat customers, refunds
+Business|Branding|brand name, logo, how the brand feels
+Business|Social Media|reels, followers, posts, engagement
+Business|Advertising|ad spend, customer acquisition cost, campaigns
+Business|Licences and Permits|registration, compliance, government paperwork
+Business|Profit and Costs|margins, unit cost, break-even
+Business|Shops and Retail|a store, stock, footfall
+Business|Online Payments|payment gateway, checkout, UPI
+Study|Exams|exam dates, revision, marks, results
+Study|Assignments|homework, a report to submit, college project
+Study|Lectures|class notes, a professor explaining something
+Study|Revision|reviewing what I got wrong, remembering, flashcards
+Study|College Life|hostel, campus, attendance, mess food
+Study|Languages|learning vocabulary, speaking practice
+Study|Maths|algebra, calculus, proofs, probability
+Study|Science|physics, chemistry, biology, experiments
+Study|History|past events, empires, wars
+Study|Law|a legal case, a contract, court
+Study|Medicine|patients, clinical notes, diagnosis
+Coding|Coding Practice|solving programming problems, algorithm contests
+Coding|Graph Algorithms|shortest path, Dijkstra, breadth-first search
+Coding|Dynamic Programming|memoisation, recursion, overlapping subproblems
+Coding|Arrays and Searching|sliding window, binary search, two pointers, prefix sum
+Coding|Data Structures|linked list, hash map, heap, tree, cache
+Coding|System Design|scaling, load balancer, rate limiter, caching, message queues
+Coding|Software Design|classes, design patterns, clean code
+Coding|Web Development|websites, frontend, React, CSS
+Coding|Mobile Apps|Android, iPhone, React Native apps
+Coding|Databases|SQL, queries, indexing, storage engines
+Coding|Programming Languages|learning Rust, Python, TypeScript syntax
+Coding|Developer Tools|editor, package manager, git, command line
+Coding|Bugs|something crashes, debugging, a fix
+Coding|Servers and Hosting|deployment, cloud, uptime
+Coding|Security|passwords, encryption, a vulnerability
+AI|AI Models|large language models, transformers, neural networks
+AI|AI Tools|assistants, running a model locally, prompts
+AI|Search and Retrieval|embeddings, vector search, finding by meaning
+AI|Speech Recognition|transcription, voice to text
+Events|Hackathons|building overnight with a team, judges, submission, prizes
+Events|Competitions|a contest, ranking, winning or losing
+Events|Conferences|talks, speakers, a meetup
+Events|Parties|a celebration, a reunion, a night out
+Ideas|App Ideas|an app that could help someone, a feature idea
+Ideas|Writing|a story, a blog post, a poem
+Ideas|Design|colours, layout, typography, interface
+Ideas|Art and Drawing|sketching, painting
+Ideas|Photography|camera, lighting, editing pictures
+Ideas|Video Making|shooting, editing, a script
+Knowledge|Books|a book I read, a quote, a lesson from it
+Knowledge|Podcasts|an episode, what the guest said
+Knowledge|Note-taking|organising notes, second brain, linking ideas
+Knowledge|News|a current event, politics, elections
+Knowledge|Animals|facts about wildlife and sea creatures
+Knowledge|Space|telescopes, planets, astronomy
+Knowledge|Architecture|old buildings, bridges, monuments
+Knowledge|Psychology|why people behave the way they do
+Knowledge|Economics|markets, inflation, how trade works
+Fun|Music|a song, a playlist, a concert
+Fun|Films and Shows|a movie, a series to watch
+Fun|Games|chess, video games, board games
+Fun|Food and Restaurants|a place to eat, coffee, street food
+Fun|Funny Moments|a joke, something odd that made my day
+Admin|Documents|identity card, certificates, forms
+Admin|Appointments|a booking, a time slot, a reminder
+Admin|Shopping|something to buy, comparing products, prices
+Admin|Phone and Gadgets|a new phone, a laptop, charger, repair
+Admin|Government Services|an office visit, an application, a certificate
+Community|Volunteering|helping out, donating, an NGO
+Community|Environment|recycling, climate, saving water

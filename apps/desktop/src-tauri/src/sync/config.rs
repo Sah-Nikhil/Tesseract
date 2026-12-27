@@ -407,4 +407,6 @@ pub const TAG_SHORTLIST_DIVISOR: usize = 3;
 pub const TAG_MIN_SIM: f32 = 0.45;
 
 /// Member samples fed to the cluster-naming prompt.
-pub const NAME_SAMPLE_MEMBERS: usize = 8;
+pub const NAME_SAMPLE_MEMBERS: usize = 16;
+/// How much of each of them it reads.
+pub const NAME_SAMPLE_CHARS: usize = 140;

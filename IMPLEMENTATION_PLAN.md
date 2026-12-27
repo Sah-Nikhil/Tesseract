@@ -2188,3 +2188,22 @@ No schema change, migration or HTTP route.
 - **Sync:** `SYNC_PROTOCOL` stays 1. `GET /objects/:id/relationships` sends what it did before (a test
   holds it). `GET /insights` passes the payload through, so the four optional fields are visible there;
   no phone screen calls either route.
+
+### v0.45 — Sync groups by several clues (desktop, ADR-0064)
+
+Replaces steps 1–3 of § v0.4's algorithm; those steps are now the fallback.
+
+- **Desktop schema:** `0037_sort_readings.sql` (`user_version` → 37) adds
+  `sort_readings(object_id PRIMARY KEY → objects ON DELETE CASCADE, text_hash, reading)`: one 768-number reading per Object,
+  little-endian f32, good while `text_hash` (SHA-256 of `embed_input_for`, trimmed) matches. A cache; the phone never sees it.
+- **`sync/readings.rs`** makes the missing readings with EmbeddingGemma under the prompt `task: clustering | query: `, 64 at a
+  time, outside the database lock. The topic map (`sync/topics.txt`, `area|name|hint`) is read once per run of the app.
+- **`sync/grouping.rs`** is the arithmetic: `alike = 0.7 · second reading + 0.3 · Search's vector + 0.15 · shared names +
+  0.6 · topic profile`. Vectors are mean-centred. A note joins the box it is most alike to on average, from 0.30 up, with 0.05
+  in favour of the box it is in; the leftovers are joined by average linkage down to 0.30, at least 3 notes to a box.
+- **New boxes** are named after the topic their notes share most, until the generative model names them, and are placed
+  biggest first in rows that don't overlap. A box that grew pushes the boxes it now covers right or down with their cards
+  (`make_room`), except a locked box or one holding a pinned card. The naming prompt reads the first 140 characters of up to
+  16 notes.
+- No command, route or payload changed; `SYNC_PROTOCOL` stays 1.
+

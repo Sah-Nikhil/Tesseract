@@ -1,0 +1,364 @@
+//! The readings `grouping` works from (ADR-0064): made by the small model when they are missing,
+//! kept in `sort_readings` until the note's words change.
+
+use super::{grouping, normalize, Obj};
+use crate::vault::AppState;
+use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use tauri::{AppHandle, Manager};
+
+/// How many notes are read before their readings are saved, so a stopped Sync keeps its work.
+const SAVE_EVERY: usize = 64;
+
+struct Note {
+    text: String,
+    reading: Vec<f32>,
+}
+
+pub(super) struct Readings {
+    notes: HashMap<String, Note>,
+    topics: Vec<Vec<f32>>,
+}
+
+impl Readings {
+    /// Every note read together, in the order of `objs` (whose vectors are not centred yet).
+    /// `None` when there is nothing to compare or too much to hold in memory.
+    pub(super) fn read(&self, objs: &[Obj]) -> Option<grouping::Reading> {
+        if objs.is_empty() || objs.len() > grouping::MAX_NOTES || self.topics.is_empty() {
+            return None;
+        }
+        // A note the model refused, or that arrived after the readings were made, is judged by
+        // the vector Search has of it. One such note must not send the whole Vault back to the
+        // older method.
+        let texts: Vec<&str> = objs.iter().map(|o| self.notes.get(&o.id).map_or("", |n| n.text.as_str())).collect();
+        let doc: Vec<Vec<f32>> = objs.iter().map(|o| o.vec.clone()).collect();
+        let second: Vec<Vec<f32>> =
+            objs.iter().map(|o| self.notes.get(&o.id).map_or_else(|| o.vec.clone(), |n| n.reading.clone())).collect();
+        Some(grouping::read(&texts, &doc, &second, &self.topics))
+    }
+}
+
+fn hash(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+fn stored(conn: &Connection, id: &str, text_hash: &str) -> rusqlite::Result<Option<Vec<f32>>> {
+    let blob: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT reading FROM sort_readings WHERE object_id = ?1 AND text_hash = ?2",
+            [id, text_hash],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(blob
+        .map(|b| b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect::<Vec<f32>>())
+        .filter(|v| v.len() == super::config::EMBED_DIM))
+}
+
+fn store(conn: &Connection, id: &str, text_hash: &str, reading: &[f32]) -> rusqlite::Result<()> {
+    let blob: Vec<u8> = reading.iter().flat_map(|x| x.to_le_bytes()).collect();
+    // OR IGNORE does not cover a foreign key: a note deleted meanwhile must not fail the rest.
+    conn.execute(
+        "INSERT INTO sort_readings (object_id, text_hash, reading) \
+         SELECT id, ?2, ?3 FROM objects WHERE id = ?1 \
+         ON CONFLICT(object_id) DO UPDATE SET text_hash = excluded.text_hash, reading = excluded.reading",
+        params![id, text_hash, blob],
+    )?;
+    Ok(())
+}
+
+type Waiting = Vec<(String, String)>;
+
+/// The Inbox notes Sync will sort, split into those already read and those still to read.
+fn gather(conn: &Connection) -> Result<(HashMap<String, Note>, Waiting), String> {
+    let inbox = super::ensure_inbox(conn).map_err(|e| e.to_string())?;
+    let ids: Vec<String> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT o.id FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
+                 WHERE o.deleted_at IS NULL AND o.canvas_id = ?1 ORDER BY o.id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([&inbox], |r| r.get(0)).map_err(|e| e.to_string())?;
+        rows.collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())?
+    };
+    let (mut known, mut waiting) = (HashMap::new(), Vec::new());
+    for id in ids {
+        let Some(text) = crate::jobs::embed_input_for(conn, &id).map_err(|e| e.to_string())? else { continue };
+        let text = text.trim().to_string();
+        match stored(conn, &id, &hash(&text)).map_err(|e| e.to_string())? {
+            Some(reading) => {
+                known.insert(id, Note { text, reading });
+            }
+            None => waiting.push((id, text)),
+        }
+    }
+    Ok((known, waiting))
+}
+
+/// Makes whatever readings are missing. `None` sends Sync to the older method: the small model
+/// isn't installed or won't answer, or the Vault is past `grouping::MAX_NOTES`.
+pub(super) async fn prepare(app: &AppHandle) -> Option<Readings> {
+    let state = app.state::<AppState>();
+    let (mut notes, waiting) = gather(state.db.lock().unwrap().as_ref()?).ok()?;
+    if notes.is_empty() && waiting.is_empty() || notes.len() + waiting.len() > grouping::MAX_NOTES {
+        return None;
+    }
+    let topics = topic_readings(app).await?;
+    for batch in waiting.chunks(SAVE_EVERY) {
+        let texts: Vec<String> = batch.iter().map(|(_, t)| t.clone()).collect();
+        let answers = ask(app, &texts).await?;
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref()?;
+        for ((id, text), answer) in batch.iter().zip(answers) {
+            let Ok(mut reading) = answer else { continue };
+            normalize(&mut reading);
+            let _ = store(conn, id, &hash(text), &reading);
+            notes.insert(id.clone(), Note { text: text.clone(), reading });
+        }
+    }
+    Some(Readings { notes, topics })
+}
+
+async fn ask(app: &AppHandle, texts: &[String]) -> Option<Vec<Result<Vec<f32>, String>>> {
+    if !crate::jobs::ensure_embedder(app).await {
+        return None;
+    }
+    let state = app.state::<AppState>();
+    let slot = state.embedder.lock().await;
+    let answers = slot.as_ref()?.embed_each_with_prefix(texts, grouping::READING_PREFIX).await.ok()?;
+    (answers.len() == texts.len()).then_some(answers)
+}
+
+/// The topic map is the same for every Vault, so it is read once while the app is open.
+async fn topic_readings(app: &AppHandle) -> Option<Vec<Vec<f32>>> {
+    static READ: tokio::sync::OnceCell<Vec<Vec<f32>>> = tokio::sync::OnceCell::const_new();
+    READ.get_or_try_init(|| async {
+        let answers = ask(app, &grouping::topic_inputs()).await.ok_or(())?;
+        let mut vecs: Vec<Vec<f32>> = answers.into_iter().collect::<Result<_, _>>().map_err(|_| ())?;
+        vecs.iter_mut().for_each(|v| normalize(v));
+        Ok::<_, ()>(vecs)
+    })
+    .await
+    .ok()
+    .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::algorithmic_pass_with;
+    use super::*;
+    use crate::test_support::{embedding_vec, make_object, seed_embedding, TestVault};
+
+    /// The topic map as its own directions, so a note can be put "near topic k" exactly.
+    fn topics() -> Vec<Vec<f32>> {
+        (0..grouping::topic_inputs().len()).map(|k| embedding_vec(&[(k, 1.0)])).collect()
+    }
+
+    /// `per` notes near each of `about`, each with a direction of its own.
+    fn vault(about: &[usize], per: usize) -> (TestVault, Vec<String>, Readings) {
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        let (mut ids, mut notes) = (Vec::new(), HashMap::new());
+        for &k in about {
+            for _ in 0..per {
+                let id = make_object(&v.conn, "note", "n");
+                v.conn.execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, id]).unwrap();
+                let mut vec = embedding_vec(&[(k, 1.0), (300 + ids.len(), 0.5)]);
+                normalize(&mut vec);
+                seed_embedding(&v.conn, &id, &vec);
+                notes.insert(id.clone(), Note { text: "a note".into(), reading: vec });
+                ids.push(id);
+            }
+        }
+        (v, ids, Readings { notes, topics: topics() })
+    }
+
+    fn boxes(conn: &Connection) -> HashMap<String, Option<String>> {
+        let mut s = conn
+            .prepare("SELECT o.id, c.name FROM objects o LEFT JOIN collections c ON c.id = o.primary_collection_id")
+            .unwrap();
+        let rows = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn v0_45_sync_boxes_each_subject_and_names_it_from_the_topic_map() {
+        let (v, ids, r) = vault(&[0, 40, 90], 4);
+        let out = algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert_eq!((out.new_clusters, out.filed, out.loose), (3, 12, 0));
+        let got = boxes(&v.conn);
+        for (n, k) in [0usize, 40, 90].into_iter().enumerate() {
+            let topic = &grouping::topic_inputs()[k];
+            for id in &ids[n * 4..n * 4 + 4] {
+                let name = got[id].as_deref().unwrap();
+                assert!(topic.starts_with(&format!("{name}: ")), "{name} for {topic}");
+            }
+        }
+    }
+
+    #[test]
+    fn v0_45_a_second_sync_changes_nothing() {
+        let (v, _, r) = vault(&[0, 40, 90], 4);
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        let before = boxes(&v.conn);
+        let out = algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert_eq!((out.new_clusters, out.collections_cleaned), (0, 0));
+        assert_eq!(boxes(&v.conn), before);
+    }
+
+    #[test]
+    fn v0_45_the_users_own_filing_and_pins_are_left_alone() {
+        let (v, ids, r) = vault(&[0, 40], 5);
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('mine', 'Mine', 'user', 0)", [])
+            .unwrap();
+        // One note of the first subject filed by hand somewhere else, one of the second pinned loose.
+        v.conn
+            .execute("UPDATE objects SET primary_collection_id = 'mine', filed_by_user = 1 WHERE id = ?1", [&ids[0]])
+            .unwrap();
+        v.conn.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", [&ids[5]]).unwrap();
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        let got = boxes(&v.conn);
+        assert_eq!(got[&ids[0]].as_deref(), Some("Mine"));
+        assert_eq!(got[&ids[5]], None);
+        assert_eq!(got[&ids[1]].as_deref(), Some("Mine"), "its own subject follows it there");
+        assert!(got[&ids[6]].is_some() && got[&ids[6]] != got[&ids[1]]);
+    }
+
+    #[test]
+    fn v0_45_one_note_without_a_reading_does_not_undo_the_rest() {
+        let (v, ids, mut r) = vault(&[0, 40, 90], 4);
+        r.notes.remove(&ids[2]);
+        let out = algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert_eq!((out.new_clusters, out.loose), (3, 0));
+    }
+
+    #[test]
+    fn v0_45_new_boxes_never_overlap() {
+        let (v, ids, mut r) = vault(&[0, 12, 25, 40, 55, 70, 90], 3);
+        // Make the first box much taller than the others in its row.
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        for n in 0..14 {
+            let id = make_object(&v.conn, "note", "n");
+            v.conn.execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, id]).unwrap();
+            let mut vec = embedding_vec(&[(0, 1.0), (300 + ids.len() + n, 0.5)]);
+            normalize(&mut vec);
+            seed_embedding(&v.conn, &id, &vec);
+            r.notes.insert(id, Note { text: "a note".into(), reading: vec });
+        }
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        let mut s = v.conn.prepare("SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections").unwrap();
+        let b: Vec<(f64, f64, f64, f64)> = s
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(b.len(), 7);
+        for (i, p) in b.iter().enumerate() {
+            for q in &b[..i] {
+                let apart = p.0 >= q.0 + q.2 || q.0 >= p.0 + p.2 || p.1 >= q.1 + q.3 || q.1 >= p.1 + p.3;
+                assert!(apart, "{p:?} over {q:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn v0_45_a_box_is_named_from_its_notes_own_words() {
+        let v = TestVault::new();
+        place(&v.conn, "c", (0.0, 0.0, 300.0, 300.0));
+        let id = make_object(&v.conn, "note", "");
+        let body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Train to Jaipur"}]}]}"#;
+        v.conn
+            .execute(
+                "UPDATE objects SET primary_collection_id = 'c', title = NULL, ai_title = 'A Guess', content = ?1, \
+                 content_format = 'tiptap' WHERE id = ?2",
+                params![body, id],
+            )
+            .unwrap();
+        assert_eq!(super::super::collection_name_samples(&v.conn, "c").unwrap(), ["Train to Jaipur"]);
+    }
+
+    fn place(conn: &Connection, id: &str, at: (f64, f64, f64, f64)) {
+        conn.execute(
+            "INSERT INTO collections (id, name, created_by, created_at, canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h) \
+             VALUES (?1, ?1, 'sync', 0, ?2, ?3, ?4, ?5)",
+            params![id, at.0, at.1, at.2, at.3],
+        )
+        .unwrap();
+    }
+
+    fn at(conn: &Connection, id: &str) -> (f64, f64, f64, f64) {
+        crate::commands::canvas::box_bounds(conn, id).unwrap().unwrap()
+    }
+
+    /// Three boxes: `grows` gets 9 notes, `right` and `under` stand close to it with 3 each.
+    fn neighbours() -> (TestVault, Vec<String>, Readings) {
+        let (v, ids, r) = vault(&[0, 40, 90], 9);
+        place(&v.conn, "grows", (0.0, 0.0, 300.0, 225.0));
+        place(&v.conn, "right", (340.0, 0.0, 808.0, 225.0));
+        place(&v.conn, "under", (0.0, 260.0, 808.0, 225.0));
+        for (n, id) in ids.iter().enumerate() {
+            let home = ["grows", "right", "under"][n / 9];
+            if n % 9 < 3 {
+                v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", [home, id]).unwrap();
+            } else if home != "grows" {
+                v.conn.execute("DELETE FROM objects WHERE id = ?1", [id]).unwrap();
+            }
+        }
+        (v, ids, r)
+    }
+
+    #[test]
+    fn v0_45_a_box_that_grows_pushes_its_neighbours_aside_with_their_cards() {
+        let (v, ids, r) = neighbours();
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        let (g, right, under) = (at(&v.conn, "grows"), at(&v.conn, "right"), at(&v.conn, "under"));
+        assert!(g.2 > 1000.0 && g.3 > 260.0, "it did grow: {g:?}");
+        assert_eq!((g.0, g.1), (0.0, 0.0), "the box that grew stays put");
+        assert_eq!((right.0, right.1), (g.2 + super::super::ROOM, 0.0));
+        assert_eq!((under.0, under.1), (0.0, g.3 + super::super::ROOM));
+        for (id, b) in [(&ids[9], right), (&ids[18], under)] {
+            let c: (f64, f64) = v
+                .conn
+                .query_row("SELECT canvas_x, canvas_y FROM objects WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            assert!(c.0 > b.0 && c.0 < b.0 + b.2 && c.1 > b.1 && c.1 < b.1 + b.3, "{c:?} not in {b:?}");
+        }
+        // Nothing left to push the next time.
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert_eq!((at(&v.conn, "right"), at(&v.conn, "under")), (right, under));
+    }
+
+    #[test]
+    fn v0_45_a_locked_box_or_one_with_a_pinned_card_is_never_pushed() {
+        let (v, ids, r) = neighbours();
+        v.conn.execute("UPDATE collections SET layout_locked = 1 WHERE id = 'right'", []).unwrap();
+        v.conn.execute("UPDATE objects SET pinned = 1, box_placed = 1 WHERE id = ?1", [&ids[18]]).unwrap();
+        let (right, under) = (at(&v.conn, "right"), at(&v.conn, "under"));
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert_eq!((at(&v.conn, "right").0, at(&v.conn, "right").1), (right.0, right.1));
+        assert_eq!((at(&v.conn, "under").0, at(&v.conn, "under").1), (under.0, under.1));
+    }
+
+    #[test]
+    fn v0_45_a_note_is_read_again_only_when_its_words_change() {
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        let id = make_object(&v.conn, "note", "first words");
+        v.conn.execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, id]).unwrap();
+        seed_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)]));
+
+        let (known, waiting) = gather(&v.conn).unwrap();
+        assert!(known.is_empty() && waiting.len() == 1);
+        store(&v.conn, &id, &hash(&waiting[0].1), &embedding_vec(&[(3, 1.0)])).unwrap();
+        let (known, waiting) = gather(&v.conn).unwrap();
+        assert!(waiting.is_empty() && known[&id].reading == embedding_vec(&[(3, 1.0)]));
+
+        v.conn.execute("UPDATE objects SET title = 'other words' WHERE id = ?1", [&id]).unwrap();
+        assert_eq!(gather(&v.conn).unwrap().1.len(), 1);
+        // A note deleted while the model was reading it is skipped, not an error.
+        store(&v.conn, "gone", "h", &embedding_vec(&[(3, 1.0)])).unwrap();
+    }
+}

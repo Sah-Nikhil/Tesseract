@@ -6943,3 +6943,20 @@ Click a card or a box and see what it is tied to. Decision: ADR-0063. Commands, 
 
 **Suite (2026-12-26):** cargo 1079, bun 1531, jest 1353; browser specs run for the Inbox, canvas, ties and Insights only
 (73), not the whole set.
+
+## v0.45 — Sync sorts by several clues (2026-12-27, desktop)
+
+The first version of the smart organiser, now what the Sync button does. Decision: ADR-0064. Schema and arithmetic:
+`IMPLEMENTATION_PLAN.md` § v0.45. Branch `Nishant/macDev`.
+
+- [x] **Groups** from two readings of each note, a map of 152 everyday topics and shared names (`sync/grouping.rs`, `sync/readings.rs`).
+      Migration 0037 keeps the second reading. DBSCAN is the fallback.
+- [x] **Names**: the topic at once, then the generative model's, asked for what most of the notes are about.
+- [x] **New boxes don't overlap, and a box that grows pushes its neighbours aside.**
+- [x] **Zoomed-out names** are closer to one size and stay inside their tile; a tile too low for its count goes without.
+- [x] **Seen in the real app** on a Mac: 112 invented notes, about 100 filed in 15 boxes in about 3 seconds; the third Sync changed nothing.
+- [ ] Boxes inside boxes: Sync doesn't make them.
+- [ ] Work `user_test.md` § v0.45, on real notes too.
+
+**Suite (2026-12-27):** cargo 1094, bun 1531, jest 1353; browser specs for the board, onboarding, ties and Insights only: 89 pass,
+`onboarding.spec.ts:214` fails as it did before.

@@ -766,7 +766,7 @@ fn nominal_card_h(kind: &str) -> f64 {
 
 /// A Collection's box bounds, or `None` when it has no box yet (any of the four
 /// columns NULL - `materialize`'s new-box branch owns initial sizing).
-fn box_bounds(conn: &Connection, collection_id: &str) -> Result<Option<(f64, f64, f64, f64)>, String> {
+pub(crate) fn box_bounds(conn: &Connection, collection_id: &str) -> Result<Option<(f64, f64, f64, f64)>, String> {
     Ok(conn
         .query_row(
             "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",

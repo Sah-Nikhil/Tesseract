@@ -255,4 +255,4 @@ v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only
 ## ADR numbers
 
 59 written (0001–0062; 0054 amended 2026-10-12). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
-never reuse them. **Next free: 0063.**
+never reuse them. **Next free: 0065.**

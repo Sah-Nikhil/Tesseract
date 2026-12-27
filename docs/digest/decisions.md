@@ -67,6 +67,7 @@ default was wrong.
 | 0061 | **Phone or Desktop: the "Both" transcription mode is retired.** Two modes: Phone (the phone transcribes; final) and Desktop. Everyone on Both moves to Phone by a one-time, idempotent migration on each side that keeps the mode's timestamp; memos still queued in Both mode become Phone-mode memos (phone migration 23); drafts already made are still finalised by the desktop. A new desktop accepts older phones' drafts and their `PUT "both"` (stored and answered as `phone`) and never serves `both`; a new phone reads an older desktop's `both` as `phone`. Uncovered memos wait on the phone (no hand-off to the desktop). Supersedes 0049 and 0050's `both` for new memos. (v0.37.2.) |
 | 0062 | **The languages you speak choose the desktop's speech models; Hindi gets its own.** Setup asks for languages and a level of AI, never for a model. SraVaani 1.5 writes Hindi memos, Whisper all others and decides the language. The engine ships in the installer, the model is our own pinned download. What was heard is kept beside the cleaned-up text. Amended 2026-12-24: a full stop needs the grammar on both sides of a pause, never the pause alone; and Fast, Balanced and Accurate mean the same on both apps (model and tidying), a memo following the device that wrote it, with the desktop's AI model finishing the phone's Accurate memos. Memos over 30 s are decoded in pieces of at most 20 s. |
 | 0063 | **The Inbox shows found ties before they are approved.** Clicking a card or a box shows its ties; one that waits is marked and changes nothing until approved. A waiting tie is a pending `relationship_suggestion` Insight, an approved one a Relationship, so there is no second system. A removed pair never comes back; "Remove all" also takes approved AI ties, with Undo, never those made by hand. "Tie" is the screen's word, Relationship the data's |
+| 0064 | **Sync groups notes by several clues.** Meaning read twice by the small model, a map of 152 topics and shared names are added up, and groups join by the average over all their notes. DBSCAN is the fallback. Filed, Pinned and tagged Objects are handled as before; all of it runs on the computer. |
 
 ## Reserved — do not reuse or renumber
 
@@ -87,4 +88,4 @@ describes. Its being a gap is why v0.24 took 0036.
   cleartext LAN fallback like `/search` (v0.35). Amended 2026-12-01 (Amendment 8): a title
   alone makes a Note non-empty, and a rename on its own is a version.
 
-**Next free number: 0064.**
+**Next free number: 0065.**

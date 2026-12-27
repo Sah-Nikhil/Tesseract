@@ -231,10 +231,19 @@ impl TextEmbedder {
     /// stores its neighbours' vectors. The outer `Err` is a failure of the whole call (the
     /// server down, a bad response), as before.
     pub async fn embed_each(&self, texts: &[String]) -> Result<Vec<Result<Vec<f32>, String>>, String> {
+        self.embed_each_with_prefix(texts, config::DOC_PREFIX).await
+    }
+
+    /// v0.45: [`Self::embed_each`] under another task prompt (Sync's reading, ADR-0064).
+    pub async fn embed_each_with_prefix(
+        &self,
+        texts: &[String],
+        prefix: &str,
+    ) -> Result<Vec<Result<Vec<f32>, String>>, String> {
         let base = self.server.endpoint().await?;
         self.server.touch().await;
         let url = format!("{base}/v1/embeddings");
-        embed_each_via(&self.client, &url, texts, config::DOC_PREFIX).await
+        embed_each_via(&self.client, &url, texts, prefix).await
     }
 
     /// v0.9 D3: embed a search query with the *query* prefix, not the document one —

@@ -5371,3 +5371,20 @@ the database. The steps below are still for a person to work through.
 - [ ] Quit. In Terminal, `sqlite3 <path to TesseractCopy>/tesseract.db "pragma user_version; pragma integrity_check"` says
       `36` and `ok`.
 - [ ] Move `TesseractCopy` to the Trash. `Open My-Tester-v2.command` puts the test app back on its own Vault.
+
+## v0.45 — Sync sorts by several clues (2026-12-27)
+
+Use the test app. **Not checked: real notes, Windows, more than 161 notes, and Sync without the generative model.**
+
+Seen once on a Mac by Claude, 2026-12-27: Sync pressed three times on 112 invented notes in `My-Tester-v3`.
+
+Double-click `Open My-Tester-v3.command` in the `My-Tester-v3` folder.
+
+- [ ] Zoom out. Each box name says what most of its notes are about, no name is cut off and no box covers another.
+- [ ] Open three boxes and read the cards. Most of them belong together; a few in the wrong box is expected.
+- [ ] Write three short notes about something new, for example a pet. Press Sync. They get a box of their own.
+- [ ] Write a note that fits a box that is there, for example about a trip. Press Sync. It goes there; the other cards stay.
+- [ ] Drag a card into another box and press Sync. It stays where you put it.
+- [ ] Pin a loose card and press Sync. It stays loose, where it is.
+- [ ] Lock a box (right-click), add notes that fit the box beside it, and press Sync. The locked box doesn't move.
+- [ ] Press Sync again with nothing new. Nothing moves.

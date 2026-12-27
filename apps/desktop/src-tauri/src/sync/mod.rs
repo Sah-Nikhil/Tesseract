@@ -1,9 +1,13 @@
 //! The Sync pass (v0.4). Button-triggered (ADR-0003), embeddings + classical ML
-//! only (ADR-0008). Assign unpinned Objects to existing Collection centroids, then
-//! discover new clusters (DBSCAN) among the leftovers; pinned Objects never move
-//! (ADR-0002). No generative naming — clusters get placeholder names (v0.5 renames).
+//! only (ADR-0008). Put each unpinned Object in the existing Collection it suits, then
+//! look for new groups among the leftovers; pinned Objects never move (ADR-0002).
+//! v0.45 (ADR-0064): `grouping` decides who belongs together, from two readings of each
+//! note, a map of everyday topics and shared names. When those readings can't be made,
+//! the pass falls back to Collection centroids and DBSCAN, as before.
 
 pub mod config;
+mod grouping;
+mod readings;
 pub mod retag;
 
 use crate::commands::canvas::ensure_inbox;
@@ -12,7 +16,7 @@ use crate::vault::AppState;
 use futures_util::StreamExt;
 use rusqlite::{params, Connection};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -221,6 +225,9 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
     crate::jobs::wait_for_retag_to_yield(app).await;
     let embedded = crate::jobs::drain_embeddings(app).await.unwrap_or(0);
 
+    // v0.45 (ADR-0064): the second reading of each note. `None` = the older method.
+    let readings = readings::prepare(app).await;
+
     // 2..8: the algorithmic pass — pure CPU work under the DB lock (no await).
     // Scoped so the lock drops before the async generative tail.
     let PassOutcome {
@@ -235,7 +242,7 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
         let state = app.state::<AppState>();
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        algorithmic_pass(conn)?
+        algorithmic_pass_with(conn, readings.as_ref())?
     }; // DB lock drops here
 
     // 9. v0.5 generative tail: name new clusters + suggest tags — Sync-only writes
@@ -306,7 +313,14 @@ pub(crate) fn awaiting_embedding_count(conn: &Connection, canvas_id: &str) -> ru
 /// here (the object load's `AND o.canvas_id = ?1`, and `materialize`'s box
 /// geometry) — asserting "Sync never touches a Custom Canvas child" has to run the
 /// real pass, not a re-implementation of it that could drift.
+#[cfg(test)]
 pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String> {
+    algorithmic_pass_with(conn, None)
+}
+
+/// The pass itself. With `readings` the grouping of ADR-0064 decides; without them,
+/// centroids and DBSCAN do. Everything around that choice is the same either way.
+fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings>) -> Result<PassOutcome, String> {
     let inbox = ensure_inbox(conn).map_err(|e| e.to_string())?;
 
     // Load text-embedded Inbox objects.
@@ -344,6 +358,9 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         }
         out
     };
+
+    // Before the centring below: `grouping` centres its own copies.
+    let read = readings.and_then(|r| r.read(&objs));
 
     // v0.19.6: centre the corpus before anything compares two vectors. Every
     // similarity below — centroids, assignment, DBSCAN — reads these vectors, so this
@@ -448,6 +465,12 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
     // are; that is the "a card you drag into a box stays in that box" rule).
     let mut assigned: HashMap<String, Option<String>> = HashMap::new();
     let mut unassigned_idx: Vec<usize> = Vec::new();
+    let mut in_box: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, o) in objs.iter().enumerate() {
+        if let Some(c) = &o.coll {
+            in_box.entry(c).or_default().push(i);
+        }
+    }
     for (i, o) in objs.iter().enumerate() {
         if o.membership_is_users() {
             continue;
@@ -460,6 +483,29 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         // dragged card never reaches this loop at all (`membership_is_users` above).
         if let Some(target) = tag_filing_target(o, &user_tags_by_object, &collection_by_tag, &centroids) {
             assigned.insert(o.id.clone(), Some(target));
+            continue;
+        }
+
+        if let Some(read) = &read {
+            // v0.45: the box whose notes this one is most like on average, the same rule new
+            // groups are made by. The box it is already in keeps it unless another is clearly
+            // better, so notes don't wander between boxes from one Sync to the next.
+            let best = in_box
+                .iter()
+                .filter_map(|(&c, members)| {
+                    let stay = if o.coll.as_deref() == Some(c) { grouping::STAY } else { 0.0 };
+                    read.alike.mean_to(i, members).map(|s| (c, s + stay))
+                })
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            match best {
+                Some((c, s)) if s >= grouping::JOIN => {
+                    assigned.insert(o.id.clone(), Some(c.to_string()));
+                }
+                _ => {
+                    assigned.insert(o.id.clone(), None);
+                    unassigned_idx.push(i);
+                }
+            }
             continue;
         }
 
@@ -481,20 +527,25 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         }
     }
 
-    // Discovery: DBSCAN over unassigned vectors → new Collections.
+    // Discovery: new groups among the leftovers → new Collections.
     let mut new_clusters = 0usize;
     let mut new_collection_ids: Vec<String> = Vec::new();
     if !unassigned_idx.is_empty() {
-        let pts: Vec<Vec<f32>> = unassigned_idx.iter().map(|&i| objs[i].vec.clone()).collect();
-        let labels = dbscan(&pts, config::DBSCAN_EPS, config::MIN_CLUSTER_SIZE);
-
-        // Group by label, keep clusters ≥ MIN_CLUSTER_SIZE.
-        let mut groups: HashMap<i32, Vec<usize>> = HashMap::new();
-        for (k, &lbl) in labels.iter().enumerate() {
-            if lbl >= 0 {
-                groups.entry(lbl).or_default().push(unassigned_idx[k]);
+        let groups: Vec<Vec<usize>> = if let Some(read) = &read {
+            grouping::groups(&read.alike, &unassigned_idx, config::MIN_CLUSTER_SIZE)
+        } else {
+            let pts: Vec<Vec<f32>> = unassigned_idx.iter().map(|&i| objs[i].vec.clone()).collect();
+            let labels = dbscan(&pts, config::DBSCAN_EPS, config::MIN_CLUSTER_SIZE);
+            let mut by_label: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
+            for (k, &lbl) in labels.iter().enumerate() {
+                if lbl >= 0 {
+                    by_label.entry(lbl).or_default().push(unassigned_idx[k]);
+                }
             }
-        }
+            by_label.into_values().collect()
+        };
+        let mut taken: HashSet<String> =
+            other_collection_names(conn, "")?.iter().map(|n| n.to_lowercase()).collect();
         let existing_sync: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM collections WHERE created_by='sync'",
@@ -503,14 +554,20 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
             )
             .unwrap_or(0);
         let mut next = existing_sync + 1;
-        for (_, members) in groups {
+        for members in groups {
             if members.len() < config::MIN_CLUSTER_SIZE {
                 continue;
             }
             let cid = Uuid::now_v7().to_string();
+            // The generative tail renames it if that model is installed.
+            let name = read
+                .as_ref()
+                .and_then(|r| r.heading(&members, &taken))
+                .map_or_else(|| format!("Cluster {next}"), str::to_string);
+            taken.insert(name.to_lowercase());
             conn.execute(
                 "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, ?2, 'sync', ?3)",
-                params![cid, format!("Cluster {next}"), now_ms()],
+                params![cid, name, now_ms()],
             )
             .map_err(|e| e.to_string())?;
             next += 1;
@@ -635,7 +692,7 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
             }
             let existing = other_collection_names(conn, cid)?;
             let user = format!(
-                "Existing collection names (do not duplicate): {}\nGroup members:\n{}",
+                "Existing box names (do not duplicate): {}\nNotes in the box:\n{}",
                 existing.join(", "),
                 samples
                     .iter()
@@ -690,20 +747,27 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
     Ok(named)
 }
 
-/// Up to `NAME_SAMPLE_MEMBERS` member labels of a Collection, for its naming prompt.
+/// The opening words of up to `NAME_SAMPLE_MEMBERS` members of a Collection, for its naming
+/// prompt. v0.45: the notes' own words, as `embed_input_for` reads them. Their AI titles gave
+/// names like "Mixed Up Medication" to a box about family and friends.
 fn collection_name_samples(conn: &Connection, cid: &str) -> Result<Vec<String>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT COALESCE(NULLIF(title,''), NULLIF(ai_title,''), substr(COALESCE(content,''),1,100)) \
-             FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL LIMIT ?2",
-        )
-        .map_err(|e| e.to_string())?;
-    let samples = stmt
-        .query_map(params![cid, config::NAME_SAMPLE_MEMBERS as i64], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?
-        .filter_map(|r| r.ok())
-        .filter(|s| !s.trim().is_empty())
-        .collect();
+    let ids: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL ORDER BY id LIMIT ?2")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![cid, config::NAME_SAMPLE_MEMBERS as i64], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())?
+    };
+    let mut samples = Vec::new();
+    for id in ids {
+        let text = crate::jobs::embed_input_for(conn, &id).map_err(|e| e.to_string())?.unwrap_or_default();
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !line.is_empty() {
+            samples.push(line.chars().take(config::NAME_SAMPLE_CHARS).collect());
+        }
+    }
     Ok(samples)
 }
 
@@ -1963,40 +2027,42 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> Result<(), Strin
         }
     }
 
-    // Layout cursor for NEW boxes: below existing content.
+    // Layout cursor for NEW boxes: below existing content. v0.45: a card this pass filed is
+    // about to leave its old spot, so only loose cards and boxes count as content.
     let content_bottom: f64 = conn
         .query_row(
-            "SELECT COALESCE(MAX(canvas_y), 0) FROM objects WHERE canvas_id = ?1 AND deleted_at IS NULL",
+            "SELECT COALESCE(MAX(canvas_y), 0) FROM objects \
+             WHERE canvas_id = ?1 AND deleted_at IS NULL AND primary_collection_id IS NULL",
             [inbox],
-            |r| r.get(0),
+            |r| r.get::<_, f64>(0),
         )
-        .unwrap_or(0.0);
-    // v0.19.1: a first-guess size for a BRAND NEW box, used only to place it on the
-    // canvas without overlapping the last one. `layout_box` re-sizes it properly the
-    // moment its members are laid out below, so this is a cursor input, not a layout.
+        .unwrap_or(0.0)
+        .max(boxes.values().map(|b| b.1 + b.3 - config::CELL_H).fold(0.0, f64::max));
     let mut cursor_x = 100.0f64;
     let mut cursor_y = content_bottom + config::CELL_H + 120.0;
+    // v0.45: the tallest new box in the row so far. Stepping down by the *next* box's
+    // guessed height laid a row over the one above it as soon as sizes differed.
+    let mut row_h = 0.0f64;
 
-    for (cid, mut mem) in members {
-        if mem.is_empty() {
-            continue;
-        }
-        // Stable order — the same `ORDER BY id` `layout_box` uses, so Sync and a
-        // membership change never shuffle the same cards differently.
-        mem.sort_by(|a, b| a.id.cmp(&b.id));
+    // Biggest first, then by id: the same notes always give the same picture.
+    let mut members: Vec<(String, Vec<&Obj>)> = members.into_iter().collect();
+    members.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+    for (cid, mem) in members {
+        // A first guess, only until `layout_box` below gives the box its real size.
         let rows_n = mem.len().div_ceil(config::MAX_COLS);
         let bw = config::MAX_COLS as f64 * (config::CARD_W + config::CARD_GAP) + 2.0 * config::BOX_PAD;
         let bh = rows_n as f64 * 200.0 + config::HEADER + 2.0 * config::BOX_PAD;
 
         // Allocate a box for a Collection that has none; an existing one keeps its
         // corner (D10 — only the user moves a box).
-        if !boxes.contains_key(&cid) {
-            if cursor_x + bw > 100.0 + 3.0 * (bw + config::BOX_PAD) {
+        let new = !boxes.contains_key(&cid);
+        if new {
+            if cursor_x > 100.0 + 3.0 * bw {
                 cursor_x = 100.0;
-                cursor_y += bh + config::BOX_PAD + 60.0;
+                cursor_y += row_h + config::BOX_PAD + 60.0;
+                row_h = 0.0;
             }
             let (x, y) = (cursor_x, cursor_y);
-            cursor_x += bw + config::BOX_PAD + 40.0;
             conn.execute(
                 "UPDATE collections SET canvas_box_x=?1, canvas_box_y=?2, canvas_box_w=?3, canvas_box_h=?4 WHERE id=?5",
                 params![x, y, bw, bh, cid],
@@ -2011,6 +2077,102 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> Result<(), Strin
         // does: unpinned members flow into the grid, pinned ones are left exactly
         // where the user pinned them (D10), and the box is sized to fit.
         crate::commands::canvas::layout_box(conn, &cid)?;
+        if new {
+            let (_, _, w, h) = crate::commands::canvas::box_bounds(conn, &cid)?.unwrap_or((0.0, 0.0, bw, bh));
+            cursor_x += w + config::BOX_PAD + 40.0;
+            row_h = row_h.max(h);
+        }
+    }
+    make_room(conn, inbox, &boxes)
+}
+
+type Bounds = (f64, f64, f64, f64);
+
+/// Clear space kept between two boxes when one has to step aside.
+const ROOM: f64 = 64.0;
+
+fn overlap(a: Bounds, b: Bounds) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+fn holds(a: Bounds, b: Bounds) -> bool {
+    b.0 >= a.0 && b.1 >= a.1 && b.0 + b.2 <= a.0 + a.2 && b.1 + b.3 <= a.1 + a.3
+}
+
+/// v0.45 (ADR-0064): a box that grew this pass pushes the boxes it now covers out of its way,
+/// right if they stood to its right, else down, with their cards and any box inside them.
+///
+/// `before` is where every box was when the pass began. Boxes that overlapped then are left as
+/// the user has them, and so is a box the user locked or pinned a card in.
+fn make_room(conn: &Connection, inbox: &str, before: &HashMap<String, Bounds>) -> Result<(), String> {
+    let (mut now, fixed) = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT c.id, c.canvas_box_x, c.canvas_box_y, c.canvas_box_w, c.canvas_box_h, \
+                 c.layout_locked OR EXISTS (SELECT 1 FROM objects o WHERE o.primary_collection_id = c.id \
+                   AND o.deleted_at IS NULL AND (o.pinned OR o.box_placed)) \
+                 FROM collections c WHERE c.canvas_box_x IS NOT NULL AND c.canvas_box_y IS NOT NULL \
+                 AND c.canvas_box_w IS NOT NULL AND c.canvas_box_h IS NOT NULL",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                let at: Bounds = (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+                Ok((r.get::<_, String>(0)?, at, r.get::<_, bool>(5)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let (mut now, mut fixed) = (BTreeMap::new(), HashSet::new());
+        for row in rows {
+            let (id, at, held) = row.map_err(|e| e.to_string())?;
+            if held {
+                fixed.insert(id.clone());
+            }
+            now.insert(id, at);
+        }
+        (now, fixed)
+    };
+    let start = now.clone();
+    let was = |id: &str| before.get(id).copied().unwrap_or(start[id]);
+    let mut waiting: Vec<String> =
+        now.iter().filter(|(id, b)| before.get(*id).is_some_and(|w| b.2 > w.2 || b.3 > w.3)).map(|(id, _)| id.clone()).collect();
+    // Boxes only ever go right or down, so this ends; the cap is for a knot of odd shapes.
+    for _ in 0..now.len() * 8 {
+        let Some(a) = waiting.pop() else { break };
+        let hit: Vec<String> = now
+            .iter()
+            .filter(|(b, at)| **b != a && overlap(now[&a], **at) && !overlap(was(&a), was(b)) && !fixed.contains(*b))
+            .map(|(b, _)| b.clone())
+            .collect();
+        for b in hit {
+            let (pusher, at) = (now[&a], now[&b]);
+            if !overlap(pusher, at) {
+                continue;
+            }
+            let (dx, dy) = if was(&b).0 >= was(&a).0 + was(&a).2 {
+                (pusher.0 + pusher.2 + ROOM - at.0, 0.0)
+            } else {
+                (0.0, pusher.1 + pusher.3 + ROOM - at.1)
+            };
+            let group: Vec<String> = now.keys().filter(|k| **k == b || holds(was(&b), was(k))).cloned().collect();
+            for id in group {
+                conn.execute(
+                    "UPDATE collections SET canvas_box_x = canvas_box_x + ?1, canvas_box_y = canvas_box_y + ?2 WHERE id = ?3",
+                    params![dx, dy, id],
+                )
+                .map_err(|e| e.to_string())?;
+                conn.execute(
+                    "UPDATE objects SET canvas_x = canvas_x + ?1, canvas_y = canvas_y + ?2 \
+                     WHERE primary_collection_id = ?3 AND canvas_id = ?4 AND deleted_at IS NULL",
+                    params![dx, dy, id, inbox],
+                )
+                .map_err(|e| e.to_string())?;
+                if let Some(at) = now.get_mut(&id) {
+                    at.0 += dx;
+                    at.1 += dy;
+                }
+            }
+            waiting.push(b);
+        }
     }
     Ok(())
 }

@@ -3,9 +3,12 @@
 //! llama-server level, so outputs never need prose parsing.
 
 /// v1 — cluster naming (runs during Sync only, D2).
-pub const NAME_CLUSTER_SYSTEM: &str = "/no_think You name groups of personal notes. \
-Reply with a specific, concise label, 1-4 words, Title Case. Avoid generic words \
-(Misc, Stuff, Notes, Items, General).";
+pub const NAME_CLUSTER_SYSTEM: &str = "/no_think You name a box of one person's notes. \
+Reply with a plain, concise label, 1-3 words, Title Case, that someone would write on a \
+folder. It must be true of nearly every note in the box: find what most of them are about. \
+Never name the box after a single note, a detail or a mood. When the notes are mixed, choose \
+the broader subject they share, such as Family & Friends or Money. Avoid empty words (Misc, \
+Stuff, Notes, Updates, Insights, General).";
 
 pub const NAME_CLUSTER_SCHEMA: &str = r#"{
   "type": "object",
