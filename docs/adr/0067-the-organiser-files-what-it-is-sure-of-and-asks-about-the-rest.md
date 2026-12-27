@@ -35,6 +35,16 @@ question and is always right, also while there are fewer than four boxes.
 
 The price is a click for about 8 notes in 10.
 
+Those three Vaults are the ones the rules were tuned on. Measured the same way later on three nobody tuned for (425 notes):
+
+| three other Vaults | boxed | in the wrong box |
+|---|---|---|
+| v0.47 | 0.64 | 0.28 |
+| this, nobody answers | 0.44 | 0.25 |
+| **this, every question answered** | **0.95** | **0.01** |
+
+So a sort on its own still puts one filed note in four in the wrong box. The right box was offered 0.92 of the time on both.
+
 | the right box is offered, of notes that have one | always three | the likely ones | offered |
 |---|---|---|---|
 | about 12 boxes (six Vaults) | 0.89 | **0.92** | 3.2 |
