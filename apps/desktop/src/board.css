@@ -74,15 +74,15 @@
 }
 .board-world:is([data-detail="boxes"], [data-detail="inner"]) .box-label {
   inset: 0;
-  /* In a low box the count wraps to beside the name instead of squeezing it. */
+  /* In a low box a tie's reason wraps to beside the name instead of squeezing it. */
   flex-flow: column wrap;
   align-items: flex-start;
   align-content: flex-start;
   justify-content: flex-start;
   gap: calc(0.1875rem / var(--zoom)) calc(0.5rem / var(--zoom));
-  padding: calc(min(0.875rem / var(--zoom), var(--h) * 0.18)) calc(1rem / var(--zoom));
+  padding: calc(min(0.875rem / var(--zoom), var(--h) * 0.18)) calc(1rem / var(--zoom)) 0;
   /* `nameFits`: the largest size at which every box like this one holds its name in two lines. */
-  font-size: min(var(--text-xl) * 1.16 * var(--step, 1) / var(--zoom), (var(--name-w) - 2rem / var(--zoom)) / var(--em, 1), var(--name-h) * 0.4);
+  font-size: min(var(--text-xl) * 1.16 * var(--step, 1) / var(--zoom), (var(--name-w) - 2rem / var(--zoom)) / var(--em, 1), var(--name-h) * 0.33);
   font-weight: 470;
   letter-spacing: -0.016em;
   line-height: 1.1;
@@ -96,6 +96,11 @@
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
+}
+/* Beside a two-line name the count ran over the tile's edge: a tile too low for it goes without. */
+.board-world:is([data-detail="boxes"], [data-detail="inner"]) .board-box:not(.holds) .box-count:not(.why) {
+  height: clamp(0px, (var(--h) - (2.4rem + 2.9rem * var(--step, 1)) / var(--zoom)) * 999, 1lh);
+  overflow: hidden;
 }
 .board-world:is([data-detail="boxes"], [data-detail="inner"]) .box-label-lock {
   display: none;
@@ -131,7 +136,7 @@
   font-size: min(var(--text-xl) * 1.1 / var(--zoom), 2.875rem);
 }
 .board-world[data-detail="inner"] .board-box.inside > .box-label {
-  font-size: min(var(--text-lg) / var(--zoom), (var(--name-w) - 2rem / var(--zoom)) / var(--em, 1), var(--name-h) * 0.4);
+  font-size: min(var(--text-lg) / var(--zoom), (var(--name-w) - 2rem / var(--zoom)) / var(--em, 1), var(--name-h) * 0.33);
   color: color-mix(in oklch, var(--foreground) 80%, transparent);
 }
 /* Closer still: titles alone, large enough to read. */

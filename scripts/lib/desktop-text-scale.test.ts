@@ -25,7 +25,7 @@ const ALLOWED: { path: string; text: string; why: string }[] = [
   },
   {
     path: "board.css",
-    text: "font-size: min(var(--text-xl) * 1.16 * var(--step, 1) / var(--zoom), (var(--name-w) - 2rem / var(--zoom)) / var(--em, 1), var(--name-h) * 0.4)",
+    text: "font-size: min(var(--text-xl) * 1.16 * var(--step, 1) / var(--zoom), (var(--name-w) - 2rem / var(--zoom)) / var(--em, 1), var(--name-h) * 0.33)",
     why: "the Inbox zoomed out: a step of the scale, enlarged to undo the canvas's own shrinking",
   },
   {
@@ -40,7 +40,7 @@ const ALLOWED: { path: string; text: string; why: string }[] = [
   },
   {
     path: "board.css",
-    text: "font-size: min(var(--text-lg) / var(--zoom), (var(--name-w) - 2rem / var(--zoom)) / var(--em, 1), var(--name-h) * 0.4)",
+    text: "font-size: min(var(--text-lg) / var(--zoom), (var(--name-w) - 2rem / var(--zoom)) / var(--em, 1), var(--name-h) * 0.33)",
     why: "the Inbox zoomed out: a step of the scale, enlarged to undo the canvas's own shrinking",
   },
   {

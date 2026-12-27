@@ -15,7 +15,7 @@ export const TILE_STEPS = [1, 1.28, 1.6];
 /** A box's size decides its name's step: cards never change size, so a big box is a full one. */
 export const stepFor = (b: Pick<Rect, "w" | "h">): number => {
   const side = Math.sqrt(b.w * b.h);
-  return side < 640 ? TILE_STEPS[0] : side < 800 ? TILE_STEPS[1] : TILE_STEPS[2];
+  return side < 620 ? TILE_STEPS[0] : side < 800 ? TILE_STEPS[1] : TILE_STEPS[2];
 };
 
 /** The narrowest column, in em, that holds a name in two lines. */
@@ -70,7 +70,7 @@ export function nameRects(
     const fit = fits.get(b.id);
     const inTile = () => {
       const px = b.parent ? INNER_PX : TILE_PX * (fit?.step ?? 1);
-      return fit ? Math.min(px / zoom, (fit.w - 32 / zoom) / fit.em, fit.h * 0.4) : px / zoom;
+      return fit ? Math.min(px / zoom, (fit.w - 32 / zoom) / fit.em, fit.h * 0.33) : px / zoom;
     };
     const size = detail === "full" ? 18 : detail === "titles" ? Math.min(18 / zoom, 30) : tile ? inTile() : Math.min(19.8 / zoom, 46);
     const left = tile ? 16 / zoom : 24;
