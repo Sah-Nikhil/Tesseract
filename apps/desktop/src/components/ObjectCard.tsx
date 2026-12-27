@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { exportToSvg } from "@excalidraw/excalidraw";
 import { PencilLine, Pin } from "lucide-react";
@@ -87,13 +87,16 @@ export function DrawingThumb({ content, drawingId }: { content: string | null; d
 
 /* eslint-enable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument */
 
-export default function ObjectCard({
+function ObjectCard({
   object: o,
   body,
+  also,
 }: {
   object: CanvasObject;
   /** Overrides the default body — used by the Custom Canvas's inline note/todo cards. */
   body?: React.ReactNode;
+  /** v0.44: "also Money", the other box it belongs with. */
+  also?: string;
 }) {
   return (
     <>
@@ -106,7 +109,7 @@ export default function ObjectCard({
           <DrawingThumb content={o.content} drawingId={o.id} />
         </div>
       ) : (
-        <div className="card-body">
+        <div className="card-body" data-title={titleFor(o)}>
           <div className="card-title">{titleFor(o)}</div>
           {snippetFor(o) && <div className="card-snippet">{snippetFor(o)}</div>}
         </div>
@@ -123,7 +126,11 @@ export default function ObjectCard({
         {/* v0.16.1: voice memos only — formatDuration is null for every
             other type, so the meta row is unchanged elsewhere. */}
         {formatDuration(o.durationMs) && <span>· {formatDuration(o.durationMs)}</span>}
+        {also && <span className="card-also" title={also}>{also}</span>}
       </div>}
     </>
   );
 }
+
+// v0.44: picking a card redraws the canvas; the cards themselves didn't change.
+export default memo(ObjectCard);

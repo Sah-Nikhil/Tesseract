@@ -5126,6 +5126,9 @@ a line says otherwise; a tick means seen on that Mac. Plan: `docs/plans/macos-po
 - [ ] A drawing made with a real mouse or the trackpad: the strokes follow the pointer, and the thumbnail is right.
 - [x] A new canvas.
 - [ ] Trackpad: two fingers move the Inbox and a canvas in any direction, a pinch or ⌘ + scroll zooms, and neither moves the page. (Built 2026-12-26: before, two fingers zoomed. Windows keeps its wheel zoom.)
+- [ ] The lock at the bottom left of the Inbox and of a canvas: locked, dragging a card or a box moves the view and nothing else; it is still locked after opening the app again; unlocked, both drag as before. (Built 2026-12-26, every platform.)
+- [ ] Double-click a box, and a box inside a box: the view glides in until it fills the window. Double-click the empty canvas, or the same box again: everything is back in view. Double-clicking a card still opens it. (Built 2026-12-26, every platform.)
+- [ ] Zoom out of a big Inbox: note titles alone, then the names of boxes and the boxes inside them, then only the outer boxes' names, readable at every distance, in the Newsreader font with the number of notes under each; a sub-box's name is smaller than its parent's, no name is cut off in a low box, and loose cards stay as blank cards. **Fit all** shows a big Inbox whole (down to 5%). Zoom in and it all comes back. (Built 2026-12-26, every platform.)
 - [x] Quick search (⌘K) and the Search screen, by keyword; no model was installed yet.
 - [x] An `.m4a` and a WhatsApp-style `.ogg` (Opus) load and play. (Muted, through an audio element in the app's window.)
 - [ ] The same two from a voice memo's own player, with sound.
@@ -5328,3 +5331,43 @@ the browser mock only.
 - [ ] Settings → About → Start the tour: it runs, and the Vault is unchanged.
 - [ ] Windows' "Animation effects" off: nothing moves, and the app simply opens.
 - [ ] 800 x 500 window, light and dark: every page fits.
+
+## v0.44 — Ties on the Inbox (2026-12-26)
+
+The screen was checked in the browser mock and the commands in Rust tests. **No test covers the two joined together (part A),
+or a real Vault going through migration 0036 (part B).** Use the test app, never the real one.
+
+**A. The real window.** Double-click `Open My-Tester-v2.command` in the `My-Tester-v2` folder.
+
+Seen once on a Mac by Claude, 2026-12-26: a card clicked, its two waiting ties and lines shown, ✓, Undo, ✓ and ✕, each checked in
+the database. The steps below are still for a person to work through.
+
+- [ ] The Inbox opens with every card and box where it was, and no lines.
+- [ ] Zoom out until only box names show. They are easy to read and none is cut off.
+- [ ] Click a card in a box, for example the Arjun note in **Design Team**. A panel opens and a line runs to each thing it is
+      tied to. The tie to **Fundraising Guide** is marked as waiting and says "Both about Arjun".
+- [ ] Click the "?" beside the lock at the bottom. The explanation matches what the lines look like.
+- [ ] Press ✓ on the waiting tie. The mark goes. Press Undo: it waits again. Press ✓ once more.
+- [ ] Press ✕ on another waiting tie (Sana, in **Kabir**). It goes. Undo brings it back. Press ✕ once more.
+- [ ] Open Insights. The two you answered are not there; the others are, under Connections. Answer one there, go back to
+      the Inbox: it shows the same answer.
+- [ ] Quit and open the app again. Your answers are still there, and the tie you removed has not come back.
+- [ ] Right-click the empty canvas → **Remove all AI ties**. It asks first. After Remove no card has an AI tie. Undo brings all of
+      them back, approved ones still approved.
+- [ ] Right-click → **Show ties** off: clicking a card shows no lines. Turn it on again.
+- [ ] Drag a card, drag a box, pan with two fingers, pinch, double-click a box: all as before.
+- [ ] Light and dark theme: the lines and words are easy to see in both.
+
+**B. A copy of a real Vault through migration 0036.** The original is only copied, never opened.
+
+- [ ] Quit Tesseract and the test app. In Finder, copy your Vault's folder and name the copy `TesseractCopy`.
+- [ ] Open `~/Library/Application Support/com.v3sper.tesseract.test/config.json` in TextEdit. Change only `vaultPath`, to the
+      full path of `TesseractCopy`. `serverEnabled` must say `false`, so that no phone reaches the copy. Save.
+- [ ] Start `apps/desktop/src-tauri/target/debug/desktop` from Terminal. In Settings, check that the Vault's folder is
+      `TesseractCopy` **before you do anything else**. If it isn't, quit.
+- [ ] The app opens without an error, with the same number of notes, boxes and folders as before.
+- [ ] Click a few cards that already had Relationships, some made by hand and some approved. Each shows them with a solid line,
+      and its type as the word. Those made by hand have no ✕ in the panel.
+- [ ] Quit. In Terminal, `sqlite3 <path to TesseractCopy>/tesseract.db "pragma user_version; pragma integrity_check"` says
+      `36` and `ok`.
+- [ ] Move `TesseractCopy` to the Trash. `Open My-Tester-v2.command` puts the test app back on its own Vault.

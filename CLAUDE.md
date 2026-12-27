@@ -152,9 +152,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 59 written (0001–0062); one-line summaries and amendments in
+- ADRs: 60 written (0001–0063); one-line summaries and amendments in
   `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
-  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0063.**
+  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0064.**
 
 ## Rules for working here
 
@@ -190,7 +190,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   `theme` is the source, and localStorage `tesseract-theme` keeps a copy so the first frame
   doesn't flash). Mobile follows `prefers-color-scheme`, forced with
   `Appearance.setColorScheme` (`src/lib/theme-preference.tsx`).
-- Fonts are per app: desktop bundles Geist, mobile bundles Switzer
+- Fonts are per app: desktop bundles Geist (and Newsreader, for box names on the canvas only: `--font-title`), mobile bundles Switzer
   (`apps/mobile/assets/fonts/`). Mobile's `global.css` maps `.font-medium`, `.font-semibold`
   and `.font-bold` to different font *files*, because React Native never fakes a weight —
   without that, every heading renders at normal weight.

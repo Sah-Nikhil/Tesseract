@@ -74,6 +74,8 @@ const MIGRATION_0033: &str = include_str!("migrations/0033_unapplied_edit_receip
 const MIGRATION_0034: &str = include_str!("migrations/0034_speech_languages.sql");
 // v0.37.2: why the desktop could not transcribe a memo, served to the phone.
 const MIGRATION_0035: &str = include_str!("migrations/0035_desktop_transcribe_error.sql");
+// v0.44: strength, direction, word and reason of a found Relationship.
+const MIGRATION_0036: &str = include_str!("migrations/0036_tie_details.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -112,10 +114,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (33, MIGRATION_0033),
     (34, MIGRATION_0034),
     (35, MIGRATION_0035),
+    (36, MIGRATION_0036),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 35;
+pub(crate) const LATEST_VERSION: i64 = 36;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -1923,7 +1926,7 @@ mod tests {
         assert_eq!(objects, 1);
         let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(uv, 33);
-        assert_eq!(LATEST_VERSION, 35);
+        assert_eq!(LATEST_VERSION, 36);
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two

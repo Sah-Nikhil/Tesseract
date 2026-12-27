@@ -22,6 +22,9 @@ export type Rect = { x: number; y: number; w: number; h: number };
 
 /** The clamp the Inbox has always used. */
 export const DEFAULT_ZOOM_RANGE: [number, number] = [0.2, 3];
+/** The Inbox goes further out than a Custom Canvas: its boxes keep readable names at any distance
+ *  (`zoomDetail`), so a big one can still be seen whole. */
+export const INBOX_ZOOM_RANGE: [number, number] = [0.05, 3];
 /** One wheel notch. Matches the board's long-standing feel — don't retune casually. */
 export const ZOOM_STEP = 1.1;
 
@@ -100,6 +103,49 @@ export function wheelView(
     return zoomBy(view, cx, cy, Math.exp(-step * (e.ctrlKey ? 0.01 : 0.004)), range);
   }
   return { ...view, x: view.x - e.deltaX * unit, y: view.y - e.deltaY * unit };
+}
+
+/**
+ * How much of the Inbox is drawn, by zoom, like a map: far out only the outer boxes' names, then the
+ * names of the boxes inside them, then card titles, then everything. The styles are in `board.css`.
+ */
+export type ZoomDetail = "boxes" | "inner" | "titles" | "full";
+export function zoomDetail(zoom: number): ZoomDetail {
+  return zoom < 0.38 ? "boxes" : zoom < 0.53 ? "inner" : zoom < 0.72 ? "titles" : "full";
+}
+
+/** The zoom the styles follow: 6% steps, so a pinch doesn't restyle every card on every frame. */
+export const steppedZoom = (zoom: number): number => 1.06 ** Math.round(Math.log(zoom) / Math.log(1.06));
+
+/** For each box, whether it lies inside another one, and whether others lie inside it. */
+export function boxNesting(boxes: readonly (Rect & { id: string })[]): Map<string, { inside: boolean; holds: boolean }> {
+  const m = new Map(boxes.map((b) => [b.id, { inside: false, holds: false }]));
+  for (const a of boxes)
+    for (const b of boxes)
+      if (a.w * a.h < b.w * b.h && a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h) {
+        m.get(a.id)!.inside = true;
+        m.get(b.id)!.holds = true;
+      }
+  return m;
+}
+
+/** The closest a double-click on a box brings it: past 1:1, a small box still can't fill the window
+ *  with a few giant cards. */
+export const BOX_FOCUS_MAX_ZOOM = 1.5;
+
+/** Two views no one could tell apart. */
+export function sameView(a: View, b: View): boolean {
+  return Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.zoom / b.zoom - 1) < 0.002;
+}
+
+/**
+ * The view `t` (0 to 1) of the way from one to another. The zoom changes by the same factor every
+ * step, and the offset follows the zoom, so every card travels in a straight line.
+ */
+export function viewBetween(from: View, to: View, t: number): View {
+  const zoom = from.zoom * (to.zoom / from.zoom) ** t;
+  const k = Math.abs(to.zoom - from.zoom) < 1e-6 ? t : (zoom - from.zoom) / (to.zoom - from.zoom);
+  return { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, zoom };
 }
 
 /** Multiply the zoom, within `range`, keeping the world point under `(cx, cy)` where it is. */

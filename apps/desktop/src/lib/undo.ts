@@ -56,6 +56,15 @@ export async function popUndo(route: UndoRoute): Promise<string | null> {
   return top.label;
 }
 
+/** v0.44: take this entry off the stack, for a toast that offers its own Undo. False when Ctrl+Z got
+ *  there first. */
+export function dropUndo(entry: UndoEntry): boolean {
+  const i = stack.indexOf(entry);
+  if (i < 0) return false;
+  stack.splice(i, 1);
+  return true;
+}
+
 export function undoDepth(): number {
   return stack.length;
 }

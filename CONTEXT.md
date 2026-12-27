@@ -38,7 +38,8 @@ _Avoid_: File type, format
 A typed link between two Objects: `relatedTo` (default), `partOf`, `blocks`, `duplicateOf`,
 `mentions`. Made by a wikilink in a Note or the "link to…" picker; a connector arrow on a
 Canvas is planned but not built. Links the AI proposes arrive as **Insights** and need
-approval.
+approval. On the Inbox the screen calls a Relationship, approved or still proposed, a **tie**;
+data and code keep the word Relationship.
 _Avoid_: Link, connection, backlink (a backlink is the same Relationship seen from the other end)
 
 ### Where things live

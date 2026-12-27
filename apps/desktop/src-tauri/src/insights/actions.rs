@@ -1,9 +1,11 @@
 //! Approve/dismiss (v0.7 §5.2). This module — plus `insights::scan`'s single
-//! `insert_insight` — is the entirety of what's allowed to touch `insights.status`;
+//! `insert_insight`, and `insights::ties` for the Inbox's bulk answers and their undo — is
+//! the entirety of what's allowed to touch `insights.status`;
 //! approving is the *only* path from here to `relationships`/`object_tags`/`tags`/
 //! `objects` (ADR-0003 made mechanical, D2).
 
 use crate::commands::objects::now_ms;
+use crate::insights::ties::TieSaid;
 use crate::models::{ApproveOptions, Insight};
 use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -118,7 +120,9 @@ pub(crate) fn approve_core(
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     match kind.as_str() {
         "duplicate" => apply_duplicate(&tx, &payload, options)?,
-        "relationship_suggestion" => apply_relationship_suggestion(&tx, &payload, options)?,
+        "relationship_suggestion" => {
+            apply_relationship_suggestion(&tx, id, &payload, options)?;
+        }
         "tag_duplicate" => apply_tag_duplicate(&tx, &payload, options)?,
         "import_placement" => apply_import_placement(&tx, &payload)?,
         "collection_tag" => apply_collection_tag(&tx, &payload)?,
@@ -152,7 +156,11 @@ fn pair_from_payload(payload: &serde_json::Value, field: &str) -> Result<(String
 fn apply_duplicate(tx: &Transaction, payload: &serde_json::Value, options: &ApproveOptions) -> Result<(), String> {
     let (a, b) = pair_from_payload(payload, "objectIds")?;
     match options.action.as_deref() {
-        Some("link") => create_relationship(tx, &a, &b, "duplicateOf", "ai_insight").map_err(|e| e.to_string()),
+        Some("link") => {
+            create_relationship(tx, &Uuid::now_v7().to_string(), &a, &b, "duplicateOf", &TieSaid::default())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
         _ => {
             let survivor = options.survivor_id.clone().ok_or("survivorId required to merge")?;
             if survivor != a && survivor != b {
@@ -164,16 +172,26 @@ fn apply_duplicate(tx: &Transaction, payload: &serde_json::Value, options: &Appr
     }
 }
 
-fn apply_relationship_suggestion(
-    tx: &Transaction,
+/// v0.44: the Relationship takes the Insight's id, so a tie on the Inbox keeps its id when it is
+/// approved, and what the suggestion said. Returns whether a row was made: the pair may already
+/// have this very Relationship.
+pub(super) fn apply_relationship_suggestion(
+    tx: &Connection,
+    id: &str,
     payload: &serde_json::Value,
     options: &ApproveOptions,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let from = payload.get("from").and_then(|v| v.as_str()).ok_or("malformed insight payload")?;
     let to = payload.get("to").and_then(|v| v.as_str()).ok_or("malformed insight payload")?;
     let default_type = payload.get("suggestedType").and_then(|v| v.as_str()).unwrap_or("relatedTo");
     let rtype = options.r#type.as_deref().unwrap_or(default_type);
-    create_relationship(tx, from, to, rtype, "ai_insight").map_err(|e| e.to_string())
+    let mut said = TieSaid::from_payload(payload);
+    if rtype != default_type {
+        // The user picked another type: its own word and direction hold, not the found ones.
+        said.kind = None;
+        said.one_way = None;
+    }
+    create_relationship(tx, id, from, to, rtype, &said).map_err(|e| e.to_string())
 }
 
 fn apply_tag_duplicate(tx: &Transaction, payload: &serde_json::Value, options: &ApproveOptions) -> Result<(), String> {
@@ -297,7 +315,15 @@ fn dismiss_collection_tag(conn: &Connection, payload: &serde_json::Value) -> Res
 /// Same dedupe semantics as `commands::relationships::create_relationship` (D5's
 /// UNIQUE(from,to,type) makes a repeat write a no-op), reimplemented here to take a
 /// `Transaction` instead of a `State`.
-fn create_relationship(conn: &Connection, from: &str, to: &str, rtype: &str, origin: &str) -> rusqlite::Result<()> {
+/// Returns whether it made a row.
+fn create_relationship(
+    conn: &Connection,
+    id: &str,
+    from: &str,
+    to: &str,
+    rtype: &str,
+    said: &TieSaid,
+) -> rusqlite::Result<bool> {
     let existing: Option<String> = conn
         .query_row(
             "SELECT id FROM relationships WHERE from_object_id = ?1 AND to_object_id = ?2 AND type = ?3",
@@ -307,12 +333,12 @@ fn create_relationship(conn: &Connection, from: &str, to: &str, rtype: &str, ori
         .optional()?;
     if existing.is_none() {
         conn.execute(
-            "INSERT INTO relationships (id, from_object_id, to_object_id, type, origin, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![Uuid::now_v7().to_string(), from, to, rtype, origin, now_ms()],
+            "INSERT INTO relationships (id, from_object_id, to_object_id, type, origin, created_at, \
+             strength, one_way, kind, reason) VALUES (?1, ?2, ?3, ?4, 'ai_insight', ?5, ?6, ?7, ?8, ?9)",
+            params![id, from, to, rtype, now_ms(), said.strength, said.one_way, said.kind, said.reason],
         )?;
     }
-    Ok(())
+    Ok(existing.is_none())
 }
 
 /// D8: shared tag-merge helper — repoint `object_tags`, drop the loser tag + its

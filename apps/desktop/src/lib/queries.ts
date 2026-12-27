@@ -8,6 +8,7 @@ import {
 import type {
   ApproveInsightOptions,
   FilterSpec,
+  InboxTie,
   Insight,
   NewObject,
   ObjectPatch,
@@ -25,6 +26,7 @@ import {
   seedObjectFields,
 } from "./noteHistory";
 import { canvasFitFloor } from "./canvasView";
+import { saidOr } from "./ties";
 
 // Every surface that renders Objects (Notes list, note editor, Inbox board, box
 // membership, v0.8 Folder/Tag views) must refetch after any object-touching
@@ -289,6 +291,27 @@ export const useVaultGraph = () =>
     refetchInterval: 30_000,
   });
 
+/**
+ * v0.44: the ties the Inbox draws. Under `["relationships"]`, so whatever refreshes that root (an
+ * Object trashed, a phone change, an Insight answered) refreshes them. The poll picks up what a
+ * background job found.
+ */
+export const useInboxTies = (enabled: boolean) =>
+  useQuery({ queryKey: ["relationships", "inboxTies"], queryFn: async () => (await api.inboxTies()).map(saidOr), enabled, refetchInterval: 30_000 });
+
+/** Show an answer at once, before Rust has stored it. */
+export const setInboxTies = async (qc: QueryClient, change: (ties: InboxTie[]) => InboxTie[]) => {
+  await qc.cancelQueries({ queryKey: ["relationships", "inboxTies"] });
+  qc.setQueryData<InboxTie[]>(["relationships", "inboxTies"], (old) => old && change(old));
+};
+
+/** A tie is a Relationship or an Insight, so both screens refresh with the board. */
+export const invalidateTies = (qc: QueryClient) => {
+  invalidateRelationships(qc);
+  void qc.invalidateQueries({ queryKey: ["insights"] });
+  void qc.invalidateQueries({ queryKey: ["insightsCount"] });
+};
+
 export const useRelationships = (objectId: string | null) =>
   useQuery({
     queryKey: ["relationships", objectId],
@@ -518,6 +541,7 @@ export const useDismissInsight = () => {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["insights"] });
       void qc.invalidateQueries({ queryKey: ["insightsCount"] });
+      invalidateRelationships(qc); // v0.44: a denied suggestion leaves the Inbox too
     },
   });
 };

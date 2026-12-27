@@ -281,6 +281,32 @@ export interface Relationship {
   peer: RelationshipPeer;
 }
 
+export type TieStrength = 'strong' | 'medium' | 'weak';
+
+// v0.44: a Relationship as the Inbox draws it: a stored one (`approved`), or one that was found and
+// waits for approval (`pending`, a `relationship_suggestion` Insight). `id` stays the same when a
+// found one is approved. `oneWay` false also means the direction isn't known.
+export interface InboxTie {
+  id: string;
+  status: 'pending' | 'approved';
+  byHand: boolean;          // made by the user: no bulk action touches it
+  from: string;
+  to: string;
+  type: RelationshipType;
+  strength: TieStrength;
+  oneWay: boolean;
+  kind: string;             // one or two words: "Money", "Led to"
+  reason: string | null;
+}
+
+// What `inbox_ties` sends: null on a Relationship from before v0.44, or made by hand. The desktop
+// fills it in from the type (`tieDefaults`).
+export interface StoredTie extends Omit<InboxTie, 'strength' | 'oneWay' | 'kind'> {
+  strength: TieStrength | null;
+  oneWay: boolean | null;
+  kind: string | null;
+}
+
 // Outgoing + incoming edges for an Object's Inspector (v0.6). `incoming` is the
 // Backlinks panel required by ROADMAP v0.6 — no separate backlinks-only surface.
 export interface RelationshipList {
@@ -343,6 +369,11 @@ export interface RelationshipSuggestionPayload {
   suggestedType: RelationshipType;
   similarity: number;
   evidence: string[];
+  // v0.44: what the Inbox's line says. Absent on suggestions from before it.
+  strength?: TieStrength;
+  oneWay?: boolean;
+  kind?: string;
+  reason?: string;
 }
 
 export interface TagDuplicatePayload {

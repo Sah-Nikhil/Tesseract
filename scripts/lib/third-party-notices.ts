@@ -257,6 +257,14 @@ export const BUNDLED_FONTS: BundledFont[] = [
     pinned: ["geist-OFL.txt"],
   },
   {
+    name: "Newsreader",
+    version: "variable, v26 from Google Fonts",
+    licence: "OFL-1.1",
+    repository: "https://github.com/productiontype/Newsreader",
+    files: /^Newsreader(?:\[opsz,wght\]|_opsz_wght_)/,
+    pinned: ["newsreader-OFL.txt"],
+  },
+  {
     // Pulled into the bundle by `@excalidraw/excalidraw`'s CSS; its own MIT text doesn't cover it.
     name: "Assistant",
     version: "from @excalidraw/excalidraw",

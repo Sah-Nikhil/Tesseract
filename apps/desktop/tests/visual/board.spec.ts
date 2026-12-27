@@ -251,3 +251,165 @@ test("the rail reaches every surface", async ({ page }) => {
   }
   expect(await unhandledCommands(page)).toEqual([]);
 });
+
+test("macOS port the lock keeps cards and boxes in place, and a drag moves the view instead", async ({ page }) => {
+  await open(page);
+  await settled(page);
+  const lock = page.getByRole("button", { name: "Lock cards and boxes in place" });
+  // Where the first card, or box, is on the canvas itself, whatever the view.
+  const place = (selector: string) =>
+    page.locator(selector).first().evaluate((el: HTMLElement) => `${el.style.left} ${el.style.top}`);
+  const drag = async (selector: string) => {
+    const b = (await page.locator(selector).first().boundingBox())!;
+    const from = selector === ".board-box" ? { x: b.x + b.width - 6, y: b.y + 60 } : { x: b.x + 20, y: b.y + 12 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 40, from.y + 30, { steps: 4 });
+    await page.mouse.up();
+    return { was: b, now: (await page.locator(selector).first().boundingBox())! };
+  };
+
+  await lock.click();
+  await expect(lock).toHaveAttribute("aria-pressed", "true");
+  for (const thing of [".board-card", ".board-box"]) {
+    const before = await place(thing);
+    const { was, now } = await drag(thing);
+    expect(await place(thing)).toBe(before);
+    expect(now.x - was.x).toBeCloseTo(40, 0);
+  }
+
+  // Still locked after the app opens again.
+  await page.reload();
+  await settled(page);
+  await expect(lock).toHaveAttribute("aria-pressed", "true");
+
+  await lock.click();
+  for (const thing of [".board-card", ".board-box"]) {
+    const before = await place(thing);
+    await drag(thing);
+    expect(await place(thing)).not.toBe(before);
+  }
+});
+
+test("macOS port a double-click on a box zooms into it, and one on the empty canvas zooms back out", async ({ page }) => {
+  await open(page);
+  await settled(page);
+  const board = (await page.locator(".board").boundingBox())!;
+  const box = page.locator(".board-box").filter({ hasText: "Research" });
+  const rest = () => page.waitForTimeout(500);
+  const seen = async () => (await box.boundingBox())!;
+  const everything = async () => {
+    for (const el of await page.locator(".board-box, .board-card").all()) {
+      const r = (await el.boundingBox())!;
+      if (r.x < board.x || r.y < board.y || r.x + r.width > board.x + board.width || r.y + r.height > board.y + board.height) return false;
+    }
+    return true;
+  };
+  const edge = async () => {
+    const b = await seen();
+    return { x: b.x + b.width - 8, y: b.y + 40 };
+  };
+
+  const before = await seen();
+  let at = await edge();
+  await page.mouse.dblclick(at.x, at.y);
+  await rest();
+  const close = await seen();
+  expect(close.width).toBeGreaterThan(before.width * 1.2);
+  expect(close.x + close.width / 2).toBeCloseTo(board.x + board.width / 2, 0);
+  expect(await everything()).toBe(false);
+
+  // Any spot with nothing on it: a double-click on a card there would open the card.
+  const empty = await page.evaluate(() => {
+    const r = document.querySelector(".board")!.getBoundingClientRect();
+    for (let y = r.top + 90; y < r.bottom - 60; y += 6)
+      for (let x = r.left + 6; x < r.right; x += 6)
+        if (document.elementFromPoint(x, y)?.classList.contains("board")) return { x, y };
+    return null;
+  });
+  await page.mouse.dblclick(empty!.x, empty!.y);
+  await rest();
+  expect(await everything()).toBe(true);
+
+  // Twice on the same box is in and out again, also while the canvas is locked.
+  await page.getByRole("button", { name: "Lock cards and boxes in place" }).click();
+  for (const out of [false, true]) {
+    at = await edge();
+    await page.mouse.dblclick(at.x, at.y);
+    await rest();
+    expect(await everything()).toBe(out);
+  }
+
+  // The toolbar floats over the canvas but isn't it.
+  at = await edge();
+  await page.mouse.dblclick(at.x, at.y);
+  await rest();
+  await page.locator(".board-toolbar").dblclick({ position: { x: 5, y: 5 } });
+  await rest();
+  expect(await everything()).toBe(false);
+});
+
+test("macOS port zooming out leaves the names of the boxes, and zooming in brings the notes back", async ({ page }) => {
+  await open(page);
+  await settled(page);
+  // Two boxes inside Research, which nothing in the made-up Vault has.
+  await page.evaluate(async () => {
+    const box = [...document.querySelectorAll<HTMLElement>(".board-box")].find((b) => b.textContent?.includes("Research"))!;
+    const [x, y, w, h] = [box.style.left, box.style.top, box.style.width, box.style.height].map(parseFloat);
+    const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: object) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    for (const [i, name] of ["Retrieval", "Vector maths"].entries())
+      await invoke("create_collection", { name, x: x + 24 + (i * (w - 24)) / 2, y: y + 64, w: (w - 72) / 2, h: h - 88 });
+  });
+  await rail(page, "Notes");
+  await rail(page, "Inbox");
+  await settled(page);
+  const inner = page.locator(".board-box").filter({ hasText: "Vector maths" });
+  const board = (await page.locator(".board").boundingBox())!;
+  const detail = () => page.locator(".board-world").getAttribute("data-detail");
+  const name = page.locator(".box-name").filter({ hasText: "Research" });
+  const filed = page.locator(".board-card.boxed").first();
+  const loose = page.locator(".board-card:not(.boxed)").first();
+  const zoom = async (to: string, deltaY: number) => {
+    await page.mouse.move(board.x + board.width / 2, board.y + board.height / 2);
+    await page.keyboard.down("Control");
+    for (let i = 0; i < 60 && (await detail()) !== to; i++) {
+      await page.mouse.wheel(0, deltaY);
+      await page.waitForTimeout(20);
+    }
+    await page.keyboard.up("Control");
+    expect(await detail()).toBe(to);
+    await page.waitForTimeout(250);
+  };
+  const seen = (l: typeof filed) => l.evaluate((el) => getComputedStyle(el).opacity);
+  const textHeight = () => name.evaluate((el) => parseFloat(getComputedStyle(el).fontSize) * (el.getBoundingClientRect().width / (el as HTMLElement).offsetWidth));
+
+  await zoom("titles", 20);
+  expect(await seen(filed)).toBe("1");
+  // Three lines at most: on a tall card the title once went on below its "…".
+  const titles = await page.locator(".board-card .card-body").evaluateAll((els) => els.map((el) => parseFloat(getComputedStyle(el, "::after").height)));
+  expect(titles.length).toBeGreaterThan(0);
+  expect(Math.max(...titles)).toBeLessThanOrEqual(3 * 22 + 16);
+  await expect(page).toHaveScreenshot("board-zoom-titles.png");
+  await zoom("inner", 20);
+  expect(await seen(inner)).toBe("1");
+  await expect(page).toHaveScreenshot("board-zoom-inner.png");
+  await zoom("boxes", 20);
+  expect(await seen(filed)).toBe("0");
+  expect(await seen(inner)).toBe("0");
+  expect(await seen(loose)).toBe("1");
+  // The name stays large enough to read, and inside its box.
+  expect(await textHeight()).toBeGreaterThan(9);
+  const box = (await page.locator(".board-box").filter({ hasText: "Research" }).boundingBox())!;
+  const text = (await name.boundingBox())!;
+  expect(text.x).toBeGreaterThanOrEqual(box.x);
+  expect(text.x + text.width).toBeLessThanOrEqual(box.x + box.width);
+  expect(text.y).toBeGreaterThanOrEqual(box.y - 1);
+  expect(text.y + text.height).toBeLessThanOrEqual(box.y + box.height + 1);
+  await expect(page).toHaveScreenshot("board-zoom-boxes.png");
+
+  // A double-click where a hidden card lies reaches the box, and the notes come back.
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(500);
+  expect(["titles", "full"]).toContain(await detail());
+  expect(await seen(filed)).toBe("1");
+});

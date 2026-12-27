@@ -6,6 +6,7 @@
 pub mod actions;
 pub mod config;
 pub mod scan;
+pub mod ties;
 
 use crate::commands::objects::now_ms;
 use crate::vault::AppState;

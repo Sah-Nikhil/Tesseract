@@ -507,10 +507,12 @@ describe("fonts and bundled binaries", () => {
   test("v0_36_1 each font is listed with its pinned OFL text", () => {
     write("upstream/geist-OFL.txt", "Copyright The Geist Project Authors\r\nSIL Open Font License\r\n");
     write("upstream/assistant-OFL.txt", "Copyright The Assistant Project Authors\n");
+    write("upstream/newsreader-OFL.txt", "Copyright The Newsreader Project Authors\n");
     const fonts = bundledFonts(BUNDLED_FONTS, join(dir, "upstream"));
     expect(fonts.map((f) => `${f.kind}:${f.name} ${f.licence}`)).toEqual([
       "font:Geist OFL-1.1",
       "font:Geist Mono OFL-1.1",
+      "font:Newsreader OFL-1.1",
       "font:Assistant OFL-1.1",
     ]);
     expect(fonts[0]!.files).toEqual([

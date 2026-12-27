@@ -1,0 +1,463 @@
+/* v0.44: what is tied to the picked card or box (TieLayer, TiePanel, TieLegend). Plain CSS on tokens,
+   like the rest of the canvas. Two layers: the world's own (veil, bright cards and boxes), and one in
+   screen px over it, so lines and words keep their size at every zoom. */
+
+/* --- In the world: everything steps back under one sheet, and what is tied lies above it. */
+.board-veil {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: 1px;
+  height: 1px;
+  transform-origin: 0 0;
+  background: var(--background);
+  opacity: 0.74;
+  pointer-events: none;
+}
+.board-card.lit {
+  z-index: 6;
+}
+.board-card.picked {
+  z-index: 7;
+  border-color: var(--primary);
+  box-shadow:
+    0 0 0 calc(1.5px / var(--zoom, 1)) var(--primary),
+    var(--shadow-md);
+}
+.board-box.lit > .box-label {
+  z-index: 6;
+}
+.board-box.lit::after {
+  content: "";
+  position: absolute;
+  z-index: 5;
+  inset: -1px;
+  border: calc(1.5px / var(--zoom)) solid var(--accent-border);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.board-box.picked::after {
+  border-color: var(--primary);
+}
+/* A picked box, and any bright one far out, comes forward whole. A tray stays: its tiles come. */
+.board-box.picked,
+.board-world[data-detail="boxes"] .board-box.lit,
+.board-world[data-detail="inner"] .board-box.lit:not(.holds) {
+  z-index: 4;
+}
+.board-world[data-detail="inner"] .board-box.lit.inside:not(.holds) {
+  z-index: 5;
+}
+.board-world:is([data-detail="boxes"], [data-detail="inner"]) .box-label .box-count.why {
+  color: var(--accent-text);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* --- Over the world, in screen px. */
+.tie-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.tie-layer > svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.tie-layer .stroke,
+.tie-mark path {
+  fill: none;
+  stroke: var(--primary);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tie-layer .strong .stroke,
+.tie-mark.strong path {
+  stroke-width: 2;
+}
+.tie-layer .medium .stroke,
+.tie-mark.medium path {
+  stroke-width: 1;
+}
+.tie-layer .weak .stroke,
+.tie-mark.weak path {
+  stroke-width: 1.75;
+  stroke-dasharray: 0.1 4.5;
+}
+.tie-layer polygon,
+.tie-layer circle,
+.tie-mark polygon,
+.tie-mark circle {
+  fill: var(--primary);
+}
+.tie-layer .hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+}
+.tie-layer .dim {
+  opacity: 0.25;
+}
+.tie-layer g,
+.tie-word,
+.tie-number.on-line,
+.tie-door {
+  transition: opacity 120ms ease-out;
+}
+.tie-word {
+  position: absolute;
+  height: 16px;
+  background: var(--background);
+  border-radius: 4px;
+  text-align: center;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--accent-text);
+  pointer-events: auto;
+}
+
+/* The number of a line, at its end and in its row. A "?" on its corner until it is approved. */
+.tie-number {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--primary);
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--text-xs);
+  line-height: 1;
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+.tie-number.none {
+  visibility: hidden;
+}
+.tie-number.pending {
+  background: var(--popover);
+  color: var(--accent-text);
+}
+.tie-number.pending::after {
+  content: "?";
+  position: absolute;
+  top: -7px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-semibold);
+}
+/* On the side the line comes from, so that it never covers the first letters of a card. */
+.tie-number.pending.from-left::after {
+  right: auto;
+  left: -8px;
+}
+.tie-number.on-line {
+  position: absolute;
+  padding: 0;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* Something tied that is off screen: its name at the edge, and which way. */
+.tie-door {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 0.625rem 0 0.3125rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--popover);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  pointer-events: auto;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--foreground);
+}
+.tie-door > :first-child:not(.tie-number) {
+  padding-left: 0.375rem;
+}
+.tie-door:hover {
+  background: var(--accent);
+}
+.tie-door-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.tie-door svg {
+  flex: none;
+  color: var(--accent-text);
+}
+
+/* The card at a line, and the panel. */
+.tie-card,
+.tie-panel {
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--popover);
+  box-shadow: var(--shadow-lg);
+  cursor: default;
+}
+.tie-card {
+  position: absolute;
+  width: 284px;
+  padding: 0.25rem;
+  pointer-events: auto;
+}
+.tie-panel {
+  position: absolute;
+  top: 56px;
+  z-index: 5;
+  width: 324px;
+  max-height: calc(100% - 116px);
+  overflow-y: auto;
+  padding: 1rem;
+  animation: tie-panel-in 160ms ease-out;
+}
+.tie-panel.left {
+  left: 14px;
+}
+.tie-panel.right {
+  right: 14px;
+}
+@keyframes tie-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tie-panel {
+    animation: none;
+  }
+}
+.tie-panel button:not([data-slot]),
+.tie-card button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+.tie-close {
+  position: absolute;
+  top: 0.625rem;
+  right: 0.625rem;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+.tie-panel .tie-close:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.tie-path {
+  padding-right: 2rem;
+  margin-bottom: 0.25rem;
+  font-size: var(--text-sm);
+  line-height: 18px;
+  color: var(--muted-foreground);
+}
+.tie-path button:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tie-panel h2 {
+  padding-right: 2rem;
+  font-size: var(--text-lg);
+  line-height: 20px;
+  font-weight: var(--font-weight-semibold);
+}
+.tie-panel h2.box {
+  font-family: var(--font-title);
+  font-size: var(--text-xl);
+  line-height: 24px;
+  font-weight: 500;
+  letter-spacing: -0.014em;
+}
+.tie-text {
+  margin-top: 0.25rem;
+  font-size: var(--text-sm);
+  line-height: 18px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.tie-panel h3 {
+  margin: 1rem 0 0.25rem;
+  font-size: var(--text-sm);
+  line-height: 18px;
+  color: var(--muted-foreground);
+}
+.tie-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0 -0.5rem;
+  padding: 0.5rem;
+  border-radius: 8px;
+}
+.tie-card .tie-row {
+  margin: 0;
+}
+.tie-panel .tie-row:hover,
+.tie-panel .tie-row.hot {
+  background: var(--accent);
+}
+.tie-go {
+  flex: 1;
+  min-width: 0;
+}
+.tie-title {
+  display: block;
+  font-size: var(--text-base);
+  line-height: 20px;
+  font-weight: var(--font-weight-medium);
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tie-kind {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.125rem;
+  font-size: var(--text-sm);
+  line-height: 18px;
+  color: var(--accent-text);
+}
+.tie-mark {
+  flex: none;
+}
+.tie-where,
+.tie-reason {
+  color: var(--muted-foreground);
+}
+.tie-reason {
+  display: block;
+  margin-top: 0.125rem;
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+.tie-answers {
+  flex: none;
+  display: flex;
+  gap: 0.125rem;
+}
+.tie-answers button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-top: -0.1875rem;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+.tie-answers button:first-child:not(:last-child) {
+  color: var(--accent-text);
+}
+.tie-answers button:hover {
+  background: var(--accent-subtle);
+  color: var(--foreground);
+}
+/* Answered already: taking it away is there when it is looked for. */
+.tie-answers.quiet button {
+  opacity: 0;
+}
+.tie-row:hover .tie-answers.quiet button,
+.tie-answers.quiet button:focus-visible {
+  opacity: 1;
+}
+.tie-panel .tie-more {
+  margin: 0.25rem 0 0 1.5rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 6px;
+  font-size: var(--text-sm);
+  color: var(--muted-foreground);
+}
+.tie-panel .tie-more:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.tie-foot {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+/* How to read the lines. */
+.tie-legend {
+  width: 18rem;
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+.tie-legend dl {
+  display: grid;
+  grid-template-columns: 26px 1fr;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0.75rem 0;
+}
+.tie-legend dt {
+  display: grid;
+  place-items: center;
+}
+.tie-legend dd,
+.tie-legend p {
+  color: var(--muted-foreground);
+}
+.tie-legend label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+/* "also Money", on the card itself: only at the closest zoom. */
+.card-also {
+  display: none;
+}
+.board-world[data-detail="full"] .card-also {
+  display: block;
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent-text);
+}

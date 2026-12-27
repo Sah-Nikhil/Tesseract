@@ -279,7 +279,13 @@ CREATE TABLE relationships (
   to_object_id   TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
   type           TEXT NOT NULL CHECK (type IN ('relatedTo','partOf','blocks','duplicateOf','mentions')),
   origin         TEXT NOT NULL CHECK (origin IN ('manual_wikilink','manual_canvas_arrow','manual_picker','ai_insight')),
-  created_at     INTEGER NOT NULL
+  created_at     INTEGER NOT NULL,
+  -- v0.44 (migration 0036, ADR-0063): what a found Relationship says on the Inbox's line, copied from the
+  -- Insight on approval. NULL on older rows and rows made by hand; the screen then goes by `type`.
+  strength       TEXT CHECK (strength IN ('strong','medium','weak')),
+  one_way        INTEGER CHECK (one_way IN (0,1)),   -- 1: from -> to only; 0: both ways, or not known
+  kind           TEXT,                               -- one or two words: 'Money', 'Led to'
+  reason         TEXT                                -- one sentence
 );
 
 CREATE INDEX idx_relationships_from ON relationships(from_object_id);
@@ -2147,3 +2153,38 @@ No schema change, migration or HTTP route.
   `to` are the same Object or either one is missing or in the Trash, checked in the same savepoint
   as the insert. A repeat still returns the stored row with its original `origin`. Accepting an
   Insight has its own writer (`insights/actions.rs`), which is unchanged.
+
+### v0.44 — Ties on the Inbox (desktop, ADR-0063)
+
+"Tie" is the word on the screen; what is stored is a Relationship, or the Insight that proposes one.
+
+- **Desktop schema:** `0036_tie_details.sql` (`user_version` → 36) adds four nullable columns to
+  `relationships`: `strength`, `one_way`, `kind`, `reason`. No rebuild, no backfill. NULL means the
+  screen falls back on the row's `type` (`tieDefaults` in `lib/ties.ts`): strong, the type's own word,
+  and one way for `mentions`, `partOf` and `blocks`.
+- **`relationship_suggestion` payload:** `from`, `to`, `suggestedType`, `similarity`, `evidence`, and,
+  all optional, `strength` (`'strong' | 'medium' | 'weak'`), `oneWay` (boolean), `kind`, `reason`. A
+  malformed value counts as absent. Approving copies the four onto the Relationship, whose id is the
+  Insight's. Choosing another type, then or later, clears `kind` and `one_way`, which described the old one.
+- **Dedupe key:** always `relationship_suggestion:<smaller id>:<larger id>`, the two Object ids in string
+  order whichever way the tie points (`scan::relationship_key`). One row per pair, so a removed pair is
+  never suggested again in either direction or under another type. **Every writer of these Insights must
+  use this key.**
+- **Four commands** (`insights/ties.rs`; desktop only, no HTTP route):
+
+  ```ts
+  inbox_ties(): StoredTie[]              // both ends on the Inbox, neither in the Trash
+  approve_ties(ids: string[]): TieUndo
+  remove_ties(ids: string[]): TieUndo
+  restore_ties(undo: TieUndo): void      // puts exactly those rows back
+  ```
+
+  - `inbox_ties` returns Relationships as `approved` and pending Insights as `pending`. `byHand` is true
+    for every origin but `ai_insight`.
+  - `remove_ties` dismisses a pending tie. An approved AI tie is deleted and its pair left `dismissed`.
+    A tie made by hand is skipped, whatever the caller asks.
+  - Each call is one savepoint. `TieUndo` is `{ count, statuses, madeInsights, madeRelationships, deleted }`:
+    what the call changed, as it was before. The screen hands it back untouched.
+- **Sync:** `SYNC_PROTOCOL` stays 1. `GET /objects/:id/relationships` sends what it did before (a test
+  holds it). `GET /insights` passes the payload through, so the four optional fields are visible there;
+  no phone screen calls either route.

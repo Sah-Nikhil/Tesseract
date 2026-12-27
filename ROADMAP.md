@@ -6924,3 +6924,22 @@ the Graph (v0.42) was under it.
 - [ ] Work `user_test.md` § v0.43: seen in the browser mock only.
 
 **Suite (2026-12-25):** cargo 1065, bun 1487, browser 453 (with v0.42 and v0.43.1), jest not run (no phone change).
+
+## v0.44 — Ties on the Inbox (2026-12-26, desktop)
+
+Click a card or a box and see what it is tied to. Decision: ADR-0063. Commands, payload and migration:
+`IMPLEMENTATION_PLAN.md` § v0.44. Branch `Nishant/macDev`.
+
+- [x] **Lines and a panel** for the card or box that was clicked, at most five lines at once; nothing at rest. A line
+      shows direction, strength and a word for the kind, and goes around boxes that have nothing to do with it.
+- [x] **Found ties show at once and wait for ✓ or ✕**, one by one or all of them, each answer with one Undo. "Show ties"
+      turns the lines off on this computer; a "?" beside the lock explains them.
+- [x] **Stored as before**: a pending Insight, then a Relationship. Migration 0036 keeps strength, direction, kind and
+      reason; `inbox_ties`, `approve_ties`, `remove_ties` and `restore_ties` (`insights/ties.rs`).
+- [x] **Zoomed-out boxes have larger names**, in steps, the same size for boxes of the same kind.
+- [ ] **The engine that finds these ties is not in the app.** The app's own scan still makes suggestions, without strength,
+      kind or reason.
+- [ ] Work `user_test.md` § v0.44: the screen was seen in the browser mock only.
+
+**Suite (2026-12-26):** cargo 1079, bun 1531, jest 1353; browser specs run for the Inbox, canvas, ties and Insights only
+(73), not the whole set.
