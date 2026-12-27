@@ -19,6 +19,7 @@ import { cn } from '@/lib/cn';
 
 export type TextVariant =
   | 'display'
+  | 'headline'
   | 'title'
   | 'heading'
   | 'body'
@@ -40,6 +41,9 @@ const VARIANTS: Record<TextVariant, string> = {
   // web-ish. Tightening is what makes a big number or a screen title look set
   // rather than scaled up.
   display: 'text-[34px] leading-[38px] tracking-[-0.5px] font-bold text-foreground',
+  // v0.46: what an onboarding page asks or shows ("How do you talk?"). It has no big number or hero
+  // to compete with, and `display` would wrap most of these on a narrow phone.
+  headline: 'text-[27px] leading-[32px] tracking-[-0.4px] font-bold text-foreground',
   title: 'text-[22px] leading-[27px] tracking-[-0.3px] font-semibold text-foreground',
   heading: 'text-[17px] leading-[22px] font-semibold text-foreground',
   body: 'text-[15px] leading-[21px] text-foreground',

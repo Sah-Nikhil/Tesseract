@@ -2,6 +2,7 @@ import {
   INITIAL_PAIRING_SNAPSHOT,
   disconnectFailureMessage,
   disconnectOutcome,
+  gateKnows,
   justPaired,
   nextPairingSnapshot,
   pairingRedirect,
@@ -48,6 +49,33 @@ describe('v0_30_2 pairingRedirect', () => {
   it('does nothing once already on the pairing screen', () => {
     expect(pairingRedirect(revoked, '/pairing')).toBeNull();
     expect(pairingRedirect(neverPaired, '/pairing')).toBeNull();
+  });
+});
+
+describe('v0_46 a new phone starts with the first run', () => {
+  it('v0_46 it goes to /welcome from anywhere, and is left alone there and on the scanner', () => {
+    expect(pairingRedirect(neverPaired, '/', true)).toBe('/welcome');
+    expect(pairingRedirect(neverPaired, '/tour', true)).toBe('/welcome');
+    expect(pairingRedirect(neverPaired, '/welcome', true)).toBeNull();
+    expect(pairingRedirect(neverPaired, '/pairing', true)).toBeNull();
+  });
+
+  it('v0_46 a phone that once held a Vault goes straight to the scanner', () => {
+    expect(pairingRedirect(neverPaired, '/', false)).toBe('/pairing');
+    expect(pairingRedirect(neverPaired, '/welcome', false)).toBe('/pairing');
+  });
+
+  it('v0_46 revoked during the first run, the reason wins over the welcome', () => {
+    expect(pairingRedirect(revoked, '/welcome', true)).toBe('/pairing?reason=revoked');
+    expect(pairingRedirect(paired, '/welcome', true)).toBeNull();
+  });
+
+  it('v0_46 the navigator waits for that answer, and once up is never taken down', () => {
+    expect(gateKnows(INITIAL_PAIRING_SNAPSHOT, null)).toBe(false);
+    expect(gateKnows(neverPaired, null)).toBe(false);
+    expect(gateKnows(neverPaired, false)).toBe(true);
+    // Everything that can follow while it is up, with the answer never asked for or known.
+    for (const later of [paired, revoked, disconnected]) for (const answer of [null, true, false]) expect(gateKnows(later, answer)).toBe(true);
   });
 });
 

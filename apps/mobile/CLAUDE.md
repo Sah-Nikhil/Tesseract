@@ -66,6 +66,20 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   navigator waits (for the saved theme, `useThemeHydrated`).
 - `GestureHandlerRootView` wraps the app once in `app/_layout.tsx`. Don't add another.
 
+## First run (v0.46, `docs/plans/v0.46-mobile-onboarding.md`)
+
+- **`PairingGate` picks the first screen from the database, once, before the navigator mounts**: no Vault ever recorded
+  (`getDataVaultId`) means `/welcome`, anything else `/pairing`. The pairing can't say it, because Disconnect and a revoke
+  forget it. A database that fails or doesn't answer in 3 s counts as not new. `gateKnows` must stay true once true.
+- **`/welcome` is one route for all five steps**; the step lives in `lib/onboarding-store.ts` because `/pairing` moves it too.
+  A successful pairing sets the next step *before* it shows "Connected", so Back can never land on Connect again. Which step
+  follows which is the pure `lib/onboarding.ts`.
+- **The way into the app (`components/onboarding/entering.tsx`) runs on timers**, like the splash. It is mounted in the root
+  layout, over the navigator, because the page it starts from is replaced underneath it.
+- **The logo's lines come from `LOGO_LINES`** (`packages/shared/src/logo-lines.ts`, the desktop's too) and are drawn as one path
+  per layer (`lib/logo-path.ts`), rebuilt in a worklet. Don't animate the lines one by one.
+- The tour never touches the phone's Vault. A new demo joins `TOUR_PARTS` and `components/onboarding/tour.tsx`.
+
 ## Pairing and sync
 
 - **`PairingGate` must never unmount the navigator** (v0.30.2). Doing so caused a blank grey

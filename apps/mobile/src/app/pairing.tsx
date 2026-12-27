@@ -1,29 +1,26 @@
-import { useCallback, useRef, useState } from 'react';
-import { Dimensions, Platform } from 'react-native';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, Dimensions, Linking, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Device from 'expo-device';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  useAnimatedStyle,
-  useDerivedValue,
-  useReducedMotion,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { View } from '@/tw';
-import { Animated } from '@/tw/animated';
+import { PairingDisc } from '@/components/onboarding/pairing-disc';
 import { Bloom } from '@/components/ui/bloom';
 import { Button } from '@/components/ui/button';
+import { PressableSurface } from '@/components/ui/pressable-surface';
 import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { glow, withAlpha } from '@/lib/color';
-import { pairingSaveDefinitelyUncommitted, savePairing } from '@/lib/pairing-store';
+import { startPairingAttempt } from '@/lib/pairing-attempt';
+import { getPairingSnapshot, pairingSaveDefinitelyUncommitted, savePairing, subscribePairing } from '@/lib/pairing-store';
 import { shouldOfferSetupAfterPairing } from '@/ai/setup/setup';
+import { placeAfterPairing } from '@/lib/onboarding';
+import { goToPlace } from '@/lib/onboarding-store';
 import { pairFailureMessage, parsePairingPayload, type PairingPayload } from '@/lib/pairing-payload';
 import {
   keepsUnsent,
@@ -41,6 +38,8 @@ type ScanState =
   // The desktop is showing an Approve/Deny dialog and this request is parked on the
   // answer. Not a spinner-with-no-meaning: there is a person to go and talk to.
   | { kind: 'awaiting' }
+  // v0.46: paired, during the first run only. It says so before going on; a reconnect goes straight in.
+  | { kind: 'connected'; desktopName: string | null }
   // v0.31.15 (ADR-0051): the scanned code is for another Vault; the user decides what
   // happens to the notes on the phone before it is claimed.
   | { kind: 'choose'; payload: PairingPayload; known: boolean; objects: number; unsent: number; choiceSnapshot: VaultPairingChoiceSnapshot }
@@ -93,15 +92,32 @@ const FRAME = Math.round(
 );
 
 export default function PairingScreen() {
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, readPermission] = useCameraPermissions();
+  const allowed = permission?.granted ?? false;
+  // v0.46: allowed in Android's settings page, which tells the app nothing; looked at on the way back.
+  useEffect(() => {
+    if (allowed) return;
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void readPermission().catch(() => undefined);
+    });
+    return () => sub.remove();
+  }, [allowed, readPermission]);
   const tokens = useTokens();
   const [state, setState] = useState<ScanState>({ kind: 'scanning' });
   const handledRef = useRef(false);
   const approvingRef = useRef(false);
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { reason } = useLocalSearchParams<{ reason?: string }>();
-  const banner = reason ? REASON_BANNERS[reason] : undefined;
+  const { reason, onboarding } = useLocalSearchParams<{ reason?: string; onboarding?: string }>();
+  // v0.46: opened from the first run's connect step, which is still underneath.
+  const firstRun = onboarding === '1';
+  const insets = useSafeAreaInsets();
+  // v0.46: revoked before "Connected" was left. The gate leaves this screen alone, so it has to notice
+  // for itself, say why, and scan again.
+  const pairing = useSyncExternalStore(subscribePairing, getPairingSnapshot, getPairingSnapshot);
+  if (state.kind === 'connected' && pairing.paired === false) setState({ kind: 'scanning' });
+  const why = reason ?? pairing.reason;
+  const banner = why ? REASON_BANNERS[why] : undefined;
 
   const pairNow = useCallback(
     async (payload: PairingPayload, choice: VaultChoice | null, choiceSnapshot?: VaultPairingChoiceSnapshot) => {
@@ -123,12 +139,18 @@ export default function PairingScreen() {
         return;
       }
 
+      const isNewest = startPairingAttempt();
       try {
         const res = await pairWithDesktop(addr, payload.port, {
           code: payload.code,
           deviceName: describeThisDevice(),
           platform: Platform.OS === 'ios' ? 'ios' : 'android',
         });
+        // v0.46: another code was scanned while this one waited. The newer request is the user's answer.
+        if (!isNewest()) {
+          await revokeUncommittedPairing(addr, payload.port, res.token);
+          return;
+        }
         // A code can authorize only its own Vault. Re-scan after a desktop Vault change.
         if (res.vaultId !== payload.vaultId) {
           await revokeUncommittedPairing(addr, payload.port, res.token);
@@ -159,9 +181,21 @@ export default function PairingScreen() {
           return;
         }
         queryClient.clear();
-        // One-tap AI setup: a phone that has never chosen offers the Fast / Balanced /
-        // Accurate step once, right after its first pairing; a re-pair goes straight on.
-        router.replace((await shouldOfferSetupAfterPairing()) ? '/ai-setup?onboarding=1' : '/(tabs)');
+        // One-tap AI setup: a phone that has never chosen its languages and AI level is asked once,
+        // right after its first pairing (`/welcome`'s talk step since v0.46); a re-pair goes straight on.
+        const next = placeAfterPairing(await shouldOfferSetupAfterPairing());
+        if (firstRun) {
+          // Set before anything is shown, so that Back from here lands on the next step and never on
+          // "Connect your desktop" again.
+          goToPlace(next);
+          handledRef.current = false;
+          setState({ kind: 'connected', desktopName: res.desktopName ?? null });
+        } else if (next.step === 'talk') {
+          goToPlace(next);
+          router.replace('/welcome');
+        } else {
+          router.replace('/(tabs)');
+        }
       } catch (e) {
         setState({
           kind: 'error',
@@ -172,7 +206,7 @@ export default function PairingScreen() {
         approvingRef.current = false;
       }
     },
-    [router, queryClient],
+    [router, queryClient, firstRun],
   );
 
   const onScanned = useCallback(
@@ -202,10 +236,26 @@ export default function PairingScreen() {
     [pairNow],
   );
 
+  /** Back to the first run, which has moved on to its next step underneath. */
+  const leaveFirstRunScan = () => router.dismissTo('/welcome');
+
   const retry = () => {
     handledRef.current = false;
     setState({ kind: 'scanning' });
   };
+
+  // Only over the camera: while the desktop is asked, and once it said yes, there is nothing to close.
+  const close = firstRun ? (
+    <PressableSurface
+      onPress={() => router.back()}
+      accessibilityLabel="Go back"
+      scaleTo={0.9}
+      className="absolute left-3 h-[48px] w-[48px] items-center justify-center rounded-full bg-secondary"
+      style={{ top: insets.top + 4 }}
+    >
+      <Ionicons name="close" size={22} color={tokens.foreground} />
+    </PressableSurface>
+  ) : null;
 
   if (!permission) {
     return <View className="flex-1 bg-background" />;
@@ -225,54 +275,61 @@ export default function PairingScreen() {
           Tesseract needs the camera to scan your desktop&apos;s pairing QR code. It is used
           for nothing else.
         </Text>
-        <Button label="Allow camera access" size="lg" onPress={() => void requestPermission()} />
+        {/* v0.46: after two refusals Android never asks again, and this button did nothing. */}
+        <Button
+          label={permission.canAskAgain ? 'Allow camera access' : 'Open settings'}
+          size="lg"
+          onPress={() => void (permission.canAskAgain ? requestPermission() : Linking.openSettings())}
+        />
+        {close}
+      </View>
+    );
+  }
+
+  if (state.kind === 'awaiting' || state.kind === 'connected') {
+    const connected = state.kind === 'connected';
+    return (
+      <View className="flex-1 bg-background px-5" style={{ paddingBottom: insets.bottom + 18 }}>
+        <Bloom />
+        <View className="flex-1 items-center justify-center px-3" accessibilityLiveRegion="polite">
+          <PairingDisc connected={connected} />
+          <Text variant="headline" className="mb-2 mt-7 text-center">
+            {connected ? 'Connected' : 'Approve on your desktop'}
+          </Text>
+          <Text variant="body" className="text-center text-muted-foreground">
+            {connected ? (state.desktopName ?? 'Your desktop') : 'Nothing is shared until you do.'}
+          </Text>
+        </View>
+        {connected ? <Button label="Continue" variant="lead" size="lg" block onPress={leaveFirstRunScan} /> : null}
       </View>
     );
   }
 
   return (
     <View className="flex-1 bg-background">
-      {state.kind !== 'awaiting' ? (
-        <>
-          <CameraView
-            style={{ flex: 1 }}
-            facing="back"
-            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-            onBarcodeScanned={state.kind === 'scanning' ? onScanned : undefined}
-          />
-          {/* A warm scan frame over the live camera. Not decoration: a full-bleed
-              camera feed with no reticle gives no clue how close to hold the phone,
-              and this is the very first screen a new device ever shows. */}
-          <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
-            <View
-              style={{
-                width: FRAME,
-                height: FRAME,
-                borderRadius: RADIUS.xl,
-                borderWidth: 2,
-                borderColor: withAlpha(tokens.primary, 0.9),
-                // `boxShadow`, never `elevation` (v0.31.32, see `glow`).
-                boxShadow: glow(tokens['glow-primary'], 0.55, 36),
-              }}
-            />
-          </View>
-        </>
-      ) : (
-        <View className="flex-1 items-center justify-center px-8">
-          <Bloom />
-          {/* The waiting state breathes. This request is genuinely parked on a
-              human pressing Approve on another machine (ADR-0032's long-poll), and
-              a motionless screen here is the single most likely thing to make
-              someone force-quit halfway through pairing. */}
-          <WaitingPulse />
-          <Text variant="title" className="mb-2 mt-6 text-center">
-            Waiting for approval
-          </Text>
-          <Text variant="body" className="text-center text-muted-foreground">
-            Go to your desktop and approve this device. Nothing is shared until you do.
-          </Text>
-        </View>
-      )}
+      <CameraView
+        style={{ flex: 1 }}
+        facing="back"
+        barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+        onBarcodeScanned={state.kind === 'scanning' ? onScanned : undefined}
+      />
+      {/* A warm scan frame over the live camera. Not decoration: a full-bleed
+          camera feed with no reticle gives no clue how close to hold the phone,
+          and this is the very first screen a new device ever shows. */}
+      <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
+        <View
+          style={{
+            width: FRAME,
+            height: FRAME,
+            borderRadius: RADIUS.xl,
+            borderWidth: 2,
+            borderColor: withAlpha(tokens.primary, 0.9),
+            // `boxShadow`, never `elevation` (v0.31.32, see `glow`).
+            boxShadow: glow(tokens['glow-primary'], 0.55, 36),
+          }}
+        />
+      </View>
+      {close}
 
       <View className="absolute bottom-0 left-0 right-0 px-5 pb-10 pt-4">
         <Surface elevation="floating">
@@ -311,7 +368,7 @@ export default function PairingScreen() {
                   Pair with your desktop
                 </Text>
                 <Text variant="caption" className="text-center">
-                  On the desktop, open Settings → Phone sync and choose Show pairing code.
+                  On the desktop, open Settings → Phone sync, turn it on and choose Show pairing code.
                 </Text>
               </>
             )}
@@ -380,42 +437,5 @@ function VaultQuestion({
         ))}
       </View>
     </>
-  );
-}
-
-/** A slow warm breath, so the waiting screen is visibly alive while the long-poll
- *  is parked. `useDerivedValue` rather than assigning `.value` in an effect — see
- *  SyncStatusDot for why that is a React Compiler error here. */
-function WaitingPulse() {
-  const tokens = useTokens();
-  const reduceMotion = useReducedMotion();
-
-  const progress = useDerivedValue(() => {
-    if (reduceMotion) return withTiming(1, { duration: 0 });
-    return withRepeat(
-      withSequence(withTiming(1, { duration: 1100 }), withTiming(0.35, { duration: 1100 })),
-      -1,
-      false,
-    );
-  }, [reduceMotion]);
-
-  const style = useAnimatedStyle(() => ({
-    opacity: 0.5 + progress.value * 0.5,
-    transform: [{ scale: 0.94 + progress.value * 0.06 }],
-  }));
-
-  return (
-    <Animated.View
-      className="h-20 w-20 items-center justify-center rounded-full bg-surface-raised"
-      style={[
-        style,
-        {
-          // `boxShadow`, never `elevation` (v0.31.32, see `glow`): the disc is round.
-          boxShadow: glow(tokens['glow-primary'], 0.5, 40),
-        },
-      ]}
-    >
-      <Ionicons name="desktop-outline" size={32} color={tokens.primary} />
-    </Animated.View>
   );
 }

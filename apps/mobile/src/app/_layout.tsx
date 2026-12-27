@@ -14,6 +14,7 @@ import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 
 import { ThemePreferenceProvider, useThemeHydrated } from '@/lib/theme-preference';
+import { Entering } from '@/components/onboarding/entering';
 import { PairingGate } from '@/components/pairing-gate';
 import { Splash } from '@/components/splash';
 import { sweepMemoPieces } from '@/ai/memoPieceFiles';
@@ -22,6 +23,7 @@ import { runOrphanAudioSweep } from '@/lib/orphan-audio-sweep';
 import { startAiSetup } from '@/ai/setup/setup';
 import { useCommandChannel } from '@/api/use-command-channel';
 import { useSyncTrigger } from '@/api/use-sync-trigger';
+import { markLaunched } from '@/lib/onboarding-store';
 import { useHindiScriptRederive } from '@/hooks/use-hindi-script-rederive';
 
 // v0.11: no auth (CONTEXT.md — single-user, one Vault; device pairing is the gate,
@@ -128,7 +130,11 @@ export default function RootLayout() {
   const ready = (fontsLoaded || fontError !== null) && themeHydrated && fixtureInstalled;
 
   const [splashDone, setSplashDone] = useState(false);
-  const handleSplashFinished = useCallback(() => setSplashDone(true), []);
+  const handleSplashFinished = useCallback(() => {
+    setSplashDone(true);
+    // v0.46: the first run's logo starts moving from the frame the splash leaves.
+    markLaunched();
+  }, []);
 
   // v0.24.4 — nothing heavy starts until the launch is over.
   //
@@ -202,6 +208,10 @@ export default function RootLayout() {
           </QueryClientProvider>
         </ThemePreferenceProvider>
       </SafeAreaProvider>
+
+      {/* v0.46: the way from the first run into the app. Over the navigator, because the page it
+          starts from is replaced underneath it. */}
+      <Entering />
 
       {/* Outside every provider and last in the tree, so it covers the tab bar and
           `PairingGate`'s spinner as well as the screens. */}

@@ -553,6 +553,8 @@ function AboutSection() {
           />
         </View>
       </GroupRow>
+      {/* v0.46: the first run's demos, on their own. */}
+      <LinkRow label="Take the tour again" onPress={() => router.push('/tour')} />
       {/* v0.21.2's pipeline timings, which used to be a whole section of this
           screen: a developer readout (tokens per second, load vs compute) that
           nobody configuring the app needs to scroll past. */}

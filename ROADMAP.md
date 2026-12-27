@@ -6924,3 +6924,22 @@ the Graph (v0.42) was under it.
 - [ ] Work `user_test.md` § v0.43: seen in the browser mock only.
 
 **Suite (2026-12-25):** cargo 1065, bun 1487, browser 453 (with v0.42 and v0.43.1), jest not run (no phone change).
+
+## v0.46 — Phone onboarding (2026-12-27, phone; in progress)
+
+A new phone gets the desktop's kind of first run (v0.43). Plan: `docs/plans/v0.46-mobile-onboarding.md`. The PR waits for
+the three-section layout (v0.45), so that no release has half a tour.
+
+- [x] **Welcome, Connect, How do you talk?, You're all set**, and the way into the app: the logo unravels and the small cube
+      flies past. One route, `/welcome`; the scanner is still `/pairing`, opened from it.
+- [x] **Only a new phone sees it**: one with no Vault ever recorded. Reconnecting goes straight to the scanner.
+- [x] **The tour's first demo**, "Save from any app". Again from Settings → About.
+- [x] **The logo's table of lines and the sample memo are shared** with the desktop (`packages/shared`).
+- [x] Refusing the camera twice no longer leaves a button that does nothing: it opens Android's settings.
+- [x] Independent review (GPT-6.2 Sol): seven findings, six fixed, and a second look at the fixes found three more. A late approval no longer replaces a newer pairing, and a phone
+      revoked on "Connected" goes back to the scanner with the reason. Left out on purpose: AI setup's notes on mixing languages,
+      which stay in Settings (the user wants close to no text here).
+- [ ] The other three demos (Keep a thought, Hold to talk, Find what you said), once v0.45 is in.
+- [ ] `mobile_test.md` § v0.46: seen in a browser only, never on a phone.
+
+**Suite (2026-12-27):** bun 1487, jest 1365; the desktop's onboarding specs 25. cargo not run (no Rust change).
