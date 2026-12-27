@@ -2207,3 +2207,26 @@ Replaces steps 1–3 of § v0.4's algorithm; those steps are now the fallback.
   16 notes.
 - No command, route or payload changed; `SYNC_PROTOCOL` stays 1.
 
+### v0.46 — Checked groups, projects and parts (desktop, ADR-0065)
+
+Replaces how § v0.45 joins notes; its clues, readings and names stay.
+
+- **Desktop schema:** `0038_box_parts.sql` (`user_version` → 38):
+  - `collections.part_of → collections ON DELETE SET NULL` (the box this one sits inside) and `collections.part` (which part).
+  - `projects(word PRIMARY KEY, name, collection_id → collections ON DELETE SET NULL)`: every recurring name asked about once.
+    `name` NULL = not a project. A project with `collection_id` NULL had its box deleted by the user and gets no other.
+  - `note_parts(object_id PRIMARY KEY → objects ON DELETE CASCADE, text_hash, first, second)`: the generative model's two choices.
+- **`sync/grouping.rs` § `Reading::sort`:** six groupings (`VIEWS`: topic weight, stop) give each pair the share of them it was
+  together in, +0.2 if it shares a box now. *Draft*: average linkage on that share down to 0.6, at least 3 notes. *Check*: a note
+  stays with likeness ≥ 0.35 to its group and a lead ≥ 0.10 over the next (0.25 and 0 for the box it is in). *Auditor*: a loose
+  note goes in with ≥ 0.5 and a lead ≥ 0.2. Repeated up to four times until nothing moves.
+- **`sync/projects.rs`:** a word written with a capital in ≥ 3 notes is a candidate; one question for all new candidates; then
+  the part of each note of a project with ≥ 6 notes, nine to a question. `choose` keeps parts with ≥ 2 notes, at least two of
+  them, and settles first against second choice by likeness to the notes already there (lead 0.15).
+- **Boxes:** `layout_box` puts a project's own cards on top and its parts below, two to a row. A part moves with its box, can't
+  be dragged out of it, and is renamed and deleted with it. Counts and members of a project include its parts'.
+- **Payload:** `Collection` gains `partOf` (string or null), on the desktop and in `GET /collections`; older phones ignore it.
+  `SYNC_PROTOCOL` stays 1.
+- **`ai/chat.rs`:** on macOS `GENERATIVE_PARALLEL` is 1 and `generative_stream` rests twice a call's length (10 s at most)
+  before the next one. Windows: 2 and no rest, as before.
+

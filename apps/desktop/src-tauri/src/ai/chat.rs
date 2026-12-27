@@ -39,7 +39,20 @@ const CAPTION_MAX_TOKENS: u32 = 256;
 /// (`-c 16384`) would pass 7 GB before compute buffers. A Windows driver spills an
 /// overrun to system RAM instead of failing, so too high a number makes the app slow,
 /// not broken (`KNOWN_ISSUES.md` § v0.21.5). Raise it only with a re-measure.
-pub const GENERATIVE_PARALLEL: usize = 2;
+///
+/// v0.46: one on a Mac. Two at once keep a fanless MacBook's GPU flat out, and the second slot
+/// costs 0.6 GB of the memory everything else there shares.
+pub const GENERATIVE_PARALLEL: usize = if cfg!(target_os = "macos") { 1 } else { 2 };
+
+/// v0.46: how long the model rests before the next call of a batch, as a multiple of how long
+/// the last one took. A batch of background work then runs a Mac's GPU a third of the time
+/// instead of all of it; the first answer, the one somebody may be waiting for, is as quick as ever.
+const REST: f32 = if cfg!(target_os = "macos") { 2.0 } else { 0.0 };
+const REST_MAX: Duration = Duration::from_secs(10);
+
+fn rest_after(call: Duration) -> Duration {
+    call.mul_f32(REST).min(REST_MAX)
+}
 
 /// Context each generative slot must hold: `drain_title_summary` sends up to 12,000
 /// characters (3–4k tokens). llama-server splits `-c` across its slots
@@ -77,14 +90,29 @@ pub(crate) fn chat_args(model_path: &std::path::Path, mmproj_path: Option<&std::
 /// `buffer_unordered`, not `join_all`: a slot that finishes starts the next item at once.
 pub(crate) fn generative_stream<'a, T, Fut>(
     items: impl IntoIterator<Item = T> + 'a,
-    call: impl FnMut(T) -> Fut + 'a,
+    mut call: impl FnMut(T) -> Fut + 'a,
 ) -> impl futures_util::Stream<Item = Fut::Output> + 'a
 where
     T: 'a,
     Fut: std::future::Future + 'a,
 {
     use futures_util::StreamExt;
-    futures_util::stream::iter(items).map(call).buffer_unordered(GENERATIVE_PARALLEL)
+    let rest = std::sync::Arc::new(std::sync::Mutex::new(Duration::ZERO));
+    futures_util::stream::iter(items)
+        .map(move |item| {
+            let (rest, answer) = (rest.clone(), call(item));
+            async move {
+                let owed = *rest.lock().unwrap();
+                if !owed.is_zero() {
+                    tokio::time::sleep(owed).await;
+                }
+                let begun = std::time::Instant::now();
+                let out = answer.await;
+                *rest.lock().unwrap() = rest_after(begun.elapsed());
+                out
+            }
+        })
+        .buffer_unordered(GENERATIVE_PARALLEL)
 }
 
 pub struct LlamaChat {
@@ -281,11 +309,31 @@ mod tests {
         .collect()
         .await;
 
-        assert_eq!(peak.load(Ordering::SeqCst), GENERATIVE_PARALLEL, "both slots in use, never more");
+        assert_eq!(peak.load(Ordering::SeqCst), GENERATIVE_PARALLEL, "every slot in use, never more");
         let mut ids: Vec<usize> = results.iter().map(|(i, _)| *i).collect();
         ids.sort_unstable();
         assert_eq!(ids, (0..7).collect::<Vec<_>>(), "every item answered, the failed one too");
         assert_eq!(results.iter().filter(|(_, r)| r.is_err()).count(), 1);
+    }
+
+    /// A Mac's model rests between the calls of a batch and never before the first; Windows' never does.
+    #[tokio::test]
+    async fn v0_46_a_batch_of_calls_rests_in_between_on_a_mac() {
+        use futures_util::StreamExt;
+        let begun = std::time::Instant::now();
+        let at: Vec<Duration> = generative_stream(0..3usize, |_| async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            begun.elapsed()
+        })
+        .collect()
+        .await;
+        assert!(at[0] < Duration::from_millis(100), "the first answer waits for nothing: {at:?}");
+        if cfg!(target_os = "macos") {
+            assert!(at[2] >= Duration::from_millis(40 * 3 + 80 * 2), "{at:?}");
+        } else {
+            assert_eq!(rest_after(Duration::from_secs(3)), Duration::ZERO);
+        }
+        assert!(rest_after(Duration::from_secs(600)) <= REST_MAX);
     }
 
     /// The three generative passes call the model through `generative_stream`. A call

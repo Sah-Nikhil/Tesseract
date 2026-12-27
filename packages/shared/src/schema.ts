@@ -230,7 +230,14 @@ export interface Collection {
   // respect; this one's audience is the layout engine. See migration 0016's header.
   // Optional for the same reason as the two above: mobile has no `collections` table.
   layoutLocked?: boolean;
+  // v0.46 (ADR-0065): the Collection whose box this one's sits inside: a part of a project.
+  // Its `name` is "Tesseract · Marketing"; `boxName` gives the part alone.
+  partOf?: string | null;
 }
+
+/** What a Collection's box says on the Canvas: inside its project's box, the part is enough. */
+export const boxName = (c: Pick<Collection, 'name' | 'partOf'>) =>
+  (c.partOf && c.name.split(' · ').slice(1).join(' · ')) || c.name;
 
 // One bar of an Object-Type histogram. Shared by v0.17's Custom Canvas preview and
 // v0.20's Collection card, which render it as the same TypeIcon+count chip.

@@ -225,6 +225,7 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - **Right-click on a box** opens `components/BoxContextMenu.tsx`: Rename, Tidy up now, Lock
   arrangement. Delete and Merge live in Folders on purpose. A locked box (`layout_locked`,
   ADR-0038) is not arranged automatically, but "Tidy up now" still works on it.
+- **A part's box shows `boxName(c)`**, never `c.name`, which carries the project's name in front (v0.46).
 - **Moving a box moves its cards** (`update_collection_bounds`), including held ones. A resize
   moves nothing.
 

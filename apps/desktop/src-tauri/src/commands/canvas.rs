@@ -315,7 +315,7 @@ fn row_to_canvas(row: &Row) -> rusqlite::Result<Canvas> {
 /// v0.20 added a tenth column and this constant exists so there is one place to
 /// add the eleventh.
 const COLLECTION_COLS: &str = "id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
-     canvas_box_w, canvas_box_h, suggest_tags, quick_open_rank, layout_locked";
+     canvas_box_w, canvas_box_h, suggest_tags, quick_open_rank, layout_locked, part_of";
 
 fn row_to_collection(row: &Row) -> rusqlite::Result<Collection> {
     let x: Option<f64> = row.get(4)?;
@@ -335,6 +335,7 @@ fn row_to_collection(row: &Row) -> rusqlite::Result<Collection> {
         suggest_tags: row.get::<_, i64>(8)? != 0,
         quick_open_rank: row.get(9)?,
         layout_locked: row.get::<_, i64>(10)? != 0,
+        part_of: row.get(11)?,
     })
 }
 
@@ -620,18 +621,55 @@ pub(crate) fn update_collection_bounds_core(
     .map_err(|e| e.to_string())?;
 
     if dx != 0.0 || dy != 0.0 {
-        let inbox = inbox_id(&tx).map_err(|e| e.to_string())?;
-        for m in box_members(&tx, id, &inbox)? {
-            // A member with no position yet is not on the canvas to be carried.
-            let (Some(mx), Some(my)) = (m.x, m.y) else { continue };
-            tx.execute(
-                "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
-                params![mx + dx, my + dy, m.id],
-            )
-            .map_err(|e| e.to_string())?;
+        carry_members(&tx, id, dx, dy)?;
+        // v0.46: and the boxes inside it, with theirs.
+        for part in parts_of(&tx, id)? {
+            carry_box(&tx, &part, dx, dy)?;
         }
     }
+    // A part belongs inside its box: dropped anywhere else, it goes back to its place there.
+    if let Some(whole) = whole_of(&tx, id)? {
+        layout_box(&tx, &whole)?;
+    }
     tx.commit().map_err(|e| e.to_string())
+}
+
+/// The boxes inside this one, oldest first.
+fn parts_of(conn: &Connection, id: &str) -> Result<Vec<String>, String> {
+    conn.prepare("SELECT id FROM collections WHERE part_of = ?1 ORDER BY id")
+        .and_then(|mut s| s.query_map([id], |r| r.get(0))?.collect())
+        .map_err(|e| e.to_string())
+}
+
+/// The box this one is inside, if it is.
+fn whole_of(conn: &Connection, id: &str) -> Result<Option<String>, String> {
+    conn.query_row("SELECT part_of FROM collections WHERE id = ?1", [id], |r| r.get(0))
+        .optional()
+        .map(Option::flatten)
+        .map_err(|e| e.to_string())
+}
+
+fn carry_members(conn: &Connection, id: &str, dx: f64, dy: f64) -> Result<(), String> {
+    let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
+    for m in box_members(conn, id, &inbox)? {
+        // A member with no position yet is not on the canvas to be carried.
+        let (Some(mx), Some(my)) = (m.x, m.y) else { continue };
+        conn.execute(
+            "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
+            params![mx + dx, my + dy, m.id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn carry_box(conn: &Connection, id: &str, dx: f64, dy: f64) -> Result<(), String> {
+    conn.execute(
+        "UPDATE collections SET canvas_box_x = canvas_box_x + ?1, canvas_box_y = canvas_box_y + ?2 WHERE id = ?3",
+        params![dx, dy, id],
+    )
+    .map_err(|e| e.to_string())?;
+    carry_members(conn, id, dx, dy)
 }
 
 /// v0.24.9: the "Re-layout" item on a box's right-click menu — arrange this box now,
@@ -690,11 +728,21 @@ pub(crate) fn relayout_all_boxes(conn: &Connection) -> Result<usize, String> {
 
 #[tauri::command]
 pub fn rename_collection(state: State<AppState>, id: String, name: String) -> Result<(), String> {
-    conn!(state, c => {
-        c.execute("UPDATE collections SET name = ?1 WHERE id = ?2", params![name, id])
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    })
+    conn!(state, c => { rename_collection_core(c, &id, &name) })
+}
+
+/// v0.46: the parts of a project carry its name in front of their own, so they follow it.
+pub(crate) fn rename_collection_core(conn: &Connection, id: &str, name: &str) -> Result<(), String> {
+    let sep = crate::sync::projects::PART_SEPARATOR;
+    conn.execute(
+        "UPDATE collections SET name = ?1 || substr(name, (SELECT length(p.name) FROM collections p WHERE p.id = ?2) + 1) \
+         WHERE part_of = ?2 AND substr(name, 1, (SELECT length(p.name) + ?4 FROM collections p WHERE p.id = ?2)) \
+           = (SELECT p.name || ?3 FROM collections p WHERE p.id = ?2)",
+        params![name, id, sep, sep.chars().count() as i64],
+    )
+    .and_then(|_| conn.execute("UPDATE collections SET name = ?1 WHERE id = ?2", params![name, id]))
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// v0.19.4 (ADR-0024): the per-Collection half of the tag-suggestion switch.
@@ -880,8 +928,18 @@ pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<
     let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
     let Some((bx, by, bw, bh)) = box_bounds(conn, collection_id)? else { return Ok(()) };
     let members = box_members(conn, collection_id, &inbox)?;
-    let (content_w, content_h) = measure_members(&members, bx, by);
-    write_box_size(conn, collection_id, (bw, bh), (bw.max(content_w), bh.max(content_h)))
+    let (mut content_w, mut content_h) = measure_members(&members, bx, by);
+    for part in parts_of(conn, collection_id)? {
+        if let Some((x, y, w, h)) = box_bounds(conn, &part)? {
+            content_w = content_w.max(x + w + config::BOX_PAD - bx);
+            content_h = content_h.max(y + h + config::BOX_PAD - by);
+        }
+    }
+    write_box_size(conn, collection_id, (bw, bh), (bw.max(content_w), bh.max(content_h)))?;
+    match whole_of(conn, collection_id)? {
+        Some(whole) => ensure_box_fits(conn, &whole),
+        None => Ok(()),
+    }
 }
 
 /// v0.19.1 (ADR-0023): lay a box out and size it to what it holds. The automatic half.
@@ -918,11 +976,28 @@ pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<
 /// members and still grows to contain a card dropped past its edge - it simply never
 /// re-flows or shrinks. See migration 0016's header for what the lock does and does
 /// not stop, and `layout_box_core` for the path that runs through it.
+///
+/// v0.46: a part is laid out with the box it is in, whose size and other parts depend on it.
 pub(crate) fn layout_box(conn: &Connection, collection_id: &str) -> Result<(), String> {
+    if let Some(whole) = whole_of(conn, collection_id)? {
+        if layout_locked(conn, &whole)? {
+            layout_one(conn, collection_id)?;
+            return ensure_box_fits(conn, &whole);
+        }
+        return layout_box_core(conn, &whole);
+    }
     if layout_locked(conn, collection_id)? {
         return ensure_box_fits(conn, collection_id);
     }
     layout_box_core(conn, collection_id)
+}
+
+/// One box by itself, lock respected.
+fn layout_one(conn: &Connection, collection_id: &str) -> Result<(), String> {
+    if layout_locked(conn, collection_id)? {
+        return ensure_box_fits(conn, collection_id);
+    }
+    flow_cards(conn, collection_id)
 }
 
 /// Is this box the user's to arrange? A missing row reads as unlocked - the caller is
@@ -946,7 +1021,48 @@ fn layout_locked(conn: &Connection, collection_id: &str) -> Result<bool, String>
 /// action the user just clicked outranks a preference the user set earlier, and a
 /// "Re-layout" that silently did nothing on the boxes most likely to need it would be
 /// worse than not offering it. Everything automatic goes through `layout_box`.
+///
+/// v0.46 (ADR-0065): a box that holds others has its own cards on top and the parts below them,
+/// `PARTS_PER_ROW` to a row.
 pub(crate) fn layout_box_core(conn: &Connection, collection_id: &str) -> Result<(), String> {
+    flow_cards(conn, collection_id)?;
+    if let Some(whole) = whole_of(conn, collection_id)? {
+        return layout_box(conn, &whole);
+    }
+    let parts = parts_of(conn, collection_id)?;
+    let Some((bx, by, bw, bh)) = box_bounds(conn, collection_id)?.filter(|_| !parts.is_empty()) else { return Ok(()) };
+    let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
+    let own = box_members(conn, collection_id, &inbox)?;
+    let (mut w, own_h) = measure_members(&own, bx, by);
+    let mut y = by + own_h.max(config::HEADER + config::BOX_PAD);
+    for row in parts.chunks(PARTS_PER_ROW) {
+        let (mut x, mut row_h) = (bx + config::BOX_PAD, 0.0f64);
+        for part in row {
+            match box_bounds(conn, part)? {
+                Some((px, py, _, _)) => carry_box(conn, part, x - px, y - py)?,
+                None => {
+                    conn.execute(
+                        "UPDATE collections SET canvas_box_x = ?1, canvas_box_y = ?2, canvas_box_w = ?3, canvas_box_h = ?4 WHERE id = ?5",
+                        params![x, y, config::MIN_BOX_W, config::MIN_BOX_H, part],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+            layout_one(conn, part)?;
+            let Some((_, _, pw, ph)) = box_bounds(conn, part)? else { continue };
+            x += pw + config::BOX_PAD;
+            row_h = row_h.max(ph);
+        }
+        w = w.max(x - bx);
+        y += row_h + config::BOX_PAD;
+    }
+    write_box_size(conn, collection_id, (bw, bh), (w.max(config::MIN_BOX_W), y - by))
+}
+
+const PARTS_PER_ROW: usize = 2;
+
+/// Puts a box's cards in the grid and sizes it to them.
+fn flow_cards(conn: &Connection, collection_id: &str) -> Result<(), String> {
     let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
     let Some((bx, by, bw, bh)) = box_bounds(conn, collection_id)? else { return Ok(()) };
 
@@ -1191,7 +1307,8 @@ pub(crate) fn list_collections_with_counts_core(conn: &Connection) -> Result<Fol
     for collection in colls {
         let member_count: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL",
+                "SELECT COUNT(*) FROM objects WHERE deleted_at IS NULL AND (primary_collection_id = ?1 \
+                 OR primary_collection_id IN (SELECT id FROM collections WHERE part_of = ?1))",
                 [&collection.id],
                 |r| r.get(0),
             )
@@ -1201,7 +1318,8 @@ pub(crate) fn list_collections_with_counts_core(conn: &Connection) -> Result<Fol
                 "SELECT t.id, t.name, COUNT(*) FROM object_tags ot \
                  JOIN tags t ON t.id = ot.tag_id \
                  JOIN objects o ON o.id = ot.object_id \
-                 WHERE o.primary_collection_id = ?1 AND o.deleted_at IS NULL \
+                 WHERE o.deleted_at IS NULL AND (o.primary_collection_id = ?1 \
+                 OR o.primary_collection_id IN (SELECT id FROM collections WHERE part_of = ?1)) \
                  GROUP BY t.id, t.name ORDER BY t.name",
             )
             .map_err(|e| e.to_string())?;
@@ -1221,7 +1339,8 @@ pub(crate) fn list_collections_with_counts_core(conn: &Connection) -> Result<Fol
         let mut type_stmt = conn
             .prepare(
                 "SELECT o.type, COUNT(*) FROM objects o \
-                 WHERE o.primary_collection_id = ?1 AND o.deleted_at IS NULL \
+                 WHERE o.deleted_at IS NULL AND (o.primary_collection_id = ?1 \
+                 OR o.primary_collection_id IN (SELECT id FROM collections WHERE part_of = ?1)) \
                  GROUP BY o.type ORDER BY COUNT(*) DESC, o.type",
             )
             .map_err(|e| e.to_string())?;
@@ -1370,8 +1489,8 @@ pub fn reorder_quick_open(state: State<AppState>, ordered_ids: Vec<String>) -> R
     conn!(state, c => { reorder_quick_open_core(c, &ordered_ids) })
 }
 
-/// v0.8 D1: the folder content query — a Collection's members (`collection_id = None`
-/// means *Unfiled*), optionally filtered to one tag subfolder. Always live, never cached
+/// v0.8 D1: the folder content query — a Collection's members, those in its parts too (v0.46)
+/// (`collection_id = None` means *Unfiled*), optionally filtered to one tag subfolder. Always live, never cached
 /// server-side (D7 — this must never be able to disagree with the Canvas).
 #[tauri::command]
 pub fn list_collection_members(
@@ -1385,7 +1504,8 @@ pub fn list_collection_members(
         let sql = format!(
             "SELECT {COLS} FROM objects o WHERE o.deleted_at IS NULL \
              AND ((:collection_id IS NULL AND o.primary_collection_id IS NULL) \
-                  OR o.primary_collection_id = :collection_id) \
+                  OR o.primary_collection_id = :collection_id \
+                  OR o.primary_collection_id IN (SELECT id FROM collections WHERE part_of = :collection_id)) \
              AND (:tag_id IS NULL OR EXISTS ( \
                     SELECT 1 FROM object_tags ot WHERE ot.object_id = o.id AND ot.tag_id = :tag_id)) \
              ORDER BY o.modified_at DESC"
@@ -1421,6 +1541,17 @@ pub(crate) fn merge_collections_core(conn: &Connection, loser_id: &str, survivor
         params![survivor_id, crate::commands::objects::next_watermark(conn)?, loser_id],
     )
     .map_err(|e| e.to_string())?;
+    // v0.46: a project follows its notes, and the loser's parts go inside the survivor, unless that
+    // is a part itself: one level only.
+    conn.execute("UPDATE projects SET collection_id = ?1 WHERE collection_id = ?2", [survivor_id, loser_id])
+        .and_then(|_| {
+            conn.execute(
+                "UPDATE collections SET part_of = CASE WHEN id <> ?1 AND \
+                 (SELECT part_of FROM collections WHERE id = ?1) IS NULL THEN ?1 END WHERE part_of = ?2",
+                [survivor_id, loser_id],
+            )
+        })
+        .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM collections WHERE id = ?1", [loser_id])
         .map_err(|e| e.to_string())?;
     // v0.20: the loser may have been on the Quick Open shelf, and its row is gone
@@ -1445,7 +1576,12 @@ pub fn merge_collections(state: State<AppState>, loser_id: String, survivor_id: 
 /// stranding this release exists to remove, just under a different column. `unpin_members`
 /// therefore now only governs `pinned`, which is the one thing that is genuinely the
 /// user's separate decision.
+///
+/// v0.46: the parts inside its box go with it.
 pub(crate) fn delete_collection_core(conn: &Connection, id: &str, unpin_members: bool) -> Result<(), String> {
+    for part in parts_of(conn, id)? {
+        delete_collection_core(conn, &part, unpin_members)?;
+    }
     // v0.20.2 (ADR-0028): these members are becoming Unfiled, which is a membership
     // change the phone renders — same batch-watermark reasoning as the merge above.
     let watermark = crate::commands::objects::next_watermark(conn)?;

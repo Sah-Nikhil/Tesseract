@@ -22,6 +22,34 @@ pub(super) struct Readings {
 }
 
 impl Readings {
+    /// The notes Sync has read, oldest first.
+    pub(super) fn ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.notes.keys().cloned().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub(super) fn texts(&self) -> Vec<&str> {
+        self.ids().iter().filter_map(|id| self.text_of(id)).collect()
+    }
+
+    pub(super) fn text_of(&self, id: &str) -> Option<&str> {
+        self.notes.get(id).map(|n| n.text.as_str())
+    }
+
+    /// Says which words an answer about this note was given for.
+    pub(super) fn hash_of(&self, id: &str) -> Option<String> {
+        self.text_of(id).map(hash)
+    }
+
+    /// The sorting reading of these notes, against each other.
+    pub(super) fn compared(&self, objs: &[&Obj]) -> Vec<Vec<f32>> {
+        let mut vecs: Vec<Vec<f32>> =
+            objs.iter().map(|o| self.notes.get(&o.id).map_or_else(|| o.vec.clone(), |n| n.reading.clone())).collect();
+        super::mean_center(&mut vecs);
+        vecs
+    }
+
     /// Every note read together, in the order of `objs` (whose vectors are not centred yet).
     /// `None` when there is nothing to compare or too much to hold in memory.
     pub(super) fn read(&self, objs: &[Obj]) -> Option<grouping::Reading> {
@@ -308,6 +336,131 @@ mod tests {
             }
         }
         (v, ids, r)
+    }
+
+    /// Six notes that name one project, whose vectors lie near three different topics, and three
+    /// more of the first topic that don't. The project is known; every note has its part.
+    fn project_vault(named: usize) -> (TestVault, Vec<String>, Readings) {
+        let (v, ids, mut r) = vault(&[0, 40, 90], 4);
+        v.conn.execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('p', 'Tesseract', 'sync', 0)", []).unwrap();
+        v.conn.execute("INSERT INTO projects (word, name, collection_id) VALUES ('tesseract', 'Tesseract', 'p')", []).unwrap();
+        for (n, id) in ids.iter().enumerate().filter(|(n, _)| n % 4 < 2).take(named) {
+            r.notes.get_mut(id).unwrap().text = "about Tesseract".into();
+            answer(&v.conn, &r, id, if n < 5 { "Development" } else { "Marketing" });
+        }
+        (v, ids, r)
+    }
+
+    fn answer(conn: &Connection, r: &Readings, id: &str, part: &str) {
+        conn.execute(
+            "INSERT OR REPLACE INTO note_parts (object_id, text_hash, first, second) VALUES (?1, ?2, ?3, 'Other')",
+            params![id, r.hash_of(id).unwrap(), part],
+        )
+        .unwrap();
+    }
+
+    fn inside_box(inner: (f64, f64, f64, f64), outer: (f64, f64, f64, f64)) -> bool {
+        super::super::holds(outer, inner)
+    }
+
+    #[test]
+    fn v0_46_notes_that_name_a_project_share_its_box_split_into_parts() {
+        let (v, ids, r) = project_vault(6);
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        let got = boxes(&v.conn);
+        let of = |n: usize| got[&ids[n]].as_deref();
+        assert_eq!([of(0), of(1), of(4)], [Some("Tesseract · Development"); 3]);
+        assert_eq!([of(5), of(8), of(9)], [Some("Tesseract · Marketing"); 3]);
+        let whole = at(&v.conn, "p");
+        let parts: Vec<String> = super::super::projects::inside(&v.conn).unwrap().into_keys().collect();
+        assert_eq!(parts.len(), 2);
+        for p in &parts {
+            assert!(inside_box(at(&v.conn, p), whole), "{:?} in {whole:?}", at(&v.conn, p));
+        }
+        assert!(!super::super::overlap(at(&v.conn, &parts[0]), at(&v.conn, &parts[1])));
+        // Nothing moves the next time.
+        let places = |c: &Connection| -> Vec<(String, f64, f64)> {
+            c.prepare("SELECT id, canvas_x, canvas_y FROM objects UNION ALL SELECT id, canvas_box_x, canvas_box_y FROM collections ORDER BY 1")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get::<_, Option<f64>>(1)?.unwrap_or(-1.0), r.get::<_, Option<f64>>(2)?.unwrap_or(-1.0))))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let before = places(&v.conn);
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert_eq!(boxes(&v.conn), got);
+        assert_eq!(places(&v.conn), before);
+    }
+
+    #[test]
+    fn v0_46_a_small_project_has_no_parts() {
+        let (v, ids, r) = project_vault(5);
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert_eq!(boxes(&v.conn)[&ids[0]].as_deref(), Some("Tesseract"));
+        assert!(super::super::projects::inside(&v.conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn v0_46_a_users_own_filing_outranks_the_project_and_an_edited_note_leaves_its_part() {
+        let (v, ids, mut r) = project_vault(6);
+        v.conn.execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('mine', 'Mine', 'user', 0)", []).unwrap();
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        crate::commands::canvas::assign_to_collection_core(&v.conn, &ids[0], Some("mine")).unwrap();
+        // Its words changed, so the old answer about it no longer counts.
+        r.notes.get_mut(&ids[5]).unwrap().text = "Tesseract, but something else".into();
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        let got = boxes(&v.conn);
+        assert_eq!(got[&ids[0]].as_deref(), Some("Mine"));
+        assert_eq!(got[&ids[5]].as_deref(), Some("Tesseract"));
+    }
+
+    #[test]
+    fn v0_46_a_project_box_stays_while_only_its_parts_hold_notes_and_goes_with_them() {
+        let (v, ids, r) = project_vault(6);
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        let direct: i64 = v.conn.query_row("SELECT COUNT(*) FROM objects WHERE primary_collection_id = 'p'", [], |r| r.get(0)).unwrap();
+        assert_eq!(direct, 0, "every note is in a part, and the box is still there");
+        at(&v.conn, "p");
+        for n in [0, 1, 4, 5, 8, 9] {
+            v.conn.execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&ids[n]]).unwrap();
+        }
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        let left: i64 = v.conn.query_row("SELECT (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM collections WHERE id = 'p' OR part IS NOT NULL)", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "swept with its parts, and the project may come back");
+    }
+
+    #[test]
+    fn v0_46_moving_a_project_box_carries_its_parts_and_a_part_can_not_leave() {
+        let (v, ids, r) = project_vault(6);
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        let part: String = v.conn.query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [&ids[0]], |r| r.get(0)).unwrap();
+        let card = || -> (f64, f64) {
+            v.conn.query_row("SELECT canvas_x, canvas_y FROM objects WHERE id = ?1", [&ids[0]], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+        };
+        let (whole, was, c) = (at(&v.conn, "p"), at(&v.conn, &part), card());
+        crate::commands::canvas::update_collection_bounds_core(&v.conn, "p", whole.0 + 500.0, whole.1 - 40.0, whole.2, whole.3).unwrap();
+        let now = at(&v.conn, &part);
+        assert_eq!((now.0, now.1), (was.0 + 500.0, was.1 - 40.0));
+        assert_eq!(card(), (c.0 + 500.0, c.1 - 40.0));
+        crate::commands::canvas::update_collection_bounds_core(&v.conn, &part, 9000.0, 9000.0, now.2, now.3).unwrap();
+        assert_eq!(at(&v.conn, &part), now, "back in its place");
+        assert_eq!(card(), (c.0 + 500.0, c.1 - 40.0));
+    }
+
+    #[test]
+    fn v0_46_renaming_and_deleting_a_project_box_takes_its_parts_along() {
+        let (v, ids, r) = project_vault(6);
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        crate::commands::canvas::rename_collection_core(&v.conn, "p", "Tess").unwrap();
+        assert_eq!(boxes(&v.conn)[&ids[0]].as_deref(), Some("Tess · Development"));
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert_eq!(boxes(&v.conn)[&ids[0]].as_deref(), Some("Tess · Development"), "the same part, not a second one");
+        crate::commands::canvas::delete_collection_core(&v.conn, "p", true).unwrap();
+        assert!([0, 1, 4, 5, 8, 9].iter().all(|&n| boxes(&v.conn)[&ids[n]].is_none()));
+        // The user deleted it: Sync does not bring it back.
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert!(!boxes(&v.conn).values().flatten().any(|n| n.starts_with("Tess")));
     }
 
     #[test]

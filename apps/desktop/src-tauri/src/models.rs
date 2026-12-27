@@ -399,6 +399,8 @@ pub struct Collection {
     /// must respect, and this one's audience is the layout engine. See
     /// `0016_box_layout_lock.sql` for what it does and does not stop.
     pub layout_locked: bool,
+    /// v0.46 (ADR-0065): the Collection whose box this one's sits inside.
+    pub part_of: Option<String>,
 }
 
 /// An Object rendered on a Canvas: the row + its primary attachment path (v0.3).

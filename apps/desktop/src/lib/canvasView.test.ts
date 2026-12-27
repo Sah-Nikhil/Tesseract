@@ -144,6 +144,14 @@ describe("v0_19 hitTestBoxByOverlap", () => {
     expect(hitTestBoxByOverlap(boxes, { x: 100, y: 100, ...CARD })).toBe("b1");
   });
 
+  test("v0_46 a card on a box inside a box goes in the inner one, whichever is listed first", () => {
+    const inner = { id: "part", x: 200, y: 100, w: 260, h: 240 };
+    for (const both of [[...boxes, inner], [inner, ...boxes]]) {
+      expect(hitTestBoxByOverlap(both, { x: 210, y: 110, ...CARD })).toBe("part");
+      expect(hitTestBoxByOverlap(both, { x: 0, y: 0, w: 150, h: 90 })).toBe("b1");
+    }
+  });
+
   test("v0_19 ignores a card that only touches", () => {
     // Sharing an edge is zero overlap area, not an eighth.
     expect(hitTestBoxByOverlap(boxes, { x: 480, y: 100, ...CARD })).toBeNull();

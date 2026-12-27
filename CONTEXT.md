@@ -68,6 +68,12 @@ A named group of Objects, usually defined by shared Tags — created by Sync (e.
 or by the user. It is the one idea behind what people call categories, folders and boxes.
 _Avoid_: Category, folder (those are views of a Collection)
 
+**Project** and **Part**:
+A Project is a name in the notes for something the user is building or running, such as Tesseract; Sync
+gives it a Collection. A Part is one side of it (Development, Marketing), a Collection whose box sits
+inside the Project's box. One level only.
+_Avoid_: sub-group, sub-box, sub-folder, nested Collection
+
 **Primary Collection**:
 The one Collection an Object is drawn inside on the Canvas. An Object can belong to many
 Collections but has one Primary Collection: the one the user **Filed** it into, or else one

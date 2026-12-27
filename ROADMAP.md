@@ -6960,3 +6960,21 @@ The first version of the smart organiser, now what the Sync button does. Decisio
 
 **Suite (2026-12-27):** cargo 1094, bun 1531, jest 1353; browser specs for the board, onboarding, ties and Insights only: 89 pass,
 `onboarding.spec.ts:214` fails as it did before.
+
+## v0.46 — Checked groups, projects and their parts (2026-12-27, desktop)
+
+A note in the wrong box is worse than a loose one. Decision: ADR-0065. Schema and arithmetic: `IMPLEMENTATION_PLAN.md` § v0.46.
+Branch `Nishant/macDev`; `backup/before-project-boxes` (local) is the state before it.
+
+- [x] **Temporary groups, checks, auditor**, until nothing moves; only then does the Canvas change (`sync/grouping.rs`). On six
+      practice sets the share of boxed notes in the wrong box went from 0.43 to 0.24, and from 0.41 to 0.31 on the three nobody
+      tuned for. The price: about 6 notes in 10 get a box instead of 9.
+- [x] **Projects** (`sync/projects.rs`, migration 0038): a note that names one goes to its box; from six notes up the box holds a
+      box for each part.
+- [x] **The generative model works less and rests between calls on a Mac**: one call at a time.
+- [x] **Fixed:** once every note of a Sync-made box was in the Trash, every later Sync failed.
+- [x] **Seen in the real app** on a Mac, on a copy of 16 real notes and on 112 invented ones.
+- [ ] Projects and parts for boxes the user made, and parts for a group that is not a project.
+- [ ] Work `user_test.md` § v0.46.
+
+**Suite (2026-12-27):** cargo 1113, bun 1532, jest 1353; browser specs for the board, ties and main view only (41).

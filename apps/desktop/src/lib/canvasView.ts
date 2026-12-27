@@ -355,9 +355,8 @@ export const BOX_CLAIM_FRACTION = 1 / 8;
  * that is visibly in it — the drop target is the card's *overlap*, not one invisible
  * pixel at its middle. `hitTestBox` above stays for genuine point queries.
  *
- * Same first-match-wins rule as `hitTestBox`, for the same reason: boxes don't
- * overlap in practice, and picking a winner among overlapping boxes is a decision
- * that deserves to be made explicitly rather than by argument order.
+ * v0.46 (ADR-0065): a project's box holds boxes for its parts, so the smallest box the card
+ * overlaps wins: dropped on a part, the card goes in the part, not in the box around it.
  */
 export function hitTestBoxByOverlap<T extends Rect & { id: string }>(
   boxes: readonly T[],
@@ -366,11 +365,11 @@ export function hitTestBoxByOverlap<T extends Rect & { id: string }>(
   const area = card.w * card.h;
   if (area <= 0) return null;
   const needed = area * BOX_CLAIM_FRACTION;
-  const found = boxes.find((b) => {
+  const over = boxes.filter((b) => {
     const ox = Math.min(card.x + card.w, b.x + b.w) - Math.max(card.x, b.x);
     const oy = Math.min(card.y + card.h, b.y + b.h) - Math.max(card.y, b.y);
     if (ox <= 0 || oy <= 0) return false;
     return ox * oy >= needed;
   });
-  return found ? found.id : null;
+  return over.reduce<T | null>((best, b) => (best && best.w * best.h <= b.w * b.h ? best : b), null)?.id ?? null;
 }

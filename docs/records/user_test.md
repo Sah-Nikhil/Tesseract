@@ -5388,3 +5388,24 @@ Double-click `Open My-Tester-v3.command` in the `My-Tester-v3` folder.
 - [ ] Pin a loose card and press Sync. It stays loose, where it is.
 - [ ] Lock a box (right-click), add notes that fit the box beside it, and press Sync. The locked box doesn't move.
 - [ ] Press Sync again with nothing new. Nothing moves.
+
+## v0.46 — Sync checks its groups, and a project has parts (2026-12-27)
+
+Use the test app. **Not checked: Windows, the phone's Folder view, and Sync without the generative model.**
+
+Seen once on a Mac by Claude, 2026-12-27, in the real app with the real models: a copy of 16 real notes (Tesseract split into
+Development and Marketing, 3 notes each; 3 loose; nothing in a wrong box) and the 112 invented notes of `My-Tester-v3` (89 in 16
+boxes, no box over another, no invented project). The second Sync changed nothing in either.
+
+- [ ] Press Sync. A project you write about in six notes or more has one box, with a box inside it for each part.
+- [ ] Write a note that only names the project ("Tesseract: call the printer"). Press Sync. It goes in the project's box.
+- [ ] Write a note about nothing else you have. Press Sync. It stays loose.
+- [ ] Drag the project's box. Its parts and all their cards come along.
+- [ ] Drag a part out of its box. It goes back to its place.
+- [ ] Drag a card from one part onto the other, and press Sync. It stays where you put it.
+- [ ] Rename the project's box. In Folders its parts have the new name in front too.
+- [ ] Folders: the project shows the notes of all its parts; each part shows its own.
+- [ ] Zoom out and in. The project's name shows first, then the parts' names, then the cards.
+- [ ] Delete the project's box in Folders and press Sync. The box does not come back.
+- [ ] Put every note of a box Sync made in the Trash and press Sync. It works, and the box is gone.
+- [ ] On a Mac, write ten notes and leave the app open. It gets warm at most, not hot.

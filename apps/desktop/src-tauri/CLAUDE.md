@@ -297,6 +297,17 @@ success while doing nothing. The rules below are the ones that have already caus
   A page that answers 200 with an error or bot-check title fails its preview
   (`link_preview::error_page_title`).
 
+## Which box a note goes in (v0.45–v0.46, ADR-0064, ADR-0065)
+
+- **The routes are at the top of `sync/mod.rs`; the first that applies decides.** Nothing is written to the Canvas before
+  the temporary groups have been checked. In doubt a note stays loose: any change here is judged by the share of boxed
+  notes in the *wrong* box first, and by how many are boxed second.
+- **Never let the generative model say which box a note belongs in.** Tried and worse (ADR-0065). It says which names are
+  projects and which part a note is about, each once (`projects`, `note_parts`).
+- **A box can be inside another** (`collections.part_of`, one level). Code that sizes, moves, counts, sweeps or deletes a
+  box must take its parts along; call `layout_box`, which lays out the whole.
+- **`generative_stream` rests between calls on a Mac** (`REST`). Don't call the model around it.
+
 ## The phone's pull (v0.20.2, ADR-0028)
 
 - **`modified_at` means the content changed; `synced_at` means something the phone shows

@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Bookmark, FileText, FileType2, Image, LayoutDashboard, Lock, Orbit, PenLine, Square } from "lucide-react";
 import type { CanvasObject, Collection } from "@tesseract/shared";
-import { bookmarkUrl } from "@tesseract/shared";
+import { bookmarkUrl, boxName } from "@tesseract/shared";
 import * as api from "../lib/api";
 import {
   invalidateObjectViews,
@@ -50,6 +50,8 @@ import { useBoardTies } from "../lib/useBoardTies";
 import { foundIn, pendingIn, type Picked } from "../lib/ties";
 import { nameFits } from "../lib/boxNames";
 import "../board.css";
+
+const nameOn = (c: Collection | undefined) => (c ? boxName(c) : "");
 
 export default function Board({
   onOpenNote,
@@ -98,7 +100,9 @@ export default function Board({
     () =>
       collections
         .filter((c) => c.canvasBox)
-        .map((c) => ({ id: c.id, ...c.canvasBox! })),
+        .map((c) => ({ id: c.id, ...c.canvasBox! }))
+        // A box inside another is drawn after it, so it can be seen and clicked.
+        .sort((a, b) => b.w * b.h - a.w * a.h),
     [collections],
   );
   const cards = useMemo(() => {
@@ -237,7 +241,7 @@ export default function Board({
   };
   // v0.44: how large each box's name may be when zoomed out; boxes of one kind share a size.
   const names = useMemo(() => {
-    const all = boxes.map((b) => ({ ...b, name: collectionById.get(b.id)?.name ?? "" }));
+    const all = boxes.map((b) => ({ ...b, name: nameOn(collectionById.get(b.id)) }));
     const nest = boxNesting(all);
     return new Map([...nameFits(all.filter((b) => !nest.get(b.id)!.inside), true), ...nameFits(all.filter((b) => nest.get(b.id)!.inside), false)]);
   }, [boxes, collectionById]);
@@ -388,6 +392,13 @@ export default function Board({
       if (!b || !prev) return;
       const from = { ...prev };
       await api.updateCollectionBounds(id, x, y, b.w, b.h);
+      // v0.46: a part went back to its place in its box; any other box took its parts along.
+      if (collectionById.get(id)?.partOf) {
+        surfaceRef.current?.setBoxBounds(id, from);
+        invalidateObjectViews(qc);
+        return;
+      }
+      if ([...collectionById.values()].some((c) => c.partOf === id)) invalidateObjectViews(qc);
       pushUndo({
         route: "board",
         label: "Move box",
@@ -690,7 +701,7 @@ export default function Board({
                   definition a change you cannot see. Without a mark, "why isn't this
                   one tidying?" has no answer anywhere on screen. */}
               {c?.layoutLocked && <Lock size={10} className="box-label-lock" />}
-              <span className="box-name">{c?.name}</span>
+              <span className="box-name">{nameOn(c)}</span>
               <span className={"box-count" + (tied.why.has(id) ? " why" : "")}>{tied.why.get(id) ?? countIn.get(id) ?? 0}</span>
             </span>
           );
