@@ -10,6 +10,24 @@ cloud.
 
 ---
 
+## Get it for Mac
+
+**[Download Tesseract for Mac](https://github.com/Sah-Nikhil/Tesseract/raw/mac-v1.0/download/Tesseract-mac-v1.0.dmg)**
+(about 24 MB). For a Mac with an Apple chip (M1 or newer) and macOS 13.3 or newer. The app calls itself 0.20.0.
+
+1. Open the file and drag **Tesseract** into **Applications**.
+2. Open Tesseract. macOS says it can't check the app, because it isn't signed with a paid Apple account. Click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** beside Tesseract and confirm.
+4. Tesseract opens with its setup, and offers to download its AI models there.
+
+Already have Tesseract on this Mac? Quit it and copy your Vault's folder somewhere safe before you open this one. An older
+version can't open the Vault afterwards.
+
+**On an iPhone**, as a trial: there is nothing to download. You put the app on your own phone with Xcode and a cable, and with
+a free Apple ID you do it again every 7 days. Steps: [`docs/ops/run.md`](docs/ops/run.md) § "iPhone (a trial, on a Mac)".
+
+---
+
 ## The idea
 
 Most notes apps ask *where does this go?* at the worst moment — mid-thought, walking, in a
@@ -61,7 +79,7 @@ link or tap the mic. It all lands in the same Inbox as the desktop.
 **Voice memos** are transcribed on the phone, given a title, and sent across — no upload, no
 waiting on a service. Transcription keeps going with the screen off, one memo at a time, in a
 queue you can open and reorder. Recording can pause and resume. If the phone can no longer
-transcribe a memo (after a reinstall, say), the laptop does it.
+transcribe a memo (after a reinstall, say), the laptop does it. On an iPhone the laptop always does it.
 
 A link arrives as a bookmark, fetches its own title and thumbnail, and keeps anything you
 typed around it as a comment.
@@ -143,8 +161,8 @@ flowchart LR
 **Pre-1.0.** Tesseract is built and in daily use, but it is a personal project in active
 development — expect rough edges.
 
-- **Desktop:** Windows, plus a best-effort Apple Silicon macOS build
-- **Mobile:** Android. No iOS for now
+- **Desktop:** Windows, and macOS on Apple chips (this branch, new: used on one Mac so far)
+- **Mobile:** Android. iPhone as a trial you install yourself with Xcode; not in the App Store
 - **Single-user by design** — collaboration is a decision, not a missing feature
 
 The v1.0 bar: *this is the tool you use every day, and you've stopped opening Apple Notes,

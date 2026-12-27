@@ -157,7 +157,9 @@ opening after 7 days (last step).
 4. **Make the Xcode project.** In Terminal, from the repository's folder:
 
    ```bash
+   bun install
    cd apps/mobile
+   export TESSERACT_IOS_BUNDLE_ID=com.yourname.tesseract   # your own id: Apple gives each one to a single Apple account
    bunx expo prebuild --platform ios --no-install   # writes ios/, which is gitignored: never edit it by hand
    cd ios && pod install && open Tesseract.xcworkspace
    ```
@@ -179,7 +181,8 @@ opening after 7 days (last step).
 only if packages or `app.config.ts` changed. **Don't delete the app from the phone to renew it:** iOS deletes its data
 with it, and with that every note that hasn't synced yet.
 
-**For developers:** the app's id is `com.v3sper.tesseract.dev`; `TESSERACT_IOS_BUNDLE_ID` changes it at prebuild. A different id
+**For developers:** without `TESSERACT_IOS_BUNDLE_ID` the app's id is `com.v3sper.tesseract.dev`, which belongs to the Apple
+account that used it first; Xcode tells anyone else it "cannot be registered". Use the same id every time you repeat step 4. A different id
 is a different app, with its own empty data. The iOS 27 SDK stops an app that starts without a scene; Expo 56 still does,
 so `plugins/withIosSceneLifecycle.ts` adds one until SDK 58.
 
