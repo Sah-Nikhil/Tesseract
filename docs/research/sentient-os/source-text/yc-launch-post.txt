@@ -1,0 +1,35 @@
+VIDEOS []
+LAUNCH Sentient OS: On-device AI that knows you and takes over your work 2026-10-27T17:00:00.137Z https://www.ycombinator.com/launches/WUE-sentient-os-on-device-ai-that-knows-you-and-takes-over-your-work
+We’re Aditya and Jesai, 18 and 20, and we’re building **Sentient OS: on-device AI that understands your life overnight, so you can hand off work in an instant.**
+
+<https://youtu.be/if5vwTbmvVw>
+
+Your life is scattered across emails, messages, notes, and files. While you sleep, Sentient’s on-device LLM connects the dots, building the personal context you’d never have time to type into a chatbot.
+
+That understanding powers two magical experiences:
+
+**1. Your replies, in two taps.**
+
+Click into an email or message reply box and double tap your right Command key. Sentient drafts the reply you would have written, drawing on your personal context and writing style, right where you’re typing.
+
+No more spending your morning writing 15 email replies from scratch. Just review and send.
+
+**2. Hand off the work you’re already doing.**
+
+Click your Mac’s notch and say **“finish this for me.”** Sidekick picks up where you left off, working across your apps and browser with its own cursor, while you keep working.
+
+Follow up after a meeting, prepare an investor update, or finish an application. It brings your personal context into the task, so you can hand off the work without explaining your life first.
+
+**Why we’re building on-device**
+
+We’re obsessed with pushing the limits of on-device LLMs and the experiences they unlock. Running inference on the chip you already own lets an AI spend hours understanding your life every night without a cloud inference bill.
+
+Our custom inference stack builds that understanding on Apple silicon Macs with just **8 GB of RAM**. Your knowledge lives in an editable Markdown folder on your Mac. You can read it, correct it, and use it with other AI tools.
+
+Sentient is **open source**. Your connected local sources are analyzed on-device. Sidekick can use your existing ChatGPT or Claude subscription, and cloud-powered features receive context for the task. You can also choose compatible local models.
+
+**10,000+ people already use Sentient**, including users at 130+ companies such as Adobe.
+
+[**Download Sentient for Mac**](https://sentient-os.ai/). Try Double Tap on a reply you’ve been putting off, or hand Sidekick something that’s taking time away from building. We’d love to hear what you hand off first :)
+
+\-- Jesai &amp; Aditya
