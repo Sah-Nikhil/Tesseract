@@ -5337,7 +5337,7 @@ the browser mock only.
 The screen was checked in the browser mock and the commands in Rust tests. **No test covers the two joined together (part A),
 or a real Vault going through migration 0036 (part B).** Use the test app, never the real one.
 
-**A. The real window.** Double-click `Open My-Tester-v2.command` in the `My-Tester-v2` folder.
+**A. The real window.** Double-click `Open My-Tester-v3.command` in the `My-Tester-v3` folder.
 
 Seen once on a Mac by Claude, 2026-12-26: a card clicked, its two waiting ties and lines shown, ✓, Undo, ✓ and ✕, each checked in
 the database. The steps below are still for a person to work through.
@@ -5370,7 +5370,7 @@ the database. The steps below are still for a person to work through.
       and its type as the word. Those made by hand have no ✕ in the panel.
 - [ ] Quit. In Terminal, `sqlite3 <path to TesseractCopy>/tesseract.db "pragma user_version; pragma integrity_check"` says
       `36` and `ok`.
-- [ ] Move `TesseractCopy` to the Trash. `Open My-Tester-v2.command` puts the test app back on its own Vault.
+- [ ] Move `TesseractCopy` to the Trash. `Open My-Tester-v3.command` puts the test app back on its own Vault.
 
 ## v0.45 — Sync sorts by several clues (2026-12-27)
 
