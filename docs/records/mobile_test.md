@@ -4511,6 +4511,8 @@ type-checked, bundled and unit-tested only.
 - [ ] The date opens the month. Days with captures have a dot. Pick one: the month closes and that day shows.
 - [ ] Capture something with +: it appears on Home at once, and its day gets a dot.
 - [ ] A new memo says "not transcribed yet" until it has been, then gets its title.
+- [ ] With the desktop off and the title model installed: a memo of ten minutes or more gets a title that fits it, and so
+      does a Hindi one of four. A short memo still does. An old one marked as failed gets its title after Retry.
 - [ ] After midnight, with the app left open on today, Home shows the new day.
 - [ ] Every card opens the right thing. Holding one renames it.
 - [ ] Folders, Tags, Notes and the Timeline scroll smoothly away under the bar, with a full Vault.
