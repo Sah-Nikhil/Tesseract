@@ -4,6 +4,7 @@ import { formatDuration, type TesseractObject } from '@tesseract/shared';
 
 import { parseStage } from '../ai/pipelineStage';
 import { flattenTiptap } from '../db/flatten';
+import { excerptAround, highlightSegments } from './highlight';
 import { isWaitingForDesktop } from './memo-bubble';
 import { rowLabel, TYPE_META } from './object-display';
 
@@ -66,4 +67,14 @@ export function cardText(o: CardObject): CardText {
   }
   // A file's body is not prose (a drawing's is its scene), so only a summary may stand in for its kind.
   return { title, detail: o.aiSummary?.trim() || TYPE_META[o.type].label, plain: false };
+}
+
+/** A search result's second line: the card's own if the words are in it or in the title, else the
+ *  place in the body where they are, which for a memo or a link the card doesn't show. */
+export function matchedDetail(o: CardObject, card: CardText, query: string): string | null {
+  if (card.plain) return null;
+  const has = (text: string | null) => !!text && highlightSegments(text, query).some((s) => s.match);
+  if (card.detail && has(card.detail)) return excerptAround(card.detail, query);
+  const body = has(card.title) ? null : snippetOf(o);
+  return body && has(body) ? excerptAround(body, query) : card.detail;
 }

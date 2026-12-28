@@ -1,8 +1,8 @@
 import { SECTIONS, sectionForPath, VIEWS, viewForPath } from './sections';
 
 describe('v0.45.1 sections and views', () => {
-  it('v0.45.1 Home is the middle section, and the Vault is last, so a swipe left is free there', () => {
-    expect(SECTIONS.map((s) => s.route)).toEqual(['chat', 'index', 'vault']);
+  it('v0.45.1 Home is the middle section, and the Vault is first, so a swipe to the right is free there', () => {
+    expect(SECTIONS.map((s) => s.route)).toEqual(['vault', 'index', 'chat']);
   });
 
   it('v0.45.1 the + button is on Home and in the Vault, whatever view is open, and not in Chat', () => {

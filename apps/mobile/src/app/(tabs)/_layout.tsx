@@ -5,7 +5,7 @@ import { SectionBar, type SectionBarProps } from '@/components/shell/section-bar
 import { refreshLocalLists, useRefreshAfterSync } from '@/hooks/use-refresh-local-lists';
 import { SECTIONS } from '@/lib/sections';
 
-// v0.45.1: three sections side by side, Chat · Home · Vault, changed by the pill at the top or by a
+// v0.45.1: three sections side by side, Vault · Home · Chat, changed by the pill at the top or by a
 // swipe. They replace the five bottom tabs of v0.10 D9; Notes, Browse, Timeline and the Stream are
 // the Vault's views now, and Search is a screen of its own.
 //

@@ -12,6 +12,7 @@ import { useSectionTop } from '@/components/shell/section-bar';
 import { GUTTER, VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
 import { getDb } from '@/db';
 import { createCapture, listObjectsByType } from '@/db/queries';
+import { useShrinkOnScroll } from '@/hooks/use-shrink-on-scroll';
 import { uuidv7 } from '@/lib/uuid';
 
 const NOTES_QUERY_KEY = ['notes'];
@@ -27,6 +28,7 @@ export default function NotesScreen() {
   const router = useRouter();
   const qc = useQueryClient();
   const top = useSectionTop();
+  const shrink = useShrinkOnScroll();
 
   const { data: notes } = useQuery({
     queryKey: NOTES_QUERY_KEY,
@@ -47,6 +49,7 @@ export default function NotesScreen() {
   return (
     <View className="flex-1 bg-background">
       <FlatList
+        {...shrink}
         data={notes ?? []}
         keyExtractor={(n) => n.id}
         showsVerticalScrollIndicator={false}

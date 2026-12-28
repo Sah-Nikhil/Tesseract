@@ -1,13 +1,13 @@
 // v0.45.1: the phone's three sections and the Vault's views. The names a user reads live here
 // and nowhere else, so "Chat" can be reworded in one line.
 
-/** Left to right, as the pager lays them out. `route` is the file under `app/(tabs)/`. The Vault is
- *  last on purpose (the user, 2026-12-28): a swipe left does nothing else there, which leaves it free
- *  for deleting a row. `capture`: whether the section has the + button; Chat has its own field. */
+/** Left to right, as the pager lays them out. `route` is the file under `app/(tabs)/`. The Vault
+ *  is first (the user, 2026-12-29, after a day of trying it last): a swipe to the right does nothing
+ *  else there, which leaves it free for deleting a row. `capture`: whether the section has the + button; Chat has its own field. */
 export const SECTIONS = [
-  { route: 'chat', label: 'Chat', capture: false },
-  { route: 'index', label: 'Home', capture: true },
   { route: 'vault', label: 'Vault', capture: true },
+  { route: 'index', label: 'Home', capture: true },
+  { route: 'chat', label: 'Chat', capture: false },
 ] as const;
 
 export type Section = (typeof SECTIONS)[number];

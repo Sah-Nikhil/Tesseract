@@ -8,8 +8,8 @@
 
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import type { ReactNode } from 'react';
-import { useAnimatedStyle, useReducedMotion, withSpring, withTiming } from 'react-native-reanimated';
+import { type ReactNode, useSyncExternalStore } from 'react';
+import { Easing, useAnimatedStyle, useDerivedValue, useReducedMotion, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Pressable, View } from '@/tw';
@@ -21,12 +21,14 @@ import type { IoniconName } from '@/components/ui/primitives';
 import { TesseractMark } from '@/components/ui/tesseract-mark';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
+import { isBarSmall, setBarSmall, subscribeBarSmall } from '@/lib/bar-small';
 import { SECTIONS } from '@/lib/sections';
 
 const BAR_H = 44;
 const SEGMENT_W = 66;
 const PAD = 4;
 const MARK_H = 26;
+const SHRINK = { duration: 300, easing: Easing.bezier(0.2, 0.85, 0.25, 1) };
 const SPRING = { damping: 22, stiffness: 240, mass: 0.8 } as const;
 
 /** Where a section's content starts: below the status bar and the floating bar. */
@@ -72,16 +74,70 @@ function Circle({ icon, label, onPress }: { icon: IoniconName; label: string; on
   );
 }
 
+/** One section in the pill. Shrunk, only the open one keeps its width. */
+function Segment({
+  route,
+  label,
+  focused,
+  small,
+  onPress,
+}: {
+  route: string;
+  label: string;
+  focused: boolean;
+  small: boolean;
+  onPress: () => void;
+}) {
+  const tokens = useTokens();
+  const reduceMotion = useReducedMotion();
+  const shown = focused || !small;
+  const open = useDerivedValue(
+    () => (reduceMotion ? (shown ? 1 : 0) : withTiming(shown ? 1 : 0, SHRINK)),
+    [shown, reduceMotion],
+  );
+  const style = useAnimatedStyle(() => ({ width: SEGMENT_W * open.value, opacity: open.value }));
+  return (
+    <Animated.View
+      style={[{ overflow: 'hidden' }, style]}
+      pointerEvents={shown ? 'auto' : 'none'}
+      accessibilityElementsHidden={!shown}
+      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+    >
+      <Pressable
+        accessibilityRole="tab"
+        accessibilityState={{ selected: focused }}
+        accessibilityLabel={small ? `${label}. Show the other sections` : label}
+        // The pill is 44dp; 2dp above and below make each segment a 48dp target.
+        hitSlop={{ top: 2 + PAD, bottom: 2 + PAD }}
+        android_ripple={null}
+        className="flex-1 items-center justify-center"
+        style={{ width: SEGMENT_W }}
+        onPress={onPress}
+      >
+        {route === 'index' ? (
+          <TesseractMark size={MARK_H} color={focused ? tokens['accent-text'] : tokens['muted-foreground']} />
+        ) : (
+          <Text variant="label" className={focused ? 'font-semibold text-accent-text' : 'font-semibold text-muted-foreground'}>
+            {label}
+          </Text>
+        )}
+      </Pressable>
+    </Animated.View>
+  );
+}
+
 export function SectionBar({ state, navigation }: SectionBarProps) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const tokens = useTokens();
   const reduceMotion = useReducedMotion();
+  const small = useSyncExternalStore(subscribeBarSmall, isBarSmall, isBarSmall);
 
-  const knob = useAnimatedStyle(() => {
-    const x = state.index * SEGMENT_W;
-    return { transform: [{ translateX: reduceMotion ? withTiming(x, { duration: 0 }) : withSpring(x, SPRING) }] };
-  });
+  const x = small ? 0 : state.index * SEGMENT_W;
+  const at = useDerivedValue(() => (reduceMotion ? x : small ? withTiming(x, SHRINK) : withSpring(x, SPRING)), [x, small, reduceMotion]);
+  const scale = useDerivedValue(() => (reduceMotion ? 1 : withTiming(small ? 0.9 : 1, SHRINK)), [small, reduceMotion]);
+  const knob = useAnimatedStyle(() => ({ transform: [{ translateX: at.value }] }));
+  const pill = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
 
   return (
     <>
@@ -95,10 +151,10 @@ export function SectionBar({ state, navigation }: SectionBarProps) {
       >
         <Circle icon="search" onPress={() => router.push('/search')} label="Search" />
 
-        <View
+        <Animated.View
           accessibilityRole="tablist"
           className="flex-row bg-surface-floating"
-          style={{ height: BAR_H, padding: PAD, borderRadius: BAR_H / 2, boxShadow: tokens['shadow-sm'] }}
+          style={[{ height: BAR_H, padding: PAD, borderRadius: BAR_H / 2, boxShadow: tokens['shadow-sm'] }, pill]}
         >
           <Animated.View
             className="absolute bg-accent-soft"
@@ -107,36 +163,25 @@ export function SectionBar({ state, navigation }: SectionBarProps) {
               knob,
             ]}
           />
-          {state.routes.map((route, index) => {
-            const focused = state.index === index;
-            const label = SECTIONS.find((s) => s.route === route.name)?.label ?? route.name;
-            return (
-              <Pressable
-                key={route.key}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: focused }}
-                accessibilityLabel={label}
-                // The pill is 44dp; 2dp above and below make each segment a 48dp target.
-                hitSlop={{ top: 2 + PAD, bottom: 2 + PAD }}
-                android_ripple={null}
-                className="items-center justify-center"
-                style={{ width: SEGMENT_W }}
-                onPress={() => {
-                  const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-                  if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
-                }}
-              >
-                {route.name === 'index' ? (
-                  <TesseractMark size={MARK_H} color={focused ? tokens['accent-text'] : tokens['muted-foreground']} />
-                ) : (
-                  <Text variant="label" className={focused ? 'font-semibold text-accent-text' : 'font-semibold text-muted-foreground'}>
-                    {label}
-                  </Text>
-                )}
-              </Pressable>
-            );
-          })}
-        </View>
+          {state.routes.map((route, index) => (
+            <Segment
+              key={route.key}
+              route={route.name}
+              label={SECTIONS.find((s) => s.route === route.name)?.label ?? route.name}
+              focused={state.index === index}
+              small={small}
+              onPress={() => {
+                // Shrunk, only the open section is there to tap: it brings the others back.
+                if (small) {
+                  setBarSmall(false);
+                  return;
+                }
+                const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+                if (state.index !== index && !event.defaultPrevented) navigation.navigate(route.name);
+              }}
+            />
+          ))}
+        </Animated.View>
 
         <Circle icon="person-outline" onPress={() => router.push('/settings')} label="Settings" />
       </View>

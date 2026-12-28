@@ -8,6 +8,7 @@ import { GUTTER, VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
 import { CollectionTile } from '@/components/ui/collection-tile';
 import { EmptyState } from '@/components/ui/primitives';
 import { OpenedGroup, type Empty } from '@/components/vault/opened-group';
+import { useShrinkOnScroll } from '@/hooks/use-shrink-on-scroll';
 import { getDb } from '@/db';
 import {
   type CollectionWithCount,
@@ -29,7 +30,6 @@ const EMPTY_COLLECTION: Empty = {
 // The Vault's first view: every folder as a tile (v0.24.8), Unfiled in front. Tags were the other half
 // of this screen until v0.45.1 and are a view of their own now (`tags.tsx`).
 export default function FoldersScreen() {
-  const top = useSectionTop();
   const [open, setOpen] = useState<{ id: string | null; name: string } | null>(null);
   const close = useCallback(() => setOpen(null), []);
 
@@ -66,11 +66,6 @@ export default function FoldersScreen() {
     enabled: open !== null,
   });
 
-  // Two columns of whatever the screen is wide, minus the gutters and the one gap
-  // between them. Measured, not `flex: 1` — see `CollectionTile`'s `width` prop.
-  const { width: screenWidth } = useWindowDimensions();
-  const tileWidth = (screenWidth - GUTTER * 2 - GRID_GAP * (GRID_COLUMNS - 1)) / GRID_COLUMNS;
-
   const tiles = useMemo<CollectionWithCount[]>(() => {
     // "Unfiled" is a real destination, not a placeholder: it is every Object with a
     // NULL primary_collection_id, which is where a capture lives until it is filed. It
@@ -92,10 +87,28 @@ export default function FoldersScreen() {
   }, [collections, unfiled, unfiledTypes]);
 
   if (open) return <OpenedGroup title={open.name} objects={members} empty={EMPTY_COLLECTION} onBack={close} />;
+  return <FolderGrid tiles={tiles} onOpen={setOpen} />;
+}
+
+/** Its own component, so it starts from the top again after a folder was open (`useShrinkOnScroll`). */
+function FolderGrid({
+  tiles,
+  onOpen,
+}: {
+  tiles: CollectionWithCount[];
+  onOpen: (folder: { id: string | null; name: string }) => void;
+}) {
+  const top = useSectionTop();
+  const shrink = useShrinkOnScroll();
+  // Two columns of whatever the screen is wide, minus the gutters and the one gap
+  // between them. Measured, not `flex: 1` — see `CollectionTile`'s `width` prop.
+  const { width: screenWidth } = useWindowDimensions();
+  const tileWidth = (screenWidth - GUTTER * 2 - GRID_GAP * (GRID_COLUMNS - 1)) / GRID_COLUMNS;
 
   return (
     <View className="flex-1 bg-background">
       <FlatList
+        {...shrink}
         data={tiles}
         keyExtractor={(c) => c.id}
         numColumns={GRID_COLUMNS}
@@ -116,7 +129,7 @@ export default function FoldersScreen() {
             // The Unfiled tile is the one with the synthetic empty id; it opens the
             // NULL-collection list, which is a different query from a real folder's.
             unfiled={item.id === ''}
-            onPress={() => setOpen({ id: item.id === '' ? null : item.id, name: item.name })}
+            onPress={() => onOpen({ id: item.id === '' ? null : item.id, name: item.name })}
           />
         )}
         ListEmptyComponent={

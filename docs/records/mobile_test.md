@@ -4468,7 +4468,9 @@ type-checked, bundled and unit-tested only.
 
 **Swiping**
 
-- [ ] Swipe Home → Vault → Home → Chat, and tap the same in the pill (Chat, the logo, Vault). The highlight follows.
+- [ ] Swipe Home → Vault → Home → Chat, and tap the same in the pill (Vault, the logo, Chat). The highlight follows.
+- [ ] Scroll any list down: the pill shrinks to the section's name. At the top, or with a tap on it, it grows again.
+- [ ] Open Search: the keyboard comes up with the field right on it. A few results sit just above the field.
 - [ ] Scroll the Stream, Notes, Folders and the Timeline up and down, also at a slant: the section never changes.
 - [ ] Swipe in from the screen's very edge: Android's Back happens, not a change of section.
 - [ ] Type half a thought, close the box, change section and open it again: the text is still there.

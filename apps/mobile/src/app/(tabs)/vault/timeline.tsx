@@ -18,6 +18,7 @@ import {
   type RenameTarget,
 } from '@/components/ui/rename-title-dialog';
 import { useTokens } from '@/hooks/use-tokens';
+import { useShrinkOnScroll } from '@/hooks/use-shrink-on-scroll';
 import { getDb } from '@/db';
 import { listTimeline } from '@/db/queries';
 import { bucketTimeline } from '@/lib/timeline-buckets';
@@ -38,6 +39,7 @@ export default function TimelineScreen() {
   const router = useRouter();
   const tokens = useTokens();
   const top = useSectionTop();
+  const shrink = useShrinkOnScroll();
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   // v0.24.10: screen-local, so arriving at the Timeline always shows everything —
   // the same rule Browse's drill-in follows. A filter that survived a tab switch
@@ -122,6 +124,7 @@ export default function TimelineScreen() {
   return (
     <View className="flex-1 bg-background">
       <SectionList
+        {...shrink}
         sections={sections}
         keyExtractor={(item) => item.id}
         stickySectionHeadersEnabled={false}

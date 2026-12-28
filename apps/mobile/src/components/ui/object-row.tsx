@@ -3,8 +3,8 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { View } from '@/tw';
 import { useTokens } from '@/hooks/use-tokens';
-import { excerptAround, highlightSegments } from '@/lib/highlight';
-import { cardText, snippetOf } from '@/lib/object-card';
+import { highlightSegments } from '@/lib/highlight';
+import { cardText, matchedDetail } from '@/lib/object-card';
 import { TYPE_META } from '@/lib/object-display';
 import type { IoniconName } from './primitives';
 import { PressableSurface } from './pressable-surface';
@@ -54,9 +54,7 @@ export function ObjectRow({
   const tokens = useTokens();
   const card = cardText(object);
   const titleVariant = card.plain ? 'body' : 'bodyStrong';
-  // A search has to show where it matched, which for a memo or a link is not in its usual line.
-  const found = highlight && !card.plain ? snippetOf(object) : null;
-  const detail = highlight && found ? excerptAround(found, highlight) : card.detail;
+  const detail = highlight ? matchedDetail(object, card, highlight) : card.detail;
 
   return (
     <PressableSurface

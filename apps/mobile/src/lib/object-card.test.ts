@@ -1,4 +1,4 @@
-import { cardText, hostOf } from './object-card';
+import { cardText, hostOf, matchedDetail } from './object-card';
 
 const base = {
   type: 'note' as const,
@@ -47,6 +47,16 @@ describe('v0_45_1 what a card says', () => {
   test('v0_45_1 a link shows its site', () => {
     expect(cardText({ ...base, type: 'bookmark', title: 'Rice', content: 'https://www.rice.example/a?b' }).detail).toBe('rice.example');
     expect(hostOf('not a link')).toBeNull();
+  });
+
+  test('v0_45_1 a search result shows where the words are, without repeating the title', () => {
+    const said = (o: Parameters<typeof cardText>[0], query: string) => matchedDetail(o, cardText(o), query);
+    const plan = { ...base, title: 'Goa trip plan', content: doc('Goa trip plan', 'Thursday night train') };
+    expect(said(plan, 'thurs')).toBe('Thursday night train');
+    expect(said(plan, 'plan')).toBe('Thursday night train');
+    const memo = { ...base, type: 'voice_memo' as const, title: 'Walk', durationMs: 84_000, content: 'ask about the keys' };
+    expect(said(memo, 'keys')).toBe('ask about the keys');
+    expect(said(memo, 'walk')).toBe('1:24, voice memo');
   });
 
   test('v0_45_1 a drawing never shows its raw scene', () => {

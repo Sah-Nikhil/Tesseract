@@ -8,9 +8,9 @@ import { View, TextInput, useCSSVariable } from '@/tw';
 import { EmptyState } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
 import { ObjectRow } from '@/components/ui/object-row';
+import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Segmented } from '@/components/ui/segmented';
-import { RADIUS } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { useKeyboardBar } from '@/hooks/use-keyboard-open';
 import { useTokens } from '@/hooks/use-tokens';
@@ -94,8 +94,6 @@ async function runSearch(query: string, mode: SearchMode): Promise<SearchOutcome
   };
 }
 
-const EMPTY_STATE_TOP = 72;
-
 export default function SearchScreen() {
   const router = useRouter();
   const { avoid, bottom } = useKeyboardBar();
@@ -152,67 +150,8 @@ export default function SearchScreen() {
       {/* The space for Android's own bar is on a child: a disabled KeyboardAvoidingView still sets its own
           `paddingBottom` to 0. */}
       <View className="flex-1" style={{ paddingBottom: bottom }}>
-      <Bloom />
-      <ScreenHeader title="Search" variant="hero" onBack={() => router.back()} />
-
-      <View className="px-4 pb-3 pt-1">
-        <View
-          className="flex-row items-center gap-2.5 bg-surface-raised px-4"
-          style={{
-            borderRadius: RADIUS.pill,
-            paddingVertical: 11,
-            borderWidth: 1,
-            // Focus is a warm glow, not a blue system ring. This is the app's
-            // focus treatment and the only place the field changes state.
-            borderColor: focused ? withAlpha(tokens.primary, 0.45) : tokens['hairline-top'],
-            // `boxShadow`, never `elevation` (v0.31.32, see `glow`): the field is a
-            // pill, and elevation would cast from a rectangular outline.
-            boxShadow: focused ? glow(tokens['glow-primary'], 0.14, 12) : undefined,
-          }}
-        >
-          <Ionicons
-            name="search"
-            size={17}
-            color={focused ? tokens.primary : mutedForeground}
-          />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            placeholder={mode === 'keyword' ? 'Search your Vault…' : 'Describe what you’re looking for…'}
-            placeholderTextColor={mutedForeground}
-            returnKeyType="search"
-            autoCorrect={false}
-            // Android's default caret and selection are a stock teal that is off
-            // this palette entirely — the same correction v0.19.2 applied to the
-            // Stream's composer.
-            {...textSelectionColors(tokens.primary)}
-            className="flex-1 p-0 text-[15px] text-foreground"
-          />
-          {typed ? (
-            <Ionicons
-              name="close-circle"
-              size={18}
-              color={mutedForeground}
-              onPress={() => setQuery('')}
-            />
-          ) : null}
-        </View>
-
-        {/* v0.25: the `Segmented` primitive, not a hand-rolled pill row (ADR-0036) —
-            the sliding indicator is what says these are two positions of one control
-            rather than two buttons where one happens to be on. */}
-        <View className="mt-3">
-          <Segmented options={MODES} value={mode} onChange={setMode} />
-        </View>
-      </View>
-
-      {typed && results.length > 0 ? (
-        <Text variant="caption" className="mx-4 mb-1.5">
-          {results.length} {results.length === 1 ? 'match' : 'matches'}
-        </Text>
-      ) : null}
+        <Bloom />
+        <ScreenHeader title="" onBack={() => router.back()} className="pb-0" />
 
         <FlatList
           data={results}
@@ -222,10 +161,8 @@ export default function SearchScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           contentContainerStyle={
-            // Near the field it explains, at the same height as the queue's empty state.
-            results.length === 0
-              ? { flexGrow: 1, paddingTop: EMPTY_STATE_TOP }
-              : { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 12 }
+            // A few results sit right over the field, next to the thumb. Many fill the screen, best first.
+            { flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 4, paddingBottom: results.length ? 6 : 40 }
           }
           renderItem={({ item }) => (
             // v0.20.8: was a bare title line for every type, and only notes opened.
@@ -254,7 +191,7 @@ export default function SearchScreen() {
             ) : (
               <EmptyState
                 icon="search-outline"
-                // Not "Search your Vault": the field right above already says that.
+                // Not "Search your Vault": the field right below already says that.
                 message={mode === 'keyword' ? 'Search by word' : 'Search by meaning'}
                 hint={
                   mode === 'keyword'
@@ -266,14 +203,70 @@ export default function SearchScreen() {
           }
         />
 
-      {/* The fallback notice is a sentence that stays put, not a toast that vanishes
-          before it is read. It sits under the results because that is where the
-          question "why are these the results?" gets asked. */}
-      {notice !== null ? (
-        <Text variant="caption" className="mb-2 px-6 text-center">
-          {notice}
-        </Text>
-      ) : null}
+        {/* The fallback notice is a sentence that stays put, not a toast that vanishes
+            before it is read. It sits under the results because that is where the
+            question "why are these the results?" gets asked. */}
+        {notice !== null ? (
+          <Text variant="caption" className="mb-2 px-6 text-center">
+            {notice}
+          </Text>
+        ) : null}
+
+        {typed && results.length > 0 ? (
+          <Text variant="detail" className="px-6 pb-2">
+            {results.length} {results.length === 1 ? 'match' : 'matches'}
+          </Text>
+        ) : null}
+
+        {/* v0.45.1 (from the user's reels): the field is at the bottom, on the keyboard, in reach of a thumb. */}
+        <View className="gap-[10px] px-[16px] pb-[10px]">
+          {/* v0.25: the `Segmented` primitive, not a hand-rolled pill row (ADR-0036) —
+              the sliding indicator is what says these are two positions of one control
+              rather than two buttons where one happens to be on. */}
+          <Segmented options={MODES} value={mode} onChange={setMode} />
+          <View
+            className="flex-row items-center gap-[11px] bg-surface-floating pl-[17px] pr-[5px]"
+            style={{
+              height: 54,
+              borderRadius: 27,
+              borderWidth: 1,
+              // Focus is a warm glow, not a blue system ring.
+              borderColor: focused ? withAlpha(tokens.primary, 0.45) : tokens['hairline-top'],
+              // `boxShadow`, never `elevation` (v0.31.32, see `glow`): the field is a
+              // pill, and elevation would cast from a rectangular outline.
+              boxShadow: focused ? glow(tokens['glow-primary'], 0.14, 12) : tokens['shadow-sm'],
+            }}
+          >
+            <Ionicons name="search" size={19} color={focused ? tokens.primary : mutedForeground} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              autoFocus
+              placeholder={mode === 'keyword' ? 'Search your Vault…' : 'Describe what you’re looking for…'}
+              placeholderTextColor={mutedForeground}
+              returnKeyType="search"
+              autoCorrect={false}
+              // Android's default caret and selection are a stock teal that is off
+              // this palette entirely — the same correction v0.19.2 applied to the
+              // Stream's composer.
+              {...textSelectionColors(tokens.primary)}
+              className="flex-1 p-0 text-[16px] text-foreground"
+            />
+            {typed ? (
+              <PressableSurface
+                onPress={() => setQuery('')}
+                accessibilityLabel="Clear the search"
+                scaleTo={0.85}
+                hitSlop={hitSlopFor(42)}
+                className="h-[42px] w-[42px] items-center justify-center"
+              >
+                <Ionicons name="close" size={20} color={mutedForeground} />
+              </PressableSurface>
+            ) : null}
+          </View>
+        </View>
       </View>
     </KeyboardAvoidingView>
   );
