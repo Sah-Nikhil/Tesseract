@@ -498,7 +498,7 @@ describe("v0_37 the interrupted recording survives restarts until the user acts"
     expect(card.includes("from '@/components/ui/button'")).toBe(true);
     const bar = read(join(SRC, "components/capture/capture-host.tsx"));
     expect(bar.includes("<InterruptedRecordingCard")).toBe(true);
-    expect(bar.includes(".then(() => recorder.resumeInterrupted(r.id))")).toBe(true);
+    expect(bar.includes("begin(() => recorder.resumeInterrupted(r.id))")).toBe(true);
     expect(bar.includes("saveMemo(memo.localAudioPath, memo.wavPath, memo.durationMs, memo.recordedAt, {")).toBe(true);
     expect(bar.includes("canResume={r.canResume}")).toBe(true);
   });

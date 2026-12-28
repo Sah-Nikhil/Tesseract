@@ -452,29 +452,34 @@ export async function createCapture(
     input.type === 'voice_memo'
       ? speechLanguagesColumn(input.speechLanguages ?? (await currentSpeechLanguages()))
       : null;
-  await db.execute(
-    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms, transcript_by, transcription_mode_at_capture, speech_languages) ` +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)',
-    [
-      input.id,
-      input.type,
-      input.title,
-      input.content,
-      'capture_stream',
-      input.createdAt ?? now,
-      now,
-      contentText,
-      input.wavPath ?? null,
-      input.pendingPipeline ?? null,
-      input.durationMs ?? null,
-      input.transcriptBy ?? null,
-      input.transcriptionModeAtCapture ?? null,
-      speechLanguages,
-    ],
-  );
-  if (input.comment) {
-    await setBookmarkComment(db, input.id, input.comment);
+  const insert = `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms, transcript_by, transcription_mode_at_capture, speech_languages) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`;
+  const values = [
+    input.id,
+    input.type,
+    input.title,
+    input.content,
+    'capture_stream',
+    input.createdAt ?? now,
+    now,
+    contentText,
+    input.wavPath ?? null,
+    input.pendingPipeline ?? null,
+    input.durationMs ?? null,
+    input.transcriptBy ?? null,
+    input.transcriptionModeAtCapture ?? null,
+    speechLanguages,
+  ];
+  const comment = input.comment?.trim();
+  if (!comment) {
+    await db.execute(insert, values);
+    return;
   }
+  // v0.45.1: the link and its comment together or not at all. Apart, a failed comment left the link
+  // stored, and trying again stored it twice. No write gate: nothing can hold a row that is new.
+  await db.transaction(async (tx) => {
+    await tx.execute(insert, values);
+    await tx.execute(SET_COMMENT_SQL, [input.id, comment]);
+  });
 }
 
 /**

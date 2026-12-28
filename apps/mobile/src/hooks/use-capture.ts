@@ -45,16 +45,20 @@ function discardWav(wavPath: string, audioPath: string): void {
 export function useCaptureRefresh(): { refresh: () => void; syncThenRefresh: () => void } {
   const qc = useQueryClient();
 
-  const refresh = useCallback(() => {
+  const refreshCaptures = useCallback(() => {
     void qc.invalidateQueries({ queryKey: STREAM_QUERY_KEY });
     void qc.invalidateQueries({ queryKey: SYNC_STATUS_QUERY_KEY });
     // v0.26: the header's second dot counts what is still waiting to be
     // transcribed, and a recording that just landed is exactly a change to it.
     void qc.invalidateQueries({ queryKey: TRANSCRIPTION_QUEUE_KEY });
+  }, [qc]);
+
+  const refresh = useCallback(() => {
+    refreshCaptures();
     // v0.45.1: a capture can land while the Timeline or Notes is on screen, and only a change
     // of section would have read those again.
     refreshLocalLists(qc);
-  }, [qc]);
+  }, [qc, refreshCaptures]);
 
   const syncThenRefresh = useCallback(() => {
     // Fire-and-forget — sync.ts records the outcome in sync_meta (surfaced by
@@ -62,8 +66,9 @@ export function useCaptureRefresh(): { refresh: () => void; syncThenRefresh: () 
     // (use-sync-trigger.ts); the UI already reflects the local write immediately.
     void runSync()
       .catch(() => {})
-      .finally(refresh);
-  }, [refresh]);
+      // The sections read their lists again when a run ends (`useRefreshAfterSync`).
+      .finally(refreshCaptures);
+  }, [refreshCaptures]);
 
   return { refresh, syncThenRefresh };
 }

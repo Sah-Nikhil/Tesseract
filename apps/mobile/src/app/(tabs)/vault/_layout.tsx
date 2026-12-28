@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Tabs } from 'expo-router';
+import { Tabs, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -16,6 +16,9 @@ export default function VaultLayout() {
   const [open, setOpen] = useState(false);
   const show = useCallback(() => setOpen(true), []);
   const close = useCallback(() => setOpen(false), []);
+  // The section bar is over this menu, so another section can be opened with it still up. Left open, it
+  // would take Back there.
+  useFocusEffect(useCallback(() => close, [close]));
 
   return (
     <View className="flex-1 bg-background">

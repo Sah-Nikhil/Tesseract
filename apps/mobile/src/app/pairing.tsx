@@ -20,6 +20,7 @@ import { Bloom } from '@/components/ui/bloom';
 import { Button } from '@/components/ui/button';
 import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
+import { useCaptureLocked } from '@/components/shell/app-shell';
 import { useTokens } from '@/hooks/use-tokens';
 import { glow, withAlpha } from '@/lib/color';
 import { pairingSaveDefinitelyUncommitted, savePairing } from '@/lib/pairing-store';
@@ -95,6 +96,9 @@ const FRAME = Math.round(
 export default function PairingScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const tokens = useTokens();
+  // v0.45.1: a recording can still be running here when the desktop revoked this phone. Its memo goes
+  // into the notes that are on the phone now, so no code is read until it is saved or discarded.
+  const recording = useCaptureLocked();
   const [state, setState] = useState<ScanState>({ kind: 'scanning' });
   const handledRef = useRef(false);
   const approvingRef = useRef(false);
@@ -238,7 +242,7 @@ export default function PairingScreen() {
             style={{ flex: 1 }}
             facing="back"
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-            onBarcodeScanned={state.kind === 'scanning' ? onScanned : undefined}
+            onBarcodeScanned={state.kind === 'scanning' && !recording ? onScanned : undefined}
           />
           {/* A warm scan frame over the live camera. Not decoration: a full-bleed
               camera feed with no reticle gives no clue how close to hold the phone,

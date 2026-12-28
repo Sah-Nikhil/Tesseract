@@ -181,8 +181,7 @@ export default function TranscriptionQueueScreen() {
           <EmptyState
             icon="mic-outline"
             message="Nothing to transcribe"
-            // The mic starts on a tap (the + button's Voice); this said "Hold".
-            hint="Tap the mic on the Stream to record a voice memo."
+            hint="Hold + on Home or in the Vault to record a voice memo."
             className="pt-[72px]"
           />
         ) : (

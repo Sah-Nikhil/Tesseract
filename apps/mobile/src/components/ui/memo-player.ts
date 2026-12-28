@@ -35,6 +35,9 @@ let live: MemoPlaybackView & { finished: boolean } = { ...IDLE_VIEW, finished: f
 const kept = new Map<string, number>()
 /** Seconds to seek to before the next `play()` of the loaded memo (its kept place). */
 let pendingSeek = 0
+/** v0.45.1: counts the requests to play or pause. A Play waiting for its seek starts only if it is still
+ *  the last one, so it can't start the speaker after a recording began. */
+let request = 0
 
 const listeners = new Map<string, Set<() => void>>()
 /** One stable view object per memo, replaced only when that memo's view changes. */
@@ -134,6 +137,7 @@ export async function toggleMemo(memoId: string, uri: string | null, durationS: 
     durationS: live.duration || durationS,
   })
   const p = ensurePlayer()
+  const mine = ++request
   if (action === 'pause') {
     p.pause()
     return
@@ -143,6 +147,7 @@ export async function toggleMemo(memoId: string, uri: string | null, durationS: 
   // Awaited, so play starts from where the seek landed (v0.31.1 left this a suspected
   // bug: `seekTo` is async and `play()` is not, and replay-from-end could stay silent).
   if (action === 'replay' || pendingSeek > 0) await p.seekTo(pendingSeek)
+  if (mine !== request) return
   pendingSeek = 0
   live = { ...live, finished: false }
   p.play()
@@ -163,8 +168,10 @@ export async function playMemoFrom(
   const p = ensurePlayer()
   if (!(loaded?.memoId === memoId && loaded.uri === uri)) load(memoId, uri, durationS)
   const at = Math.max(0, seconds)
+  const mine = ++request
   pendingSeek = 0
   await p.seekTo(at)
+  if (mine !== request) return
   live = { ...live, currentTime: at, finished: false }
   changed(memoId)
   p.play()
@@ -172,7 +179,9 @@ export async function playMemoFrom(
 
 /** Stop any memo playing (a recording is starting). Keeps its place. */
 export function pauseMemoPlayback(): void {
-  if (player && live.playing) player.pause()
+  request += 1
+  // Whatever the last status said: it is up to 250 ms old.
+  if (player && loaded) player.pause()
 }
 
 function subscribe(memoId: string, listener: () => void): () => void {

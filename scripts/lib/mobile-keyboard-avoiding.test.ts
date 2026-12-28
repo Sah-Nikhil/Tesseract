@@ -12,6 +12,14 @@ import { join, relative } from "node:path";
 
 const SRC = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
 
+const EXPECTED = [
+  "app/(tabs)/chat.tsx",
+  "app/memo/[id].tsx",
+  "app/note/[id].tsx",
+  "app/search.tsx",
+  "components/capture/capture-host.tsx",
+];
+
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -36,9 +44,9 @@ describe("v0_31_17 every KeyboardAvoidingView avoids the keyboard on Android", (
     })),
   );
 
-  test("v0_31_17 the scan sees the app's three, the note editor's among them", () => {
-    expect(found.length).toBeGreaterThanOrEqual(3);
-    expect(found.some((k) => k.file === "app/note/[id].tsx")).toBe(true);
+  // By name: a screen that loses its view fails here instead of hiding its field on a phone.
+  test("v0_31_17 every screen with a text field at the bottom has one", () => {
+    expect([...new Set(found.map((k) => k.file))].sort()).toEqual(EXPECTED);
   });
 
   test("v0_31_17 each one says behavior=\"padding\", never a platform split", () => {

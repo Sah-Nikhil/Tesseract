@@ -34,7 +34,11 @@ describe("v0_31_17 the tab screens' lists refresh", () => {
   test("v0_31_17 the tab navigator refreshes after a sync run and on focus", () => {
     const layout = readFileSync(join(APP, "(tabs)/_layout.tsx"), "utf8");
     expect(layout).toMatch(/useRefreshAfterSync\(\)/);
-    expect(layout).toMatch(/screenListeners=\{\{\s*focus:\s*\(\)\s*=>\s*refreshLocalLists\(qc\)/);
+    // v0.45.1: the sections refresh on focus, and the Vault through its own navigator, whose listener
+    // fires for the section and for each view.
+    expect(layout).toMatch(/focus: \(\) => \{\s*if \(route\.name !== 'vault'\) refreshLocalLists\(qc\);/);
+    const vault = readFileSync(join(APP, "(tabs)/vault/_layout.tsx"), "utf8");
+    expect(vault).toMatch(/screenListeners=\{\{\s*focus:\s*\(\)\s*=>\s*refreshLocalLists\(qc\)/);
   });
 });
 

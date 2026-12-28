@@ -182,10 +182,11 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Finishing a recording must not run twice** (`finalizeRef` in `useMemoRecorder`). Never
   call `File.move` straight into `memos/`, and don't "fix" a clash with `overwrite: true` — it
   would let a second run destroy the first recording.
-- **`useMemoRecorder` is used once, in `components/capture/capture-host.tsx`** (v0.45.1), which sits beside the
-  sections' pager and is hidden by a prop, never unmounted. A second hook takes a live recording for a lost one,
-  stops it and saves it (`scripts/lib/one-recorder.test.ts`). While it records the sections are dimmed, blurred and
-  can't be touched. Every way of capturing is `hooks/use-capture.ts`; the + button's geometry is `lib/capture-arc.ts`.
+- **`useMemoRecorder` is used once, in `components/capture/capture-host.tsx`** (v0.45.1), which is drawn over the
+  root navigator (`components/shell/app-shell.tsx`) and hidden by a prop, never unmounted. A second hook takes a live
+  recording for a lost one, stops it and saves it (`scripts/lib/one-recorder.test.ts`). Never move it into a screen: a share
+  or a revoked pairing replaces those under a recording. From the press until the memo is written the app is dimmed, blurred
+  and can't be touched; code that acts without a touch asks `useCaptureLocked()`. Every way of capturing is `hooks/use-capture.ts`; the + button's geometry is `lib/capture-arc.ts`.
 - **The native recorder outlives the hook** (v0.31.12). audio-studio's recorder is a
   process-wide singleton; `useAudioRecorder` starts idle on every mount and only reads
   `status()` while it already says "recording". A rebuilt Stream over a live recording

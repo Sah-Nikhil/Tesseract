@@ -214,7 +214,7 @@ function dump(): Node[] {
 
 /** Matches loosely: the app writes "Transcription pending…" with a real ellipsis. */
 const matches = (node: Node, needle: string) =>
-  node.label.toLowerCase().includes(needle.toLowerCase());
+  [node.label, node.text].some((t) => t.toLowerCase().includes(needle.toLowerCase()));
 
 async function waitForText(needle: string, timeoutMs = 15_000): Promise<Node> {
   const deadline = Date.now() + timeoutMs;
@@ -411,6 +411,8 @@ interface Shot {
   /** What has to be on screen before the shutter fires. */
   settle: string;
   go: () => Promise<void>;
+  /** Puts back what `go` left open, after the shot. */
+  leave?: () => Promise<void>;
 }
 
 /**
@@ -433,14 +435,15 @@ const SHOTS: Shot[] = [
   },
   {
     name: "stream",
-    settle: "Vault",
+    // The Views button says which view is open. "Vault" alone is always in the bar at the top.
+    settle: "Views. Stream is open",
     go: async () => {
       await deepLink("vault/stream");
     },
   },
   {
     name: "compose",
-    settle: "Vault",
+    settle: "A thought, captured from the tour",
     go: async () => {
       await deepLink("");
       // The + button and the pencil have no words on screen, only spoken names.
@@ -452,10 +455,15 @@ const SHOTS: Shot[] = [
       typeText("A thought, captured from the tour");
       await sleep(700);
     },
+    // Left open, the box would be over every shot after this one.
+    leave: async () => {
+      await tap("Close", { clickableOnly: true });
+      await waitForText("Capture. Hold to record a voice memo");
+    },
   },
   {
     name: "notes",
-    settle: "New",
+    settle: "Views. Notes is open",
     go: async () => {
       await deepLink("vault/notes");
     },
@@ -471,14 +479,14 @@ const SHOTS: Shot[] = [
   },
   {
     name: "browse",
-    settle: "Folders",
+    settle: "Views. Folders is open",
     go: async () => {
       await deepLink("vault");
     },
   },
   {
     name: "timeline",
-    settle: "Vault",
+    settle: "Views. Timeline is open",
     go: async () => {
       await deepLink("vault/timeline");
     },
@@ -734,6 +742,7 @@ try {
         if (shot.settle) await waitForText(shot.settle);
         await sleep(600); // let animations land before the shutter
         screencap(shot.name);
+        await shot.leave?.();
       } catch (e) {
         failed += 1;
         console.error(`  ${shot.name}: ${(e as Error).message}`);

@@ -147,8 +147,11 @@ export default function SearchScreen() {
       behavior="padding"
       keyboardVerticalOffset={0}
       enabled={avoid}
-      style={{ flex: 1, backgroundColor: tokens.background, paddingBottom: avoid ? undefined : bottom }}
+      style={{ flex: 1, backgroundColor: tokens.background }}
     >
+      {/* The space for Android's own bar is on a child: a disabled KeyboardAvoidingView still sets its own
+          `paddingBottom` to 0. */}
+      <View className="flex-1" style={{ paddingBottom: bottom }}>
       <Bloom />
       <ScreenHeader title="Search" variant="hero" onBack={() => router.back()} />
 
@@ -280,7 +283,7 @@ export default function SearchScreen() {
           {notice}
         </Text>
       ) : null}
-
+      </View>
     </KeyboardAvoidingView>
   );
 }

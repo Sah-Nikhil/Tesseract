@@ -66,8 +66,8 @@ export interface RecordingStripProps {
   paused: boolean;
   durationMs: number;
   amplitudes: number[];
-  /** The recording is being written to disk: 100-500ms in which a second tap would finish it twice. */
-  finalizing: boolean;
+  /** The recording is starting, or being written to disk, where a second tap would finish it twice. */
+  busy: boolean;
   onDiscard: () => void;
   onTogglePause: () => void;
   onFinish: () => void;
@@ -77,7 +77,7 @@ export function RecordingStrip({
   paused,
   durationMs,
   amplitudes,
-  finalizing,
+  busy,
   onDiscard,
   onTogglePause,
   onFinish,
@@ -92,11 +92,11 @@ export function RecordingStrip({
       className="flex-row items-center gap-2 border border-hairline-top bg-surface-floating px-3 py-2"
       // The whole strip dims while the recording is being written to disk, so the
       // controls visibly stop accepting taps rather than silently ignoring them.
-      style={{ opacity: finalizing ? 0.5 : 1, borderRadius: RADIUS.xl }}
+      style={{ opacity: busy ? 0.5 : 1, borderRadius: RADIUS.xl }}
     >
       <PressableSurface
         onPress={onDiscard}
-        disabled={finalizing}
+        disabled={busy}
         scaleTo={0.88}
         hitSlop={hitSlopFor(36)}
         className="h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
@@ -133,7 +133,7 @@ export function RecordingStrip({
 
       <PressableSurface
         onPress={onTogglePause}
-        disabled={finalizing}
+        disabled={busy}
         scaleTo={0.88}
         hitSlop={hitSlopFor(CONTROL)}
         className="h-[44px] w-[44px] items-center justify-center"
@@ -147,7 +147,7 @@ export function RecordingStrip({
       </PressableSurface>
       <PressableSurface
         onPress={onFinish}
-        disabled={finalizing}
+        disabled={busy}
         scaleTo={0.88}
         hitSlop={hitSlopFor(CONTROL)}
         className="h-[44px] w-[44px] items-center justify-center"

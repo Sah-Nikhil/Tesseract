@@ -14,14 +14,17 @@ export function ComposeBox({
   text,
   onChangeText,
   onSend,
+  sending,
 }: {
   text: string;
   onChangeText: (text: string) => void;
   onSend: () => void;
+  /** The last one is still being stored. Typing goes on; Keep waits. */
+  sending: boolean;
 }) {
   const tokens = useTokens();
   const selection = textSelectionColors(tokens.primary);
-  const ready = text.trim().length > 0;
+  const ready = text.trim().length > 0 && !sending;
   return (
     <View
       className="flex-row items-end gap-2 border border-hairline-top bg-surface-floating py-1.5 pl-5 pr-1.5"

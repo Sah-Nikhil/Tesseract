@@ -4494,6 +4494,13 @@ type-checked, bundled and unit-tested only.
 - [ ] Lock the phone while recording, unlock, stop: nothing is missing.
 - [ ] Force-stop the app while recording, open it: Home offers the recording, and Resume, Finish and Discard work.
 - [ ] Send three thoughts in a row without the box closing. Each is in the Timeline.
+- [ ] Record for ten seconds, go to the gallery, share a photo to Tesseract Test and choose "Open in Tesseract": the
+      recording is still running. Stop it: one memo of the full length. The same while it is paused.
+- [ ] Record, then revoke this phone on the test desktop: the pairing screen comes up with the recording's controls still
+      over it, and no code is read. Stop: the memo is in the Vault after pairing again.
+- [ ] Settings → Disconnect, pair again, press Back from Home: the app closes. No old screen comes back.
+- [ ] Open the Views menu, tap Home, press Back once: the app closes. Back in the Vault the menu is shut.
+- [ ] Search with a long list of results and the keyboard closed: the last one is clear of Android's own bar.
 - [ ] The Timeline's date filter is gone after leaving it and coming back.
 - [ ] After a sync, Notes, Folders and the Timeline show the new items.
 - [ ] Light, dark and large text. TalkBack reads "Vault", "Home" and "Chat" as tabs.
