@@ -29,6 +29,11 @@ An Object that is a rich-text document, like Apple Notes. Images, drawings and t
 a Note's body are part of the Note, not Objects of their own.
 _Avoid_: Document, page
 
+**Thought**:
+A short piece of text the user wanted to keep, with no title and no page. It can be turned into
+a **Note**. Planned, not built: today a typed message on the phone becomes a Note.
+_Avoid_: message, idea, quick note
+
 **Content Format**:
 How a Note's body is stored — rich text (the default) or markdown — chosen once when the Note
 is created. It changes storage, not what the Note is.
@@ -177,7 +182,19 @@ current results into it. Sync can still add new members later.
 **Search History**:
 A list of past search queries — not results.
 
+### The assistant
+
+**Alfie**:
+Tesseract's assistant. It answers from the user's own Vault and saves something only when the
+user asks for it or accepts its offer. Planned, not built.
+_Avoid_: bot, AI (as its name)
+
 ### The phone
+
+**Home**:
+The screen the phone app opens on: what needs the user's attention now. It shows things that
+live in the Vault and holds nothing of its own. Planned, not built.
+_Avoid_: Daily Brief, dashboard, feed
 
 **Capture Stream**:
 The phone's chat-style view of what you captured there. Each bubble is a live view of a real
