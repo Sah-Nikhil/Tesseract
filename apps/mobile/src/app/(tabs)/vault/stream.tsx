@@ -5,7 +5,6 @@ import { useQuery } from '@tanstack/react-query';
 import { View } from '@/tw';
 import { EdgeFade } from '@/components/ui/edge-fade';
 import { EmptyState } from '@/components/ui/primitives';
-import { Bloom } from '@/components/ui/bloom';
 import { SectionTop } from '@/components/shell/section-bar';
 import { VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
 import { getDb } from '@/db';
@@ -120,7 +119,6 @@ export default function StreamScreen() {
           `pointerEvents="none"`, so it never affects layout or touch. Exactly one
           per screen: a second would contradict the top-lit surface edges
           everywhere else. */}
-      <Bloom />
       <SectionTop>
         {/* v0.19.3: the sync state is a dot, not a banner — a permanently-parked red strip costs
             a row of the Stream and stops being read. `SyncStatusDot` owns the

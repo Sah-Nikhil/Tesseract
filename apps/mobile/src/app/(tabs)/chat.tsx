@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { KeyboardAvoidingView } from 'react-native';
 
 import { TextInput, View } from '@/tw';
-import { Bloom } from '@/components/ui/bloom';
 import { EmptyState } from '@/components/ui/primitives';
 import { RADIUS } from '@/components/ui/surface';
 import { SectionTop } from '@/components/shell/section-bar';
@@ -22,7 +21,6 @@ export default function ChatScreen() {
       enabled={avoid}
       style={{ flex: 1, backgroundColor: tokens.background }}
     >
-      <Bloom />
       <SectionTop />
       <View className="flex-1 justify-center">
         <EmptyState icon="chatbubbles-outline" message="Chat isn’t built yet" hint="The field below only tests the keyboard." />

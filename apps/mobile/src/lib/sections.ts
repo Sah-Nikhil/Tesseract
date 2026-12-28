@@ -23,6 +23,7 @@ export const VIEWS = [
   { segment: '', href: '/vault', label: 'Folders', icon: 'folder-outline' },
   { segment: 'stream', href: '/vault/stream', label: 'Stream', icon: 'chatbubble-outline' },
   { segment: 'notes', href: '/vault/notes', label: 'Notes', icon: 'document-text-outline' },
+  { segment: 'tags', href: '/vault/tags', label: 'Tags', icon: 'pricetag-outline' },
   { segment: 'timeline', href: '/vault/timeline', label: 'Timeline', icon: 'time-outline' },
 ] as const;
 

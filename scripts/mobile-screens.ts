@@ -428,7 +428,7 @@ const SEMANTIC_QUERY = value("semantic-query") ?? "funding to study abroad";
 const SHOTS: Shot[] = [
   {
     name: "home",
-    settle: "Your day goes here",
+    settle: "Open the month",
     go: async () => {
       await deepLink("");
     },

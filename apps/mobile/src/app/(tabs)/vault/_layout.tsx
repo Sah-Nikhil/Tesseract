@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { View } from '@/tw';
+import { BottomFade } from '@/components/shell/frame';
 import { ViewsButton, ViewsMenu } from '@/components/shell/views-menu';
 import { refreshLocalLists } from '@/hooks/use-refresh-local-lists';
 
@@ -28,10 +29,11 @@ export default function VaultLayout() {
         screenListeners={{ focus: () => refreshLocalLists(qc) }}
         tabBar={() => null}
       />
+      <BottomFade />
       {open ? (
         <ViewsMenu onClose={close} />
       ) : (
-        <View className="absolute" style={{ left: 16, bottom: insets.bottom + 21 }}>
+        <View className="absolute" style={{ left: 16, bottom: insets.bottom + 16 }}>
           <ViewsButton open={false} onPress={show} />
         </View>
       )}

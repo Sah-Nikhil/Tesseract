@@ -4502,5 +4502,19 @@ type-checked, bundled and unit-tested only.
 - [ ] Open the Views menu, tap Home, press Back once: the app closes. Back in the Vault the menu is shut.
 - [ ] Search with a long list of results and the keyboard closed: the last one is clear of Android's own bar.
 - [ ] The Timeline's date filter is gone after leaving it and coming back.
+
+**Home and the cards**
+
+- [ ] Home opens on today. Tap yesterday, then a day further: the row slides and the list follows. No stutter.
+- [ ] The date opens the month. Days with captures have a dot. Pick one: the month closes and that day shows.
+- [ ] Capture something with +: it appears on Home at once, and its day gets a dot.
+- [ ] A new memo says "not transcribed yet" until it has been, then gets its title.
+- [ ] After midnight, with the app left open on today, Home shows the new day.
+- [ ] Every card opens the right thing. Holding one renames it.
+- [ ] Folders, Tags, Notes and the Timeline scroll smoothly away under the bar, with a full Vault.
+- [ ] Large text: folder names, dates and cards are not cut off.
+
+**After a sync**
+
 - [ ] After a sync, Notes, Folders and the Timeline show the new items.
 - [ ] Light, dark and large text. TalkBack reads "Vault", "Home" and "Chat" as tabs.

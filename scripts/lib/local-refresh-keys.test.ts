@@ -11,7 +11,7 @@ import { describe, expect, test } from "bun:test";
 import { LOCAL_LIST_QUERY_KEYS } from "../../apps/mobile/src/lib/local-refresh";
 
 const APP = join(import.meta.dir, "../../apps/mobile/src/app");
-const SCREENS = ["(tabs)/vault/timeline.tsx", "(tabs)/vault/notes.tsx", "(tabs)/vault/index.tsx", "search.tsx"];
+const SCREENS = ["(tabs)/index.tsx", "(tabs)/vault/tags.tsx", "(tabs)/vault/timeline.tsx", "(tabs)/vault/notes.tsx", "(tabs)/vault/index.tsx", "search.tsx"];
 
 /** The first element of each query key a screen spells out: `queryKey: ['…'`, or a
  *  `…_QUERY_KEY = ['…'` constant (Notes). */

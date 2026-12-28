@@ -1,17 +1,15 @@
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { FlatList } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { View } from '@/tw';
 import { EmptyState } from '@/components/ui/primitives';
-import { Bloom } from '@/components/ui/bloom';
 import { Button } from '@/components/ui/button';
-import { ObjectRow, shortDate } from '@/components/ui/object-row';
-import { SectionTop } from '@/components/shell/section-bar';
-import { VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
-import { Surface } from '@/components/ui/surface';
-import { Text } from '@/components/ui/text';
+import { ObjectRow } from '@/components/ui/object-row';
+import { ListLabel } from '@/components/shell/list-label';
+import { useSectionTop } from '@/components/shell/section-bar';
+import { GUTTER, VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
 import { getDb } from '@/db';
 import { createCapture, listObjectsByType } from '@/db/queries';
 import { uuidv7 } from '@/lib/uuid';
@@ -28,12 +26,9 @@ const NOTES_QUERY_KEY = ['notes'];
 export default function NotesScreen() {
   const router = useRouter();
   const qc = useQueryClient();
-  // Read once into state, not per render: `new Date().getFullYear()` in a render
-  // body is an impure call and a React Compiler ERROR here. The year is stable
-  // enough that a lazy initialiser is the whole answer.
-  const [thisYear] = useState(() => new Date().getFullYear());
+  const top = useSectionTop();
 
-  const { data: notes = [] } = useQuery({
+  const { data: notes } = useQuery({
     queryKey: NOTES_QUERY_KEY,
     queryFn: async () => {
       const db = await getDb();
@@ -51,54 +46,34 @@ export default function NotesScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <Bloom />
-      <SectionTop>
-        {/* `lead`, this screen's one main action. Not a cream fill: ADR-0036's accent rule
-            reserves cream fills for targets small enough that the brightness reads as a light
-            rather than a slab. */}
-        <Button label="New" icon="add" size="sm" variant="lead" onPress={() => void createNote()} />
-      </SectionTop>
-      {/* The list lives INSIDE one continuous card rather than each row being its
-          own card: these are all the same kind of thing, so they are parts of one
-          object. `shrink` is what lets a virtualized list do that — the alternative
-          (a card per row) both looks like noise and defeats the grouping. An empty list
-          has no height of its own, so it needs `fill` to centre its empty state. */}
-      <Surface fill={notes.length === 0} shrink={notes.length > 0} className="mx-4 mb-3 mt-1">
-        <FlatList
-          data={notes}
-          keyExtractor={(n) => n.id}
-          contentContainerStyle={
-            notes.length === 0
-              ? { flexGrow: 1, justifyContent: 'center' }
-              : { paddingBottom: VIEWS_BUTTON_CLEARANCE }
-          }
-          renderItem={({ item, index }) => (
-            // v0.24.1: no type disc here. Every row on this screen is a note, so
-            // the disc was fourteen identical brown squares carrying zero
-            // information — the whole reason the screen read as one flat texture.
-            // The date takes its place: it actually varies down the column.
-            <ObjectRow
-              object={item}
-              divider={index > 0}
-              showIcon={false}
-              titleLines={2}
-              trailing={
-                <Text variant="caption" className="tabular-nums">
-                  {shortDate(item.modifiedAt, thisYear)}
-                </Text>
-              }
-              onPress={() => router.push(`/note/${item.id}`)}
-            />
-          )}
-          ListEmptyComponent={
+      <FlatList
+        data={notes ?? []}
+        keyExtractor={(n) => n.id}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingTop: top, paddingHorizontal: GUTTER, paddingBottom: VIEWS_BUTTON_CLEARANCE }}
+        ListHeaderComponent={
+          <ListLabel
+            first
+            // `lead`, this screen's one main action. Not a cream fill: ADR-0036's accent rule
+            // reserves cream fills for targets small enough that the brightness reads as a light
+            // rather than a slab.
+            right={<Button label="New" icon="add" size="sm" variant="lead" onPress={() => void createNote()} />}
+          >
+            Notes
+          </ListLabel>
+        }
+        renderItem={({ item }) => <ObjectRow object={item} onPress={() => router.push(`/note/${item.id}`)} />}
+        ListEmptyComponent={
+          notes ? (
             <EmptyState
               icon="document-text-outline"
               message="No notes yet"
               hint="Tap New to start one. Notes written on the desktop show up here too."
+              className="py-24"
             />
-          }
-        />
-      </Surface>
+          ) : null
+        }
+      />
     </View>
   );
 }

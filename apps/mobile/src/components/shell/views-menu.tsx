@@ -13,13 +13,14 @@ import { Animated } from '@/tw/animated';
 import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
-import { withAlpha } from '@/lib/color';
+import { castShadow, withAlpha } from '@/lib/color';
 import { VIEWS, viewForPath } from '@/lib/sections';
 
-const SIZE = 48;
+/** The + button's size and height, on the other side. */
+const SIZE = 58;
+const PILL = 48;
 const EDGE = 16;
-/** Level with the middle of the 58dp + button on the other side. */
-const BOTTOM = 21;
+const BOTTOM = 16;
 
 export function ViewsButton({ open, onPress }: { open: boolean; onPress: () => void }) {
   const tokens = useTokens();
@@ -33,10 +34,15 @@ export function ViewsButton({ open, onPress }: { open: boolean; onPress: () => v
       scaleTo={0.9}
       hitSlop={hitSlopFor(SIZE)}
       accessibilityLabel={open ? 'Close the views' : `Views. ${view.label} is open`}
-      className="items-center justify-center border border-hairline-top bg-surface-floating"
-      style={{ width: SIZE, height: SIZE, borderRadius: SIZE / 2 }}
+      className="items-center justify-center bg-surface-floating"
+      style={{
+        width: SIZE,
+        height: SIZE,
+        borderRadius: SIZE / 2,
+        boxShadow: castShadow(tokens['hairline-bottom'], 0.5, 22, 5),
+      }}
     >
-      <Ionicons name={open ? 'close' : view.icon} size={22} color={tokens.primary} />
+      <Ionicons name={open ? 'close' : view.icon} size={25} color={tokens['accent-text']} />
     </PressableSurface>
   );
 }
@@ -79,8 +85,8 @@ export function ViewsMenu({ onClose }: { onClose: () => void }) {
                   if (!selected) router.navigate(view.href);
                 }}
                 accessibilityLabel={selected ? `${view.label}, open` : view.label}
-                className="flex-row items-center gap-3 border border-hairline-top bg-surface-floating pl-1.5 pr-5"
-                style={{ height: SIZE, borderRadius: SIZE / 2 }}
+                className="flex-row items-center gap-3 bg-surface-floating pl-[7px] pr-5"
+                style={{ height: PILL, borderRadius: PILL / 2 }}
               >
                 <View
                   className={`h-[34px] w-[34px] items-center justify-center rounded-full ${selected ? 'bg-primary' : 'bg-accent-subtle'}`}

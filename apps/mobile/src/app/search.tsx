@@ -10,7 +10,7 @@ import { Bloom } from '@/components/ui/bloom';
 import { ObjectRow } from '@/components/ui/object-row';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Segmented } from '@/components/ui/segmented';
-import { RADIUS, Surface } from '@/components/ui/surface';
+import { RADIUS } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { useKeyboardBar } from '@/hooks/use-keyboard-open';
 import { useTokens } from '@/hooks/use-tokens';
@@ -214,15 +214,6 @@ export default function SearchScreen() {
         </Text>
       ) : null}
 
-      {/* v0.30.4: the card appears once there are rows to hold. With nothing in it,
-          a raised card the full height of the screen framed a small empty state in
-          a large empty box; `sunken` draws the same layout on the ground itself. */}
-      <Surface
-        fill={results.length === 0}
-        shrink={results.length > 0}
-        elevation={results.length === 0 ? 'sunken' : 'raised'}
-        className="mx-4 mb-3"
-      >
         <FlatList
           data={results}
           keyExtractor={(o) => o.id}
@@ -232,13 +223,14 @@ export default function SearchScreen() {
           keyboardDismissMode="on-drag"
           contentContainerStyle={
             // Near the field it explains, at the same height as the queue's empty state.
-            results.length === 0 ? { flexGrow: 1, paddingTop: EMPTY_STATE_TOP } : undefined
+            results.length === 0
+              ? { flexGrow: 1, paddingTop: EMPTY_STATE_TOP }
+              : { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 12 }
           }
-          renderItem={({ item, index }) => (
+          renderItem={({ item }) => (
             // v0.20.8: was a bare title line for every type, and only notes opened.
             <ObjectRow
               object={item}
-              divider={index > 0}
               // Keyword only: a semantic match is about meaning, so its words may not appear.
               highlight={mode === 'keyword' ? debounced : undefined}
               onPress={() => router.push(openRouteFor(item.type, item.id))}
@@ -273,7 +265,6 @@ export default function SearchScreen() {
             )
           }
         />
-      </Surface>
 
       {/* The fallback notice is a sentence that stays put, not a toast that vanishes
           before it is read. It sits under the results because that is where the

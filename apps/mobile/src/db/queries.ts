@@ -2253,6 +2253,16 @@ export async function listTimeline(
   return r.rows.map(rowToObject);
 }
 
+/** v0.45.1: when each live Object in `[from, to)` was captured, for the dots in Home's month. Times, not
+ *  days: which day one falls on depends on the phone's time zone (`daysOf`), which SQLite doesn't know. */
+export async function listCreatedAt(db: DB, range: { from: number; to: number }): Promise<number[]> {
+  const r = await db.execute(
+    'SELECT created_at FROM objects WHERE deleted_at IS NULL AND created_at >= ? AND created_at < ?',
+    [range.from, range.to],
+  );
+  return r.rows.map((row) => row.created_at as number);
+}
+
 // --- Search (v0.11 D10: local FTS5, keyword-only; v0.25: also the remote fallback) ---
 
 export async function searchObjects(db: DB, query: string, limit = 100): Promise<TesseractObject[]> {

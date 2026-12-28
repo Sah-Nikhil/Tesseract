@@ -1,17 +1,92 @@
-import { View } from '@/tw';
-import { Bloom } from '@/components/ui/bloom';
-import { EmptyState } from '@/components/ui/primitives';
-import { SectionTop } from '@/components/shell/section-bar';
+import { useQuery } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import { FlatList } from 'react-native';
 
-// v0.45.1 part 1: Home's place in the frame. The day row, the month and the day's captures are part 4.
+import { View } from '@/tw';
+import { DayStrip } from '@/components/home/day-strip';
+import { MonthCard } from '@/components/home/month-card';
+import { BottomFade } from '@/components/shell/frame';
+import { ListLabel } from '@/components/shell/list-label';
+import { useSectionTop } from '@/components/shell/section-bar';
+import { GUTTER, VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
+import { ObjectRow } from '@/components/ui/object-row';
+import { RenameTitleDialog, renameTargetFor, type RenameTarget } from '@/components/ui/rename-title-dialog';
+import { Text } from '@/components/ui/text';
+import { getDb } from '@/db';
+import { listTimeline } from '@/db/queries';
+import { useToday } from '@/hooks/use-today';
+import { isRenamable, openRouteFor } from '@/lib/object-display';
+import { addDays } from '@/lib/timeline-filter';
+
+/** More than anyone captures in a day; an import can bring more, and the Timeline shows those. */
+const DAY_LIMIT = 200;
+
+// v0.45.1: the day the app opens on, and what was captured on it. Reminders go above the captures once
+// the phone has them (v0.45, step 4).
 export default function HomeScreen() {
+  const router = useRouter();
+  const top = useSectionTop();
+  const today = useToday();
+  // Null is "today", so an app left open over midnight moves on with it.
+  const [picked, setPicked] = useState<number | null>(null);
+  const day = picked ?? today;
+  const [monthOpen, setMonthOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
+
+  const { data: captured } = useQuery({
+    queryKey: ['day', day],
+    queryFn: async () => listTimeline(await getDb(), null, DAY_LIMIT, { from: day, to: addDays(day, 1) }),
+  });
+  const pick = (next: number) => setPicked(next === today ? null : next);
+
   return (
     <View className="flex-1 bg-background">
-      <Bloom />
-      <SectionTop />
-      <View className="flex-1 justify-center pb-24">
-        <EmptyState icon="calendar-outline" message="Your day goes here" hint="Swipe left for your Vault, or tap + to capture." />
-      </View>
+      <FlatList
+        data={captured ?? []}
+        keyExtractor={(o) => o.id}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingTop: top, paddingHorizontal: GUTTER, paddingBottom: VIEWS_BUTTON_CLEARANCE }}
+        ListHeaderComponent={
+          <>
+            <DayStrip
+              day={day}
+              today={today}
+              monthOpen={monthOpen}
+              onDay={pick}
+              onToggleMonth={() => setMonthOpen(!monthOpen)}
+            />
+            {monthOpen ? (
+              <MonthCard
+                day={day}
+                today={today}
+                onDay={(next) => {
+                  pick(next);
+                  setMonthOpen(false);
+                }}
+              />
+            ) : null}
+            {captured && captured.length > 0 ? <ListLabel first>Captured</ListLabel> : null}
+          </>
+        }
+        renderItem={({ item }) => (
+          <ObjectRow
+            object={item}
+            onPress={() => router.push(openRouteFor(item.type, item.id))}
+            onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}
+          />
+        )}
+        ListEmptyComponent={
+          // Nothing until the day has been read, or every change of day would flash this.
+          captured ? (
+            <Text variant="body" className="py-2 text-muted-foreground">
+              {day === today ? 'Nothing captured yet today.' : 'Nothing on this day.'}
+            </Text>
+          ) : null
+        }
+      />
+      <BottomFade />
+      <RenameTitleDialog target={renameTarget} onClose={() => setRenameTarget(null)} />
     </View>
   );
 }

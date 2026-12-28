@@ -35,12 +35,15 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   **Warmth goes by role (v0.35):** `accent-subtle` for content and selected states (captures,
   folders, the active tab), and `<Button variant="lead">` (`accent-soft`) for a screen's one
   main action, never two on a screen.
-- A folder tile is `components/ui/collection-tile.tsx` and must match the desktop's
-  `CollectionCard`: drawn, never a photo; width from `useWindowDimensions`, never `flex: 1`.
-  Its contents are in words (`coverSummary`), sorted `count desc, type asc`, the same as
-  Rust — a test pins it.
-- A list row is `components/ui/object-row.tsx`. Don't write a new one. (`TimelineRow` stays
-  separate on purpose.)
+- A folder tile is `components/ui/collection-tile.tsx`: a plain rounded tile since v0.45.1 (user,
+  2026-12-28), no longer the desktop's drawn folder; never a photo; width from
+  `useWindowDimensions`, never `flex: 1`. Its contents are in words (`coverSummary`), sorted
+  `count desc, type asc`, the same as Rust — a test pins it.
+- An Object in a list is `components/ui/object-row.tsx`, one card each since v0.45.1 (Home, every Vault
+  view, folders, Tags, Search). Don't write a new one. What it says is the pure `lib/object-card.ts`.
+- **The three sections share one frame** (`components/shell/`): the bar with its fade and the only `Bloom`
+  (`section-bar.tsx`), `BottomFade` behind the round buttons. A list runs the whole screen height and starts with
+  `paddingTop: useSectionTop()`; a section draws no `Bloom` of its own.
 - **The note editor's native theme is `lib/editor-theme.ts`** (v0.31.29). tentap keeps every
   colour it is not given, and its defaults are white: set a surface there, never inline.
   `scripts/lib/mobile-editor-theme.test.ts` walks tentap's own default theme.
