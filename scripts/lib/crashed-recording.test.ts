@@ -162,7 +162,7 @@ describe("v0_37 finding the recording: audio-studio names it after our filename"
     const mount = hook.slice(hook.indexOf("const settleAndReplay"));
     expect(mount.includes("settleRecorder(nativeKnownClosed)")).toBe(true);
     // The Stream writes the memo with the record's ids and only what is missing.
-    const stream = read(join(SRC, "app/(tabs)/index.tsx"));
+    const stream = read(join(SRC, "app/(tabs)/vault/stream.tsx"));
     expect(stream.includes("const have = ids ? await captureRowsExist(db, objectId, attachmentId)")).toBe(true);
     expect(stream.includes("if (!have.object) await createCapture(db, {")).toBe(true);
     expect(stream.includes("if (!have.attachment) await createLocalAttachment(db, {")).toBe(true);
@@ -509,7 +509,7 @@ describe("v0_37 the interrupted recording survives restarts until the user acts"
     expect(audioMimeForPath("file:///data/user/0/app/files/memos/0198.wav")).toBe("audio/wav");
     expect(audioMimeForPath("file:///x/memos/0198.WAV")).toBe("audio/wav");
     expect(audioMimeForPath("file:///x/memos/0198.m4a")).toBe("audio/m4a");
-    const stream = read(join(SRC, "app/(tabs)/index.tsx"));
+    const stream = read(join(SRC, "app/(tabs)/vault/stream.tsx"));
     expect(stream.includes("mimeType: audioMimeForPath(localAudioPath),")).toBe(true);
     expect(stream.includes("mimeType: 'audio/m4a'")).toBe(false);
   });

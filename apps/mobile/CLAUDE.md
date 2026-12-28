@@ -104,7 +104,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   run.
 - **Tab screens stay mounted and read the database once**, and React Query's focus refetch
   never fires in React Native. Every local list is read again when a sync run ends and when
-  a tab gains focus (`lib/local-refresh.ts`, wired in `(tabs)/_layout.tsx`, v0.31.17). A new
+  a tab gains focus (`lib/local-refresh.ts`, wired in `(tabs)/_layout.tsx` and `(tabs)/vault/_layout.tsx`, v0.31.17). A new
   list on a tab puts its query key in `LOCAL_LIST_QUERY_KEYS`; a test scans the tab screens.
 - **A link's comment cleared here is a NULL `object_ext_bookmark` row until pushed**
   (v0.31.17, `db/bookmarkCommentSql.ts`): the push sends `comment: ''` for it and nothing for

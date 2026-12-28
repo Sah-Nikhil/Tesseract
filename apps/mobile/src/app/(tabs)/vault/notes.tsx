@@ -8,7 +8,8 @@ import { EmptyState } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
 import { Button } from '@/components/ui/button';
 import { ObjectRow, shortDate } from '@/components/ui/object-row';
-import { ScreenHeader } from '@/components/ui/screen-header';
+import { SectionTop } from '@/components/shell/section-bar';
+import { VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
 import { Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
@@ -51,21 +52,12 @@ export default function NotesScreen() {
   return (
     <View className="flex-1 bg-background">
       <Bloom />
-      <ScreenHeader
-        title="Notes"
-        // v0.24.2: `hero`, like every other tab. Notes was the one tab root that
-        // rendered its title at `title` scale while Stream, Browse, Timeline and
-        // Search all rendered `display` — so moving between tabs made the title
-        // jump size, which is what "the Notes header looks off" was. A tab root IS
-        // the screen its tab is about; that is exactly what `hero` means here.
-        variant="hero"
-        right={
-          // `lead`, this screen's one main action. Not a cream fill: ADR-0036's
-          // accent rule reserves cream fills for targets small enough that the
-          // brightness reads as a light rather than a slab.
-          <Button label="New" icon="add" size="sm" variant="lead" onPress={() => void createNote()} />
-        }
-      />
+      <SectionTop>
+        {/* `lead`, this screen's one main action. Not a cream fill: ADR-0036's accent rule
+            reserves cream fills for targets small enough that the brightness reads as a light
+            rather than a slab. */}
+        <Button label="New" icon="add" size="sm" variant="lead" onPress={() => void createNote()} />
+      </SectionTop>
       {/* The list lives INSIDE one continuous card rather than each row being its
           own card: these are all the same kind of thing, so they are parts of one
           object. `shrink` is what lets a virtualized list do that — the alternative
@@ -75,7 +67,11 @@ export default function NotesScreen() {
         <FlatList
           data={notes}
           keyExtractor={(n) => n.id}
-          contentContainerStyle={notes.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : undefined}
+          contentContainerStyle={
+            notes.length === 0
+              ? { flexGrow: 1, justifyContent: 'center' }
+              : { paddingBottom: VIEWS_BUTTON_CLEARANCE }
+          }
           renderItem={({ item, index }) => (
             // v0.24.1: no type disc here. Every row on this screen is a note, so
             // the disc was fourteen identical brown squares carrying zero

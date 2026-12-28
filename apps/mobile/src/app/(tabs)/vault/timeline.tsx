@@ -12,7 +12,8 @@ import { Animated } from '@/tw/animated';
 import { EmptyState, IconButton } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
 import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
-import { ScreenHeader } from '@/components/ui/screen-header';
+import { SectionTop } from '@/components/shell/section-bar';
+import { VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
 import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import {
@@ -250,23 +251,19 @@ export default function TimelineScreen() {
   return (
     <View className="flex-1 bg-background">
       <Bloom />
-      <ScreenHeader
-        title="Timeline"
-        variant="hero"
-        right={
-          <IconButton
-            icon={filtered ? 'funnel' : 'funnel-outline'}
-            onPress={() => {
-              setFilterOpen(true);
-            }}
-            // The glyph goes cream while a filter is on. The chip below is the
-            // real disclosure, but the button must not look identical in the two
-            // states — that is how a filtered list gets mistaken for an empty one.
-            color={filtered ? tokens.primary : undefined}
-            accessibilityLabel={filtered ? `Date filter: ${filterLabel(filter, mountedAt)}` : 'Filter by date'}
-          />
-        }
-      />
+      <SectionTop>
+        <IconButton
+          icon={filtered ? 'funnel' : 'funnel-outline'}
+          onPress={() => {
+            setFilterOpen(true);
+          }}
+          // The glyph goes cream while a filter is on. The chip below is the
+          // real disclosure, but the button must not look identical in the two
+          // states — that is how a filtered list gets mistaken for an empty one.
+          color={filtered ? tokens.primary : undefined}
+          accessibilityLabel={filtered ? `Date filter: ${filterLabel(filter, mountedAt)}` : 'Filter by date'}
+        />
+      </SectionTop>
 
       {/* An active filter is never silent. A screen quietly hiding most of its
           rows is indistinguishable from a screen with nothing in it, so the state
@@ -307,7 +304,7 @@ export default function TimelineScreen() {
         keyExtractor={(item) => item.id}
         stickySectionHeadersEnabled
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 32 }}
+        contentContainerStyle={{ paddingBottom: VIEWS_BUTTON_CLEARANCE }}
         onEndReached={() => {
           if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
         }}

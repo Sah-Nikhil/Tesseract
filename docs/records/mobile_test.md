@@ -4453,3 +4453,36 @@ English and Hindi. The rows ticked with a date were seen with the first wording,
 - [ ] A long note with no title is cut the same way, and "Read more" opens the note. A list of many short
   lines stops after four.
 - [ ] A long title (note, link, file) takes one line and is shortened in the middle.
+
+## v0.45.1 part 1 — The three sections, a bare frame
+
+"Tesseract Test", beside the real app. Home and Chat are placeholders here. Seen in no other way yet: the code is
+type-checked, bundled and unit-tested only.
+
+**The keyboard**
+
+- [ ] Vault → Views → Stream, tap the text bar: it sits right on the keyboard, with no gap and nothing hidden.
+- [ ] Close the keyboard with Back, then again by swiping it away: no gap is left under the text bar either time.
+- [ ] The same in Chat, and in Search (the left circle).
+- [ ] With three-button navigation as well as gestures, if the phone allows switching.
+
+**Swiping**
+
+- [ ] Swipe Home → Vault → Home → Chat, and tap the same in the pill. The highlight follows.
+- [ ] Scroll the Stream, Notes, Folders and the Timeline up and down, also at a slant: the section never changes.
+- [ ] Swipe in from the screen's very edge: Android's Back happens, not a change of section.
+- [ ] Type half a message in the Stream, go to Home and back: the text is still there.
+
+**Back**
+
+- [ ] From the Vault and from Chat, Back goes to Home. From Home it leaves the app.
+- [ ] Press Back twice quickly from the Vault, and once in the middle of a swipe: no crash. Ten times each.
+- [ ] In a folder, Back goes to the folders. With the Views menu open, Back closes the menu.
+
+**Nothing lost**
+
+- [ ] The Views button opens Folders, Stream, Notes and Timeline, and each shows its list. Its last row scrolls clear of the button.
+- [ ] A note, a photo, a file and a voice memo can still be captured in the Stream.
+- [ ] The Timeline's date filter is gone after leaving it and coming back.
+- [ ] After a sync, Notes, Folders and the Timeline show the new items.
+- [ ] Light, dark and large text. TalkBack reads "Vault", "Home" and "Chat" as tabs.

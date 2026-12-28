@@ -10,13 +10,13 @@ import { describe, expect, test } from "bun:test";
 
 import { LOCAL_LIST_QUERY_KEYS } from "../../apps/mobile/src/lib/local-refresh";
 
-const TABS = join(import.meta.dir, "../../apps/mobile/src/app/(tabs)");
-const SCREENS = ["timeline.tsx", "notes.tsx", "browse.tsx", "search.tsx"];
+const APP = join(import.meta.dir, "../../apps/mobile/src/app");
+const SCREENS = ["(tabs)/vault/timeline.tsx", "(tabs)/vault/notes.tsx", "(tabs)/vault/index.tsx", "search.tsx"];
 
 /** The first element of each query key a screen spells out: `queryKey: ['…'`, or a
  *  `…_QUERY_KEY = ['…'` constant (Notes). */
 function keyHeads(file: string): string[] {
-  const src = readFileSync(join(TABS, file), "utf8");
+  const src = readFileSync(join(APP, file), "utf8");
   return [...src.matchAll(/(?:queryKey:|_QUERY_KEY\s*=)\s*\[\s*'([^']+)'/g)].map((m) => m[1]);
 }
 
@@ -32,7 +32,7 @@ describe("v0_31_17 the tab screens' lists refresh", () => {
   }
 
   test("v0_31_17 the tab navigator refreshes after a sync run and on focus", () => {
-    const layout = readFileSync(join(TABS, "_layout.tsx"), "utf8");
+    const layout = readFileSync(join(APP, "(tabs)/_layout.tsx"), "utf8");
     expect(layout).toMatch(/useRefreshAfterSync\(\)/);
     expect(layout).toMatch(/screenListeners=\{\{\s*focus:\s*\(\)\s*=>\s*refreshLocalLists\(qc\)/);
   });

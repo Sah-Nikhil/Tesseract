@@ -10,6 +10,8 @@ import { EmptyState, useIconMuted } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
 import { PressableSurface } from '@/components/ui/pressable-surface';
 import { ScreenHeader } from '@/components/ui/screen-header';
+import { SectionTop, useSectionTop } from '@/components/shell/section-bar';
+import { VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
 import { Segmented } from '@/components/ui/segmented';
 import { Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
@@ -74,7 +76,9 @@ function MemberList({ objects, empty }: { objects: TesseractObject[]; empty: Emp
           data={objects}
           keyExtractor={(o) => o.id}
           contentContainerStyle={
-            objects.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : undefined
+            objects.length === 0
+              ? { flexGrow: 1, justifyContent: 'center' }
+              : { paddingBottom: VIEWS_BUTTON_CLEARANCE }
           }
           // The list is inside a card, and tapping a row navigates — so a tap
           // that lands between rows should not be swallowed by the scroll view.
@@ -129,6 +133,7 @@ function TagRow({ tag, divider, onPress }: { tag: TagCount; divider: boolean; on
 // phone since v0.15 Part A2 (the pull writes `object_tags`); until now the row was a
 // deliberately inert View (v0.24) with a footnote sending you to the desktop.
 export default function BrowseScreen() {
+  const top = useSectionTop();
   const [mode, setMode] = useState<Mode>('folders');
   const [openCollection, setOpenCollection] = useState<{ id: string | null; name: string } | null>(null);
   const [openTag, setOpenTag] = useState<{ id: string; name: string } | null>(null);
@@ -233,6 +238,7 @@ export default function BrowseScreen() {
       <View className="flex-1 bg-background">
         <Bloom />
         <ScreenHeader
+          top={top}
           eyebrow="Tag"
           title={openTag.name}
           titleEllipsize="middle"
@@ -251,6 +257,7 @@ export default function BrowseScreen() {
             the word "Back" — the only place in the app that spelled it out. It is
             the shared ScreenHeader now, like every other pushed screen. */}
         <ScreenHeader
+          top={top}
           eyebrow="Collection"
           title={openCollection.name}
           titleEllipsize="middle"
@@ -264,7 +271,7 @@ export default function BrowseScreen() {
   return (
     <View className="flex-1 bg-background">
       <Bloom />
-      <ScreenHeader title="Browse" variant="hero" />
+      <SectionTop />
 
       <View className="px-4 pb-4 pt-1">
         <Segmented options={MODES} value={mode} onChange={setMode} />
@@ -284,7 +291,7 @@ export default function BrowseScreen() {
           contentContainerStyle={
             tiles.length === 0
               ? { flexGrow: 1, justifyContent: 'center' }
-              : { gap: GRID_GAP, paddingHorizontal: GRID_GUTTER, paddingBottom: 12 }
+              : { gap: GRID_GAP, paddingHorizontal: GRID_GUTTER, paddingBottom: VIEWS_BUTTON_CLEARANCE }
           }
           renderItem={({ item }) => (
             <CollectionTile
@@ -317,7 +324,9 @@ export default function BrowseScreen() {
               data={tags}
               keyExtractor={(t) => t.id}
               contentContainerStyle={
-                tags.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : undefined
+                tags.length === 0
+                  ? { flexGrow: 1, justifyContent: 'center' }
+                  : { paddingBottom: VIEWS_BUTTON_CLEARANCE }
               }
               keyboardShouldPersistTaps="handled"
               renderItem={({ item, index }) => (

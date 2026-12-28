@@ -146,7 +146,7 @@ describe("v0_37 a rescued memo's WAV is its recording", () => {
     }
     // The Stream's one delete is the capture-time discard, behind `shouldDiscardWav`, which
     // refuses a WAV that is the memo's audio file.
-    const stream = read("app/(tabs)/index.tsx");
+    const stream = read("app/(tabs)/vault/stream.tsx");
     expect(deletes(stream)).toEqual(["new File(wavPath).delete()"]);
     expect(stream.includes("if (shouldDiscardWav(transcription, wavPath, localAudioPath)) discardWav(wavPath, localAudioPath);")).toBe(true);
   });

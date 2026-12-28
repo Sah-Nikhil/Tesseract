@@ -12,6 +12,7 @@ import { ScreenHeader } from '@/components/ui/screen-header';
 import { Segmented } from '@/components/ui/segmented';
 import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
+import { useKeyboardBar } from '@/hooks/use-keyboard-open';
 import { useTokens } from '@/hooks/use-tokens';
 import { glow, withAlpha } from '@/lib/color';
 import { getDb } from '@/db';
@@ -97,6 +98,7 @@ const EMPTY_STATE_TOP = 72;
 
 export default function SearchScreen() {
   const router = useRouter();
+  const { avoid, bottom } = useKeyboardBar();
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
   const [mode, setMode] = useState<SearchMode>('keyword');
@@ -137,21 +139,19 @@ export default function SearchScreen() {
     // Android the window no longer resizes for the keyboard, so the results list
     // simply ran underneath it.
     //
-    // `keyboardVerticalOffset={0}` for exactly the reason derived at length in
-    // `(tabs)/index.tsx`: this view's onLayout frame is already relative to the
-    // tab navigator's screen container, so KAV's arithmetic reduces to
-    // `keyboardHeight - tabBar`, which is the padding wanted. Any non-zero offset
-    // is surplus gap. Do not "fix" this by passing TAB_BAR_HEIGHT.
+    // `keyboardVerticalOffset={0}` for the reason derived in `(tabs)/vault/stream.tsx`: this
+    // view's box is the whole window. `enabled`: `hooks/use-keyboard-open.ts`.
     //
     // `style`, not `className` — KeyboardAvoidingView is imported raw from
     // react-native, so a className on it is silently dropped (v0.19.4).
     <KeyboardAvoidingView
       behavior="padding"
       keyboardVerticalOffset={0}
-      style={{ flex: 1, backgroundColor: tokens.background }}
+      enabled={avoid}
+      style={{ flex: 1, backgroundColor: tokens.background, paddingBottom: avoid ? undefined : bottom }}
     >
       <Bloom />
-      <ScreenHeader title="Search" variant="hero" />
+      <ScreenHeader title="Search" variant="hero" onBack={() => router.back()} />
 
       <View className="px-4 pb-3 pt-1">
         <View

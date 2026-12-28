@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 // the keyboard. Expo SDK 54+ draws edge-to-edge, where it no longer does, so on
 // Android the box did nothing and the toolbar sat under the keyboard. The Stream and
 // Search use `behavior="padding"` on both platforms for the same reason
-// ((tabs)/index.tsx). Every KeyboardAvoidingView in the app must avoid on Android.
+// ((tabs)/vault/stream.tsx). Every KeyboardAvoidingView in the app must avoid on Android.
 
 const SRC = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
 

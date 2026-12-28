@@ -425,19 +425,26 @@ const SEMANTIC_QUERY = value("semantic-query") ?? "funding to study abroad";
 
 const SHOTS: Shot[] = [
   {
+    name: "home",
+    settle: "Your day goes here",
+    go: async () => {
+      await deepLink("");
+    },
+  },
+  {
     name: "stream",
     settle: "Capture a thought",
     go: async () => {
-      await deepLink("");
+      await deepLink("vault/stream");
     },
   },
   {
     name: "stream-composer",
     // Not the placeholder: it is gone the moment anything is typed, and a settle
     // string that the shot's own actions erase can never match.
-    settle: "Stream",
+    settle: "Vault",
     go: async () => {
-      await deepLink("");
+      await deepLink("vault/stream");
       await tap("Capture a thought");
       // Typed rather than pasted: the send affordance only appears with content in
       // the field, and that transition is the thing worth a picture. Nothing is sent
@@ -448,32 +455,32 @@ const SHOTS: Shot[] = [
   },
   {
     name: "notes",
-    settle: "Notes",
+    settle: "New",
     go: async () => {
-      await deepLink("notes");
+      await deepLink("vault/notes");
     },
   },
   {
     name: "note-detail",
     settle: "",
     go: async () => {
-      await deepLink("notes");
-      await waitForText("Notes");
+      await deepLink("vault/notes");
+      await waitForText("New");
       await tapFirstRowBelow(300);
     },
   },
   {
     name: "browse",
-    settle: "Browse",
+    settle: "Folders",
     go: async () => {
-      await deepLink("browse");
+      await deepLink("vault");
     },
   },
   {
     name: "timeline",
-    settle: "Timeline",
+    settle: "Vault",
     go: async () => {
-      await deepLink("timeline");
+      await deepLink("vault/timeline");
     },
   },
   // --- Search: both modes, empty and answered (v0.25, ADR-0037) -------------
@@ -639,8 +646,8 @@ async function recordTour(outFile: string) {
 async function walkTheApp() {
   await deepLink("");
   await sleep(2500);
-  for (const tabName of ["Notes", "Browse", "Timeline"]) {
-    await tap(tabName, { clickableOnly: true });
+  for (const view of ["vault", "vault/stream", "vault/notes", "vault/timeline"]) {
+    await deepLink(view);
     await sleep(2200);
   }
   // Both search modes on camera, in the order the screen defaults to them. The deep
