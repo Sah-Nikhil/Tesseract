@@ -433,22 +433,22 @@ const SHOTS: Shot[] = [
   },
   {
     name: "stream",
-    settle: "Capture a thought",
+    settle: "Vault",
     go: async () => {
       await deepLink("vault/stream");
     },
   },
   {
-    name: "stream-composer",
-    // Not the placeholder: it is gone the moment anything is typed, and a settle
-    // string that the shot's own actions erase can never match.
+    name: "compose",
     settle: "Vault",
     go: async () => {
-      await deepLink("vault/stream");
-      await tap("Capture a thought");
-      // Typed rather than pasted: the send affordance only appears with content in
-      // the field, and that transition is the thing worth a picture. Nothing is sent
-      // — the shot ends with the draft in the composer, so this writes no Object.
+      await deepLink("");
+      // The + button and the pencil have no words on screen, only spoken names.
+      await tap("Capture. Hold to record a voice memo");
+      await sleep(900);
+      await tap("Thought");
+      await sleep(700);
+      // Nothing is sent: the shot ends with the draft in the box, so this writes no Object.
       typeText("A thought, captured from the tour");
       await sleep(700);
     },

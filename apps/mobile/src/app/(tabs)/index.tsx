@@ -10,7 +10,7 @@ export default function HomeScreen() {
       <Bloom />
       <SectionTop />
       <View className="flex-1 justify-center pb-24">
-        <EmptyState icon="calendar-outline" message="Your day goes here" hint="Swipe right for your Vault." />
+        <EmptyState icon="calendar-outline" message="Your day goes here" hint="Swipe left for your Vault, or tap + to capture." />
       </View>
     </View>
   );

@@ -1,6 +1,5 @@
 // v0.45.1: the Vault's Views button and its menu: labelled pills stacked above the button, which
-// turns into a cross. The button is drawn by the Vault's layout, except on the Stream, where it is
-// part of the text bar's row so the two rise with the keyboard together.
+// turns into a cross.
 
 import { Ionicons } from '@expo/vector-icons';
 import { usePathname, useRouter } from 'expo-router';
@@ -19,6 +18,8 @@ import { VIEWS, viewForPath } from '@/lib/sections';
 
 const SIZE = 48;
 const EDGE = 16;
+/** Level with the middle of the 58dp + button on the other side. */
+const BOTTOM = 21;
 
 export function ViewsButton({ open, onPress }: { open: boolean; onPress: () => void }) {
   const tokens = useTokens();
@@ -65,7 +66,7 @@ export function ViewsMenu({ onClose }: { onClose: () => void }) {
         pointerEvents="box-none"
         accessibilityRole="menu"
         className="absolute items-start gap-2.5"
-        style={{ left: EDGE, bottom: insets.bottom + EDGE }}
+        style={{ left: EDGE, bottom: insets.bottom + BOTTOM }}
       >
         {VIEWS.map((view, i) => {
           const selected = view === current;

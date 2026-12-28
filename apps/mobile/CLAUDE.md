@@ -182,6 +182,10 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Finishing a recording must not run twice** (`finalizeRef` in `useMemoRecorder`). Never
   call `File.move` straight into `memos/`, and don't "fix" a clash with `overwrite: true` — it
   would let a second run destroy the first recording.
+- **`useMemoRecorder` is used once, in `components/capture/capture-host.tsx`** (v0.45.1), which sits beside the
+  sections' pager and is hidden by a prop, never unmounted. A second hook takes a live recording for a lost one,
+  stops it and saves it (`scripts/lib/one-recorder.test.ts`). While it records the sections are dimmed, blurred and
+  can't be touched. Every way of capturing is `hooks/use-capture.ts`; the + button's geometry is `lib/capture-arc.ts`.
 - **The native recorder outlives the hook** (v0.31.12). audio-studio's recorder is a
   process-wide singleton; `useAudioRecorder` starts idle on every mount and only reads
   `status()` while it already says "recording". A rebuilt Stream over a live recording
@@ -205,8 +209,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Every `KeyboardAvoidingView` uses `behavior="padding"` on both platforms**, offset 0
   (v0.31.17): edge-to-edge never shrinks the window, so `undefined` on Android does nothing
   and the note editor's toolbar sat under the keyboard. A scan test
-  (`scripts/lib/mobile-keyboard-avoiding.test.ts`) fails on any other form. The Stream, Search
-  and the note editor have one; Browse has none.
+  (`scripts/lib/mobile-keyboard-avoiding.test.ts`) fails on any other form. The capture box, Chat, Search
+  and the note editor have one. A box as tall as the window also needs `enabled={avoid}` from
+  `hooks/use-keyboard-open.ts`, or Android leaves a gap when the keyboard closes.
 - **A `Sheet` with a text field takes `keyboardAware`** (v0.31.12) and uses gorhom's
   `BottomSheetTextInput`. Without it gorhom waits for a window resize that edge-to-edge never
   does, and the keyboard covers the whole sheet (`lib/sheet-keyboard.ts`).

@@ -2,7 +2,7 @@
 // the account circle on the right (Settings, until it gets its own sheet).
 //
 // It floats over the pager rather than sitting above it, so each section's own box is the whole
-// window. That is what keeps `keyboardVerticalOffset={0}` right (`vault/stream.tsx`): a bar above
+// window. That is what keeps `keyboardVerticalOffset={0}` right (`hooks/use-keyboard-open.ts`): a bar above
 // the pager would push every section down by a height the keyboard arithmetic can't see. A section
 // starts its content below it with `SectionTop`.
 

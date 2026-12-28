@@ -676,8 +676,8 @@ describe("v0_40 one interrupted recording at a time, and no new one beside it", 
     expect(await S.beginRecording(null, freshId(), true)).not.toBeNull();
   });
 
-  test("v0_40 the Stream shows one card, and the mic says why it starts nothing", () => {
-    const bar = readFileSync(join(import.meta.dir, "../../apps/mobile/src/components/stream/InputBar.tsx"), "utf8");
+  test("v0_40 the app shows one card, and the mic says why it starts nothing", () => {
+    const bar = readFileSync(join(import.meta.dir, "../../apps/mobile/src/components/capture/capture-host.tsx"), "utf8");
     expect(bar).toContain("recorder.interrupted.slice(0, 1).map(");
     const mic = bar.slice(bar.indexOf("if (micWaits) {"), bar.indexOf(".then(() => recorder.start())"));
     expect(mic).toContain("showToast(micWaitsFor);");

@@ -4461,17 +4461,17 @@ type-checked, bundled and unit-tested only.
 
 **The keyboard**
 
-- [ ] Vault → Views → Stream, tap the text bar: it sits right on the keyboard, with no gap and nothing hidden.
-- [ ] Close the keyboard with Back, then again by swiping it away: no gap is left under the text bar either time.
+- [ ] Home → + → the pencil: the text box sits right on the keyboard, with no gap and nothing hidden.
+- [ ] Close the keyboard with Back, then again by swiping it away: no gap is left under the text box either time.
 - [ ] The same in Chat, and in Search (the left circle).
 - [ ] With three-button navigation as well as gestures, if the phone allows switching.
 
 **Swiping**
 
-- [ ] Swipe Home → Vault → Home → Chat, and tap the same in the pill. The highlight follows.
+- [ ] Swipe Home → Vault → Home → Chat, and tap the same in the pill (Chat, the logo, Vault). The highlight follows.
 - [ ] Scroll the Stream, Notes, Folders and the Timeline up and down, also at a slant: the section never changes.
 - [ ] Swipe in from the screen's very edge: Android's Back happens, not a change of section.
-- [ ] Type half a message in the Stream, go to Home and back: the text is still there.
+- [ ] Type half a thought, close the box, change section and open it again: the text is still there.
 
 **Back**
 
@@ -4482,7 +4482,18 @@ type-checked, bundled and unit-tested only.
 **Nothing lost**
 
 - [ ] The Views button opens Folders, Stream, Notes and Timeline, and each shows its list. Its last row scrolls clear of the button.
-- [ ] A note, a photo, a file and a voice memo can still be captured in the Stream.
+- [ ] A thought, a photo, a file and a voice memo can each be captured with +, from Home and from the Vault.
+
+**The + button and recording**
+
+- [ ] Tap +: the four choices slide out from under it one after another, from the bottom up. Tap again: they go back. No stutter.
+- [ ] Press a choice without letting go: its name shows. The four icons are clear without it.
+- [ ] Hold +: recording starts, and goes on after letting go. The rest darkens and blurs.
+- [ ] While it records: no swipe, no tab, no list, no Back gets through. Back says why.
+- [ ] Pause, resume, stop: one memo of the full length. Discard: none.
+- [ ] Lock the phone while recording, unlock, stop: nothing is missing.
+- [ ] Force-stop the app while recording, open it: Home offers the recording, and Resume, Finish and Discard work.
+- [ ] Send three thoughts in a row without the box closing. Each is in the Timeline.
 - [ ] The Timeline's date filter is gone after leaving it and coming back.
 - [ ] After a sync, Notes, Folders and the Timeline show the new items.
 - [ ] Light, dark and large text. TalkBack reads "Vault", "Home" and "Chat" as tabs.

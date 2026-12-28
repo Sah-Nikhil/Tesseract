@@ -139,8 +139,7 @@ export default function SearchScreen() {
     // Android the window no longer resizes for the keyboard, so the results list
     // simply ran underneath it.
     //
-    // `keyboardVerticalOffset={0}` for the reason derived in `(tabs)/vault/stream.tsx`: this
-    // view's box is the whole window. `enabled`: `hooks/use-keyboard-open.ts`.
+    // `keyboardVerticalOffset={0}` and `enabled`: `hooks/use-keyboard-open.ts`.
     //
     // `style`, not `className` — KeyboardAvoidingView is imported raw from
     // react-native, so a className on it is silently dropped (v0.19.4).

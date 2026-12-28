@@ -161,8 +161,8 @@ describe("v0_37 finding the recording: audio-studio names it after our filename"
     expect(status.includes("} catch {\n    return false\n  }")).toBe(true);
     const mount = hook.slice(hook.indexOf("const settleAndReplay"));
     expect(mount.includes("settleRecorder(nativeKnownClosed)")).toBe(true);
-    // The Stream writes the memo with the record's ids and only what is missing.
-    const stream = read(join(SRC, "app/(tabs)/vault/stream.tsx"));
+    // The capture code writes the memo with the record's ids and only what is missing.
+    const stream = read(join(SRC, "hooks/use-capture.ts"));
     expect(stream.includes("const have = ids ? await captureRowsExist(db, objectId, attachmentId)")).toBe(true);
     expect(stream.includes("if (!have.object) await createCapture(db, {")).toBe(true);
     expect(stream.includes("if (!have.attachment) await createLocalAttachment(db, {")).toBe(true);
@@ -489,17 +489,17 @@ describe("v0_37 the interrupted recording survives restarts until the user acts"
     expect(planWavRepair(head, 44 + 4 * 1024 ** 3)).toBeNull();
   });
 
-  test("v0_37 the card is on the Stream's composer, built from components/ui, no hex colours", () => {
+  test("v0_37 the card is with the recorder, built from components/ui, no hex colours", () => {
     const card = read(join(SRC, "components/stream/InterruptedRecordingCard.tsx"));
     expect(card.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
     for (const label of ['label="Resume"', 'label="Finish"', "'Tap again to discard' : 'Discard'"]) {
       expect(card.includes(label)).toBe(true);
     }
     expect(card.includes("from '@/components/ui/button'")).toBe(true);
-    const bar = read(join(SRC, "components/stream/InputBar.tsx"));
+    const bar = read(join(SRC, "components/capture/capture-host.tsx"));
     expect(bar.includes("<InterruptedRecordingCard")).toBe(true);
     expect(bar.includes(".then(() => recorder.resumeInterrupted(r.id))")).toBe(true);
-    expect(bar.includes("onVoiceMemoRecorded(memo.localAudioPath, memo.wavPath, memo.durationMs, memo.recordedAt, {")).toBe(true);
+    expect(bar.includes("saveMemo(memo.localAudioPath, memo.wavPath, memo.durationMs, memo.recordedAt, {")).toBe(true);
     expect(bar.includes("canResume={r.canResume}")).toBe(true);
   });
 
@@ -509,7 +509,7 @@ describe("v0_37 the interrupted recording survives restarts until the user acts"
     expect(audioMimeForPath("file:///data/user/0/app/files/memos/0198.wav")).toBe("audio/wav");
     expect(audioMimeForPath("file:///x/memos/0198.WAV")).toBe("audio/wav");
     expect(audioMimeForPath("file:///x/memos/0198.m4a")).toBe("audio/m4a");
-    const stream = read(join(SRC, "app/(tabs)/vault/stream.tsx"));
+    const stream = read(join(SRC, "hooks/use-capture.ts"));
     expect(stream.includes("mimeType: audioMimeForPath(localAudioPath),")).toBe(true);
     expect(stream.includes("mimeType: 'audio/m4a'")).toBe(false);
   });

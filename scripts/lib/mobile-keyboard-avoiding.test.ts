@@ -6,9 +6,9 @@ import { join, relative } from "node:path";
 // (2026-10-02). Its `KeyboardAvoidingView` had `behavior={Platform.OS === 'ios' ?
 // 'padding' : undefined}`, tentap's README form, written for a window that resizes for
 // the keyboard. Expo SDK 54+ draws edge-to-edge, where it no longer does, so on
-// Android the box did nothing and the toolbar sat under the keyboard. The Stream and
+// Android the box did nothing and the toolbar sat under the keyboard. The capture box and
 // Search use `behavior="padding"` on both platforms for the same reason
-// ((tabs)/vault/stream.tsx). Every KeyboardAvoidingView in the app must avoid on Android.
+// (hooks/use-keyboard-open.ts). Every KeyboardAvoidingView in the app must avoid on Android.
 
 const SRC = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
 
