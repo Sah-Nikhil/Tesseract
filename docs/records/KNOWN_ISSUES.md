@@ -3283,3 +3283,11 @@ fixed in general in v0.37.2, at the user's decision (rounds 3 and 4, below).
   gone, and a file that can't open says why in a toast.
 - **Left:** a `.mov`, `.mkv` or `.avi` video the phone sent before v0.40.4 is stored as `.quicktime`, `.x-matroska` or `.x-msvideo`,
   which no Windows program opens; the app says it doesn't open this kind of file. New ones get the usual ending.
+
+## 2026-12-28 — The desktop stayed light on "System" after Light was chosen (fixed, checked in a test build)
+
+| Issue | Status | Notes |
+|---|---|---|
+| **Light, then System, stayed light on a dark Windows until a restart** | ✅ Fixed, checked in a TesseractTest build on Windows | Since v0.31.1 every theme change also sets the window's theme. Tauri passes a window's theme change on to WebView2's `PreferredColorScheme`, which pins the page's own `prefers-color-scheme`, and nothing un-pinned it. "System" then asked a pinned page what the system uses. `follow_system_colors` (`commands/system.rs`) hands the page back to Windows after each window theme set while on System (`lib/theme.ts`). `lib/theme.test.ts` fails without it. |
+| Changing Windows' own theme while the app is open on System | 🔍 Open | Covered by the same fix and by the test, not tried on a real desktop: it would have changed the user's own Windows theme. |
+| The same on a Mac | 🔍 Open | The command gives the window back to the system there (`set_theme(None)`). Not run. |

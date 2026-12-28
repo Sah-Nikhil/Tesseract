@@ -963,6 +963,7 @@ dependencies = [
  "tokio-util",
  "uuid",
  "walkdir",
+ "webview2-com",
  "windows 0.61.3",
  "zip 2.4.2",
 ]

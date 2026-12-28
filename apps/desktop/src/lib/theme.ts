@@ -66,8 +66,20 @@ export function applyThemePref(pref: ThemePref) {
 // bar stayed dark over a light app until the theme was sent again). So every send is
 // repeated once, on the window's next focus. `document.hasFocus()` can't stand in for
 // that: WebView2 reports true while another app is in front.
+//
+// Setting the window's theme also pins the page's own `prefers-color-scheme` to it, which
+// is what `media` reads. On "System" the pin is taken off again after every send
+// (`follow_system_colors`); if the page then turns out to be the other colour, `media`
+// fires and `applyToDom` runs once more. Without it, Light and then System stayed light.
 let resendOnFocus = false;
 let watchingFocus = false;
+
+async function sendTheme(win: { setTheme(theme: ResolvedTheme): Promise<void> }, theme: ResolvedTheme) {
+  await win.setTheme(theme);
+  if (currentPref !== "system") return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("follow_system_colors");
+}
 
 function applyToWindow(theme: ResolvedTheme) {
   resendOnFocus = true;
@@ -79,10 +91,10 @@ function applyToWindow(theme: ResolvedTheme) {
         void win.onFocusChanged(({ payload: focused }) => {
           if (!focused || !resendOnFocus) return;
           resendOnFocus = false;
-          void win.setTheme(resolve(currentPref)).catch(() => {});
+          void sendTheme(win, resolve(currentPref)).catch(() => {});
         });
       }
-      return win.setTheme(theme);
+      return sendTheme(win, theme);
     })
     .catch(() => {});
 }

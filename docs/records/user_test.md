@@ -5220,3 +5220,9 @@ the browser mock only.
 - [ ] Settings → About → Start the tour: it runs, and the Vault is unchanged.
 - [ ] Windows' "Animation effects" off: nothing moves, and the app simply opens.
 - [ ] 800 x 500 window, light and dark: every page fits.
+
+## 2026-12-28 — The theme follows Windows again
+
+- [x] On a dark Windows: Light, then System, is dark. Dark, then System, is dark. (TesseractTest build, an empty Vault.)
+- [ ] On System, switch Windows to light and back with the app open: the app and its title bar follow both times.
+- [ ] Choose Light, then switch Windows' theme: the app stays light.
