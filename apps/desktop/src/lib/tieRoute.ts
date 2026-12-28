@@ -50,11 +50,12 @@ export function endsFor(place: Place, detail: ZoomDetail, picked: Picked, touch:
   return from.key === to.key ? null : [from, to];
 }
 
-/** `names`: where each box's name is written, in world px. */
-export function routeTie(place: Place, detail: ZoomDetail, names: Map<string, Rect>, from: End, to: End): Point[] {
+/** `names`: where each box's name is written, in world px. Null when there is no way to draw: one end
+ *  lies on the other, like two overlapping cards, or a box inside the box it is tied to. */
+export function routeTie(place: Place, detail: ZoomDetail, names: Map<string, Rect>, from: End, to: End): Point[] | null {
   // Side by side, or one above the other: lined up first, so the line comes out straight.
   const straight = findWay(place, detail, names, from, to, true);
-  return straight.length > 2 ? findWay(place, detail, names, from, to, false) : straight;
+  return straight && straight.length > 2 ? findWay(place, detail, names, from, to, false) : straight;
 }
 
 type Obstacle = { x0: number; y0: number; x1: number; y1: number; gap: number };
@@ -87,7 +88,7 @@ function findWay(
   from: End,
   to: End,
   lineUp: boolean,
-): Point[] {
+): Point[] | null {
   const obstacles = obstaclesFor(place, detail, names, from, to);
   const a = { x: from.x + from.w / 2, y: from.y + from.h / 2 };
   const z = { x: to.x + to.w / 2, y: to.y + to.h / 2 };
@@ -184,6 +185,8 @@ function findWay(
   // Walled in, which a hand-placed board can do: straight across rather than no line.
   if (path.length < 2) path = [a, z];
   path = path.filter((p, i) => i === 0 || p.x !== path[i - 1].x || p.y !== path[i - 1].y);
+  // Both ends came out on one point.
+  if (path.length < 2) return null;
   path = path.filter((p, i) => {
     const before = path[i - 1];
     const after = path[i + 1];

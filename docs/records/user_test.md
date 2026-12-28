@@ -5193,7 +5193,8 @@ a line says otherwise; a tick means seen on that Mac. Plan: `docs/plans/macos-po
 - [ ] A downloaded `.dmg` (from CI): the block, then System Settings → Privacy & Security → Open Anyway.
 - [x] Settings → Check for updates, with no Mac file in the latest release: "The latest release has no version for this system yet."
 - [ ] `scripts/uninstall-macos.sh`: `--dry-run`, then a real run. It asks before each group and keeps the Vault unless DELETE is typed.
-      *2026-12-25: tried only on made-up home folders, never for real.*
+      *2026-12-25: tried only on made-up home folders, never for real. Since v0.48.1 build tools are asked about only with `--tools`,
+      and SSH keys never; a dry run on the real Mac looked right on 2026-12-28.*
 
 **System features** (the installed app)
 
@@ -5446,3 +5447,8 @@ Use the test app, on a Vault with four boxes or more. **Not checked: Windows, th
 - [ ] Turn "Show ties" off. A loose card still asks.
 - [ ] Settings → General → Organising on: file two notes and wait two minutes. Nothing you filed moves.
 - [ ] In a small window (800x500) nothing in the corners overlaps.
+
+## v0.48.1 — Fixes from the branch review (2026-12-28)
+
+- [ ] In the Inbox, drop a card on one it is tied to, and click the upper one. Its panel opens with the row, without a line.
+- [ ] Zoom out one step. Click a box that holds a note tied to a note beside that box, in the same outer box. The Inbox stays.

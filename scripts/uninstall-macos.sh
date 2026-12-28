@@ -1,12 +1,15 @@
 #!/bin/bash
 #
-# Remove what the macOS port installed on this Mac. It lists what it finds, then asks about each
-# group; the answer is No unless you type y. Notes are never part of another group: each Vault is
-# asked about on its own, and only the word DELETE removes it. ~/TesseractReel (the launch video
-# project) and Xcode are only mentioned, never removed.
+# Remove Tesseract from this Mac. It lists what it finds, then asks about each group; the answer is
+# No unless you type y. It removes only what it can tell is Tesseract's. Notes are never part of
+# another group: each Vault is asked about on its own, and only the word DELETE removes it.
 #
 #   bash scripts/uninstall-macos.sh --dry-run    show everything it would do, remove nothing
 #   bash scripts/uninstall-macos.sh              ask, then remove
+#   bash scripts/uninstall-macos.sh --tools      also ask about Rust, bun and the Homebrew packages
+#
+# Rust, bun and Homebrew may have been here before Tesseract, and this script can't tell, so it asks
+# about them only with --tools. SSH keys, Xcode and ~/TesseractReel are never removed.
 #
 # Runs on the bash 3.2 that macOS ships. No eval, no sudo. It never quits or kills a program.
 #
@@ -21,11 +24,20 @@ set -u
 export LC_ALL=en_US.UTF-8
 
 DRY=0
+TOOLS=0
 CUR=""            # scratch for functions that return a path
 FAILED=0
 REMOVED=0
 IDS="com.v3sper.tesseract com.v3sper.tesseract.test"
 BREW_PACKAGES="cmake cocoapods ffmpeg gh node"
+
+# Every model file the app downloads, by name (slots.rs and packages/shared/ai-setup;
+# scripts/lib/uninstall-macos.test.ts compares them). In a folder the user chose, only these go.
+AI_SLOTS="text generative captioning image audio hindi-speech"
+MODEL_FILES="embeddinggemma-300M-Q8_0.gguf Qwen3-8B-Q4_K_M.gguf
+SmolVLM2-2.2B-Instruct-Q4_K_M.gguf mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf
+moondream2-text-model-f16_ct-vicuna.gguf moondream2-mmproj-f16-20250414.gguf
+vision_model_fp16.onnx ggml-large-v3-turbo-q5_0.bin sravaani-1.5-Q8_0.gguf"
 
 VAULTS=()         # folders holding tesseract.db
 AI_DIRS=()        # model folders chosen in Settings, outside the default place
@@ -261,19 +273,55 @@ build_paths() {
   say "$CHECKOUT/apps/mobile/node_modules"
   say "$CHECKOUT/packages/shared/node_modules"
   say "$CHECKOUT/apps/desktop/src-tauri/target"
-  say "$CHECKOUT/tmp"
 }
 
 # is_our_login_item FILE: the autostart plugin names its file after the app ("Tesseract.plist").
 # Another program could use that name, so look at what it starts.
 is_our_login_item() {
-  [ -f "$1" ] && /usr/bin/grep -q '/Contents/MacOS/desktop</string>' "$1"
+  [ -f "$1" ] && /usr/bin/grep -qE '/Tesseract(Test)?\.app/Contents/MacOS/desktop</string>' "$1"
+}
+
+# is_our_app FOLDER: other programs are called Tesseract too, so ask the app who it is.
+is_our_app() {
+  local id
+  id=$(json_text "$1/Contents/Info.plist" CFBundleIdentifier) || return 1
+  case " $IDS " in *" $id "*) return 0 ;; esac
+  return 1
+}
+
+# ai_files FOLDER: what the app itself put in an AI folder, one path a line. Matching by name,
+# because the folder may be one the user already kept models in.
+ai_files() {
+  local slot name f
+  for slot in $AI_SLOTS; do
+    for name in $MODEL_FILES; do
+      for f in "$1/models/$slot/$name" "$1/models/$slot/$name.part"; do exists "$f" && printf '%s\n' "$f"; done
+    done
+  done
+  for f in "$1"/bin/llama/llama-server "$1"/bin/llama/libllama*.dylib "$1"/bin/llama/libggml*.dylib \
+           "$1"/bin/llama/libmtmd*.dylib "$1"/bin/whisper/whisper-server "$1"/bin/whisper/libwhisper*.dylib \
+           "$1"/bin/whisper/libggml*.dylib "$1"/bin/.downloads/llama-b*.part "$1"/bin/.downloads/whisper-*.part; do
+    exists "$f" && printf '%s\n' "$f"
+  done
+  return 0
+}
+
+# others_in FOLDER: the files in an AI folder's models and bin that aren't in that list.
+others_in() {
+  local ours f
+  ours=$(/usr/bin/mktemp -t tesseract-uninstall) || return 1
+  ai_files "$1" > "$ours"
+  for f in models bin; do
+    [ -d "$1/$f" ] && /usr/bin/find "$1/$f" ! -type d ! -name .DS_Store -print 2>/dev/null
+  done | /usr/bin/grep -vxF -f "$ours"
+  /bin/rm -f -- "$ours"
+  return 0
 }
 
 list_everything() {
   local p v any=0 id
   head_ "Found on this Mac"
-  show "$APP"
+  is_our_app "$APP" && show "$APP"
   for p in "$HOME/Library/LaunchAgents/Tesseract.plist" "$HOME/Library/LaunchAgents/TesseractTest.plist"; do
     is_our_login_item "$p" && show "$p"
   done
@@ -283,18 +331,15 @@ list_everything() {
   while IFS= read -r p; do show "$p"; done <<EOF
 $(library_paths)
 EOF
-  show "$HOME/Library/Caches/desktop"
-  show "$HOME/Library/WebKit/desktop"
   [ -n "$CHECKOUT" ] && show "$CHECKOUT"
   [ -n "$CHECKOUT" ] && show "$CHECKOUT/tmp/ios-build"
-  show "$HOME/.rustup"; show "$HOME/.cargo"; show "$HOME/.bun"
-  if [ -n "$BREW" ]; then
+  if [ "$TOOLS" = 1 ]; then show "$HOME/.rustup"; show "$HOME/.cargo"; show "$HOME/.bun"; fi
+  if [ "$TOOLS" = 1 ] && [ -n "$BREW" ]; then
     for p in $BREW_PACKAGES; do
       "$BREW" list --versions "$p" >/dev/null 2>&1 && { printf '  %-8s %s\n' "Homebrew" "$p"; any=1; }
     done
     [ "$any" = 1 ] || say "  Homebrew $BREW"
   fi
-  show "$HOME/.ssh/id_ed25519"
   exists "$REEL" && printf '  %-8s %s   <- your launch video project, never removed\n' "$(size_of "$REEL")" "$REEL"
   exists "$XCODE" && printf '  %-8s %s   <- never removed by this script\n' "Xcode" "$XCODE"
   return 0
@@ -334,6 +379,7 @@ ask_to_quit() {
 
 remove_app() {
   exists "$APP" || return 0
+  if ! is_our_app "$APP"; then warn "Left alone, it is another program called Tesseract: $APP"; return 0; fi
   head_ "The app"
   show "$APP"
   ask "Remove Tesseract from Applications?" && take "$APP"
@@ -368,6 +414,15 @@ strangers_in() {
       *) printf '      %s\n' "$name" ;;
     esac
   done
+  # The app names every attachment "<id>.<extension>" (commands/attachments.rs).
+  /usr/bin/find "$1/attachments" ! -type d ! -name .DS_Store -print 2>/dev/null |
+    /usr/bin/grep -vE '/attachments/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(\.[A-Za-z0-9._-]+)?$' |
+    while IFS= read -r f; do printf '      %s\n' "${f#"$1"/}"; done
+  if [ -d "$1/ai" ]; then
+    { others_in "$1/ai"
+      /usr/bin/find "$1/ai" -mindepth 1 -maxdepth 1 ! -name models ! -name bin ! -name .DS_Store -print; } |
+      while IFS= read -r f; do printf '      %s\n' "${f#"$1"/}"; done
+  fi
 }
 
 remove_vaults() {
@@ -404,23 +459,29 @@ remove_vaults() {
 }
 
 remove_ai_dirs() {
-  local d slot any
+  local d f slot files others
   for d in ${AI_DIRS[@]+"${AI_DIRS[@]}"}; do
-    # Only what the app put there; the folder was chosen by hand and may hold other things.
-    any=0
-    for slot in models/text models/generative models/captioning models/image models/audio models/hindi-speech \
-                bin/llama bin/whisper bin/.downloads; do
-      exists "$d/$slot" && any=1
-    done
-    [ "$any" = 1 ] || continue
+    # Only what the app put there, file by file; the folder was chosen by hand and may hold other models.
+    files=$(ai_files "$d")
+    [ -n "$files" ] || continue
     head_ "AI models in the folder you chose"
-    show "$d/models"; show "$d/bin"
-    ask "Remove the AI models and engines there? They can be downloaded again." || continue
-    for slot in models/text models/generative models/captioning models/image models/audio models/hindi-speech \
-                bin/llama bin/whisper bin/.downloads; do
-      take "$d/$slot" ai
-    done
-    [ "$DRY" = 1 ] || /bin/rmdir "$d/models" "$d/bin" "$d" 2>/dev/null
+    say "  $d"
+    while IFS= read -r f; do show "$f"; done <<EOF
+$files
+EOF
+    others=$(others_in "$d")
+    if [ -n "$others" ]; then
+      say "  These aren't Tesseract's and stay:"
+      printf '%s\n' "$others" | /usr/bin/sed 's/^/      /'
+    fi
+    ask "Remove the AI models and engines Tesseract put there? They can be downloaded again." || continue
+    while IFS= read -r f; do take "$f" ai; done <<EOF
+$files
+EOF
+    [ "$DRY" = 1 ] && continue
+    # rmdir removes only an empty folder.
+    for slot in $AI_SLOTS; do /bin/rmdir "$d/models/$slot" 2>/dev/null; done
+    /bin/rmdir "$d/bin/llama" "$d/bin/whisper" "$d/bin/.downloads" "$d/models" "$d/bin" "$d" 2>/dev/null
   done
   return 0
 }
@@ -462,15 +523,6 @@ $(library_paths)
 EOF
     fi
   fi
-  if exists "$HOME/Library/Caches/desktop" || exists "$HOME/Library/WebKit/desktop"; then
-    head_ "Caches of development builds"
-    show "$HOME/Library/Caches/desktop"; show "$HOME/Library/WebKit/desktop"
-    say "  'bun run dev' runs a program called just 'desktop'. Another project's could share these."
-    if ask "Remove these?"; then
-      take "$HOME/Library/Caches/desktop"
-      take "$HOME/Library/WebKit/desktop"
-    fi
-  fi
   return 0
 }
 
@@ -494,6 +546,10 @@ unsaved_work() {
   for n in "$CHECKOUT"/.env* "$CHECKOUT/scripts/release.secrets.ps1"; do
     [ -f "$n" ] && ! git_ ls-files --error-unmatch "$n" >/dev/null 2>&1 && say "$n is not in git"
   done
+  # What git ignores isn't in its count above, and can be somebody's: test notes, a signing key.
+  git_ status --porcelain --ignored 2>/dev/null | /usr/bin/sed -n 's/^!! //p' |
+    /usr/bin/grep -vE '(^|/)(node_modules|target|dist|build|gen|binaries|test-results|\.expo|\.gradle|\.cxx|\.transcribe-cpp|ios)/|\.tsbuildinfo$|\.DS_Store"?$|THIRD_PARTY_NOTICES|(^|/)\.env' |
+    /usr/bin/sed 's/$/ is ignored by git, so it exists only here/'
   return 0
 }
 
@@ -528,11 +584,16 @@ EOF
     take "$CHECKOUT" && [ "$DRY" = 0 ] && return 0
     [ "$DRY" = 1 ] && say "  Or, after a No to that:"
   fi
-  say "  The lighter choice keeps the code and removes node_modules, target and tmp."
+  say "  The lighter choice keeps the code and removes node_modules and target, which a build makes again."
   if ask "Remove only those?"; then
     while IFS= read -r p; do take "$p"; done <<EOF
 $(build_paths)
 EOF
+  fi
+  if exists "$CHECKOUT/tmp"; then
+    show "$CHECKOUT/tmp"
+    say "  Scratch files. Things you put there yourself go with it."
+    ask_delete "Remove that folder?" && take "$CHECKOUT/tmp"
   fi
   return 0
 }
@@ -606,27 +667,15 @@ remove_brew() {
   return 0
 }
 
-remove_ssh_key() {
-  local key="$HOME/.ssh/id_ed25519"
-  exists "$key" || return 0
-  head_ "The SSH key"
-  show "$key"
-  [ -f "$key.pub" ] && /usr/bin/ssh-keygen -lf "$key.pub" 2>/dev/null | /usr/bin/sed 's/^/  /'
-  warn "A key can't be brought back. Whatever else it signs in to stops working."
-  if ask "Remove this SSH key?"; then
-    take "$key"
-    take "$key.pub"
-    say "  Now delete it on GitHub as well: https://github.com/settings/keys"
-    [ -f "$HOME/.ssh/config" ] && /usr/bin/grep -q id_ed25519 "$HOME/.ssh/config" && \
-      warn "~/.ssh/config still names it. Edit that file by hand."
-  fi
-  return 0
-}
-
 # Named so nobody forgets them, and left alone.
 mention_kept() {
-  exists "$REEL" || exists "$XCODE" || return 0
   head_ "Left alone on purpose"
+  say "  SSH keys. If you made one only for Tesseract, delete it yourself, here and on GitHub."
+  [ "$TOOLS" = 1 ] || say "  Rust, bun and the Homebrew packages, which other projects may use. To be asked about them: --tools"
+  if exists "$HOME/Library/Caches/desktop" || exists "$HOME/Library/WebKit/desktop"; then
+    say "  ~/Library/Caches/desktop and ~/Library/WebKit/desktop: 'bun run dev' makes them, but so does any"
+    say "  other program called just 'desktop'."
+  fi
   if exists "$REEL"; then
     show "$REEL"
     say "  Your launch video project, and the only copy of it. Copy it elsewhere before you delete it by hand."
@@ -647,15 +696,16 @@ finish() {
 }
 
 main() {
-  local real here
+  local real here arg
 
-  case "${1:-}" in
-    "") ;;
-    --dry-run) DRY=1 ;;
-    -h|--help) /usr/bin/sed -n '3,10p' "$0" | /usr/bin/sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) say "Unknown option: $1 (only --dry-run)"; exit 2 ;;
-  esac
-  [ "$#" -le 1 ] || { say "One option at most: --dry-run"; exit 2; }
+  for arg in "$@"; do
+    case "$arg" in
+      --dry-run) DRY=1 ;;
+      --tools) TOOLS=1 ;;
+      -h|--help) /usr/bin/sed -n '3,12p' "$0" | /usr/bin/sed 's/^# \{0,1\}//'; exit 0 ;;
+      *) say "Unknown option: $arg (only --dry-run and --tools)"; exit 2 ;;
+    esac
+  done
   [ "$(/usr/bin/uname -s)" = Darwin ] || { say "This is for macOS only."; exit 2; }
   [ "$(/usr/bin/id -u)" != 0 ] || { say "Run this as yourself, without sudo."; exit 2; }
 
@@ -685,12 +735,12 @@ main() {
   APP="$APPS/Tesseract.app"
   XCODE="$APPS/Xcode.app"
   REEL="$HOME/TesseractReel"
-  [ -f "$CHECKOUT/apps/desktop/src-tauri/tauri.conf.json" ] || CHECKOUT=""
+  /usr/bin/grep -qs '"com.v3sper.tesseract"' "$CHECKOUT/apps/desktop/src-tauri/tauri.conf.json" || CHECKOUT=""
 
   # The checkout may go away under this script, so don't stand in it.
   cd "$HOME" || exit 2
 
-  say "Removes Tesseract and what was installed to build it. Every question defaults to No."
+  say "Removes Tesseract from this Mac. Every question defaults to No."
   [ "$DRY" = 1 ] && say "DRY RUN: nothing will be removed."
   find_everything
   list_everything
@@ -704,11 +754,12 @@ main() {
   remove_library
   remove_ios_build
   remove_checkout
-  remove_bun_cache
-  remove_rust
-  remove_bun
-  remove_brew
-  remove_ssh_key
+  if [ "$TOOLS" = 1 ]; then
+    remove_bun_cache
+    remove_rust
+    remove_bun
+    remove_brew
+  fi
   mention_kept
   finish
   [ "$FAILED" = 0 ]

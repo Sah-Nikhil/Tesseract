@@ -40,7 +40,7 @@ of truth.
   `CMAKE` points at Visual Studio Build Tools' `cmake.exe`; a shell opened before it was set
   needs `$env:CMAKE` (`docs/ops/run.md` § 0). On a Mac: `brew install cmake node` (`docs/ops/run.md` § 0b).
 - on a Mac: `bun run whisper:macos` compiles `whisper-server` once for development builds;
-  `bun run build:macos` makes the `.app` and `.dmg`; `scripts/uninstall-macos.sh` removes it all, asking first.
+  `bun run build:macos` makes the `.app` and `.dmg`; `scripts/uninstall-macos.sh` removes Tesseract, asking first (`--tools`: the build tools too).
 - generated files: `bun run notices` (third-party licence list, run by every bundled `tauri
   build`), `bun run tokens` (colours), `bun run brand` (icons); `bun run bump` only
   for release numbers.

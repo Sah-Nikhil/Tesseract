@@ -7021,3 +7021,20 @@ Suite: cargo 1130 (1 ignored), bun 1532, jest 1353, typecheck and lint clean; si
 new test. Browser specs: 457 passed, 12 failed. Ten of those fail the same way on the commit before (`editor.spec.ts` 73, 103,
 147 and 205 in both themes, `onboarding.spec.ts:214`, `phone-edits.spec.ts:2724`), `tour.spec.ts` wants Playwright's ffmpeg,
 and `board-inspector.png` differed because the click now opens the new panel.
+
+## v0.48.1 — Three bugs from the branch review (2026-12-28, desktop, iPhone, Mac script)
+
+Branch `Nishant/macDev`; `backup/before-review-fixes` (local) is the state before it.
+
+- [x] **An iPhone memo could lose its only audio.** The app dies between a recording's two rows, an update adds the hand-over to the
+      desktop (`ai/desktopHandoff.ts`), and that deleted the WAV because no attachment named it yet. Such a memo now waits until the
+      recorder has written the row, and `releaseWav` never deletes the WAV of a memo with no attachment, on Android either.
+- [x] **Clicking a tied card could crash the Inbox**, on Windows too: two overlapping cards gave a line with one point
+      (`lib/tieRoute.ts`). So did a box tied to the box around it, seen from far out, with nothing overlapping. Such a tie has its row
+      in the panel and no line.
+- [x] **The Mac uninstaller removes only what is Tesseract's** and never offers an SSH key (`KNOWN_ISSUES.md` § macOS port).
+- [ ] The 13 smaller findings of the same review.
+- [ ] Work `user_test.md` § v0.48.1. The iPhone fix was not run on an iPhone.
+
+Suite: cargo 1130 (1 ignored), bun 1543, jest 1353, typecheck and lint clean; browser specs for ties, the board and the main view
+only. Each new test was seen to fail on the code before.

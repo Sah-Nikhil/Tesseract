@@ -27,7 +27,9 @@ export type ReadRows = (sql: string, params: unknown[]) => Promise<readonly unkn
 /**
  * Deletes `wavPath` unless it is also one of the memo's attachments (`WAV_IS_MEMO_AUDIO_SQL`):
  * then the WAV is the recording itself — one rescued after an app kill, or an orphan with no
- * compressed copy — and deleting it would leave nothing to play or upload. Best effort: a
+ * compressed copy — and deleting it would leave nothing to play or upload. A memo with no
+ * attachment at all keeps its WAV for the same reason: the app died after writing the memo's row
+ * and before its attachment's, which the recorder writes at the next launch. Best effort: a
  * failed delete wastes space and blocks nothing. Resolves to whether it deleted.
  */
 export async function releaseWavUnlessAudio(
@@ -39,6 +41,7 @@ export async function releaseWavUnlessAudio(
   if (!wavPath) return false;
   const rows = await read(WAV_IS_MEMO_AUDIO_SQL, [objectId, wavPath, wavPath]);
   if (rows.length > 0) return false;
+  if ((await read('SELECT 1 FROM attachments WHERE object_id = ? LIMIT 1', [objectId])).length === 0) return false;
   try {
     remove(wavPath);
     return true;

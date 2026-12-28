@@ -9,8 +9,10 @@ import {
   placeOf,
   saidOr,
   tieDefaults,
+  touchesOf,
   touchesOfBox,
   touchesOfCard,
+  type Place,
 } from "./ties";
 import { endsFor, inLanes, pathLength, pillSpot, routeTie, shorten, visiblePart, wordSpot } from "./tieRoute";
 
@@ -147,7 +149,7 @@ describe("tie lines", () => {
 
   test("v0_44 neighbours are joined by one straight piece from edge to edge", () => {
     const [f, t] = ends("c", "boxes", tie("c", "d"))!;
-    const path = routeTie(place, "boxes", new Map(), f, t);
+    const path = routeTie(place, "boxes", new Map(), f, t)!;
     expect(path).toHaveLength(2);
     expect(path[0].x).toBe(1256);
     expect(path[1].x).toBe(1312);
@@ -157,7 +159,7 @@ describe("tie lines", () => {
   test("v0_44 a line goes round everything between its ends, at every zoom", () => {
     for (const detail of ["boxes", "full"] as const) {
       const [f, t] = ends("a", detail, tie("a", "d"))!;
-      const path = routeTie(place, detail, new Map(), f, t);
+      const path = routeTie(place, detail, new Map(), f, t)!;
       const others = [
         ...[...place.boxes.values()].filter((b) => ["mid", "low", ...(detail === "full" ? ["in2"] : [])].includes(b.id)),
         ...[...place.cards.values()].filter((c) => !["a", "d"].includes(c.id) && (detail === "full" || !c.box)),
@@ -171,16 +173,39 @@ describe("tie lines", () => {
     }
   });
 
+  test("v0_48 ends that lie on each other have no line, and picking them does not crash", () => {
+    const route = (p: Place, from: string, to: string, detail: "boxes" | "inner" | "full", box?: string) => {
+      const t = tie(from, to);
+      const picked = box ? ({ kind: "box", id: box } as const) : ({ kind: "card", id: from } as const);
+      const [f, z] = endsFor(p, detail, picked, touchesOf([t], p, picked)[0])!;
+      return routeTie(p, detail, new Map(), f, z);
+    };
+    // Two loose cards, one on the other; exactly on top; and two in one box.
+    expect(route(placeOf([], [card("a", null, 0, 0), card("b", null, 30, 20)]), "a", "b", "full")).toBeNull();
+    expect(route(placeOf([], [card("a", null, 0, 0), card("b", null, 0, 0)]), "a", "b", "full")).toBeNull();
+    expect(route(placeOf([box("o", 0, 0)], [card("a", "o", 20, 80), card("b", "o", 60, 100)]), "a", "b", "full")).toBeNull();
+    // A loose card lying on the picked box.
+    const on = placeOf([box("o", 0, 0)], [card("a", "o", 60, 250), card("b", null, 100, 100)]);
+    expect(route(on, "a", "b", "full", "o")).toBeNull();
+    // Nothing overlaps here, but far out the line would join a box and the box around it.
+    const nested = placeOf([box("o", 0, 0, 900, 700), box("i", 20, 80, 300, 300)], [card("a", "i", 40, 120), card("b", "o", 600, 500)]);
+    expect(route(nested, "a", "b", "inner")).toBeNull();
+    expect(route(nested, "a", "b", "full")!.length).toBeGreaterThan(1);
+    // Cards that only touch at a corner still have their line.
+    const corner = placeOf([], [card("a", null, 0, 0), card("b", null, 230, 90)]);
+    expect(route(corner, "a", "b", "full")!.length).toBeGreaterThan(1);
+  });
+
   test("v0_44 a line from above lands beside a box's name, not on it", () => {
     const [f, t] = [
       { ...box("low", 0, 556), key: "low", box: null, card: false },
       { ...box("left", 0, 0, 700, 500), key: "left", box: null, card: false },
     ];
     const names = new Map([["low", { x: 24, y: 570, w: 250, h: 30 }]]);
-    expect(routeTie(place, "boxes", names, f, t)[0].x).toBeGreaterThan(274);
+    expect(routeTie(place, "boxes", names, f, t)![0].x).toBeGreaterThan(274);
     // A long name leaves less room, but still enough for the number.
     const long = new Map([["low", { x: 24, y: 570, w: 435, h: 30 }]]);
-    expect(routeTie(place, "boxes", long, f, t)[0].x).toBeGreaterThan(470);
+    expect(routeTie(place, "boxes", long, f, t)![0].x).toBeGreaterThan(470);
   });
 
   test("v0_44 lines through one gap keep apart and never cross", () => {

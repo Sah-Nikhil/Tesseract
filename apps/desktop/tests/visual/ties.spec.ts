@@ -122,3 +122,30 @@ test("v0_44 a drag still moves a card and a pan the canvas, and neither picks", 
   await c.dblclick();
   await expect(page.locator(".ProseMirror").first()).toBeVisible();
 });
+
+test("v0_48 a card lying on one it is tied to can be clicked: the row, and no line", async ({ page }) => {
+  const crashes: string[] = [];
+  page.on("pageerror", (e) => crashes.push(String(e)));
+  await board(page);
+  const c = card(page, "obj-note-vec0");
+  await c.click();
+  await expect(page.locator(".tie-layer .stroke")).toHaveCount(2);
+  const row = panel(page).locator(".tie-row").filter({ has: page.locator(".tie-number.pending") });
+  const title = await row.locator(".tie-title").innerText();
+  const other = page.locator(".board-card", { hasText: title }).first();
+  await page.keyboard.press("Escape");
+  const [from, to] = [(await c.boundingBox())!, (await other.boundingBox())!];
+  // Moved so that the two overlap almost wholly, like a careless drop.
+  await page.mouse.move(from.x + 40, from.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 44, to.y + 22, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+  // The other one lies on top and has this one tie.
+  await other.click({ position: { x: 60, y: 40 } });
+  await expect(panel(page).locator(".tie-row")).toHaveCount(1);
+  await page.waitForTimeout(300);
+  await expect(page.locator(".tie-layer .stroke")).toHaveCount(0);
+  await expect(page.locator(".board-card").first()).toBeVisible();
+  expect(crashes).toEqual([]);
+});

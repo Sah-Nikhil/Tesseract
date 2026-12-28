@@ -128,6 +128,14 @@ describe("v0_37 a rescued memo's WAV is its recording", () => {
     expect(await release(db, WAV)).toEqual([]);
   });
 
+  test("v0_48 a memo whose attachment row was never written keeps its WAV, whatever step let go of it", async () => {
+    for (const run of Object.values(PATHS)) {
+      const db = freshDb("wav");
+      db.run("DELETE FROM attachments"); // the app died between the memo's two rows
+      expect(await release(db, run(db))).toEqual([]);
+    }
+  });
+
   test("v0_37 no step deletes a WAV except through releaseWav", () => {
     const read = (rel: string) => readFileSync(join(MOBILE, rel), "utf8");
     const deletes = (src: string) => src.match(/new File\([^)]*\)\.delete\(\)/g) ?? [];

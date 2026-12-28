@@ -2,10 +2,14 @@
 // can run it against a real SQLite engine.
 
 /** A memo with no transcript, still waiting for this phone to decode or transcribe it (failed
- *  steps included). A memo that has text, whoever wrote it, is never touched. */
+ *  steps included). A memo that has text, whoever wrote it, is never touched. Nor one whose
+ *  attachment row is still missing (the app died between a recording's two rows): until the
+ *  recorder has written it, the WAV may be the only audio, and the desktop has nothing to
+ *  transcribe. The next drain finds it. */
 const WAITING_HERE =
   "type = 'voice_memo' AND deleted_at IS NULL AND transcript_by IS NULL AND content IS NULL " +
-  "AND (pending_pipeline LIKE 'transcribe%' OR pending_pipeline LIKE 'decode%')";
+  "AND (pending_pipeline LIKE 'transcribe%' OR pending_pipeline LIKE 'decode%') " +
+  'AND EXISTS (SELECT 1 FROM attachments a WHERE a.object_id = objects.id)';
 
 /** Read before `HAND_TO_DESKTOP_SQL` clears them. */
 export const HANDOFF_WAVS_SQL = `SELECT id, wav_path FROM objects WHERE ${WAITING_HERE} AND wav_path IS NOT NULL`;

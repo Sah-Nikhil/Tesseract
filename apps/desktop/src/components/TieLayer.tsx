@@ -141,8 +141,13 @@ export default function TieLayer({
       if (!ends) return;
       const key = ends[1].key;
       const line = out.get(key);
-      if (line) line.touches.push({ t, n: i + 1 });
-      else out.set(key, { touches: [{ t, n: i + 1 }], from: ends[0], to: ends[1], world: routeTie(place, detail, names, ...ends) });
+      if (line) {
+        line.touches.push({ t, n: i + 1 });
+        return;
+      }
+      // Without a line the row in the panel still says it.
+      const world = routeTie(place, detail, names, ...ends);
+      if (world) out.set(key, { touches: [{ t, n: i + 1 }], from: ends[0], to: ends[1], world });
     });
     return [...out.values()];
   }, [place, picked, touches, detail, names]);

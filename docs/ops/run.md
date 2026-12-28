@@ -102,7 +102,8 @@ bun run build:macos        # the .app and the .dmg, ad-hoc signed
   records where yours is.
 - **AI setup** is the app's own one-tap setup (Settings → AI models). Nothing is placed by hand.
 - **Remove everything again:** `bash scripts/uninstall-macos.sh --dry-run` shows what it would do; without
-  `--dry-run` it asks about each group, and about each Vault on its own.
+  `--dry-run` it asks about each group, and about each Vault on its own. It removes only what it can tell is Tesseract's;
+  add `--tools` to be asked about Rust, bun and the Homebrew packages too. It never touches an SSH key.
 
 ---
 
