@@ -73,6 +73,8 @@ beforeAll(async () => {
     },
   });
   theme = await import("./theme");
+  // Loaded here, or the first test waits for them inside `flush` and fails on a busy computer.
+  await Promise.all([import("@tauri-apps/api/core"), import("@tauri-apps/api/window")]);
 });
 
 afterAll(() => {
