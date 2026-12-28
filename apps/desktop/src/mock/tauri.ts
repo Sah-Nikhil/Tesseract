@@ -213,6 +213,56 @@ function base64Of(bytes: number[]): string {
 const leftLoose = new Set<string>();
 const partsOf = (id: string) => collections.filter((c) => c.partOf === id).map((c) => c.id);
 const find = (id: string) => objects.find((o) => o.id === id);
+
+/** v0.49: a spec asks for groups to check through this key, before the page loads. */
+function bootGroups(): vault.GroupSeed[] {
+  try {
+    return localStorage.getItem("tesseract-mock-groups") ? vault.GROUPS : [];
+  } catch {
+    return [];
+  }
+}
+const groupSeeds = bootGroups();
+if (groupSeeds.length > 0) objects.push(...structuredClone(vault.GROUP_NOTES));
+/** Notes and boxes answered about, and the notes of the groups that were none. */
+const checked: string[] = [];
+const refused: string[] = [];
+const groupsNow = () =>
+  groupSeeds
+    .filter((g) => !(g.boxId && checked.includes(g.boxId)))
+    .map(({ noteIds, ...g }) => ({
+      ...g,
+      notes: noteIds
+        .flatMap((id) => active().find((o) => o.id === id) ?? [])
+        .filter((o) => !checked.includes(o.id) && !refused.includes(o.id))
+        .filter((o) => o.primaryCollectionId === null || o.primaryCollectionId === g.boxId)
+        .map((o) => ({ objectId: o.id, inBox: o.primaryCollectionId !== null })),
+    }))
+    .filter((g) => g.notes.length > 1);
+interface GroupUndo {
+  notes: (Partial<TesseractObject> & { id: string })[];
+  boxes: { id: string; name: string; canvasBox?: unknown }[];
+  made?: string;
+  checked: string[];
+  refused: string[];
+}
+function beforeAnswer(noteIds: string[], boxIds: (string | null)[]): GroupUndo {
+  return structuredClone({
+    notes: objects.filter((o) => noteIds.includes(o.id)).map(({ id, primaryCollectionId, filedByUser, canvasX, canvasY }) => ({ id, primaryCollectionId, filedByUser, canvasX, canvasY })),
+    boxes: collections.filter((c) => boxIds.includes(c.id)).map(({ id, name, canvasBox }) => ({ id, name, canvasBox })),
+    checked,
+    refused,
+  });
+}
+/** Rust's `layout_box`, roughly: four cards to a row, and the box as large as they need. */
+function layoutBox(id: string) {
+  const box = collections.find((c) => c.id === id)?.canvasBox;
+  if (!box) return;
+  const inside = active().filter((o) => o.primaryCollectionId === id);
+  inside.forEach((o, i) => Object.assign(o, { canvasX: box.x + 24 + (i % 4) * 260, canvasY: box.y + 64 + Math.floor(i / 4) * 160 }));
+  box.w = 28 + Math.min(4, Math.max(1, inside.length)) * 260;
+  box.h = 72 + Math.max(1, Math.ceil(inside.length / 4)) * 160;
+}
 const active = () => objects.filter((o) => o.deletedAt === null);
 
 /** v0.40.4: every Object under a filter, newest first, as `FilterSpec::where_clause` picks them. */
@@ -837,10 +887,51 @@ const COMMANDS: Record<string, Handler> = {
   },
   place_object_in_box: () => null,
 
+  // --- Checking a group of notes (v0.49) ---
+  group_cards: () => groupsNow(),
+  answer_group: (a) => {
+    const [noteIds, left] = [a.noteIds as string[], a.left as string[]];
+    const boxId = a.boxId as string | null;
+    const undo = beforeAnswer([...noteIds, ...left], [boxId, a.into as string | null]);
+    let into = (a.into ?? boxId) as string | null;
+    if (!into) {
+      into = `col-new-${collections.length}`;
+      collections.push({ ...vault.COLLECTIONS[0], id: into, name: a.name as string, createdBy: "user", canvasBox: { x: 0, y: 1300, w: 480, h: 360 }, quickOpenRank: null });
+      undo.made = into;
+    } else if (!a.into && a.name) collections.find((c) => c.id === into)!.name = a.name as string;
+    for (const o of objects) {
+      if (noteIds.includes(o.id)) Object.assign(o, { primaryCollectionId: into, filedByUser: true });
+      if (left.includes(o.id) && o.primaryCollectionId) Object.assign(o, { primaryCollectionId: null, canvasY: (o.canvasY ?? 0) + 700 });
+    }
+    layoutBox(into);
+    checked.push(...noteIds, ...left);
+    if (boxId) checked.push(boxId);
+    return { collectionId: into, undo };
+  },
+  refuse_group: (a) => {
+    const noteIds = a.noteIds as string[];
+    const undo = beforeAnswer(noteIds, [a.boxId as string | null]);
+    for (const o of objects) if (noteIds.includes(o.id)) o.primaryCollectionId = null;
+    refused.push(...noteIds);
+    if (a.boxId) checked.push(a.boxId as string);
+    return { undo };
+  },
+  undo_group_answer: (a) => {
+    const undo = a.undo as GroupUndo;
+    for (const was of undo.notes) Object.assign(find(was.id)!, was);
+    for (const was of undo.boxes) Object.assign(collections.find((c) => c.id === was.id)!, was);
+    if (undo.made) collections.splice(collections.findIndex((c) => c.id === undo.made), 1);
+    checked.splice(0, checked.length, ...undo.checked);
+    refused.splice(0, refused.length, ...undo.refused);
+    return null;
+  },
+
   // --- Choosing a box for a loose note (v0.48) ---
   // Two loose notes, always offered the same boxes: what Rust learns from an answer can't be seen here.
+  // With them the notes of a refused group; those of a waiting one are left out.
   box_choices: () =>
-    ["obj-note-review", "obj-task-release"]
+    ["obj-note-review", "obj-task-release", ...refused]
+      .filter((id) => !groupsNow().some((g) => g.notes.some((n) => n.objectId === id)))
       .filter((id) => !leftLoose.has(id) && active().some((o) => o.id === id && o.primaryCollectionId === null))
       .map((objectId) => ({ objectId, boxes: [{ id: "col-shipping", parts: [] }, { id: "col-writing", parts: [] }, { id: "col-research", parts: partsOf("col-research") }] })),
   leave_loose: (a) => {

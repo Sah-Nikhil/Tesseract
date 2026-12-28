@@ -29,6 +29,12 @@
 //! Vault does, and every note is looked at for those words. So a group that has just formed calls
 //! in the notes that speak its language, out of another box or from the loose ones.
 //!
+//! v0.49 (ADR-0068) adds **a second group finder** (`Reading::proposals`). It joins freely instead
+//! of asking eighteen runs to agree, so it finds more groups and is wrong more often. It needs the
+//! generative model's clue; without it, step 1 above proposes the groups. What it finds
+//! is only proposed: on a card the user answers (`cards`), or, in a Vault that has no box yet, as the
+//! temporary groups `Reading::sort` starts from and checks.
+//!
 //! In a small Vault (`few`, `Bars::of`) each note is compared with an average it is a good part
 //! of, so everything looks less alike than it is, and that is allowed for.
 //!
@@ -89,6 +95,13 @@ const BORROW: f32 = 0.4;
 const BORROW_FROM: usize = 4;
 /// A name in more than this share of the notes says nothing about any of them.
 const NAME_COMMON: f32 = 0.12;
+
+/// How alike two groups must be, on average over their notes, for `Reading::bunches` to join them.
+const BUNCH_ALIKE: f32 = 0.25;
+/// The fewest notes that are a group worth proposing.
+const PROPOSED_LEAST: usize = 3;
+/// The most that names can add to the likeness of two notes in `Reading::bunches`.
+const NAMES_EARN_MOST: f32 = 0.60;
 
 struct Topic {
     name: &'static str,
@@ -529,6 +542,8 @@ pub struct Reading {
     profiles: Vec<Vec<f32>>,
     keywords: Keywords,
     mind: Option<Mind>,
+    /// The notes that hold each telling name, in the names' alphabetical order.
+    named: Vec<Vec<usize>>,
 }
 
 /// Reads all the notes together. `doc` and `reading` are the two raw vectors of each note;
@@ -561,7 +576,11 @@ pub fn read(texts: &[&str], doc: &[Vec<f32>], reading: &[Vec<f32>], states: &[Op
         })
         .collect();
     let topic = Matrix::build(n, |i, j| dot(&profiles[i], &profiles[j]));
-    Reading { base, topic, profiles, keywords: Keywords::read(texts), mind: Mind::of(states) }
+    let mut named: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, names) in held.iter().enumerate() {
+        names.iter().for_each(|w| named.entry(w).or_default().push(i));
+    }
+    Reading { base, topic, profiles, keywords: Keywords::read(texts), mind: Mind::of(states), named: named.into_values().collect() }
 }
 
 /// Average-linkage joining: the two most alike groups become one until none reach `stop`.
@@ -1039,8 +1058,12 @@ fn settle(agreed: &Matrix, judge: &Judge, home: &[Option<usize>], held: &[bool],
 impl Reading {
     /// How alike every two notes are, by all the clues.
     fn alike(&self) -> Matrix {
-        let few = few(self.base.n);
-        let mut m = Matrix::build(self.base.n, |i, j| self.base.at(i, j) + TOPIC_WEIGHT * self.topic.at(i, j) + few);
+        self.likeness(few(self.base.n))
+    }
+
+    /// The same with `lift` added to every pair.
+    fn likeness(&self, lift: f32) -> Matrix {
+        let mut m = Matrix::build(self.base.n, |i, j| self.base.at(i, j) + TOPIC_WEIGHT * self.topic.at(i, j) + lift);
         if let Some(mind) = &self.mind {
             mind.mix_into(&mut m);
         }
@@ -1055,11 +1078,92 @@ impl Reading {
         settle(&crowds(&alike, least), &judge, home, held, least, Bars::of(self.base.n))
     }
 
+    /// The groups worth proposing, largest first. **This is the one place that picks the group
+    /// finder**; anything that returns groups of note numbers, each note in one at most, can stand
+    /// here (ADR-0068). `bunches` is only as good as the engine's own votes when it has the
+    /// generative model's clue, so without that clue the votes propose.
+    pub fn proposals(&self) -> Vec<Vec<usize>> {
+        let mut found = if self.mind.is_some() { self.bunches() } else { self.votes() };
+        found.retain(|g| g.len() >= PROPOSED_LEAST);
+        found.iter_mut().for_each(|g| g.sort_unstable());
+        found.sort_by_key(|g| (std::cmp::Reverse(g.len()), g[0]));
+        found
+    }
+
+    /// The temporary groups a sort starts from, before any check.
+    fn votes(&self) -> Vec<Vec<usize>> {
+        let agreed = crowds(&self.alike(), PROPOSED_LEAST);
+        groups(|i, j| agreed.at(i, j), agreed.n, AGREE, PROPOSED_LEAST)
+    }
+
+    /// Average-linkage groups over all the clues, where a name has to **earn** more weight than
+    /// `read` gave it: it ties the notes that hold it only as far as those notes are already more
+    /// alike than notes usually are. A friend's name in five notes about five things says nothing;
+    /// in five notes about one trip it holds the trip together.
+    fn bunches(&self) -> Vec<Vec<usize>> {
+        let mut m = self.likeness(0.0);
+        let n = m.n;
+        let before = Matrix::build(n, |i, j| if i == j { 0.0 } else { m.at(i, j) });
+        let usual = spread(&before, |_, _| true).map_or(0.0, |s| s.0);
+        let mut earned: HashMap<(usize, usize), f32> = HashMap::new();
+        for notes in &self.named {
+            let size = notes.len() as f32;
+            let alike = notes.iter().filter_map(|&i| before.mean_to(i, notes)).sum::<f32>() / size;
+            // Two notes prove little (a third of the weight), ten nearly all there is to prove.
+            let weight = (alike - usual) * (size - 1.0) / (size + 1.0);
+            if weight > 0.0 {
+                for (k, &i) in notes.iter().enumerate() {
+                    notes[..k].iter().for_each(|&j| *earned.entry((i, j)).or_default() += weight);
+                }
+            }
+        }
+        for ((i, j), weight) in earned {
+            m.set(i, j, m.at(i, j) + weight.min(NAMES_EARN_MOST));
+        }
+        join(|i, j| m.at(i, j), n, BUNCH_ALIKE)
+    }
+
+    /// How well each note of each group suits the rest of that group, as the checks of a sort judge it.
+    pub fn fits(&self, groups: &[Vec<usize>]) -> Vec<Vec<f32>> {
+        let alike = self.alike();
+        let judge = Judge { alike: &alike, keywords: &self.keywords };
+        let of = |notes: &Vec<usize>| {
+            let group = self.keywords.group(notes.clone());
+            notes.iter().map(|&i| judge.suits(i, &group).unwrap_or(1.0)).collect()
+        };
+        groups.iter().map(of).collect()
+    }
+
+    /// For each of these groups, how alike its notes are, and the box it plainly suits: the one its
+    /// notes suit best on average, by the same bars and the same lead a sort needs to file a note
+    /// without asking. `now` is the box of every note.
+    pub fn weigh(&self, groups: &[Vec<usize>], now: &[Option<usize>]) -> Vec<(f32, Option<usize>)> {
+        let alike = self.alike();
+        let judge = Judge { alike: &alike, keywords: &self.keywords };
+        let (boxes, bars) = (judge.groups(now), Bars::of(self.base.n));
+        let mean = |of: &mut dyn Iterator<Item = Option<f32>>| {
+            let (sum, n) = of.flatten().fold((0.0f32, 0usize), |(sum, n), x| (sum + x, n + 1));
+            (n > 0).then(|| sum / n as f32)
+        };
+        groups
+            .iter()
+            .map(|notes| {
+                let clear = mean(&mut notes.iter().map(|&i| alike.mean_to(i, notes))).unwrap_or(0.0);
+                let mut near: Vec<(f32, usize)> =
+                    boxes.iter().filter_map(|(&b, held)| Some((mean(&mut notes.iter().map(|&i| judge.suits(i, held)))?, b))).collect();
+                near.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+                let next = near.get(1).map_or(-1.0, |x| x.0);
+                let sure = near.first().filter(|best| best.0 >= bars.fit && best.0 - next >= SURE_LEAD);
+                (clear, sure.map(|best| best.1))
+            })
+            .collect()
+    }
+
     /// The boxes each note without one could go into, best first: only those nearly as good as the
     /// best, so a clear case shows one or two and a hard one up to `CHOICES`. `now` is the box of
     /// every note as it stands, so what the user chose a moment ago counts already; `part` is the
-    /// box inside it, if the note is in one.
-    pub fn choices(&self, now: &[Option<usize>], part: &[Option<usize>]) -> Vec<Vec<Offer>> {
+    /// box inside it, if the note is in one. A box `barred` for a note is not looked at.
+    pub fn choices(&self, now: &[Option<usize>], part: &[Option<usize>], barred: impl Fn(usize, usize) -> bool) -> Vec<Vec<Offer>> {
         let alike = self.alike();
         let judge = Judge { alike: &alike, keywords: &self.keywords };
         let (groups, parts) = (judge.groups(now), judge.groups(part));
@@ -1075,7 +1179,7 @@ impl Reading {
                 if now[i].is_some() {
                     return Vec::new();
                 }
-                let near = best_first(i, &mut groups.iter().map(|(&g, group)| (g, group)));
+                let near = best_first(i, &mut groups.iter().filter(|(&g, _)| !barred(i, g)).map(|(&g, group)| (g, group)));
                 let best = near.first().map_or(0.0, |n| n.0);
                 near.into_iter()
                     .take(CHOICES)
@@ -1455,5 +1559,99 @@ mod tests {
         assert_eq!(look(&[1, 2, 1, 2, 1, 2, 1, 0]), [vec![0, 2, 4, 6], vec![1, 3, 5]]);
         assert!(look(&[0; 8]).is_empty(), "one thing, only from different sides");
         assert!(look(&[1, 1, 1, 0, 0, 0, 0, 0]).is_empty(), "one smaller group is no split");
+    }
+
+    /// Twenty noisy notes of four subjects. "Maya" is in four of one subject, "Rohan" in four of
+    /// three subjects.
+    fn noisy(mind: bool) -> Reading {
+        let mut luck = 2u64;
+        let mut vec = |subject: usize, noise: f32| {
+            let mut v = vec![0.0f32; 24];
+            v[subject] = 1.0;
+            for x in &mut v {
+                luck ^= luck << 13;
+                luck ^= luck >> 7;
+                luck ^= luck << 17;
+                *x += noise * ((luck % 2001) as f32 / 1000.0 - 1.0);
+            }
+            unit(&mut v);
+            v
+        };
+        let vecs: Vec<Vec<f32>> = (0..20).map(|i| vec(i % 4, 0.6)).collect();
+        let topics: Vec<Vec<f32>> = (0..10).map(|k| vec(k, 0.3)).collect();
+        let texts: Vec<&str> = (0..20)
+            .map(|i| match i {
+                0 | 4 | 8 | 12 => "a day with Maya",
+                1 | 2 | 3 | 7 => "a call with Rohan",
+                _ => "a day",
+            })
+            .collect();
+        let states: Vec<Option<&[f32]>> = vecs.iter().map(|v| mind.then_some(&v[..20])).collect();
+        read(&texts, &vecs, &vecs, &states, &topics)
+    }
+
+    #[test]
+    fn v0_49_the_second_group_finder_gives_the_groups_of_the_one_that_was_measured() {
+        // Written down from the measured code: the engine's votes, and method 11 with the generative
+        // model's clue. The two disagree about four of these notes.
+        let without = [vec![2, 3, 6, 10, 14, 18], vec![1, 5, 12, 13, 17], vec![0, 4, 8], vec![7, 9, 16], vec![11, 15, 19]];
+        let with = [vec![2, 3, 6, 10, 14, 18], vec![1, 5, 13, 17], vec![7, 9, 16, 19], vec![0, 4, 8], vec![11, 12, 15]];
+        assert_eq!(noisy(false).proposals(), without);
+        assert_eq!(noisy(true).proposals(), with);
+    }
+
+    #[test]
+    fn v0_49_a_name_earns_its_weight_only_among_notes_that_are_alike_already() {
+        // Nine subjects of three notes, the first three only just alike, and three loners less alike
+        // than two notes usually are.
+        let one = |k: usize| {
+            let mut v = vec![0.0f32; 80];
+            v[k] = 1.0;
+            v
+        };
+        let vecs: Vec<Vec<f32>> = (0..30)
+            .map(|i| {
+                let mut v = one(if i < 27 { i / 3 } else { 40 + i });
+                v[40 + i] = if i < 3 { 5.0 } else { v[40 + i].max(0.3) };
+                (27..30).filter(|&k| i >= 27 && k != i).for_each(|k| v[40 + k] = -0.3);
+                unit(&mut v);
+                v
+            })
+            .collect();
+        let topics: Vec<Vec<f32>> = (1..9).chain(40..43).chain(67..70).map(one).collect();
+        let look = |named: [usize; 3]| {
+            let texts: Vec<&str> = (0..30).map(|i| if named.contains(&i) { "time with Maya" } else { "time" }).collect();
+            sorted(read(&texts, &vecs, &vecs, &[None; 30], &topics).bunches().into_iter().filter(|g| g.len() > 1).collect())
+        };
+        // Held by one note only, so no name at all.
+        let plain = look([99; 3]);
+        assert_eq!(plain, (1..9).map(|k| vec![3 * k, 3 * k + 1, 3 * k + 2]).collect::<Vec<_>>());
+        let mut with_the_first = plain.clone();
+        with_the_first.insert(0, vec![0, 1, 2]);
+        assert_eq!(look([0, 1, 2]), with_the_first, "they are a little alike, and the name settles it");
+        assert_eq!(look([27, 28, 29]), plain, "three notes about three things stay apart");
+        assert_eq!(look([3, 9, 28]), plain);
+    }
+
+    #[test]
+    fn v0_49_a_note_is_judged_against_the_rest_of_its_group() {
+        // The last note is of another subject than the other three.
+        let read = two_subjects();
+        let fits = read.fits(&[vec![0, 1, 2, 5]]);
+        let least = (0..4).min_by(|&a, &b| fits[0][a].total_cmp(&fits[0][b]));
+        assert_eq!(least, Some(3), "{fits:?}");
+        assert_eq!(read.fits(&[vec![0]]), [[1.0]], "alone: nothing says it is out of place");
+    }
+
+    fn two_subjects() -> Reading {
+        let vecs: Vec<Vec<f32>> = (0..8)
+            .map(|i| {
+                let mut v = vec![0.0; 20];
+                (v[i / 4], v[10 + i]) = (1.0, 0.4);
+                unit(&mut v);
+                v
+            })
+            .collect();
+        read(&["a note"; 8], &vecs, &vecs, &[None; 8], &[vecs[0].clone(), vecs[4].clone()])
     }
 }

@@ -640,4 +640,55 @@ mod tests {
         // A note deleted while the model was reading it is skipped, not an error.
         store(&v.conn, "gone", "h", &embedding_vec(&[(3, 1.0)])).unwrap();
     }
+
+    /// Notes of five subjects that are only roughly alike, read by the generative model too.
+    fn rough(seed: u64) -> (TestVault, Readings) {
+        let (v, ids, mut r) = vault(&[0, 40, 90, 20, 100], 6);
+        let mut luck = seed;
+        for (n, id) in ids.iter().enumerate() {
+            let mut vec = embedding_vec(&[([0, 40, 90, 20, 100][n / 6], 1.0)]);
+            for k in 300..324 {
+                luck ^= luck << 13;
+                luck ^= luck >> 7;
+                luck ^= luck << 17;
+                vec[k] = 0.42 * ((luck % 2001) as f32 / 1000.0 - 1.0);
+            }
+            normalize(&mut vec);
+            seed_embedding(&v.conn, id, &vec);
+            let note = r.notes.get_mut(id).unwrap();
+            (note.reading, note.mind) = (vec.clone(), Some(vec));
+        }
+        (v, r)
+    }
+
+    #[test]
+    fn v0_49_only_the_first_sort_starts_from_the_second_group_finder() {
+        // Unmarked: no box. "sync": the empty box a project got a moment ago. "user": a box of the user's.
+        let sorted = |other_box: Option<&str>| {
+            let (v, r) = rough(16);
+            if let Some(by) = other_box {
+                v.conn.execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('c', 'C', ?1, 0)", [by]).unwrap();
+            }
+            let out = algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+            let asked: usize = v.conn.query_row("SELECT COUNT(*) FROM unchecked_boxes", [], |r| r.get(0)).unwrap();
+            assert_eq!(asked, out.new_clusters, "every box a sort makes is to be asked about");
+            (out.new_clusters, out.filed)
+        };
+        assert_eq!(sorted(None), (5, 29));
+        assert_eq!(sorted(Some("sync")), (5, 29));
+        assert_eq!(sorted(Some("user")), (4, 20), "as in v0.48");
+    }
+
+    #[test]
+    fn v0_49_a_note_is_not_put_back_in_a_part_it_was_taken_out_of() {
+        let (v, ids, r) = project_vault(6);
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        let home = |n: usize| -> String { v.conn.query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [&ids[n]], |r| r.get(0)).unwrap() };
+        let part = home(0);
+        assert_ne!(part, "p");
+        let words = super::super::cards::words_hash(&v.conn, &ids[0]).unwrap();
+        v.conn.execute("INSERT INTO kept_out (object_id, collection_id, text_hash) VALUES (?1, ?2, ?3)", params![ids[0], part, words]).unwrap();
+        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        assert_eq!((home(0), home(1)), ("p".to_string(), part));
+    }
 }

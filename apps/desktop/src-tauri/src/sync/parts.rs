@@ -279,7 +279,14 @@ pub(super) fn inside(conn: &Connection) -> rusqlite::Result<HashMap<String, (Str
 /// Puts notes in the parts of the box they were sorted into. `target` is that box, and is changed
 /// to the part's; notes `fixed` stay where they are. A note no look has seen since it came or
 /// changed is in the box itself, unless it is in one of the parts already.
-pub(super) fn split(conn: &Connection, objs: &[Obj], readings: &Readings, target: &mut [Option<String>], fixed: &[bool]) -> rusqlite::Result<()> {
+pub(super) fn split(
+    conn: &Connection,
+    objs: &[Obj],
+    readings: &Readings,
+    ruled_out: &super::cards::RuledOut,
+    target: &mut [Option<String>],
+    fixed: &[bool],
+) -> rusqlite::Result<()> {
     let nested = inside(conn)?;
     let mut boxes: HashMap<(String, String), String> = nested
         .iter()
@@ -310,7 +317,8 @@ pub(super) fn split(conn: &Connection, objs: &[Obj], readings: &Readings, target
                 Some(_) => None,
                 None => objs[i].coll.clone().filter(|c| nested.get(c).is_some_and(|n| n.0 == whole)).map(Err),
             };
-            if let Some(part) = part {
+            // v0.49: not into a part the user took it out of.
+            if let Some(part) = part.filter(|p| !p.as_ref().is_err_and(|there| ruled_out.bars(id, there))) {
                 parts.entry(part).or_default().push(i);
             }
         }

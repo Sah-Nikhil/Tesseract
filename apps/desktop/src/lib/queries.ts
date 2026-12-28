@@ -57,11 +57,14 @@ export const invalidateObjectViews = (qc: QueryClient) => {
   void qc.invalidateQueries({ queryKey: ["relationships"] });
   // v0.48: what a loose note is offered follows from what is in the boxes now.
   void qc.invalidateQueries({ queryKey: ["boxChoices"] });
+  void qc.invalidateQueries({ queryKey: ["groupCards"] });
 };
 
 /** v0.48 (ADR-0067). Also asked every so often: a new note is ready once it has been read, and
  *  nothing tells the screen when. */
 export const useBoxChoicesQuery = () => useQuery({ queryKey: ["boxChoices"], queryFn: api.boxChoices, refetchInterval: 30_000 });
+/** v0.49: the same, for whole groups. */
+export const useGroupCardsQuery = () => useQuery({ queryKey: ["groupCards"], queryFn: api.groupCards, refetchInterval: 30_000 });
 
 export const useVaultStatus = () =>
   useQuery({ queryKey: ["vault"], queryFn: api.vaultStatus });

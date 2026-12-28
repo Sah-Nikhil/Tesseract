@@ -38,6 +38,7 @@ export const OBJECT_QUERY_ROOTS = [
   "trash",
   "relationships",
   "boxChoices",
+  "groupCards",
   "objectTags",
   "quickSearch",
   "insights",

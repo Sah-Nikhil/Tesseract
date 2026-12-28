@@ -111,6 +111,8 @@ fn remember(conn: &Connection, word: &str, name: Option<&str>) -> rusqlite::Resu
                 id
             }
         };
+        // v0.49: a project's box holds what names the project, so there is no group to ask about.
+        conn.execute("DELETE FROM unchecked_boxes WHERE collection_id = ?1", [&id])?;
         box_id = Some(id);
     }
     conn.execute(
@@ -250,5 +252,18 @@ mod tests {
         let q = projects_question(&t, &HashSet::from(["tesseract".to_string()]));
         assert_eq!(q, "Notes:\n- work on Tesseract");
         assert!(projects_question(&["word "; 3], &HashSet::new()).lines().count() == 4, "a short one shows them all");
+    }
+
+    #[test]
+    fn v0_49_a_box_that_becomes_a_projects_is_not_asked_about() {
+        let v = crate::test_support::TestVault::new();
+        v.conn
+            .execute_batch(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES ('a', 'Atlas plans', 'sync', 0), ('b', 'Garden', 'sync', 0); \
+                 INSERT INTO unchecked_boxes VALUES ('a'), ('b')",
+            )
+            .unwrap();
+        remember(&v.conn, "atlas", Some("Atlas")).unwrap();
+        assert_eq!(v.conn.query_row("SELECT group_concat(collection_id) FROM unchecked_boxes", [], |r| r.get::<_, String>(0)).unwrap(), "b");
     }
 }

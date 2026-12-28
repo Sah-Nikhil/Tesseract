@@ -1553,6 +1553,8 @@ pub(crate) fn merge_collections_core(conn: &Connection, loser_id: &str, survivor
         })
         .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM collections WHERE id = ?1", [loser_id])
+        // v0.49: the user has decided what this box holds, so no card asks about it.
+        .and_then(|_| conn.execute("DELETE FROM unchecked_boxes WHERE collection_id = ?1", [survivor_id]))
         .map_err(|e| e.to_string())?;
     // v0.20: the loser may have been on the Quick Open shelf, and its row is gone
     // — which leaves the survivors' ranks sparse. Nothing *looks* broken (the

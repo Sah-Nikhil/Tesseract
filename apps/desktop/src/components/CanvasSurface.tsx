@@ -152,6 +152,8 @@ export interface CanvasSurfaceProps {
   boxStyle?: (id: string) => React.CSSProperties;
   /** v0.44: slot — the end of the zoom pill */
   pillEnd?: React.ReactNode;
+  /** v0.49: the width, in px, below which the status pills drop their words. */
+  pillWordsMin?: number;
 
   /** slot — inside `.board-toolbar` */
   toolbar?: React.ReactNode;
@@ -207,6 +209,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     focusInset,
     boxStyle,
     pillEnd,
+    pillWordsMin = PILL_WORDS_MIN,
     toolbar,
     overlay,
     chrome,
@@ -843,7 +846,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
 
   const toolbarSnug = useNarrow(containerRef, TOOLBAR_LABEL_MIN);
   const toolbarNarrow = useNarrow(containerRef, TOOLBAR_WORDS_MIN);
-  const pillsNarrow = useNarrow(containerRef, PILL_WORDS_MIN);
+  const pillsNarrow = useNarrow(containerRef, pillWordsMin);
 
   return (
     <div

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { useState } from "react";
 import type { InboxTie } from "@tesseract/shared";
 import { MAX_LINES, chain, foundIn, pendingIn, type Picked, type Place, type Touch } from "../lib/ties";
 import { Button } from "./ui/button";
+import SidePanel from "./SidePanel";
 import TieRow from "./TieRow";
 
 /** v0.44: what the picked card or box is, where it lies, and everything it is tied to. */
@@ -14,6 +14,7 @@ export default function TiePanel({
   textOf,
   ask,
   side,
+  takeFocus,
   hot,
   onHot,
   onGo,
@@ -29,6 +30,7 @@ export default function TiePanel({
   textOf: (card: string) => string;
   ask?: React.ReactNode;
   side: "left" | "right";
+  takeFocus?: boolean;
   hot: string | null;
   onHot: (key: string | null) => void;
   onGo: (t: Touch) => void;
@@ -38,22 +40,7 @@ export default function TiePanel({
   /** Its height, so that lines and chips keep clear of it. */
   onSize: (h: number) => void;
 }) {
-  const ref = useRef<HTMLElement>(null);
   const [all, setAll] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    // The canvas zooms on every wheel event under it, with a native listener.
-    const keep = (e: WheelEvent) => e.stopPropagation();
-    el.addEventListener("wheel", keep);
-    const ro = new ResizeObserver(() => onSize(el.offsetHeight));
-    ro.observe(el);
-    return () => {
-      el.removeEventListener("wheel", keep);
-      ro.disconnect();
-    };
-  }, [onSize]);
-
   const isCard = picked.kind === "card";
   const around = chain(place, isCard ? (place.cards.get(picked.id)?.box ?? null) : (place.boxes.get(picked.id)?.parent ?? null)).reverse();
   const ties = touches.flatMap((t) => t.ties);
@@ -63,19 +50,7 @@ export default function TiePanel({
   const inside = isCard ? 0 : [...place.cards.values()].filter((c) => chain(place, c.box).includes(picked.id)).length;
   const rows = all ? touches : touches.slice(0, MAX_LINES);
   return (
-    <aside
-      ref={ref}
-      className={`tie-panel ${side}`}
-      aria-label="What this is tied to"
-      onPointerDown={(e) => e.stopPropagation()}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-    >
-      <button type="button" className="tie-close" aria-label="Close" title="Close" onClick={() => onPick(null)}>
-        <X size={16} />
-      </button>
+    <SidePanel label="What this is tied to" side={side} takeFocus={takeFocus} onClose={() => onPick(null)} onSize={onSize}>
       {around.length > 0 && (
         <div className="tie-path">
           {around.map((b, i) => (
@@ -88,7 +63,7 @@ export default function TiePanel({
           ))}
         </div>
       )}
-      <h2 className={isCard ? undefined : "box"}>{isCard ? titleOf(picked.id) : place.boxes.get(picked.id)?.name}</h2>
+      <h2 tabIndex={-1} className={isCard ? undefined : "box"}>{isCard ? titleOf(picked.id) : place.boxes.get(picked.id)?.name}</h2>
       {text && <p className="tie-text">{text}</p>}
       {!isCard && <p className="tie-text">{inside === 1 ? "1 item" : `${inside} items`}</p>}
 
@@ -127,6 +102,6 @@ export default function TiePanel({
           </Button>
         </div>
       )}
-    </aside>
+    </SidePanel>
   );
 }

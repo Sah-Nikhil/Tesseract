@@ -16,10 +16,10 @@ export const THREE_COLUMNS_MIN = 1008;
  */
 export function useNarrow(ref: RefObject<HTMLElement | null>, min: number): boolean {
   const [narrow, setNarrow] = useState(false);
-  const observed = useRef<{ el: HTMLElement; stop: () => void } | null>(null);
+  const observed = useRef<{ el: HTMLElement; min: number; stop: () => void } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el === (observed.current?.el ?? null)) return;
+    if (el === (observed.current?.el ?? null) && (!el || observed.current?.min === min)) return;
     observed.current?.stop();
     observed.current = null;
     if (!el) return;
@@ -28,7 +28,7 @@ export function useNarrow(ref: RefObject<HTMLElement | null>, min: number): bool
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    observed.current = { el, stop: () => ro.disconnect() };
+    observed.current = { el, min, stop: () => ro.disconnect() };
   });
   useLayoutEffect(
     () => () => {

@@ -543,6 +543,45 @@ export const COLLECTIONS: Collection[] = [
   },
 ];
 
+// --- Groups to check (v0.49) -------------------------------------------------
+// Only on a spec's request (`tesseract-mock-groups`): the notes would be in every other picture of the Inbox.
+
+const groupNote = (id: string, x: number, y: number, box: string | null, ...said: string[]) =>
+  seed({ id, type: "note", content: doc(...said), source: "note_editor", canvasId: INBOX_CANVAS_ID, canvasX: x, canvasY: y, primaryCollectionId: box });
+
+export const GROUP_NOTES: CanvasObject[] = [
+  groupNote("obj-plot-beans", 56, 880, null, "Climbing beans", "Two rows along the fence, sown on the ninth. Six came up, the slugs had the rest."),
+  groupNote("obj-plot-water", 312, 880, null, "The water butt is empty again by Thursday, so a second one before June, on the shed side where the gutter already drips."),
+  groupNote("obj-plot-soil", 568, 880, null, "Soil test", "pH 6.8. Fine for beans, too high for the blueberries: those go in pots."),
+  groupNote("obj-plot-shed", 824, 880, null, "Shed door", "Hinge is loose. Two 40 mm screws and a longer plate."),
+  groupNote("obj-plot-seeds", 56, 1040, null, "Seeds to order", "Chard, a short carrot for the heavy bed, and the yellow courgette from last year."),
+  groupNote("obj-plot-rota", 312, 1040, null, "Watering rota", "Mondays and Fridays are ours. The neighbours take the weekend."),
+  groupNote("obj-plot-choir", 568, 1040, null, "Choir, spring concert", "Bring the green folder, and ask who has the spare stand."),
+  groupNote("obj-read-chunks", 824, 1040, null, "Chunk size", "Smaller chunks found more, but the answers lost their context."),
+  groupNote("obj-read-rerank", 1080, 880, null, "Reranking, first try", "Twenty candidates are enough. After that it only gets slower."),
+  groupNote("obj-ship-check", 1080, 1040, null, "Release checklist", "Install it over the old one first, then on a clean machine."),
+];
+
+/** `noteIds`: the one that fits least first, as Rust gives them. */
+export interface GroupSeed {
+  id: string;
+  boxId: string | null;
+  name: string;
+  suggestedBox: string | null;
+  noteIds: string[];
+}
+export const GROUPS: GroupSeed[] = [
+  {
+    id: "grp-plot",
+    boxId: null,
+    name: "Allotment",
+    suggestedBox: null,
+    noteIds: ["obj-plot-choir", "obj-plot-shed", "obj-plot-rota", "obj-plot-water", "obj-plot-soil", "obj-plot-seeds", "obj-plot-beans"],
+  },
+  { id: "grp-read", boxId: null, name: "Search quality", suggestedBox: "col-research", noteIds: ["obj-read-chunks", "obj-read-rerank"] },
+  { id: "grp-writing", boxId: "col-writing", name: "Writing", suggestedBox: null, noteIds: ["obj-idea-stream", "obj-ship-check", "obj-note-release"] },
+];
+
 // --- The Timeline's past (v0.40.4) --------------------------------------------
 
 const ARCHIVE_KINDS: { type: ObjectType; titles: string[]; body?: string }[] = [

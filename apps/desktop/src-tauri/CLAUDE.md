@@ -297,7 +297,7 @@ success while doing nothing. The rules below are the ones that have already caus
   A page that answers 200 with an error or bot-check title fails its preview
   (`link_preview::error_page_title`).
 
-## Which box a note goes in (v0.45–v0.48, ADR-0064–0067)
+## Which box a note goes in (v0.45–v0.49, ADR-0064–0068)
 
 - **The routes are at the top of `sync/mod.rs`; the first that applies decides.** Nothing is written to the Canvas before
   the temporary groups have been checked. In doubt a note stays loose: any change here is judged by the share of boxed
@@ -314,6 +314,11 @@ success while doing nothing. The rules below are the ones that have already caus
   `make_room_for`.
 - **A box can be inside another** (`collections.part_of`, one level). Code that sizes, moves, counts, sweeps or deletes a
   box must take its parts along; call `layout_box`, which lays out the whole.
+- **Group cards are worked out, never stored** (`sync/cards.rs`, v0.49). Stored are only the answers: `unchecked_boxes`,
+  `kept_out`, `refused_groups`. Anything new that puts a note in a box asks `RuledOut` first, and any new way of making a box says
+  whether it is unchecked. `grouping::Reading::proposals` is the one place that picks the group finder.
+- **An answer's undo is what differs before and after** (`answers::Everything`). An answer that touches another table or column
+  needs it added there, or undo leaves it changed; `dump` in the tests must have it too.
 - **`generative_stream` rests between calls on a Mac** (`REST`). Don't call the model around it.
 
 ## The phone's pull (v0.20.2, ADR-0028)

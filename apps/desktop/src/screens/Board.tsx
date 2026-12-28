@@ -22,6 +22,9 @@ import { BackgroundWorkPill } from "../components/BackgroundWorkPill";
 import { DeviceSyncPill } from "../components/DeviceSyncPill";
 import { FilePill } from "../components/FilePill";
 import BoxChoices from "../components/BoxChoices";
+import CheckMark from "../components/CheckMark";
+import GroupCard from "../components/GroupCard";
+import { boxesOf, lineOf, splitTicks, stillMoving, type Moved, type Question } from "../lib/groupCards";
 import { useBoxChoices } from "../lib/useBoxChoices";
 import { FILE_FILTERS, addFilesTo, cascadeFrom } from "../lib/addToInbox";
 import { pasteToInbox } from "../lib/inbox-paste";
@@ -35,6 +38,7 @@ import { AnimatedInspector } from "../components/Inspector";
 import CanvasSurface, {
   type CanvasSurfaceHandle,
   type SurfaceBox,
+  type SurfaceLit,
 } from "../components/CanvasSurface";
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
 import { useRetagObjects } from "../components/RetagProgress";
@@ -50,7 +54,7 @@ import TieLayer, { PANEL_W } from "../components/TieLayer";
 import TieLegend from "../components/TieLegend";
 import BoardMenu from "../components/BoardMenu";
 import { useBoardTies } from "../lib/useBoardTies";
-import { foundIn, pendingIn, type Picked } from "../lib/ties";
+import { chain, foundIn, pendingIn, type Picked } from "../lib/ties";
 import { nameFits } from "../lib/boxNames";
 import "../board.css";
 
@@ -144,7 +148,8 @@ export default function Board({
     [previewsQ.data],
   );
 
-  const [member, setMember] = useState<Map<string, string | null>>(new Map());
+  // Cards moved to another box on this screen, until the database says so too.
+  const [moves, setMoves] = useState<Moved>(new Map());
   const [menu, setMenu] = useState<CardMenuState | null>(null);
   const [boxMenu, setBoxMenu] = useState<BoxMenuState | null>(null);
   const [preview, setPreview] = useState<ImagePreview | null>(null);
@@ -170,9 +175,6 @@ export default function Board({
     [onOpenNote],
   );
 
-  const memberRef = useRef(member);
-  memberRef.current = member;
-
   const showToast = useCallback((msg: string) => {
     toast(msg);
   }, []);
@@ -193,54 +195,96 @@ export default function Board({
     [],
   );
 
+  const objectByIdRef = useRef(objectById);
+  objectByIdRef.current = objectById;
+  const movedTo = useCallback(
+    (id: string, box: string | null) => setMoves((prev) => new Map(prev).set(id, { box, was: objectByIdRef.current.get(id)?.primaryCollectionId ?? null })),
+    [],
+  );
   // v0.44: what is tied to the card or box that was clicked.
-  const boxOf = useMemo(() => new Map(objects.map((o) => [o.id, member.has(o.id) ? member.get(o.id)! : o.primaryCollectionId])), [objects, member]);
-  // v0.48 (ADR-0067): the loose notes the organiser wasn't sure about. `showAsked` below.
-  const showAskedRef = useRef<(id: string | null) => void>(() => {});
+  const boxOf = useMemo(() => boxesOf(objects, moves), [objects, moves]);
+  const boxOfRef = useRef(boxOf);
+  boxOfRef.current = boxOf;
+  // v0.48 (ADR-0067): the loose notes the organiser wasn't sure about, and v0.49 the groups to check.
+  const showAskedRef = useRef<(q: Question | null, clicked: string | null) => void>(() => {});
   const asking = useBoxChoices({
     collections: collectionById,
     boxOf,
-    moved: (id, box) => setMember((prev) => new Map(prev).set(id, box)),
+    moved: movedTo,
+    forget: (ids) => setMoves((prev) => new Map([...prev].filter(([id]) => !ids.includes(id)))),
     positionOf: (id) => {
       const o = objectById.get(id);
       return o && o.canvasX != null && o.canvasY != null ? { x: o.canvasX, y: o.canvasY } : null;
     },
     putBack: (id, at) => surfaceRef.current?.setCardPosition(id, at.x, at.y),
     makeBox: (name, near) => createBoxNear(name, near ?? worldCenter()),
-    show: (id) => showAskedRef.current(id),
+    show: (q, clicked) => showAskedRef.current(q, clicked),
   });
-  const { boxesFor, stop: stopAsking } = asking;
+  const { boxesFor, stop: stopAsking, card: groupCard } = asking;
   const tied = useBoardTies(collectionById, boxOf, useCallback((id: string) => boxesFor(id).length > 0, [boxesFor]));
   const [grabbed, setGrabbed] = useState(false);
   const [panelSide, setPanelSide] = useState<"left" | "right">("left");
   const [boardMenu, setBoardMenu] = useState<{ x: number; y: number } | null>(null);
   const { pick: pickTies, picked, place } = tied;
+  /** The panel opens on the side away from what was clicked, and stays there until it closes. */
+  const panelAwayFrom = useCallback(
+    (p: Picked) => {
+      const s = surfaceRef.current;
+      const at = (p.kind === "card" ? place.cards : place.boxes).get(p.id);
+      if (!s || !at) return;
+      const v = s.getView();
+      const half = s.worldCenter().x * v.zoom + v.x;
+      setPanelSide((at.x + at.w / 2) * v.zoom + v.x < half ? "right" : "left");
+    },
+    [place],
+  );
   const pick = useCallback(
     (p: Picked | null, anyway?: boolean) => {
       // Closing the panel, or clicking something else, ends going through the loose notes.
       stopAsking();
-      const s = surfaceRef.current;
-      const at = p && (p.kind === "card" ? place.cards : place.boxes).get(p.id);
-      if (s && at && !picked) {
-        // The panel opens on the side away from what was clicked, and stays there until it closes.
-        const v = s.getView();
-        const half = s.worldCenter().x * v.zoom + v.x;
-        setPanelSide((at.x + at.w / 2) * v.zoom + v.x < half ? "right" : "left");
-      }
+      if (p && !picked) panelAwayFrom(p);
       pickTies(p, anyway);
     },
-    [pickTies, place, picked, stopAsking],
+    [pickTies, panelAwayFrom, picked, stopAsking],
   );
   const pickAnyway = useCallback((p: Picked | null) => pick(p, true), [pick]);
-  showAskedRef.current = (id) => {
-    if (!id) return pickTies(null);
+  const panelInset = (side: "left" | "right") => (side === "left" ? { left: PANEL_W, right: 0 } : { left: 0, right: PANEL_W });
+  const showCards = (ids: readonly string[], side: "left" | "right") => {
+    const rects = ids.flatMap((id) => place.cards.get(id) ?? []);
+    if (rects.length > 0) surfaceRef.current?.showRects(rects, { maxZoom: 1, inset: panelInset(side) });
+  };
+  showAskedRef.current = (q, clicked) => {
+    pickTies(q?.kind === "note" ? { kind: "card", id: q.id } : null, true);
+    if (!q) return;
+    // The board stays where it is under a click, or the second click of a double click would miss the card.
+    if (clicked) return panelAwayFrom({ kind: "card", id: clicked });
     setPanelSide("right");
-    pickTies({ kind: "card", id }, true);
-    const r = place.cards.get(id);
-    if (r) surfaceRef.current?.showRects([r], { maxZoom: 1, inset: { left: 0, right: PANEL_W } });
+    showCards(q.kind === "note" ? [q.id] : q.group.notes.map((n) => n.objectId), "right");
+  };
+  // v0.49: the ticked notes of the open group card stay bright, and the one last looked at has the ring.
+  const groupLit = useMemo<SurfaceLit | null>(
+    () =>
+      groupCard && {
+        cards: new Set(splitTicks(groupCard.group, groupCard.off).noteIds),
+        boxes: new Set(chain(place, groupCard.group.boxId)),
+        picked: { kind: "card", id: groupCard.looked ?? "" },
+      },
+    [groupCard, place],
+  );
+  /** A click on what the open group card is about, or on the empty canvas, must not lose its ticks. */
+  const pickOnBoard = (p: Picked | null) => {
+    if (groupCard) {
+      if (!p || p.id === groupCard.group.boxId) return;
+      if (groupCard.group.notes.some((n) => n.objectId === p.id)) return asking.look(p.id);
+    }
+    // A loose card that waits in a group opens the group.
+    const group = p?.kind === "card" ? asking.groupOf(p.id) : undefined;
+    if (p && group) asking.check(group, p.id);
+    else pick(p);
   };
   const askedAbout = picked?.kind === "card" ? boxesFor(picked.id) : [];
   const titleOf = useCallback((id: string) => { const o = objectById.get(id); return o ? titleFor(o) : ""; }, [objectById]);
+  const lineAt = useCallback((id: string) => { const o = objectById.get(id); return o ? lineOf(o) : ""; }, [objectById]);
   const textOf = useCallback((id: string) => { const o = objectById.get(id); return o ? snippetFor(o) : ""; }, [objectById]);
   const alsoText = (id: string) => {
     const a = tied.also.get(id);
@@ -248,13 +292,13 @@ export default function Board({
     return name ? `also ${name}${a.sure ? "" : "?"}` : undefined;
   };
   useEffect(() => {
-    if (!picked) return;
+    if (!picked && !groupCard) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role=dialog], [role=alertdialog], .ctx-menu")) pick(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [picked, pick]);
+  }, [picked, groupCard, pick]);
   const removeWaiting = async () => {
     const these = pendingIn(tied.ties);
     const n = these.length;
@@ -281,14 +325,7 @@ export default function Board({
     [names],
   );
 
-  // Seed local membership from the DB (merge new ids, never clobber).
-  useEffect(() => {
-    setMember((prev) => {
-      const m = new Map(prev);
-      for (const o of objects) if (!m.has(o.id)) m.set(o.id, o.primaryCollectionId);
-      return m;
-    });
-  }, [objects]);
+  useEffect(() => setMoves((prev) => stillMoving(objects, prev)), [objects]);
 
   const clientToWorld = useCallback(
     (cx: number, cy: number) => surfaceRef.current?.clientToWorld(cx, cy) ?? { x: 0, y: 0 },
@@ -375,14 +412,14 @@ export default function Board({
       // v0.16: captured before the writes — the inverse of this drag.
       const before = objectById.get(id);
       const from = { x: before?.canvasX ?? x, y: before?.canvasY ?? y };
-      const fromColl = memberRef.current.get(id) ?? null;
+      const fromColl = boxOfRef.current.get(id) ?? null;
 
       await api.updateObjectPosition(id, x, y);
       const newColl = hitTestCard(x, y, w, h);
       const collChanged = fromColl !== newColl;
       if (collChanged) {
         await api.assignToCollection(id, newColl);
-        setMember((prev) => new Map(prev).set(id, newColl));
+        movedTo(id, newColl);
         // v0.19.4 (ADR-0024): the old copy said "still pinned" on the way out, which
         // was both true and the bug — the card was stranded. Leaving a box now hands
         // it back to Sync, and the toast says so, because that is a real change in
@@ -404,13 +441,13 @@ export default function Board({
           surfaceRef.current?.setCardPosition(id, from.x, from.y);
           if (collChanged) {
             await api.assignToCollection(id, fromColl);
-            setMember((prev) => new Map(prev).set(id, fromColl));
+            movedTo(id, fromColl);
           }
           invalidateObjectViews(qc);
         },
       });
     },
-    [objectById, hitTestCard, showToast, qc],
+    [objectById, hitTestCard, showToast, movedTo, qc],
   );
 
   const onBoxMoved = useCallback(
@@ -725,15 +762,19 @@ export default function Board({
         }}
         renderBox={(id) => {
           const c = collectionById.get(id);
+          const unchecked = asking.groups.find((g) => g.boxId === id);
           return (
-            <span className="box-label">
-              {/* v0.24.9: a locked box arranges itself never again, which is by
-                  definition a change you cannot see. Without a mark, "why isn't this
-                  one tidying?" has no answer anywhere on screen. */}
-              {c?.layoutLocked && <Lock size={10} className="box-label-lock" />}
-              <span className="box-name">{nameOn(c)}</span>
-              <span className={"box-count" + (tied.why.has(id) ? " why" : "")}>{tied.why.get(id) ?? countIn.get(id) ?? 0}</span>
-            </span>
+            <>
+              <span className="box-label">
+                {/* v0.24.9: a locked box arranges itself never again, which is by
+                    definition a change you cannot see. Without a mark, "why isn't this
+                    one tidying?" has no answer anywhere on screen. */}
+                {c?.layoutLocked && <Lock size={10} className="box-label-lock" />}
+                <span className="box-name">{nameOn(c)}</span>
+                <span className={"box-count" + (tied.why.has(id) ? " why" : "")}>{tied.why.get(id) ?? countIn.get(id) ?? 0}</span>
+              </span>
+              {unchecked && <CheckMark name={nameOn(c)} onOpen={() => asking.check(unchecked)} />}
+            </>
           );
         }}
         onCardMoved={(id, x, y, w, h) => void onCardMoved(id, x, y, w, h)}
@@ -754,13 +795,15 @@ export default function Board({
           const c = collectionById.get(id);
           if (c) setBoxMenu({ x: e.clientX, y: e.clientY, collection: c });
         }}
-        onPick={pick}
+        onPick={pickOnBoard}
         onGrab={setGrabbed}
         onLayout={tied.onLayout}
-        lit={tied.lit}
-        focusInset={picked ? (panelSide === "left" ? { left: PANEL_W, right: 0 } : { left: 0, right: PANEL_W }) : undefined}
+        lit={groupLit ?? tied.lit}
+        focusInset={groupCard || picked ? panelInset(panelSide) : undefined}
         boxStyle={boxStyle}
         pillEnd={<TieLegend />}
+        // "3 groups, 12 to file" is that much longer than "12 to file".
+        pillWordsMin={asking.groups.length > 0 ? 844 : undefined}
         onSurfaceContextMenu={(e) => {
           // The empty canvas only: menus, panels and the toolbar lie over it.
           const el = e.target as HTMLElement;
@@ -862,9 +905,36 @@ export default function Board({
                     />
                   )
                 }
+                takeFocus={asking.running}
                 onPick={pickAnyway}
                 onApprove={tied.approve}
                 onRemove={tied.remove}
+              />
+            )}
+
+            {groupCard && (
+              <GroupCard
+                key={groupCard.group.id}
+                group={groupCard.group}
+                side={panelSide}
+                touched={groupCard.touched}
+                onTouch={asking.touch}
+                off={groupCard.off}
+                looked={groupCard.looked}
+                left={asking.running ? asking.groupsLeft : undefined}
+                busy={asking.busy}
+                all={collectionById}
+                titleOf={titleOf}
+                lineOf={lineAt}
+                onTick={asking.tick}
+                onLook={(id) => {
+                  asking.look(id);
+                  showCards([id], panelSide);
+                }}
+                onYes={asking.belong}
+                onNo={asking.refuse}
+                onSkip={asking.skip}
+                onClose={() => pick(null)}
               />
             )}
 
@@ -880,7 +950,7 @@ export default function Board({
                 this machine is doing. The work pill renders nothing while the queue
                 is idle (D7), so on a healthy Vault this is the v0.27 layout. */}
             <div className="board-pill-dock">
-              <FilePill waiting={asking.waiting.length} onStart={asking.start} />
+              <FilePill groups={asking.groups.length} waiting={asking.waiting.length} onStart={asking.start} />
               <BackgroundWorkPill onOpenInsights={() => onOpenBackgroundWork?.()} />
               <DeviceSyncPill onOpenPhoneSettings={() => onOpenPhoneSettings?.()} />
             </div>

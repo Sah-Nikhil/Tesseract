@@ -15,11 +15,17 @@
 //!   anything else                    temporary groups → checks → auditor (`grouping`)
 //!
 //! Only a note that plainly belongs somewhere new is filed there. For any other the user is offered
-//! three boxes to choose from (`choices`, v0.48, ADR-0067).
+//! boxes to choose from (`choices`, v0.48, ADR-0067).
+//!
+//! In a Vault without a box a second group finder makes the first proposal, which the same checks
+//! go over. Every box a sort makes, and every group it leaves loose, is shown to the user on a card
+//! (`cards`), and what the user says about it (`answers`) no sort goes against (v0.49, ADR-0068).
 //!
 //! A box with enough notes is then looked into for smaller ones inside it (`parts`, v0.47), and
 //! notes of different boxes that have to do with each other get a suggested line (`links`).
 
+pub(crate) mod answers;
+pub(crate) mod cards;
 pub(crate) mod choices;
 pub mod config;
 mod grouping;
@@ -371,13 +377,21 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
 
 /// The Inbox Objects that Search has read, with their vectors as they came.
 fn load_objs(conn: &Connection, inbox: &str) -> Result<Vec<Obj>, String> {
+    objs_with(conn, inbox, "vec_to_json(e.embedding)")
+}
+
+/// v0.49: the same without the vectors, which are nearly all of the work.
+fn load_objs_bare(conn: &Connection, inbox: &str) -> Result<Vec<Obj>, String> {
+    objs_with(conn, inbox, "'[]'")
+}
+
+fn objs_with(conn: &Connection, inbox: &str, vector: &str) -> Result<Vec<Obj>, String> {
     let mut stmt = conn
-        .prepare(
-            "SELECT o.id, o.pinned, o.filed_by_user, o.primary_collection_id, \
-             vec_to_json(e.embedding) \
+        .prepare(&format!(
+            "SELECT o.id, o.pinned, o.filed_by_user, o.primary_collection_id, {vector} \
              FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
-             WHERE o.deleted_at IS NULL AND o.canvas_id = ?1",
-        )
+             WHERE o.deleted_at IS NULL AND o.canvas_id = ?1"
+        ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([inbox], |r| {
@@ -468,50 +482,11 @@ fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings
     // import is your vocabulary, and this must never let the tag suggester decide where
     // things live — that would be the AI filing by the back door, which ADR-0024 keeps
     // separate from pinning for the same reason.
-    let collection_by_tag: HashMap<String, String> = {
-        let mut stmt = conn
-            .prepare("SELECT id, name FROM collections")
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(|e| e.to_string())?;
-        let mut map: HashMap<String, String> = HashMap::new();
-        for row in rows.filter_map(|r| r.ok()) {
-            let key = normalize_tag(&row.1);
-            if key.is_empty() {
-                continue;
-            }
-            // Two Collections normalising to one key ("F1" and "f-1") would otherwise
-            // resolve by HashMap iteration order. Lowest id wins — uuidv7, so that is
-            // the older Collection, and it is stable across runs.
-            map.entry(key)
-                .and_modify(|held| {
-                    if row.0 < *held {
-                        *held = row.0.clone();
-                    }
-                })
-                .or_insert(row.0);
-        }
-        map
-    };
-    let user_tags_by_object: HashMap<String, Vec<String>> = {
-        let mut stmt = conn
-            .prepare(
-                "SELECT ot.object_id, t.name FROM object_tags ot \
-                 JOIN tags t ON t.id = ot.tag_id \
-                 JOIN objects o ON o.id = ot.object_id \
-                 WHERE ot.source <> 'ai' AND o.canvas_id = ?1 AND o.deleted_at IS NULL",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([&inbox], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(|e| e.to_string())?;
-        let mut map: HashMap<String, Vec<String>> = HashMap::new();
-        for (object_id, name) in rows.filter_map(|r| r.ok()) {
-            map.entry(object_id).or_default().push(normalize_tag(&name));
-        }
-        map
-    };
+    let collection_by_tag = boxes_by_tag(conn)?;
+    let user_tags_by_object = written_tags(conn, &inbox)?;
+
+    // v0.49: what the user has said no to.
+    let ruled_out = cards::RuledOut::load(conn)?;
 
     // Assignment: recompute every object whose Collection is NOT the user's against
     // centroids (v0.19.4 — hand-filed objects are skipped here just as pinned ones
@@ -539,7 +514,7 @@ fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings
         }
 
         let mut best: Option<(&String, f32)> = None;
-        for (c, cen) in &centroids {
+        for (c, cen) in centroids.iter().filter(|(c, _)| !ruled_out.bars(&o.id, c)) {
             let sim = dot(&o.vec, cen);
             if best.is_none_or(|(_, bs)| sim > bs) {
                 best = Some((c, sim));
@@ -560,7 +535,7 @@ fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings
     let mut new_clusters = 0usize;
     let mut new_collection_ids: Vec<String> = Vec::new();
     if let (Some(read), Some(readings)) = (&read, readings) {
-        new_collection_ids = sort_by_readings(conn, &objs, read, readings, &mut assigned)?;
+        new_collection_ids = sort_by_readings(conn, &objs, read, readings, &ruled_out, &mut assigned)?;
         new_clusters = new_collection_ids.len();
     } else if !unassigned_idx.is_empty() {
         let groups: Vec<Vec<usize>> = {
@@ -583,7 +558,7 @@ fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings
             .unwrap_or(0);
         let mut next = existing_sync + 1;
         for members in groups {
-            if members.len() < config::MIN_CLUSTER_SIZE {
+            if members.len() < config::MIN_CLUSTER_SIZE || ruled_out.refused(members.iter().map(|&i| objs[i].id.as_str())) {
                 continue;
             }
             let cid = Uuid::now_v7().to_string();
@@ -601,6 +576,11 @@ fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings
                 assigned.insert(objs[i].id.clone(), Some(cid.clone()));
             }
         }
+    }
+
+    // v0.49 (ADR-0068): nobody has looked at these yet, so a card asks about each.
+    for id in &new_collection_ids {
+        conn.execute("INSERT INTO unchecked_boxes (collection_id) VALUES (?1)", [id]).map_err(|e| e.to_string())?;
     }
 
     // Apply assignments. Sync writes `primary_collection_id` and nothing else — never
@@ -688,6 +668,65 @@ fn algorithmic_pass_with(conn: &Connection, readings: Option<&readings::Readings
     })
 }
 
+/// The Collection each tag names, by the normalised tag.
+fn boxes_by_tag(conn: &Connection) -> Result<HashMap<String, String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, name FROM collections")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut map: HashMap<String, String> = HashMap::new();
+    for row in rows.filter_map(|r| r.ok()) {
+        let key = normalize_tag(&row.1);
+        if key.is_empty() {
+            continue;
+        }
+        // Two Collections normalising to one key ("F1" and "f-1") would otherwise
+        // resolve by HashMap iteration order. Lowest id wins — uuidv7, so that is
+        // the older Collection, and it is stable across runs.
+        map.entry(key)
+            .and_modify(|held| {
+                if row.0 < *held {
+                    *held = row.0.clone();
+                }
+            })
+            .or_insert(row.0);
+    }
+    Ok(map)
+}
+
+/// The tags on each Inbox Object that the AI did not write, normalised.
+fn written_tags(conn: &Connection, inbox: &str) -> Result<HashMap<String, Vec<String>>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT ot.object_id, t.name FROM object_tags ot \
+             JOIN tags t ON t.id = ot.tag_id \
+             JOIN objects o ON o.id = ot.object_id \
+             WHERE ot.source <> 'ai' AND o.canvas_id = ?1 AND o.deleted_at IS NULL",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([inbox], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    for (object_id, name) in rows.filter_map(|r| r.ok()) {
+        map.entry(object_id).or_default().push(normalize_tag(&name));
+    }
+    Ok(map)
+}
+
+/// No box holds a note and the user has made none: whatever a sort finds is a first proposal
+/// (ADR-0068). An empty box of Sync's own is a project's, made a moment ago for this very sort.
+fn no_box_yet(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM collections c WHERE c.created_by = 'user' OR EXISTS ( \
+            SELECT 1 FROM objects o WHERE o.primary_collection_id = c.id AND o.deleted_at IS NULL))",
+        [],
+        |r| r.get(0),
+    )
+}
+
 /// Where every note goes (the routes at the top of this file). `assigned` comes in holding the
 /// notes a tag decides and goes out holding every note that isn't the user's. Returns the new boxes.
 fn sort_by_readings(
@@ -695,6 +734,7 @@ fn sort_by_readings(
     objs: &[Obj],
     read: &grouping::Reading,
     readings: &readings::Readings,
+    ruled_out: &cards::RuledOut,
     assigned: &mut HashMap<String, Option<String>>,
 ) -> Result<Vec<String>, String> {
     let nested = parts::inside(conn).map_err(|e| e.to_string())?;
@@ -728,50 +768,79 @@ fn sort_by_readings(
         tagged.push(tag);
     }
 
-    let places = read.sort(&home, &held, config::MIN_CLUSTER_SIZE);
-    let now: Vec<Option<usize>> = places
-        .iter()
+    let ids: Vec<&str> = objs.iter().map(|o| o.id.as_str()).collect();
+    // Numbers from here up are groups without a box.
+    let known_boxes = boxes.len();
+    let mut start = home.clone();
+    let mut proposed = 0;
+    // v0.49 (ADR-0068): with no box to go by, the sort starts from the second group finder's groups
+    // and its checks decide who stays in them. It finds far more than a first sort did before.
+    if no_box_yet(conn).map_err(|e| e.to_string())? {
+        for group in read.proposals() {
+            let free: Vec<usize> = group.iter().copied().filter(|&i| !held[i] && home[i].is_none()).collect();
+            if free.len() < config::MIN_CLUSTER_SIZE || free.len() * 2 < group.len() || ruled_out.refused(free.iter().map(|&i| ids[i])) {
+                continue;
+            }
+            free.into_iter().for_each(|i| start[i] = Some(known_boxes + proposed));
+            proposed += 1;
+        }
+    }
+    let mut now: Vec<Option<usize>> = read
+        .sort(&start, &held, config::MIN_CLUSTER_SIZE)
+        .into_iter()
         .map(|p| match p {
-            grouping::Place::Box(b) => Some(*b),
-            grouping::Place::New(g) => Some(boxes.len() + g),
+            grouping::Place::Box(b) => Some(b),
+            grouping::Place::New(g) => Some(known_boxes + proposed + g),
             grouping::Place::Loose => None,
         })
         .collect();
-    let ids: Vec<&str> = objs.iter().map(|o| o.id.as_str()).collect();
+    // What the user said no to doesn't happen: the note stays where it is.
+    let mut found: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..now.len() {
+        match now[i] {
+            Some(b) if b >= known_boxes => found.entry(b).or_default().push(i),
+            Some(b) if now[i] != home[i] && ruled_out.bars(ids[i], &boxes[b]) => now[i] = home[i],
+            _ => {}
+        }
+    }
+    found.retain(|_, notes| {
+        let refused = ruled_out.refused(notes.iter().map(|&i| ids[i]));
+        if refused {
+            notes.iter().for_each(|&i| now[i] = home[i]);
+        }
+        !refused
+    });
     links::suggest(conn, &ids, &read.lines(&was, &now), |i| was[i].map(|b| boxes[b].as_str())).map_err(|e| e.to_string())?;
 
     let mut taken: HashSet<String> = other_collection_names(conn, "")?.iter().map(|n| n.to_lowercase()).collect();
     let mut new: BTreeMap<usize, String> = BTreeMap::new();
-    for g in places.iter().filter_map(|p| if let grouping::Place::New(g) = p { Some(*g) } else { None }) {
-        if new.contains_key(&g) {
-            continue;
-        }
-        let members: Vec<usize> = (0..places.len()).filter(|&i| places[i] == grouping::Place::New(g)).collect();
+    let mut in_order: Vec<(&usize, &Vec<usize>)> = found.iter().collect();
+    in_order.sort_by_key(|(_, members)| members[0]);
+    for (g, members) in in_order {
         let id = Uuid::now_v7().to_string();
         // The generative tail renames it if that model is installed.
-        let name = read.heading(&members, &taken).map_or_else(|| format!("Cluster {}", taken.len() + 1), str::to_string);
+        let name = read.heading(members, &taken).map_or_else(|| format!("Cluster {}", taken.len() + 1), str::to_string);
         taken.insert(name.to_lowercase());
         conn.execute(
             "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, ?2, 'sync', ?3)",
             params![id, name, now_ms()],
         )
         .map_err(|e| e.to_string())?;
-        new.insert(g, id);
+        new.insert(*g, id);
     }
 
-    let mut target: Vec<Option<String>> = places
+    let mut target: Vec<Option<String>> = now
         .iter()
         .zip(objs.iter().zip(&tagged))
         .map(|(place, (o, tag))| match place {
             _ if o.membership_is_users() => o.coll.clone(),
             _ if tag.is_some() => tag.clone(),
-            grouping::Place::Box(b) => Some(boxes[*b].clone()),
-            grouping::Place::New(g) => new.get(g).cloned(),
-            grouping::Place::Loose => None,
+            Some(b) => boxes.get(*b).or_else(|| new.get(b)).cloned(),
+            None => None,
         })
         .collect();
     let fixed: Vec<bool> = objs.iter().zip(&tagged).map(|(o, t)| o.membership_is_users() || t.is_some()).collect();
-    parts::split(conn, objs, readings, &mut target, &fixed).map_err(|e| e.to_string())?;
+    parts::split(conn, objs, readings, ruled_out, &mut target, &fixed).map_err(|e| e.to_string())?;
 
     for (o, t) in objs.iter().zip(target).filter(|(o, _)| !o.membership_is_users()) {
         assigned.insert(o.id.clone(), t);
@@ -822,7 +891,7 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
     // `GENERATIVE_PARALLEL` at a time and each name is written as it lands. The prompts'
     // "existing names" can't include a sibling named in this same batch, so the
     // collision check below reads the names again at write time instead.
-    let prompts: Vec<(String, String)> = {
+    let prompts: Vec<((String, String), String)> = {
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
         let mut prompts = Vec::new();
@@ -841,7 +910,8 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
                     .collect::<Vec<_>>()
                     .join("\n")
             );
-            prompts.push((cid.clone(), user));
+            let name = conn.query_row("SELECT name FROM collections WHERE id = ?1", [cid], |r| r.get(0)).map_err(|e| e.to_string())?;
+            prompts.push(((cid.clone(), name), user));
         }
         prompts
     };
@@ -851,7 +921,7 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
 
     let g = state.generative.lock().await;
     let Some(chat) = g.as_ref() else { return Ok(0) };
-    let mut answers = std::pin::pin!(crate::ai::chat::generative_stream(prompts, |(cid, user)| async move {
+    let mut answers = std::pin::pin!(crate::ai::chat::generative_stream(prompts, |(named, user)| async move {
         let result = chat
             .complete_json(
                 crate::ai::prompts::NAME_CLUSTER_SYSTEM,
@@ -859,9 +929,9 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
                 crate::ai::prompts::NAME_CLUSTER_SCHEMA,
             )
             .await;
-        (cid, result)
+        (named, result)
     }));
-    while let Some((cid, result)) = answers.next().await {
+    while let Some(((cid, was), result)) = answers.next().await {
         let Ok(v) = result else { continue };
         let Some(mut name) = v.get("name").and_then(|n| n.as_str()).map(str::to_string) else {
             continue;
@@ -878,14 +948,19 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
         if existing.iter().any(|e| e.eq_ignore_ascii_case(&name)) {
             name = format!("{name} (2)");
         }
-        if conn
-            .execute("UPDATE collections SET name = ?1 WHERE id = ?2", params![name, cid])
-            .is_ok()
-        {
-            named += 1;
-        }
+        named += rename_unseen(conn, &cid, &was, &name).unwrap_or(0);
     }
     Ok(named)
+}
+
+/// v0.49: gives a new box the generative model's name, unless the user renamed it or answered its
+/// card while the model was writing: they have said yes to the name they saw.
+fn rename_unseen(conn: &Connection, cid: &str, was: &str, name: &str) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE collections SET name = ?1 WHERE id = ?2 AND name = ?3 \
+         AND EXISTS (SELECT 1 FROM unchecked_boxes u WHERE u.collection_id = ?2)",
+        params![name, cid, was],
+    )
 }
 
 /// The opening words of up to `NAME_SAMPLE_MEMBERS` members of a Collection, for its naming
@@ -2132,6 +2207,30 @@ pub(crate) fn normalize_tag(raw: &str) -> String {
         .join("-")
 }
 
+/// The corner of the next new box: at the left, under every loose card and every box.
+fn below_everything(conn: &Connection, inbox: &str, boxes: &HashMap<String, Bounds>) -> (f64, f64) {
+    let lowest_card = conn
+        .query_row(
+            "SELECT COALESCE(MAX(canvas_y), 0) FROM objects \
+             WHERE canvas_id = ?1 AND deleted_at IS NULL AND primary_collection_id IS NULL",
+            [inbox],
+            |r| r.get::<_, f64>(0),
+        )
+        .unwrap_or(0.0);
+    let lowest = boxes.values().map(|b| b.1 + b.3 - config::CELL_H).fold(lowest_card, f64::max);
+    (100.0, lowest + config::CELL_H + 120.0)
+}
+
+/// Every box that has a place on the Inbox, and its place.
+fn all_bounds(conn: &Connection) -> rusqlite::Result<HashMap<String, Bounds>> {
+    conn.prepare(
+        "SELECT id, canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections \
+         WHERE canvas_box_x IS NOT NULL AND canvas_box_y IS NOT NULL AND canvas_box_w IS NOT NULL AND canvas_box_h IS NOT NULL",
+    )?
+    .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?
+    .collect()
+}
+
 /// Place Sync-created boxes in free space and grid unpinned members into their box.
 /// Existing (user or prior) box bounds are never moved (ADR-0002 / D10).
 fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> Result<(), String> {
@@ -2144,43 +2243,11 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> Result<(), Strin
     }
 
     // Existing box bounds.
-    let mut boxes: HashMap<String, (f64, f64, f64, f64)> = HashMap::new();
-    {
-        let mut stmt = conn
-            .prepare("SELECT id, canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections")
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<f64>>(1)?,
-                    r.get::<_, Option<f64>>(2)?,
-                    r.get::<_, Option<f64>>(3)?,
-                    r.get::<_, Option<f64>>(4)?,
-                ))
-            })
-            .map_err(|e| e.to_string())?;
-        for row in rows {
-            let (id, x, y, w, h) = row.map_err(|e| e.to_string())?;
-            if let (Some(x), Some(y), Some(w), Some(h)) = (x, y, w, h) {
-                boxes.insert(id, (x, y, w, h));
-            }
-        }
-    }
+    let boxes = all_bounds(conn).map_err(|e| e.to_string())?;
 
     // Layout cursor for NEW boxes: below existing content. v0.45: a card this pass filed is
     // about to leave its old spot, so only loose cards and boxes count as content.
-    let content_bottom: f64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(canvas_y), 0) FROM objects \
-             WHERE canvas_id = ?1 AND deleted_at IS NULL AND primary_collection_id IS NULL",
-            [inbox],
-            |r| r.get::<_, f64>(0),
-        )
-        .unwrap_or(0.0)
-        .max(boxes.values().map(|b| b.1 + b.3 - config::CELL_H).fold(0.0, f64::max));
-    let mut cursor_x = 100.0f64;
-    let mut cursor_y = content_bottom + config::CELL_H + 120.0;
+    let (mut cursor_x, mut cursor_y) = below_everything(conn, inbox, &boxes);
     // v0.45: the tallest new box in the row so far. Stepping down by the *next* box's
     // guessed height laid a row over the one above it as soon as sizes differed.
     let mut row_h = 0.0f64;
@@ -4212,5 +4279,53 @@ mod tests {
         assert!(moved(&stripped), "a re-tag that only removed one");
         assert!(moved(&draft), "a phone draft finished by the desktop");
         assert!(!moved(&unchanged), "no change, no re-pull");
+    }
+
+    #[test]
+    fn v0_49_a_box_the_user_has_seen_keeps_the_name_it_had() {
+        let v = TestVault::new();
+        v.conn
+            .execute_batch(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES ('new', 'Cluster 1', 'sync', 0), ('seen', 'Cluster 2', 'sync', 0), ('named', 'Mine', 'sync', 0); \
+                 INSERT INTO unchecked_boxes VALUES ('new'), ('named')",
+            )
+            .unwrap();
+        for id in ["new", "seen", "named"] {
+            rename_unseen(&v.conn, id, if id == "seen" { "Cluster 2" } else { "Cluster 1" }, "Trips").unwrap();
+        }
+        let names: String = v.conn.query_row("SELECT group_concat(name) FROM (SELECT name FROM collections ORDER BY id)", [], |r| r.get(0)).unwrap();
+        assert_eq!(names, "Mine,Trips,Cluster 2");
+    }
+
+    #[test]
+    fn v0_49_without_the_second_reading_a_no_still_counts() {
+        // The older method, for a Vault too large to compare or without the small model.
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        let ids: Vec<String> = (0..12)
+            .map(|n| {
+                let id = make_object(&v.conn, "note", "n");
+                v.conn.execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, id]).unwrap();
+                let mut vec = embedding_vec(&[(n / 4 * 10, 1.0), (300 + n, 0.2)]);
+                normalize(&mut vec);
+                crate::test_support::seed_embedding(&v.conn, &id, &vec);
+                id
+            })
+            .collect();
+        let homes = || -> Vec<Option<String>> {
+            ids.iter().map(|id| v.conn.query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()).collect()
+        };
+        for id in &ids[..4] {
+            v.conn.execute("INSERT INTO refused_groups (group_id, object_id) VALUES ('g', ?1)", [id]).unwrap();
+        }
+        algorithmic_pass(&v.conn).unwrap();
+        let got = homes();
+        assert!(got[..4].iter().all(Option::is_none) && got[4..].iter().all(Option::is_some), "{got:?}");
+        // Taken out of the box it plainly belongs in.
+        let words = cards::words_hash(&v.conn, &ids[5]).unwrap();
+        v.conn.execute("UPDATE objects SET primary_collection_id = NULL WHERE id = ?1", [&ids[5]]).unwrap();
+        v.conn.execute("INSERT INTO kept_out (object_id, collection_id, text_hash) VALUES (?1, ?2, ?3)", params![ids[5], got[4], words]).unwrap();
+        algorithmic_pass(&v.conn).unwrap();
+        assert_eq!(homes()[5], None);
     }
 }

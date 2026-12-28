@@ -5452,3 +5452,25 @@ Use the test app, on a Vault with four boxes or more. **Not checked: Windows, th
 
 - [ ] In the Inbox, drop a card on one it is tied to, and click the upper one. Its panel opens with the row, without a line.
 - [ ] Zoom out one step. Click a box that holds a note tied to a note beside that box, in the same outer box. The Inbox stays.
+
+## v0.49 — One card for a whole group of notes (2026-12-28)
+
+Use the test app. For the first part make a new Vault with 30 notes or more about five or six things, and no box.
+**Not checked: Windows, the phone.**
+
+- [ ] Press Sync. Several boxes appear, and there is a card for each of them.
+- [ ] A card shows the note it is least sure of first. Put a note that doesn't belong into your notes and look whether it comes first.
+- [ ] Untick one note and say yes. The others are in the box, the unticked one lies loose outside it. Press Sync twice: it stays out.
+- [ ] Change the words of that note, wait a minute and press Sync. It may go into the box again.
+- [ ] Say yes with another name. The box has that name, also after the next Sync.
+- [ ] Say yes and choose another box. The notes are in that one, and the box the card was about is gone.
+- [ ] Say no. The box is gone and its notes are loose. Press Sync twice: neither the box nor the card comes back.
+- [ ] Undo each of these. The boxes, their names, sizes and places, and every card on the canvas are as they were.
+- [ ] Say yes, drag one of the notes into another box, then undo. The dragged note stays where you put it; the rest go back.
+- [ ] Write four notes about one new matter. They get a card without a box; yes makes one below everything else.
+- [ ] Write four notes about something you have a box for, before pressing Sync. The card names that box.
+- [ ] A note you filed or pinned, one you left loose and one in the Trash are on no card.
+- [ ] A note on a card doesn't also ask "Where does it go?".
+- [ ] File a note into a box that has a card, or pin one there. Its card is gone.
+- [ ] Open a Vault from before v0.49. Nothing asks about the boxes that are there.
+- [ ] Settings → General → Organising on: say no to a card and wait two minutes. Nothing you filed moves.

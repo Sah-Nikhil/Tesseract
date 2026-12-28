@@ -2274,3 +2274,33 @@ Replaces § v0.46's six groupings and its fixed parts; its projects, checks and 
   It makes the small model's missing readings and never loads the generative model. Comparing the notes is kept in memory until a
   note comes, goes or changes. `leave_loose(objectId, leave)`. Filing is `assign_to_collection`, as for a drag.
 - Tauri commands only: no route or payload changed; `SYNC_PROTOCOL` stays 1.
+
+### v0.49 — Cards about whole groups of notes (desktop, ADR-0068)
+
+- **Desktop schema:** `0042_group_cards.sql` (`user_version` → 42). `unchecked_boxes(collection_id PRIMARY KEY → collections ON DELETE
+  CASCADE)`, a box a sort made that nobody has looked at; the migration marks none. `kept_out(object_id, collection_id, text_hash,
+  PRIMARY KEY(object_id, collection_id))`, a note the user took out of a box, for as long as `text_hash` is that of its words.
+  `refused_groups(group_id, object_id, PRIMARY KEY(group_id, object_id))`, a group the user said no to. All rows go with their note or box.
+  Triggers on `objects`: filing or pinning a note in a box, or in a part of it, deletes the box's `unchecked_boxes` row, and filing
+  deletes the note's `kept_out` row. **A migration that rebuilds `objects` must make both again.** Triggers on `refused_groups` write an
+  `organiser_events` row of kind `group_refused`; the other answers move notes, which the triggers of 0040 see.
+- **`Reading::proposals`:** groups of three or more. With the generative model's clue, average linkage at 0.25 over § v0.47's
+  likeness without the allowance for a small Vault; a name shared by `k` notes adds (their mean likeness less the usual one) ·
+  (k − 1)/(k + 1) when that is above 0, at most 0.60 a pair. Without the clue, the groups of § v0.46's votes before any check.
+- **First sort** (no box of the user's and no box holding a live note): sorting starts with each proposal as if it were a box, and goes on as
+  before. Any other sort is unchanged. A sort never puts a note in a box or part it was taken out of, nor makes a box in which half
+  or more of the notes are from one refused group: those notes stay where they were.
+- **`sync/cards.rs`:** `group_cards()` → `{ id, boxId | null, name, suggestedBox | null, notes: { objectId, inBox }[] }[]`. The largest card first,
+  then the clearest; in a card the note that fits the rest least first (§ v0.47's score), ties by id. `id` is the box's, or
+  `loose-` and a hash of the notes. `suggestedBox` needs the fit and the 0.30 lead of § v0.48, on average over the notes. Empty
+  without the small model. It never loads the generative model. Notes on a card are left out of `box_choices`.
+- **`sync/answers.rs`:** `answer_group({ boxId, noteIds, left, into, name })` → `{ collectionId, undo }`: `noteIds` are filed by the user in
+  the box `into`, else `boxId`, else a new one placed under everything; `left` are loose, and `name: null` keeps the name shown. An unchecked
+  box left empty goes. `refuse_group({ boxId, noteIds })` → `{ undo }`; an error if the box is no longer unchecked.
+  `undo_group_answer({ undo })`. A note the user has filed, pinned or deleted since the card was drawn is passed over. `undo` is
+  what differs between the rows before and after, and each part of it is put back only where it is still as the answer left it.
+- The comparison of all notes that cards and choices share is kept in memory as in § v0.48, and is now made without holding the database.
+  On an M-series laptop, optimised, invented vectors: the first `group_cards` after a note changed takes about 0.6 s with 1,000 notes and
+  9 s with 4,000 (1.1 s of that reading the vectors, with the database held); every later one 8 ms and 0.11 s. A yes with its undo
+  record takes 9 ms and 0.09 s.
+- Tauri commands only: no route or payload changed; `SYNC_PROTOCOL` stays 1.

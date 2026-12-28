@@ -374,6 +374,33 @@ export const boxChoices = () => invoke<BoxChoice[]>("box_choices");
 /** "It belongs in no box": not asked again, nor filed by Sync, until its words change. */
 export const leaveLoose = (objectId: string, leave: boolean) => invoke<void>("leave_loose", { objectId, leave });
 
+// --- Checking a whole group of notes at once (v0.49) ---
+
+/** Notes that look like one thing. With a `boxId` they have a box already that nobody has checked, and
+ *  `inBox` says which of them are in it. */
+export interface NoteGroup {
+  id: string;
+  boxId: string | null;
+  name: string;
+  /** An existing box they may belong in. */
+  suggestedBox: string | null;
+  /** The one that fits the group least comes first. */
+  notes: { objectId: string; inBox: boolean }[];
+}
+/** Rust's own record of what an answer changed: handed back as it came. */
+export type GroupUndo = unknown;
+
+export const groupCards = () => invoke<NoteGroup[]>("group_cards");
+
+/** `noteIds` belong together, `left` stay loose. `into`: an existing box. `name`: of a new box, or a new one for the
+ *  group's own (`null` keeps it). Rust makes and places a new box. */
+export const answerGroup = (a: { boxId: string | null; noteIds: string[]; left: string[]; into: string | null; name: string | null }) =>
+  invoke<{ collectionId: string; undo: GroupUndo }>("answer_group", a);
+
+export const refuseGroup = (boxId: string | null, noteIds: string[]) => invoke<{ undo: GroupUndo }>("refuse_group", { boxId, noteIds });
+
+export const undoGroupAnswer = (undo: GroupUndo) => invoke<void>("undo_group_answer", { undo });
+
 // --- Custom Canvas (v0.17, ADR-0020) ---
 
 // Creates all three rows in one transaction: the `canvases` row (kind='custom'),

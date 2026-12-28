@@ -7038,3 +7038,21 @@ Branch `Nishant/macDev`; `backup/before-review-fixes` (local) is the state befor
 
 Suite: cargo 1130 (1 ignored), bun 1543, jest 1353, typecheck and lint clean; browser specs for ties, the board and the main view
 only. Each new test was seen to fail on the code before.
+
+## v0.49 — One card for a whole group of notes (2026-12-28, desktop)
+
+Decision: ADR-0068. Schema, commands and arithmetic: `IMPLEMENTATION_PLAN.md` § v0.49. Branch `Nishant/macDev`.
+
+- [x] **A second way of finding groups** (`grouping::Reading::proposals`). It proposes and never files by itself. Until the
+      generative model has read any note, the engine's own votes propose instead.
+- [x] **The first sort starts from those groups.** In the test it files 49 to 52 notes in 100 instead of 32 to 35, and more of
+      them are wrong (18 to 27 in 100 instead of 12 to 24).
+- [x] **Cards** for every box a sort makes from now on and for every group of loose notes that is no box yet (`sync/cards.rs`,
+      migration 0042). The most doubtful note comes first. Boxes from before v0.49 are not asked about.
+- [x] **Yes, no and undo** (`sync/answers.rs`). What the user unticked or refused is remembered by cards, choices and sorts.
+- [ ] Measured on invented notes only. The tests on notes people wrote may change the group finder.
+- [ ] The cards in the Inbox.
+- [ ] Work `user_test.md` § v0.49. Nothing here has been run in the app yet.
+
+Suite: cargo 1164 (1 ignored), bun 1557, typecheck and lint clean. 34 new Rust tests; 81 deliberate breaks of the code each made at least one of
+them fail.

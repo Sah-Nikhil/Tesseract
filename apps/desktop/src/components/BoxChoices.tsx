@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { Collection } from "@tesseract/shared";
 import { boxName } from "@tesseract/shared";
 import type { OfferedBox } from "../lib/useBoxChoices";
+import { isPlainKey } from "../lib/plainKey";
 import { Button } from "./ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import OtherBox from "./OtherBox";
 import TextPromptDialog from "./TextPromptDialog";
 
 /** v0.48 (ADR-0067): the boxes a loose note could go into, best first. One click, or its number key;
@@ -29,22 +30,11 @@ export default function BoxChoices({
   onLeave: () => void;
 }) {
   const [naming, setNaming] = useState(false);
-  const others = useMemo(() => {
-    const said = (c: Collection) => {
-      const of = c.partOf && all.get(c.partOf);
-      return of ? `${boxName(of)} › ${boxName(c)}` : boxName(c);
-    };
-    return [...all.values()]
-      .filter((c) => !boxes.some((b) => b.box.id === c.id || b.parts.some((p) => p.id === c.id)))
-      .map((c) => ({ id: c.id, name: said(c) }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [all, boxes]);
+  const offered = useMemo(() => new Set(boxes.flatMap((b) => [b.box.id, ...b.parts.map((p) => p.id)])), [boxes]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.defaultPrevented) return;
-      if ((e.target as HTMLElement | null)?.closest?.("input, textarea, [contenteditable=true]")) return;
-      if (document.querySelector("[role=dialog], [role=alertdialog], [role=listbox], .ctx-menu")) return;
+      if (!isPlainKey(e)) return;
       const box = boxes[Number(e.key) - 1]?.box;
       if (!box) return;
       e.preventDefault();
@@ -78,20 +68,7 @@ export default function BoxChoices({
           )}
         </div>
       ))}
-      {others.length > 0 && (
-        <Select value="" disabled={busy} onValueChange={(id) => onFile(id, others.find((o) => o.id === id)?.name ?? "")}>
-          <SelectTrigger className="w-full" aria-label="Another box">
-            <SelectValue placeholder="Another box…" />
-          </SelectTrigger>
-          <SelectContent>
-            {others.map((o) => (
-              <SelectItem key={o.id} value={o.id}>
-                {o.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      )}
+      <OtherBox all={all} except={offered} label="Another box" disabled={busy} onChoose={onFile} />
       <div className="tie-foot">
         <Button size="sm" variant="outline" disabled={busy} onClick={() => setNaming(true)}>
           New box…

@@ -91,6 +91,9 @@ const MIGRATION_0040: &str = include_str!("migrations/0040_organiser_events.sql"
 // v0.48 (ADR-0067): the notes the user wants in no box.
 const MIGRATION_0041: &str = include_str!("migrations/0041_left_loose.sql");
 
+// v0.49 (ADR-0068): what the user said about whole groups of notes.
+const MIGRATION_0042: &str = include_str!("migrations/0042_group_cards.sql");
+
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, MIGRATION_0001),
@@ -134,10 +137,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (39, MIGRATION_0039),
     (40, MIGRATION_0040),
     (41, MIGRATION_0041),
+    (42, MIGRATION_0042),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 41;
+pub(crate) const LATEST_VERSION: i64 = 42;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -1945,7 +1949,39 @@ mod tests {
         assert_eq!(objects, 1);
         let uv: i64 = v.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(uv, 33);
-        assert_eq!(LATEST_VERSION, 41);
+        assert_eq!(LATEST_VERSION, 42);
+    }
+
+    /// v0.49: 0042 asks about no box that is there already, and changes no row.
+    #[test]
+    fn v0_49_migration_0042_marks_no_old_box_as_unchecked() {
+        let mut v = TestVault::at_version(41);
+        v.conn
+            .execute_batch(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES ('old', 'Old', 'sync', 1), ('mine', 'Mine', 'user', 1); \
+                 INSERT INTO objects (id, type, source, created_at, modified_at, synced_at, primary_collection_id) VALUES ('n', 'note', 'test', 1, 5, 6, 'old'); \
+                 DELETE FROM organiser_events",
+            )
+            .unwrap();
+        v.migrate_to(42);
+        for table in ["unchecked_boxes", "kept_out", "refused_groups", "organiser_events"] {
+            let n: i64 = v.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
+        let kept: (i64, i64) = v.conn.query_row("SELECT modified_at, synced_at FROM objects WHERE id = 'n'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(kept, (5, 6));
+        // What is said about a box or a note goes with it.
+        v.conn
+            .execute_batch(
+                "INSERT INTO unchecked_boxes VALUES ('old'); INSERT INTO kept_out VALUES ('n', 'old', 'h'); INSERT INTO refused_groups VALUES ('g', 'n'); \
+                 DELETE FROM collections WHERE id = 'old'",
+            )
+            .unwrap_err();
+        v.conn.execute_batch("UPDATE objects SET primary_collection_id = NULL; DELETE FROM collections WHERE id = 'old'; DELETE FROM objects").unwrap();
+        for table in ["unchecked_boxes", "kept_out", "refused_groups"] {
+            let n: i64 = v.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two

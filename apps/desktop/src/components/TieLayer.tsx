@@ -55,6 +55,7 @@ export default function TieLayer({
   titleOf,
   textOf,
   ask,
+  takeFocus,
   onPick,
   onApprove,
   onRemove,
@@ -73,6 +74,8 @@ export default function TieLayer({
   textOf: (card: string) => string;
   /** v0.48: the boxes the picked card could go into. */
   ask?: React.ReactNode;
+  /** v0.49: the panel was opened by a question, not by a click on the card. */
+  takeFocus?: boolean;
   onPick: (p: Picked | null) => void;
   onApprove: (ties: InboxTie[]) => void;
   onRemove: (ties: InboxTie[]) => void;
@@ -374,6 +377,7 @@ export default function TieLayer({
         textOf={textOf}
         ask={ask}
         side={side}
+        takeFocus={takeFocus}
         hot={hot}
         onHot={setHot}
         onGo={go}

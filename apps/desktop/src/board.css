@@ -48,6 +48,42 @@
   height: 0.7em;
 }
 
+/* v0.49: nobody has checked this box yet. The same "?" as an unapproved tie, but in grey. It stands
+   beside the name, and far out, where the name fills the tile, in the corner below it. */
+.box-check {
+  position: absolute;
+  z-index: 1;
+  top: 20px;
+  right: 24px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--popover);
+  color: var(--muted-foreground);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  cursor: pointer;
+  /* Never smaller on screen than this. */
+  transform: scale(max(1, 1 / var(--zoom, 1)));
+  transform-origin: top right;
+}
+.box-check:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.board-world:is([data-detail="boxes"], [data-detail="inner"]) .board-box:not(.holds) .box-check,
+.board-world[data-detail="boxes"] .box-check {
+  top: auto;
+  right: calc(0.5rem / var(--zoom));
+  bottom: calc(0.5rem / var(--zoom));
+  transform-origin: bottom right;
+}
+
 /* Zoom levels (`zoomDetail`, written on `.board-world` by CanvasSurface), like a map. `--zoom` undoes
    the canvas's scale, so a name, a corner and an edge keep their size on screen; `--h` keeps a name
    inside a low box. */

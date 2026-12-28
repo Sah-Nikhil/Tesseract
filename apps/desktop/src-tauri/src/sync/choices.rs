@@ -5,14 +5,13 @@
 //! a note filed a moment ago already counts for the next one. That is how the choices learn: in a
 //! test that stopped the boxes taking notes in, the choices stopped getting better.
 
-use super::readings::{self, Readings};
-use super::{grouping, load_objs, parts};
-use crate::commands::canvas::ensure_inbox;
+use super::cards::{self, Homes, Kept, RuledOut};
+use super::readings::Readings;
+use super::grouping;
 use crate::vault::AppState;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
 
 /// With fewer boxes than this the user sees them all at a glance, and most loose notes want a new
@@ -43,50 +42,29 @@ pub(super) fn left_loose(conn: &Connection, readings: &Readings) -> rusqlite::Re
     Ok(rows.into_iter().filter(|(id, hash)| readings.hash_of(id).as_ref() == Some(hash)).map(|(id, _)| id).collect())
 }
 
-/// Comparing every note with every other is the slow part, and the answer to it stays the same
-/// until a note comes, goes or changes.
-type Kept = Mutex<Option<(u64, Arc<grouping::Reading>)>>;
-
-fn choose(conn: &Connection, readings: &Readings, kept: &Kept) -> Result<Vec<BoxChoice>, String> {
+pub(super) fn choose(conn: &Connection, readings: &Readings, kept: &Kept) -> Result<Vec<BoxChoice>, String> {
     let said = |e: rusqlite::Error| e.to_string();
-    let objs = load_objs(conn, &ensure_inbox(conn).map_err(said)?)?;
-    let stamp = readings.stamp(&objs);
-    let mut kept = kept.lock().unwrap();
-    let read = match &*kept {
-        Some((of, read)) if *of == stamp => read.clone(),
-        _ => {
-            let Some(read) = readings.read(&objs).map(Arc::new) else { return Ok(Vec::new()) };
-            *kept = Some((stamp, read.clone()));
-            read
-        }
-    };
-    let nested = parts::inside(conn).map_err(said)?;
-    let (mut boxes, mut inner): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
-    fn number<'a>(known: &mut Vec<&'a str>, id: &'a str) -> usize {
-        known.iter().position(|b| *b == id).unwrap_or_else(|| {
-            known.push(id);
-            known.len() - 1
-        })
-    }
-    let (now, part): (Vec<Option<usize>>, Vec<Option<usize>>) = objs
-        .iter()
-        .map(|o| match (o.coll.as_deref(), o.coll.as_ref().and_then(|c| nested.get(c))) {
-            (Some(part), Some((whole, _))) => (Some(number(&mut boxes, whole)), Some(number(&mut inner, part))),
-            (whole, _) => (whole.map(|w| number(&mut boxes, w)), None),
-        })
-        .unzip();
-    if boxes.len() < LEAST_BOXES {
+    let (objs, Some(compared)) = cards::compared(conn, readings, kept)? else { return Ok(Vec::new()) };
+    let homes = Homes::of(conn, &objs).map_err(said)?;
+    if homes.boxes.len() < LEAST_BOXES {
         return Ok(Vec::new());
     }
     let alone = left_loose(conn, readings).map_err(said)?;
+    // v0.49 (ADR-0068): a note on a card is asked about there, with the others.
+    let on_a_card: HashSet<String> =
+        cards::waiting(conn, &objs, &homes, &compared, readings)?.into_iter().flat_map(|c| c.notes).map(|n| n.object_id).collect();
+    let ruled_out = RuledOut::load(conn)?;
+    let barred = |i: usize, b: usize| ruled_out.bars(&objs[i].id, &homes.boxes[b]);
     let mut out: Vec<(f32, BoxChoice)> = objs
         .iter()
-        .zip(read.choices(&now, &part))
-        .filter(|(o, offers)| !offers.is_empty() && !o.membership_is_users() && !alone.contains(&o.id) && readings.text_of(&o.id).is_some())
+        .zip(compared.read.choices(&homes.now, &homes.part, barred))
+        .filter(|(o, offers)| {
+            !offers.is_empty() && !o.membership_is_users() && !alone.contains(&o.id) && !on_a_card.contains(&o.id) && readings.text_of(&o.id).is_some()
+        })
         .map(|(o, offers)| {
-            let offered = |o: &grouping::Offer| OfferedBox {
-                id: boxes[o.group].to_string(),
-                parts: o.parts.iter().map(|&p| inner[p].to_string()).collect(),
+            let offered = |offer: &grouping::Offer| OfferedBox {
+                id: homes.boxes[offer.group].clone(),
+                parts: offer.parts.iter().map(|&p| homes.parts[p].clone()).filter(|p| !ruled_out.bars(&o.id, p)).collect(),
             };
             (offers[0].suits, BoxChoice { object_id: o.id.clone(), boxes: offers.iter().map(offered).collect() })
         })
@@ -110,25 +88,24 @@ fn anything_to_ask(conn: &Connection) -> rusqlite::Result<bool> {
 /// The loose notes with the boxes each could go into. Never loads the generative model.
 #[tauri::command]
 pub async fn box_choices(app: AppHandle) -> Result<Vec<BoxChoice>, String> {
-    static KEPT: Kept = Mutex::new(None);
     let state = app.state::<AppState>();
     if !state.db.lock().unwrap().as_ref().is_some_and(|c| anything_to_ask(c).unwrap_or(false)) {
         return Ok(Vec::new());
     }
     // `None`: the small model isn't installed, or the Vault is too large to compare.
-    let Some(readings) = readings::at_hand(&app).await else { return Ok(Vec::new()) };
+    let Some(readings) = cards::compare_ahead(&app).await else { return Ok(Vec::new()) };
     let guard = state.db.lock().unwrap();
-    choose(guard.as_ref().ok_or("vault not initialized")?, &readings, &KEPT)
+    choose(guard.as_ref().ok_or("vault not initialized")?, &readings, &cards::KEPT)
 }
 
 fn set_left_loose(conn: &Connection, id: &str, leave: bool) -> Result<(), String> {
     if !leave {
         return conn.execute("DELETE FROM left_loose WHERE object_id = ?1", [id]).map(|_| ()).map_err(|e| e.to_string());
     }
-    let text = crate::jobs::embed_input_for(conn, id).map_err(|e| e.to_string())?.ok_or("this has no words to go by")?;
+    let words = cards::words_hash(conn, id)?.ok_or("this has no words to go by")?;
     conn.execute(
         "INSERT INTO left_loose (object_id, text_hash) VALUES (?1, ?2) ON CONFLICT(object_id) DO UPDATE SET text_hash = excluded.text_hash",
-        params![id, readings::hash(text.trim())],
+        params![id, words],
     )
     .map(|_| ())
     .map_err(|e| e.to_string())
@@ -152,6 +129,13 @@ mod tests {
         conn.query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
     }
 
+    /// Boxes the user has seen and said yes to (v0.49): a loose note near one that is still unchecked
+    /// is asked about on that box's card.
+    fn first_sort(conn: &Connection, r: &Readings) {
+        algorithmic_pass_with(conn, Some(r)).unwrap();
+        conn.execute("DELETE FROM unchecked_boxes", []).unwrap();
+    }
+
     fn offered(conn: &Connection, r: &Readings, kept: &Kept, id: &str) -> Option<Vec<String>> {
         choose(conn, r, kept).unwrap().into_iter().find(|c| c.object_id == id).map(|c| c.boxes.into_iter().map(|b| b.id).collect())
     }
@@ -162,7 +146,7 @@ mod tests {
     #[test]
     fn v0_48_a_torn_note_is_left_loose_and_offered_both_boxes_first() {
         let (v, ids, mut r) = vault(&[0, 40, 90, 20], 4);
-        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        first_sort(&v.conn, &r);
         let torn = add(&v.conn, &mut r, "torn", TORN);
         algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
         assert_eq!(box_of(&v.conn, &torn), None);
@@ -183,7 +167,7 @@ mod tests {
     fn v0_48_what_the_user_chose_counts_for_the_very_next_note() {
         for pick in [0, 4] {
             let (v, ids, mut r) = vault(&[0, 40, 90, 20], 4);
-            algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+            first_sort(&v.conn, &r);
             let first = add(&v.conn, &mut r, "torn", TORN);
             let next = add(&v.conn, &mut r, "torn too", TORN);
             // The same comparison serves before and after: only where the notes are has changed.
@@ -199,7 +183,7 @@ mod tests {
     #[test]
     fn v0_48_left_loose_means_not_asked_and_not_filed_until_the_words_change() {
         let (v, ids, mut r) = vault(&[0, 40, 90, 20], 4);
-        algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+        first_sort(&v.conn, &r);
         // Plainly of the first subject: Sync would file it.
         let id = add(&v.conn, &mut r, "plain", &[(0, 1.0), (500, 0.4)]);
         let kept = Kept::default();
@@ -223,7 +207,7 @@ mod tests {
     fn v0_48_the_boxes_inside_a_box_come_with_it_the_likeliest_first() {
         for likely in [2, 3] {
             let (v, ids, mut r) = vault(&[0, 40, 90, 20], 4);
-            algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+            first_sort(&v.conn, &r);
             let whole = box_of(&v.conn, &ids[0]).unwrap();
             for (part, n) in [("p1", 2), ("p2", 3)] {
                 v.conn
@@ -245,7 +229,7 @@ mod tests {
     fn v0_48_nothing_is_asked_while_there_are_only_a_few_boxes() {
         for (about, asks) in [(&[0, 40, 90][..], false), (&[0, 40, 90, 20][..], true)] {
             let (v, ids, r) = vault(about, 4);
-            algorithmic_pass_with(&v.conn, Some(&r)).unwrap();
+            first_sort(&v.conn, &r);
             assert!(!anything_to_ask(&v.conn).unwrap(), "every note is filed");
             assign_to_collection_core(&v.conn, &ids[0], None).unwrap();
             assert_eq!(anything_to_ask(&v.conn).unwrap(), asks);
