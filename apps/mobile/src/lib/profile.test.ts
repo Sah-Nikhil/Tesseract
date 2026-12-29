@@ -4,8 +4,8 @@ const mockStore = new Map<string, string>();
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
   default: {
-    getItem: async (k: string) => mockStore.get(k) ?? null,
-    setItem: async (k: string, v: string) => void mockStore.set(k, v),
+    getItem: (k: string) => Promise.resolve(mockStore.get(k) ?? null),
+    setItem: (k: string, v: string) => Promise.resolve(void mockStore.set(k, v)),
   },
 }));
 jest.mock('expo-file-system', () => {
@@ -21,9 +21,10 @@ jest.mock('expo-file-system', () => {
     delete() {
       mockFiles.delete(this.uri);
     }
-    async copy(to: File) {
-      if (!mockFiles.has(this.uri)) throw new Error('no such picture');
+    copy(to: File): Promise<void> {
+      if (!mockFiles.has(this.uri)) return Promise.reject(new Error("no such picture"));
       mockFiles.set(to.uri, mockFiles.get(this.uri)!);
+      return Promise.resolve();
     }
   }
   class Directory {

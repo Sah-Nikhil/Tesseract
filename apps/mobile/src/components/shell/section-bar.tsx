@@ -8,7 +8,7 @@
 
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import type { ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import { Keyboard } from 'react-native';
 import { useAnimatedStyle, useReducedMotion, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,13 +24,15 @@ import { TesseractMark } from '@/components/ui/tesseract-mark';
 import { Text } from '@/components/ui/text';
 import { useSyncStatus } from '@/hooks/use-sync-status';
 import { useTokens } from '@/hooks/use-tokens';
-import { setProfileMenuOpen } from '@/lib/profile-menu';
+import { profileMenuOpen, setProfileMenuOpen, subscribeProfileMenu } from '@/lib/profile-menu';
 import { SECTIONS } from '@/lib/sections';
 import { syncLine } from '@/lib/sync-state';
 
 export const BAR_H = 44;
 /** From the status bar down to the bar. */
 export const BAR_TOP = 8;
+/** From the screen's sides to the two circles. The profile menu starts from exactly there. */
+export const BAR_EDGE = 14;
 const SEGMENT_W = 66;
 const PAD = 4;
 const MARK_H = 26;
@@ -82,6 +84,7 @@ function Circle({ icon, label, onPress }: { icon: IoniconName; label: string; on
 function ProfileCircle() {
   const tokens = useTokens();
   const { health, last } = useSyncStatus();
+  const open = useSyncExternalStore(subscribeProfileMenu, profileMenuOpen, profileMenuOpen);
   return (
     <PressableSurface
       onPress={() => {
@@ -92,7 +95,8 @@ function ProfileCircle() {
       hitSlop={hitSlopFor(BAR_H)}
       // The state of the sync without how long ago: that would be read out changed at every glance.
       accessibilityLabel={`Your profile and desktop. ${health === 'ok' || health === 'pending' ? 'Synced' : syncLine(health, last.at, last.at ?? 0)}`}
-      style={{ width: BAR_H, height: BAR_H, borderRadius: BAR_H / 2, boxShadow: tokens['shadow-sm'] }}
+      // The open menu draws its own over it.
+      style={{ width: BAR_H, height: BAR_H, borderRadius: BAR_H / 2, boxShadow: tokens['shadow-sm'], opacity: open ? 0 : 1 }}
     >
       <ProfileFace size={BAR_H} plain />
       <SyncBadge health={health} />
@@ -118,8 +122,8 @@ export function SectionBar({ state, navigation }: SectionBarProps) {
       <Bloom />
       <View
         pointerEvents="box-none"
-        className="absolute left-0 right-0 flex-row items-center justify-between px-4"
-        style={{ top: insets.top + BAR_TOP, height: BAR_H, zIndex: 2 }}
+        className="absolute left-0 right-0 flex-row items-center justify-between"
+        style={{ top: insets.top + BAR_TOP, height: BAR_H, paddingHorizontal: BAR_EDGE, zIndex: 2 }}
       >
         <Circle icon="search" onPress={() => router.push('/search')} label="Search" />
 

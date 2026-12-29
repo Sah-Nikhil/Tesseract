@@ -47,9 +47,12 @@ const Week = memo(function Week({ week, newest, busiest, pitch, today, selected,
     >
       <View pointerEvents="none" style={{ height: MONTH_H }}>
         {week.month ? (
-          <Text variant="caption" numberOfLines={1} className="absolute" style={{ [newest ? 'right' : 'left']: (pitch - dot) / 2, width: pitch * 3, textAlign: newest ? 'right' : 'left' }}>
-            {week.month}
-          </Text>
+          // Wider than its column, over the empty space beside it.
+          <View className="absolute" style={{ [newest ? 'right' : 'left']: (pitch - dot) / 2, width: pitch * 3 }}>
+            <Text variant="caption" numberOfLines={1} style={{ textAlign: newest ? 'right' : 'left' }}>
+              {week.month}
+            </Text>
+          </View>
         ) : null}
       </View>
       {week.counts.map((n, i) => {

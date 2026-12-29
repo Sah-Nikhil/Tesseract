@@ -27,7 +27,7 @@ import { Pressable, ScrollView, View } from '@/tw';
 import { Animated } from '@/tw/animated';
 import { runSync } from '@/api/sync';
 import { ProfileFace, SyncBadge } from '@/components/shell/profile-face';
-import { BAR_H, BAR_TOP } from '@/components/shell/section-bar';
+import { BAR_EDGE, BAR_H, BAR_TOP } from '@/components/shell/section-bar';
 import { PhoneSyncIcon, SyncSymbol } from '@/components/shell/sync-symbol';
 import { PressableSurface } from '@/components/ui/pressable-surface';
 import type { IoniconName } from '@/components/ui/primitives';
@@ -37,12 +37,12 @@ import { countPipelineQueue } from '@/db/queries';
 import { TRANSCRIPTION_QUEUE_KEY } from '@/hooks/use-capture';
 import { useSyncStatus } from '@/hooks/use-sync-status';
 import { useTokens } from '@/hooks/use-tokens';
+import { withAlpha } from '@/lib/color';
 import { loadPairing } from '@/lib/pairing-store';
 import { useProfile } from '@/lib/profile';
 import { setProfileMenuOpen } from '@/lib/profile-menu';
 import { syncLine, syncNotice } from '@/lib/sync-state';
 
-const EDGE = 16;
 const GAP = 8;
 const ROW_H = 58;
 
@@ -89,7 +89,7 @@ function Row({ icon, label, value, bad = false, line, disabled = false, link = t
   const tokens = useTokens();
   return (
     <>
-      {line ? <View className="bg-hairline-bottom" style={{ height: StyleSheet.hairlineWidth }} /> : null}
+      {line ? <View style={{ height: 1, backgroundColor: withAlpha(tokens['accent-border'], 0.28) }} /> : null}
       <PressableSurface
         onPress={onPress}
         disabled={disabled}
@@ -140,8 +140,8 @@ export function ProfileMenu() {
   const notice = syncNotice(health, last.status, waiting);
 
   const top = insets.top + BAR_TOP;
-  const width = window.width - 2 * EDGE;
-  const room = window.height - (top + BAR_H + GAP) - insets.bottom - EDGE;
+  const width = window.width - 2 * BAR_EDGE;
+  const room = window.height - (top + BAR_H + GAP) - insets.bottom - BAR_EDGE;
   const [content, setContent] = useState(0);
   const height = Math.min(content, room);
 
@@ -263,7 +263,7 @@ export function ProfileMenu() {
 
       <Animated.View
         className="absolute overflow-hidden bg-surface-floating"
-        style={[{ top: top + BAR_H + GAP, right: EDGE, width, borderRadius: 26 }, panelStyle]}
+        style={[{ top: top + BAR_H + GAP, right: BAR_EDGE, width, borderRadius: 26 }, panelStyle]}
       >
         <View style={{ height: height || room }}>
           <ScrollView
@@ -296,7 +296,7 @@ export function ProfileMenu() {
         </View>
       </Animated.View>
 
-      <Animated.View className="absolute" style={[{ top, right: EDGE, height: BAR_H }, barStyle]}>
+      <Animated.View className="absolute" style={[{ top, right: BAR_EDGE, height: BAR_H }, barStyle]}>
         <PressableSurface
           onPress={close}
           scaleTo={0.99}
