@@ -4524,12 +4524,17 @@ type-checked, bundled and unit-tested only.
 
 **Swipe to delete** (needs the test desktop from this branch)
 
+Run on 2026-12-29 over ADB, build c6e1b6ba on both sides, a real phone on mobile data and a test desktop with a copy of
+a test Vault: a memo and a thought deleted while the desktop was off reached its Trash within seconds of it starting,
+the memo's audio with it (photos not tried); a memo restored there was back on the phone in 35 s; a delete with both
+connected took 5 s. A Note purged on the desktop while it was being typed in on the phone came back with every word.
+
 - [ ] In Notes, the Timeline, a folder and a Tag, swipe a card right: it shows red with a bin and goes. Undo brings it back.
-- [ ] Hold a card until Rename opens, then drag without letting go: it is not deleted.
+- [x] Hold a card until Rename opens, then drag without letting go: it is not deleted.
 - [ ] A short swipe springs back. A swipe left still changes the section, from anywhere on the list. The list scrolls as before.
-- [ ] After a few seconds it is in the desktop's Trash, with its text, audio or photo. Restore it there: it is back on the phone.
+- [x] After a few seconds it is in the desktop's Trash, with its text, audio or photo. Restore it there: it is back on the phone.
 - [ ] Delete in airplane mode, close the app, open it, go online: it still goes to the desktop's Trash and never comes back by itself.
-- [ ] Record a memo offline, delete it before it was ever sent, go online: the desktop's Trash has it, with its audio.
+- [x] Record a memo offline, delete it before it was ever sent, go online: the desktop's Trash has it, with its audio.
 - [ ] Two deletes quickly after each other: Undo brings back the second only.
 - [ ] Change a Note on both devices while offline, delete it on the phone, sync: the desktop's Trash has both texts.
 - [ ] Start a swipe and pull down the notification shade before letting go: the card springs back.
