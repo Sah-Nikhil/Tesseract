@@ -60,6 +60,12 @@ describe('v0_46 a new phone starts with the first run', () => {
     expect(pairingRedirect(neverPaired, '/pairing', true)).toBeNull();
   });
 
+  it('v0_46 it goes nowhere until it is known, or the scanner would be reached first', () => {
+    expect(pairingRedirect(neverPaired, '/', null)).toBeNull();
+    // A revoked phone has nothing to wait for.
+    expect(pairingRedirect(revoked, '/', null)).toBe('/pairing?reason=revoked');
+  });
+
   it('v0_46 a phone that once held a Vault goes straight to the scanner', () => {
     expect(pairingRedirect(neverPaired, '/', false)).toBe('/pairing');
     expect(pairingRedirect(neverPaired, '/welcome', false)).toBe('/pairing');

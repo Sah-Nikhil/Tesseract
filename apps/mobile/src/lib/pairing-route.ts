@@ -63,7 +63,7 @@ export function nextPairingSnapshot(
  * and redirecting on a guess is the bug this module exists to remove. The target is a
  * string so it can sit in an effect's dependency list and compare by value.
  */
-export function pairingRedirect(snapshot: PairingSnapshot, pathname: string, newPhone = false): string | null {
+export function pairingRedirect(snapshot: PairingSnapshot, pathname: string, newPhone: boolean | null = false): string | null {
   if (snapshot.paired !== false) return null;
   if (pathname === '/pairing') return null;
   if (snapshot.reason) return `/pairing?reason=${snapshot.reason}`;
@@ -71,6 +71,9 @@ export function pairingRedirect(snapshot: PairingSnapshot, pathname: string, new
   // screen itself. The pairing alone can't say which phone that is: Disconnect and a revoke forget it,
   // and a phone someone reconnects must not be welcomed again. The Vault its notes came from stays
   // recorded (ADR-0051), so the gate asks for that. Un-paired in the middle of it, the reason above wins.
+  // Not known yet: nowhere, or the scanner is reached first and then left alone when the answer comes. The
+  // navigator counts as ready before it is on screen, so this really happens (seen on a phone, 2026-12-29).
+  if (newPhone === null) return null;
   if (!newPhone) return '/pairing';
   return pathname === '/welcome' ? null : '/welcome';
 }

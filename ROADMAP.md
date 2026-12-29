@@ -6944,4 +6944,4 @@ three-section layout (v0.45.1), which its tour shows.
 - [x] Joined with the new layout (v0.45.1, `t3/mobile-three-section-navigation` at `c6e1b6ba`). The user would like both in one PR.
 - [ ] `mobile_test.md` § v0.46: seen in a browser only, never on a phone.
 
-**Suite (2026-12-29, with v0.45.1):** bun 1534, jest 1477; the desktop's onboarding specs 25. cargo not run (no Rust change).
+**Suite (2026-12-29, with v0.45.1):** bun 1534, jest 1478; the desktop's onboarding specs 25. cargo not run (no Rust change).

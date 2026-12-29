@@ -6,6 +6,7 @@ import { ActivityIndicator } from 'react-native';
 // components wrapped in react-native-css's `useCssElement` (see `src/tw`).
 import { View } from '@/tw';
 
+import { syncTrace } from '@/api/sync-trace';
 import { getDataVaultId } from '@/db/vault-switch';
 import { withDeadline } from '@/lib/deadline';
 import { gateKnows, pairingRedirect } from '@/lib/pairing-route';
@@ -16,7 +17,12 @@ import {
   subscribePairing,
 } from '@/lib/pairing-store';
 
-const NEW_PHONE_WAIT_MS = 3000;
+/**
+ * How long the first screen may wait for the database. Long on purpose: the very first launch builds it, and
+ * giving up early gains nothing, because the scanner asks the same database before it reads a code. The limit
+ * is only there so that a database that never answers ends on a screen and not on a spinner.
+ */
+const NEW_PHONE_WAIT_MS = 20_000;
 
 /**
  * Gate on device pairing instead of auth (v0.11 has no accounts — CONTEXT.md:
@@ -57,7 +63,7 @@ export function PairingGate({ children }: { children: React.ReactNode }) {
   const navigatorReady = Boolean(useRootNavigationState()?.key);
   const snapshot = useSyncExternalStore(subscribePairing, getPairingSnapshot, getPairingSnapshot);
   const [newPhone, setNewPhone] = useState<boolean | null>(null);
-  const target = pairingRedirect(snapshot, pathname, newPhone === true);
+  const target = pairingRedirect(snapshot, pathname, newPhone);
   const askIfNew = snapshot.paired === false && !snapshot.wasPaired && newPhone === null;
 
   // The first read of the session. Every later change is published by the store itself.
@@ -75,11 +81,14 @@ export function PairingGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!askIfNew) return;
     let live = true;
+    const asked = Date.now();
     void withDeadline(getDataVaultId(), NEW_PHONE_WAIT_MS)
       .then((r) => r.done && r.value === null)
       .catch(() => false)
       .then((answer) => {
         if (live) setNewPhone(answer);
+        // In logcat, because which screen a phone starts on can't be told afterwards.
+        syncTrace(`gate: ${answer ? 'new phone' : 'not a new phone'}, known after ${Date.now() - asked} ms`);
       });
     return () => {
       live = false;

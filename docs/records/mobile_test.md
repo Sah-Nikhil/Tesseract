@@ -4549,6 +4549,8 @@ run in a desktop browser, with the camera, database and pairing replaced by stan
 
 **A new phone**
 
+- [ ] A first launch opens on Welcome. (2026-12-29, first build: failed, the bare scanner came up. The gate sent the phone there
+      before it knew whether the phone was new. The browser runs had skipped the gate; they go through it now.)
 - [ ] First launch: the splash's logo doesn't jump. It folds into the small cube, rises, builds itself, and the name appears.
 - [ ] Continue works before the animation ends.
 - [ ] "Save from any app" plays once. Tapping Share, Tesseract or Save takes it over; "Play again" (top right) restarts it.

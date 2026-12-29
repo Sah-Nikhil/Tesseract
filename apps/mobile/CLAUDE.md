@@ -80,7 +80,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 
 - **`PairingGate` picks the first screen from the database, once, before the navigator mounts**: no Vault ever recorded
   (`getDataVaultId`) means `/welcome`, anything else `/pairing`. The pairing can't say it, because Disconnect and a revoke
-  forget it. A database that fails or doesn't answer in 3 s counts as not new. `gateKnows` must stay true once true.
+  forget it. A database that fails, or doesn't answer in 20 s, counts as not new. **Until the answer
+  is known the gate sends the phone nowhere**: the navigator reports ready before it is on screen, and the first build put
+  every new phone on the scanner (2026-12-29). Logcat says which it was (`gate:`). `gateKnows` must stay true once true.
 - **`/welcome` is one route for all five steps**; the step lives in `lib/onboarding-store.ts` because `/pairing` moves it too.
   A successful pairing sets the next step *before* it shows "Connected", so Back can never land on Connect again. Which step
   follows which is the pure `lib/onboarding.ts`.
