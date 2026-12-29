@@ -3,6 +3,7 @@
 // pushed screen, or the pairing screen taking over when the desktop revokes this phone.
 
 import { usePathname } from 'expo-router';
+import { StyleSheet } from 'react-native';
 import { createContext, use, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { View } from '@/tw';
@@ -41,8 +42,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         >
           {children}
         </View>
-        <CaptureHost visible={section?.capture ?? false} pairing={path === '/pairing'} onLockChange={setLocked} />
-        {locked ? null : <UndoBar />}
+        <View
+          collapsable={false}
+          pointerEvents="box-none"
+          style={StyleSheet.absoluteFill}
+          importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}
+          accessibilityElementsHidden={menu}
+        >
+          <CaptureHost visible={section?.capture ?? false} pairing={path === '/pairing'} onLockChange={setLocked} />
+          {locked ? null : <UndoBar />}
+        </View>
         {menu ? <ProfileMenu /> : null}
       </View>
     </CaptureLock>

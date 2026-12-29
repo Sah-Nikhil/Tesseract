@@ -6,6 +6,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Directory, File, Paths } from 'expo-file-system';
 import { useSyncExternalStore } from 'react';
 
+import { uuidv7 } from './uuid';
+
 const KEY = 'tesseract.profile';
 const DIR = new Directory(Paths.document, 'profile');
 
@@ -16,41 +18,50 @@ export interface Profile {
 }
 
 let profile: Profile = { name: '', picture: null };
-let loading: Promise<void> | null = null;
-/** Set once something was changed here: a slow first read must not undo it. */
-let changed = false;
+let known = false;
 const listeners = new Set<() => void>();
+
+/** One thing at a time and in order: a picture still being copied must not land over a newer choice. */
+let queue: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const run = queue.then(work, work);
+  queue = run.catch(() => undefined);
+  return run;
+}
 
 function publish(next: Profile): void {
   profile = next;
   listeners.forEach((listener) => listener());
 }
 
-function load(): Promise<void> {
-  loading ??= AsyncStorage.getItem(KEY)
-    .then((raw) => {
-      if (!raw || changed) return;
-      const stored = JSON.parse(raw) as Partial<Profile>;
-      publish({
-        name: typeof stored.name === 'string' ? stored.name : '',
-        picture: typeof stored.picture === 'string' ? stored.picture : null,
-      });
-    })
-    // Unreadable is the same as not filled in.
-    .catch(() => {});
-  return loading;
+/** Throws when the store can't be read. That is not "nothing filled in", and is tried again the next time. */
+async function read(): Promise<void> {
+  if (known) return;
+  const raw = await AsyncStorage.getItem(KEY);
+  let stored: Partial<Profile> = {};
+  try {
+    stored = raw ? (JSON.parse(raw) as Partial<Profile>) : {};
+  } catch {
+    // Damaged: there is nothing left in it to keep.
+  }
+  known = true;
+  publish({
+    name: typeof stored.name === 'string' ? stored.name : '',
+    picture: typeof stored.picture === 'string' ? stored.picture : null,
+  });
 }
 
-async function change(part: Partial<Profile>): Promise<void> {
-  // The other half is only known once the stored one has been read.
-  await load();
-  changed = true;
-  publish({ ...profile, ...part });
-  await AsyncStorage.setItem(KEY, JSON.stringify(profile));
+/** Stored first and shown after, so what is on screen is what the next launch has. */
+async function write(part: Partial<Profile>): Promise<void> {
+  // The other half has to be known, or this would write over it.
+  await read();
+  const next = { ...profile, ...part };
+  await AsyncStorage.setItem(KEY, JSON.stringify(next));
+  publish(next);
 }
 
 export function setProfileName(name: string): Promise<void> {
-  return change({ name: name.trim() });
+  return inTurn(() => write({ name: name.trim() }));
 }
 
 function removePicture(name: string | null): void {
@@ -64,33 +75,44 @@ function removePicture(name: string | null): void {
 }
 
 /** Copies the picked picture in, then lets the old one go. Null removes it. */
-export async function setProfilePicture(uri: string | null): Promise<void> {
-  await load();
-  const before = profile.picture;
-  let picture: string | null = null;
-  if (uri) {
-    DIR.create({ idempotent: true, intermediates: true });
-    // A new name each time, or the image cache would go on showing the old one.
-    picture = `${Date.now()}.jpg`;
-    await new File(uri).copy(new File(DIR, picture));
-  }
-  await change({ picture });
-  removePicture(before);
+export function setProfilePicture(uri: string | null): Promise<void> {
+  return inTurn(async () => {
+    await read();
+    const before = profile.picture;
+    let picture: string | null = null;
+    if (uri) {
+      DIR.create({ idempotent: true, intermediates: true });
+      // A new name each time, or the image cache would go on showing the old one.
+      picture = `${uuidv7()}.jpg`;
+      await new File(uri).copy(new File(DIR, picture));
+    }
+    try {
+      await write({ picture });
+    } catch (e) {
+      removePicture(picture);
+      throw e;
+    }
+    removePicture(before);
+  });
 }
 
 export function profilePictureUri({ picture }: Profile): string | null {
   return picture ? new File(DIR, picture).uri : null;
 }
 
-/** The first letter, whole: a name can start with an emoji or a combined Devanagari letter. */
+/** What a reader calls the first letter: with the signs and joined letters of an Indian script ("श्रे"), or all
+ *  the parts of an emoji. By hand, because the phone's engine has no `Intl.Segmenter`. */
+const FIRST =
+  /^(?:[\u{1f1e6}-\u{1f1ff}]{2}|.(?:\p{M}|[\u{1f3fb}-\u{1f3ff}]|\u200d.|(?<=[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0c4d\u0ccd\u0d4d])\p{L})*)/su;
+
 export function initialOf(name: string): string | null {
-  const first = [...name.trim()][0];
+  const first = FIRST.exec(name.trim())?.[0];
   return first ? first.toLocaleUpperCase() : null;
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  void load();
+  void inTurn(read).catch(() => {});
   return () => {
     listeners.delete(listener);
   };

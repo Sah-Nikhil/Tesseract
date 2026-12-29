@@ -99,10 +99,13 @@ function Row({ icon, label, value, bad = false, line, disabled = false, link = t
         style={{ minHeight: ROW_H }}
       >
         <View className="items-center justify-center" style={{ width: 22, opacity: disabled ? 0.45 : 1 }}>{icon}</View>
-        <Text variant="body" className="flex-1 font-medium" numberOfLines={1} style={{ opacity: disabled ? 0.45 : 1 }}>
-          {label}
-        </Text>
-        {value ? <Text variant="detail" className={bad ? 'text-danger-text' : undefined}>{value}</Text> : null}
+        {/* Side by side while both fit; with large text the value goes under the label. */}
+        <View className="flex-1 flex-row flex-wrap items-center justify-between gap-x-3" style={{ opacity: disabled ? 0.45 : 1 }}>
+          <Text variant="body" className="font-medium" numberOfLines={2}>
+            {label}
+          </Text>
+          {value ? <Text variant="detail" className={bad ? 'text-danger-text' : undefined}>{value}</Text> : null}
+        </View>
         {link ? <Ionicons name="chevron-forward" size={16} color={tokens['muted-foreground']} /> : null}
       </PressableSurface>
     </>

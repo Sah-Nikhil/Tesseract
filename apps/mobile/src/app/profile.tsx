@@ -106,7 +106,7 @@ export default function ProfileScreen() {
         <View className="flex-row gap-[9px]" style={{ opacity: counts ? 1 : 0 }}>
           <Count n={of('note')} label="Notes" />
           <Count n={of('voice_memo')} label="Voice memos" />
-          <Count n={of('bookmark', 'image')} label="Links, photos" />
+          <Count n={of('bookmark', 'website', 'image')} label="Links, photos" />
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

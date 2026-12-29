@@ -15,9 +15,10 @@ import { isSyncPausedStatus, SYNC_PAUSED_PREFIX } from '@tesseract/shared';
  */
 export type SyncHealth = 'syncing' | 'failed' | 'away' | 'paused' | 'pending' | 'ok' | 'never';
 
-/** The status of a run that found no desktop (`DesktopUnreachableError`), or lost it before its first
- *  answer. With anything else that went wrong in the run, the text goes on and it is a failure. */
-const AWAY = /^(Error: )?desktop unreachable \([^)]*\)$|^(TypeError: )?Network request failed$/;
+/** The status of a run that found no desktop (`DesktopUnreachableError`), or got no answer from it any more
+ *  (`api/client.ts`). With anything else that went wrong in the run, the text goes on and it is a failure. */
+const AWAY =
+  /^(Error: )?desktop unreachable \([^)]*\)$|^(TypeError: )?Network request failed$|^(Error: )?no answer from the desktop within \d+ s$/;
 
 export interface SyncHealthInput {
   syncing: boolean;

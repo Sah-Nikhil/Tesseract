@@ -1,11 +1,17 @@
 const mockFiles = new Map<string, string>();
 const mockStore = new Map<string, string>();
+const mockFails = { get: false, set: false };
+/** Resolves a copy by hand, by its source. */
+const mockHeld = new Map<string, () => void>();
+let mockIds = 0;
+
+jest.mock('./uuid', () => ({ uuidv7: () => `id${++mockIds}` }));
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
   default: {
-    getItem: (k: string) => Promise.resolve(mockStore.get(k) ?? null),
-    setItem: (k: string, v: string) => Promise.resolve(void mockStore.set(k, v)),
+    getItem: (k: string) => (mockFails.get ? Promise.reject(new Error('busy')) : Promise.resolve(mockStore.get(k) ?? null)),
+    setItem: (k: string, v: string) => (mockFails.set ? Promise.reject(new Error('full')) : Promise.resolve(void mockStore.set(k, v))),
   },
 }));
 jest.mock('expo-file-system', () => {
@@ -23,8 +29,9 @@ jest.mock('expo-file-system', () => {
     }
     copy(to: File): Promise<void> {
       if (!mockFiles.has(this.uri)) return Promise.reject(new Error("no such picture"));
-      mockFiles.set(to.uri, mockFiles.get(this.uri)!);
-      return Promise.resolve();
+      const put = () => void mockFiles.set(to.uri, mockFiles.get(this.uri)!);
+      if (!this.uri.includes('slow')) return Promise.resolve(put());
+      return new Promise((resolve) => mockHeld.set(this.uri, () => resolve(put())));
     }
   }
   class Directory {
@@ -51,6 +58,7 @@ const kept = () => JSON.parse(mockStore.get('tesseract.profile') ?? '{}') as { n
 beforeEach(() => {
   mockFiles.clear();
   mockStore.clear();
+  mockFails.get = mockFails.set = false;
 });
 
 describe('v0_45_1 the profile', () => {
@@ -73,10 +81,44 @@ describe('v0_45_1 the profile', () => {
     expect([...mockFiles.keys()]).toEqual(['cache/a']);
   });
 
+  test('v0_45_1 a picture chosen while the last one is still copied is the one that stays', async () => {
+    const p = fresh();
+    mockFiles.set('cache/slow-a', 'A').set('cache/b', 'B');
+    const a = p.setProfilePicture('cache/slow-a');
+    const b = p.setProfilePicture('cache/b');
+    for (let i = 0; i < 20 && !mockHeld.has('cache/slow-a'); i++) await Promise.resolve();
+    mockHeld.get('cache/slow-a')!();
+    await Promise.all([a, b]);
+    expect([...mockFiles.keys()].filter((f) => f.startsWith('file:')).map((f) => mockFiles.get(f))).toEqual(['B']);
+    expect(mockFiles.get(`file:///files/profile/${kept().picture!}`)).toBe('B');
+  });
+
+  test('v0_45_1 a store that could not be read is not an empty one', async () => {
+    mockStore.set('tesseract.profile', JSON.stringify({ name: 'Asha', picture: '1.jpg' }));
+    const p = fresh();
+    mockFails.get = true;
+    await expect(p.setProfileName('Meera')).rejects.toThrow('busy');
+    mockFails.get = false;
+    await p.setProfileName('Meera');
+    expect(kept()).toEqual({ name: 'Meera', picture: '1.jpg' });
+  });
+
+  test('v0_45_1 a removal that could not be stored keeps the picture and its file', async () => {
+    const p = fresh();
+    mockFiles.set('cache/a', 'A');
+    await p.setProfilePicture('cache/a');
+    mockFails.set = true;
+    await expect(p.setProfilePicture(null)).rejects.toThrow('full');
+    expect(mockFiles.has(`file:///files/profile/${kept().picture!}`)).toBe(true);
+  });
+
   test('v0_45_1 the first letter is a whole one', () => {
     const { initialOf } = fresh();
     expect(initialOf('  nikhil')).toBe('N');
     expect(initialOf('😀 me')).toBe('😀');
+    expect(initialOf('श्रेया')).toBe('श्रे');
+    expect(initialOf('👩🏽‍💻 Maya')).toBe('👩🏽‍💻');
+    expect(initialOf('🇮🇳 Asha')).toBe('🇮🇳');
     expect(initialOf('   ')).toBeNull();
   });
 });

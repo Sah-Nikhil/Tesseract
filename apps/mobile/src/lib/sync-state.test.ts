@@ -78,6 +78,7 @@ describe('v0_45_1 the profile menu says how the sync stands', () => {
   it('v0_45_1 a desktop that is off is away, not failed', () => {
     expect(health(String(new DesktopUnreachableError()))).toBe('away');
     expect(health('TypeError: Network request failed')).toBe('away');
+    expect(health('Error: no answer from the desktop within 10 s')).toBe('away');
     // The same run also had something go wrong: that is what to show.
     expect(health(`${String(new DesktopUnreachableError())} (also: attachment x: boom)`)).toBe('failed');
     expect(health('attachment 1: Error: 413')).toBe('failed');
