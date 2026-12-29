@@ -419,6 +419,8 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
         .route("/health", get(handlers::health))
         .route("/objects", get(handlers::list_objects).post(handlers::create_object))
         .route("/objects/:id", patch(handlers::patch_object))
+        // v0.45.1 (ADR-0066): the phone moves an Object to the Trash. Restoring stays here.
+        .route("/objects/:id/trash", post(handlers::trash_object))
         .route("/objects/:id/attachments", get(handlers::list_attachments))
         // v0.35 (ADR-0055): a Note's history, read-only. Inside `authenticated()` like
         // every route but `/pair`; a test checks they stay here.

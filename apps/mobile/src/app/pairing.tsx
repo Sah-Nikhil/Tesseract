@@ -33,6 +33,7 @@ import {
   vaultQuestion,
   type VaultChoice,
 } from '@/lib/vault-switch';
+import { finishWaitingRecordings } from '@/lib/waiting-recordings';
 import { localDataSummary } from '@/db/vault-switch';
 import { VaultContentsChangedError, type VaultPairingChoiceSnapshot } from '@/db/vaultSwitchSql';
 import { ApiError, pairWithDesktop, revokeUncommittedPairing } from '@/api/client';
@@ -190,7 +191,12 @@ export default function PairingScreen() {
       handledRef.current = true;
       // v0.31.15 (ADR-0051): a Vault the phone's notes didn't come from is asked about
       // before the code is claimed, so "Cancel" costs nothing. The QR names its Vault.
-      const local = await localDataSummary().catch(() => null);
+      let local = await localDataSummary().catch(() => null);
+      // v0.45.1: a recording that was cut off becomes a memo of the Vault it was made in, so the
+      // question below counts it. Only for another Vault: with the same one it can wait on its card.
+      if (local && local.choiceSnapshot.vaultId !== payload.vaultId && (await finishWaitingRecordings()) > 0) {
+        local = await localDataSummary().catch(() => null);
+      }
       if (!local) {
         setState({ kind: 'error', message: 'Couldn’t check the notes on this phone. Scan the code again to retry.' });
         handledRef.current = false;

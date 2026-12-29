@@ -306,6 +306,43 @@ mod tests {
     }
 
     #[test]
+    fn v0_45_1_the_phone_trashes_once_and_says_when_there_is_nothing_to_trash() {
+        let v = TestVault::new();
+        let db = shared_db(&v);
+        let rec = Recorder::new();
+        let id = make_note(&v.conn, "n", &doc("desk"));
+        let trash = |id: &str| {
+            write_announced_with(
+                &db,
+                |c| handlers::trash_ids(c, id),
+                |c| handlers::trash_object_write(c, id),
+                rec.emitter(&db),
+            )
+            .unwrap()
+            .trashed
+        };
+        let row = || {
+            let o = crate::commands::objects::fetch_one(&v.conn, &id).unwrap();
+            (o.deleted_at, o.modified_at)
+        };
+        let before = row().1;
+
+        assert!(trash(&id));
+        assert_eq!(rec.take(), one(&id));
+        let first = row();
+        // In the Trash, and with a newer `modified_at`, so the next pull tells the phone.
+        assert!(first.0.is_some() && first.1 >= before);
+
+        // The answer got lost and the phone sends it again: the 15 days don't start over.
+        assert!(trash(&id));
+        assert_eq!((rec.take(), row()), (vec![], first));
+
+        // Never pushed, or purged: nothing to do, and not an error.
+        assert!(!trash("no-such-object"));
+        assert_eq!(rec.take(), vec![]);
+    }
+
+    #[test]
     fn v0_36_adding_and_removing_a_tag_announce_and_re_adding_the_same_tag_does_not() {
         let v = TestVault::new();
         let db = shared_db(&v);

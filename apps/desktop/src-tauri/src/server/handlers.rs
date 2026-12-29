@@ -569,6 +569,50 @@ pub(crate) fn patch_object_write(conn: &Connection, id: &str, req: &PatchRequest
     Ok(Json(updated).into_response())
 }
 
+// --- POST /objects/:id/trash (v0.45.1, ADR-0066) ---
+
+/// `trashed: false` means there is no such Object here: purged already, or a capture whose
+/// push hasn't arrived. Not a 404, which is what a desktop without this route answers, and the
+/// phone has to tell the two apart (it keeps the delete and asks for an update only for that one).
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct TrashResponse {
+    pub(crate) trashed: bool,
+}
+
+pub(crate) async fn trash_object(
+    State(app): State<AppHandle>,
+    Path(id): Path<String>,
+) -> Result<Json<TrashResponse>, ApiError> {
+    let state = app.state::<AppState>();
+    let out = super::announce::write_announced_with(
+        &state.db,
+        |conn| trash_ids(conn, &id),
+        |conn| trash_object_write(conn, &id),
+        super::announce::to_app(&app),
+    )?;
+    Ok(Json(out))
+}
+
+/// A Custom Canvas takes everything on it along (`delete_object_core`), and each is announced.
+pub(crate) fn trash_ids(conn: &Connection, id: &str) -> Result<Vec<String>, String> {
+    let mut ids = vec![id.to_string()];
+    ids.extend(crate::commands::canvas::descendant_object_ids(conn, id)?);
+    Ok(ids)
+}
+
+/// The desktop's own "Move to Trash". Sent again (the phone resends until it hears back), it
+/// changes nothing: an Object already in the Trash keeps the day it went in.
+pub(crate) fn trash_object_write(conn: &Connection, id: &str) -> Result<TrashResponse, ApiError> {
+    let here: i64 = conn
+        .query_row("SELECT COUNT(*) FROM objects WHERE id = ?1", [id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if here == 0 {
+        return Ok(TrashResponse { trashed: false });
+    }
+    crate::db::in_savepoint(conn, || crate::commands::objects::delete_object_core(conn, id))?;
+    Ok(TrashResponse { trashed: true })
+}
+
 // --- GET /objects/:id/versions, GET /objects/:id/versions/:versionId (v0.35, ADR-0055) ---
 
 /// ADR-0055 amendment: every history route answers 403 `lan-fallback-is-cleartext` while

@@ -51,6 +51,7 @@ import {
 import { DELETED_OBJECT_FILES_SQL, releaseWavUnlessAudio } from './wavRelease';
 import { speechQueueLock } from './speechQueueLock';
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
+import { DUE_TRASH_SQL, FORGET_TRASH_SQL, HIDE_OBJECT_SQL, PROMISE_TRASH_SQL, PULLED_DELETED_AT, SHOW_OBJECT_SQL } from './trashSql';
 import { CLEAR_COMMENT_SQL, COMMENT_CLEARED_COL, DROP_SENT_CLEAR_SQL, SET_COMMENT_SQL } from './bookmarkCommentSql';
 import { CLEAR_ATTACHMENT_PUSH_SQL, acknowledgeObjectPush } from './pushSql';
 import {
@@ -518,6 +519,40 @@ async function setBookmarkCommentNow(db: DB, id: string, comment: string | null)
   });
 }
 
+/** v0.45.1 (ADR-0066): hides the Object and promises to tell the desktop after `sendAfter`. False when it
+ *  is already in the Trash or gone. */
+export async function trashObjectHere(db: DB, id: string, now: number, sendAfter: number): Promise<boolean> {
+  let hidden = false;
+  await noteWriteGate.localWrite(id, () =>
+    db.transaction(async (tx) => {
+      hidden = ((await tx.execute(HIDE_OBJECT_SQL, [now, id])).rowsAffected ?? 0) > 0;
+      if (hidden) await tx.execute(PROMISE_TRASH_SQL, [id, sendAfter]);
+    }),
+  );
+  return hidden;
+}
+
+/** Undo. False once the desktop has been told: it is in the Trash there, and only restored there. */
+export async function untrashObjectHere(db: DB, id: string): Promise<boolean> {
+  let back = false;
+  await noteWriteGate.localWrite(id, () =>
+    db.transaction(async (tx) => {
+      back = ((await tx.execute(FORGET_TRASH_SQL, [id])).rowsAffected ?? 0) > 0;
+      if (back) await tx.execute(SHOW_OBJECT_SQL, [id]);
+    }),
+  );
+  return back;
+}
+
+export async function listDueTrash(db: DB, now: number): Promise<{ id: string; unsent: boolean }[]> {
+  const r = await db.execute(DUE_TRASH_SQL, [now]);
+  return r.rows.map((row) => ({ id: row.id as string, unsent: row.unsent === 1 }));
+}
+
+export async function forgetTrash(db: DB, id: string): Promise<void> {
+  await db.execute(FORGET_TRASH_SQL, [id]);
+}
+
 /** D11: title/content edits from the Notes tab. Always sets `needs_push=1`. */
 export async function patchLocalObject(
   db: DB,
@@ -947,7 +982,9 @@ async function upsertFromServerInTx(
       'content=excluded.content, source=excluded.source, created_at=excluded.created_at, ' +
       'modified_at=excluded.modified_at, primary_collection_id=excluded.primary_collection_id, ' +
       'pinned=excluded.pinned, list_pinned=excluded.list_pinned, canvas_id=excluded.canvas_id, ' +
-      'canvas_x=excluded.canvas_x, canvas_y=excluded.canvas_y, deleted_at=excluded.deleted_at, ' +
+      'canvas_x=excluded.canvas_x, canvas_y=excluded.canvas_y, ' +
+      // v0.45.1 (ADR-0066): a delete made here that the desktop doesn't know of yet stands.
+      `deleted_at=${PULLED_DELETED_AT}, ` +
       'ai_enriched_by=excluded.ai_enriched_by, needs_push=0, content_text=excluded.content_text, ' +
       // COALESCE, not a plain overwrite: a pull that predates the desktop having
       // `duration_ms` (or any row the desktop hasn't been told about) must not blank

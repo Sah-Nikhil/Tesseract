@@ -1,0 +1,42 @@
+// v0.45.1: what the Undo bar shows. One at a time: deleting another item starts the bar again for that
+// one, and the earlier delete stands.
+
+export interface Undoable {
+  id: string;
+  title: string;
+}
+
+/** How long Undo stays, and when a sync may tell the desktop: a little later, so the two never meet. */
+export const UNDO_MS = 5_000;
+export const SEND_AFTER_MS = UNDO_MS + 1_500;
+
+let shown: Undoable | null = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
+const listeners = new Set<() => void>();
+
+function set(next: Undoable | null): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  shown = next;
+  listeners.forEach((listener) => listener());
+}
+
+export function undoable(): Undoable | null {
+  return shown;
+}
+
+export function offerUndo(item: Undoable): void {
+  set(item);
+  timer = setTimeout(() => set(null), UNDO_MS);
+}
+
+export function closeUndo(): void {
+  if (shown) set(null);
+}
+
+export function subscribeUndo(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}

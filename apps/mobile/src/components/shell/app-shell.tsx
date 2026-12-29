@@ -7,6 +7,7 @@ import { createContext, use, useState, type ReactNode } from 'react';
 
 import { View } from '@/tw';
 import { CaptureHost } from '@/components/capture/capture-host';
+import { UndoBar } from '@/components/shell/undo-bar';
 import { sectionForPath } from '@/lib/sections';
 
 /** What is behind a recording. A dimming view covers it too; where the system can't blur (Android
@@ -35,6 +36,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           accessibilityElementsHidden={locked}
         >
           {children}
+          <UndoBar />
         </View>
         <CaptureHost visible={capture} onLockChange={setLocked} />
       </View>

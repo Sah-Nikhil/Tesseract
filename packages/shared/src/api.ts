@@ -296,6 +296,11 @@ export interface PairResponse {
 // building the mobile client once it became clear the object detail sheet needs
 // tag read+write and read-only backlinks. See docs/records/KNOWN_ISSUES.md §v0.10/§v0.11.) ---
 
+/** v0.45.1 (ADR-0066): the answer to `POST /objects/:id/trash`. False: the desktop has no such Object. */
+export interface TrashObjectResponse {
+  trashed: boolean;
+}
+
 export interface AddTagRequest {
   name: string;
 }
@@ -327,6 +332,7 @@ export interface AddTagRequest {
 //   GET  /search?q=&limit=                 -> RemoteSearchResponse { ids, mode }      (v0.25)
 //                                             403 while the cleartext LAN fallback is on (D6)
 //   GET  /tags                             -> Tag[]                          (v0.11)
+//   POST /objects/:id/trash                                    -> TrashObjectResponse (v0.45.1, ADR-0066)
 //   POST /objects/:id/tags                 <- AddTagRequest    -> Tag         (v0.11, pins the object — ADR-0002)
 //   DELETE /objects/:id/tags/:tagId        -> 200                             (v0.11, pins the object — ADR-0002)
 //   GET  /objects/:id/relationships        -> RelationshipList (read-only)    (v0.11)

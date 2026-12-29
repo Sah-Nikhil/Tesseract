@@ -8,11 +8,15 @@ import {
   checkCachedRoute,
   ConflictError,
   desktopTakesPartialMarkNow,
+  isMissingRoute,
   partialMarkKnownNow,
   syncCompatibilityNow,
 } from './client';
+import { sendTrash } from '../lib/trash-send';
 import { getDb } from '../db';
 import {
+  forgetTrash,
+  listDueTrash,
   clearAttachmentNeedsPush,
   clearNeedsPush,
   applyTombstone,
@@ -406,7 +410,7 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
  *  1. Push every `needs_push=1` row (POST if never seen server-side is indistinguishable
  *     from PATCH at this layer — mobile always POSTs; the server's upsert-by-id makes a
  *     repeat POST of an already-existing row a safe no-op-if-identical / update otherwise).
- *  2. Push pending attachments.
+ *  2. Push pending attachments, then (2b, v0.45.1) the deletes made here.
  *  3. Pull + replace tag vocabulary, then Collections (`/tags`, `/collections` —
  *     small tables, wholesale upsert). **Must run before step 4** — an object
  *     pulled in step 4 can reference a Collection/tag id that doesn't exist locally
@@ -601,6 +605,19 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
       errors.push(`attachment ${att.id}: ${String(e)}`);
     }
   }
+
+  // 2b. v0.45.1 (ADR-0066): the deletes made here. Before the pull, so the rows it brings already say so.
+  mark(gen, 'trash');
+  const trashStep = await sendTrash(await listDueTrash(db, Date.now()), {
+    send: async (id) => {
+      if (!isCurrentRun(gen)) throw new SyncRunSupersededError();
+      return (await api.trashObject(id)).trashed;
+    },
+    forget: (id) => forgetTrash(db, id),
+    isTooOld: isMissingRoute,
+    endsRun,
+  });
+  errors.push(...trashStep.errors);
 
   // 3. Tag vocabulary + Collections — MUST run before step 4's object pull (see
   // the doc comment above; this ordering is the FK-crash fix, docs/records/KNOWN_ISSUES.md §v0.15).

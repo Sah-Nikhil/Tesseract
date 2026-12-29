@@ -145,7 +145,8 @@ proposed. Approving files the Notes; it doesn't pin them.
 
 **Trash**:
 Where a deleted Object waits for 15 days, keeping everything, hidden from normal views.
-Restoring puts it back exactly as it was. Only Objects go to Trash.
+Restoring puts it back exactly as it was. Only Objects go to Trash. The phone can put them
+there too (ADR-0066); only the desktop shows the Trash and restores.
 _Avoid_: Archive, recycle bin, soft delete
 
 **Purge**:
@@ -252,7 +253,7 @@ request. A Device that has never reported is *unknown*, not *failing*.
 - A trashed Object keeps its Collection, Tags and Relationships; Sync and Insights skip it.
   Purge ends it and leaves a Tombstone.
 - A Deletion Marker appears only in the Capture Stream; other phone screens simply omit deleted
-  Objects. Deleting and restoring happen on the desktop.
+  Objects. Both devices can delete; restoring happens on the desktop.
 
 ## Example dialogue
 

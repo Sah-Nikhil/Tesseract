@@ -4499,6 +4499,8 @@ type-checked, bundled and unit-tested only.
       recording is still running. Stop it: one memo of the full length. The same while it is paused.
 - [ ] Record, then revoke this phone on the test desktop: the pairing screen comes up with the recording's controls still
       over it, and no code is read. Stop: the memo is in the Vault after pairing again.
+- [ ] Force-stop the app while recording, open it, leave the card, then scan the code of another Vault: the question counts one
+      more item, and the memo is there with the notes you keep.
 - [ ] Settings → Disconnect, pair again, press Back from Home: the app closes. No old screen comes back.
 - [ ] Open the Views menu, tap Home, press Back once: the app closes. Back in the Vault the menu is shut.
 - [ ] Search with a long list of results and the keyboard closed: the last one is clear of Android's own bar.
@@ -4517,6 +4519,17 @@ type-checked, bundled and unit-tested only.
 - [ ] Every card opens the right thing. Holding one renames it.
 - [ ] Folders, Tags, Notes and the Timeline scroll smoothly away under the bar, with a full Vault.
 - [ ] Large text: folder names, dates and cards are not cut off.
+
+**Swipe to delete** (needs the test desktop from this branch)
+
+- [ ] In Notes, the Timeline, a folder and a Tag, swipe a card right: it shows red with a bin and goes. Undo brings it back.
+- [ ] A short swipe springs back. A swipe left still changes the section, from anywhere on the list. The list scrolls as before.
+- [ ] After a few seconds it is in the desktop's Trash, with its text, audio or photo. Restore it there: it is back on the phone.
+- [ ] Delete in airplane mode, close the app, open it, go online: it still goes to the desktop's Trash and never comes back by itself.
+- [ ] Record a memo offline, delete it before it was ever sent, go online: the desktop's Trash has it, with its audio.
+- [ ] Two deletes quickly after each other: Undo brings back the second only.
+- [ ] A Canvas doesn't delete and says why.
+- [ ] With an older desktop: the item stays hidden and the sync status asks to update the desktop.
 
 **After a sync**
 

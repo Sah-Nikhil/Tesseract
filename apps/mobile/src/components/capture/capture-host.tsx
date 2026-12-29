@@ -14,7 +14,7 @@
 // still keeps recording.
 
 import * as ImagePicker from 'expo-image-picker';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Keyboard, KeyboardAvoidingView, StyleSheet } from 'react-native';
 import { FadeIn, FadeInDown, FadeOut, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -36,7 +36,9 @@ import { withAlpha } from '@/lib/color';
 import { draftAfterSend } from '@/lib/draft-after-send';
 import { askForNotificationsIfNeeded } from '@/lib/notifications';
 import { blocksNewRecording, INTERRUPTED_BUSY_TOAST, INTERRUPTED_FIRST_TOAST } from '@/lib/recording-interrupt';
+import { listInterrupted } from '@/lib/recorder-session';
 import { showToast } from '@/lib/toast';
+import { onFinishWaiting } from '@/lib/waiting-recordings';
 
 const EDGE = 16;
 const FAB_BOTTOM = 16;
@@ -90,6 +92,14 @@ export function CaptureHost({
         attachmentId: memo.attachmentId,
       }),
   });
+
+  const finishWaiting = useEffectEvent(async () => {
+    const waiting = listInterrupted().map((r) => r.id);
+    for (const id of waiting) await recorder.finishInterrupted(id);
+    const left = new Set(listInterrupted().map((r) => r.id));
+    return waiting.filter((id) => !left.has(id)).length;
+  });
+  useEffect(() => onFinishWaiting(() => finishWaiting()), []);
 
   // `isRecording` goes FALSE while paused (audio-studio's reducer sets
   // `{isPaused: true, isRecording: false}`) — so neither boolean alone answers "is

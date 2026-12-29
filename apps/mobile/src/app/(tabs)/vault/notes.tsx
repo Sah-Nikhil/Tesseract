@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { View } from '@/tw';
 import { EmptyState } from '@/components/ui/primitives';
 import { Button } from '@/components/ui/button';
-import { ObjectRow } from '@/components/ui/object-row';
+import { TrashRow } from '@/components/vault/trash-row';
 import { ListLabel } from '@/components/shell/list-label';
 import { useSectionTop } from '@/components/shell/section-bar';
 import { GUTTER, VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
@@ -62,7 +62,7 @@ export default function NotesScreen() {
             Notes
           </ListLabel>
         }
-        renderItem={({ item }) => <ObjectRow object={item} onPress={() => router.push(`/note/${item.id}`)} />}
+        renderItem={({ item }) => <TrashRow object={item} onPress={() => router.push(`/note/${item.id}`)} />}
         ListEmptyComponent={
           notes ? (
             <EmptyState

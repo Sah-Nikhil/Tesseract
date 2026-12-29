@@ -10,7 +10,7 @@ import type { TesseractObject } from '@tesseract/shared';
 import { View } from '@/tw';
 import { useSectionTop } from '@/components/shell/section-bar';
 import { GUTTER, VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
-import { ObjectRow } from '@/components/ui/object-row';
+import { TrashRow } from '@/components/vault/trash-row';
 import { EmptyState } from '@/components/ui/primitives';
 import { RenameTitleDialog, renameTargetFor, type RenameTarget } from '@/components/ui/rename-title-dialog';
 import { ScreenHeader } from '@/components/ui/screen-header';
@@ -58,7 +58,7 @@ export function OpenedGroup({
           <ScreenHeader top={top} title={title} titleEllipsize="middle" variant="hero" onBack={onBack} className="px-0 pb-4" />
         }
         renderItem={({ item }) => (
-          <ObjectRow
+          <TrashRow
             object={item}
             onPress={() => router.push(openRouteFor(item.type, item.id))}
             onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}

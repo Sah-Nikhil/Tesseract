@@ -39,18 +39,19 @@ function Highlighted({ text, query, variant }: { text: string; query: string; va
   );
 }
 
-export function ObjectRow({
-  object,
-  onPress,
-  onLongPress,
-  highlight,
-}: {
+export interface ObjectRowProps {
   object: TesseractObject;
   onPress: () => void;
   onLongPress?: () => void;
   /** A keyword search's words, marked in the title and preview to show why this matched. */
   highlight?: string;
-}) {
+  /** Offered to a screen reader as "Move to Trash". By touch it is a swipe (`vault/trash-row.tsx`). */
+  onDelete?: () => void;
+}
+
+const TRASH_ACTION = [{ name: 'trash', label: 'Move to Trash' }];
+
+export function ObjectRow({ object, onPress, onLongPress, highlight, onDelete }: ObjectRowProps) {
   const tokens = useTokens();
   const card = cardText(object);
   const titleVariant = card.plain ? 'body' : 'bodyStrong';
@@ -61,6 +62,8 @@ export function ObjectRow({
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={350}
+      accessibilityActions={onDelete ? TRASH_ACTION : undefined}
+      onAccessibilityAction={onDelete}
       accessibilityLabel={detail ? `${card.title}, ${detail}` : card.title}
       className="mb-[9px] flex-row items-start gap-[12px] bg-accent-subtle px-[15px] py-[13px]"
       style={{ borderRadius: RADIUS.card, borderCurve: 'continuous' }}

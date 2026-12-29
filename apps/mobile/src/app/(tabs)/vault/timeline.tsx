@@ -10,7 +10,7 @@ import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface'
 import { ListLabel } from '@/components/shell/list-label';
 import { useSectionTop } from '@/components/shell/section-bar';
 import { GUTTER, VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
-import { ObjectRow } from '@/components/ui/object-row';
+import { TrashRow } from '@/components/vault/trash-row';
 import { Text } from '@/components/ui/text';
 import {
   RenameTitleDialog,
@@ -141,7 +141,7 @@ export default function TimelineScreen() {
           );
         }}
         renderItem={({ item }) => (
-          <ObjectRow
+          <TrashRow
             object={item}
             onPress={() => router.push(openRouteFor(item.type, item.id))}
             onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}

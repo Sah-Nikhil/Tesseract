@@ -47,6 +47,16 @@ describe("v0_45_1 one recorder for the whole app", () => {
     expect(pairing).toContain("onBarcodeScanned={state.kind === 'scanning' && !recording ? onScanned : undefined}");
   });
 
+  test("v0_45_1 a cut-off recording becomes a memo before another Vault is asked about", () => {
+    const pairing = readFileSync(join(SRC, "app/pairing.tsx"), "utf8");
+    const at = (s: string) => {
+      expect(pairing).toContain(s);
+      return pairing.indexOf(s);
+    };
+    expect(at("await finishWaitingRecordings()")).toBeLessThan(at("vaultPairingFor(local.choiceSnapshot.vaultId"));
+    expect(readFileSync(join(SRC, HOST), "utf8")).toContain("onFinishWaiting(() => finishWaiting())");
+  });
+
   test("v0_45_1 a share goes back to the sections that are open, never over them", () => {
     const share = readFileSync(join(SRC, "app/share/[id].tsx"), "utf8");
     expect(share).toContain("router.dismissTo('/')");
