@@ -88,7 +88,10 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   layout, over the navigator, because the page it starts from is replaced underneath it.
 - **The logo's lines come from `LOGO_LINES`** (`packages/shared/src/logo-lines.ts`, the desktop's too) and are drawn as one path
   per layer (`lib/logo-path.ts`), rebuilt in a worklet. Don't animate the lines one by one.
-- The tour never touches the phone's Vault. A new demo joins `TOUR_PARTS` and `components/onboarding/tour.tsx`.
+- **The tour's demos run a small copy of the app** (`components/onboarding/mini-app.tsx`): the real + button, text box,
+  recording strip, section pill, day row, cards and folder tiles over an invented Vault (`lib/tour-sample.ts`). It never
+  touches the phone's Vault, the recorder or the navigator. Changing one of those parts changes the tour too: check both.
+  Where the script touches is `SPOTS`, measured from the same edges. A new demo joins `TOUR_PARTS` and `tour.tsx`.
 
 ## Pairing and sync
 

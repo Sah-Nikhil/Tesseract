@@ -4552,6 +4552,12 @@ run in a desktop browser, with the camera, database and pairing replaced by stan
 - [ ] First launch: the splash's logo doesn't jump. It folds into the small cube, rises, builds itself, and the name appears.
 - [ ] Continue works before the animation ends.
 - [ ] "Save from any app" plays once. Tapping Share, Tesseract or Save takes it over; "Play again" (top right) restarts it.
+- [ ] "Keep a thought", "Hold to talk" and "Find what you said" each play once, smoothly, and the ring lands on what it presses.
+- [ ] Tapping anywhere in a demo stops its script there. Then try it: type a thought (the field stays over the keyboard),
+      hold + to record, pause, stop, open the memo, swipe between the sections, search for "rice".
+- [ ] Holding + in the demo records nothing real: no microphone question and no memo in the app afterwards.
+- [ ] While the demo records, the small app behind is dimmed and blurred like the real one.
+- [ ] The app's own + button is not over any page of the first run or of the replayed tour.
 - [ ] Connect: the picture plays, and "Not on your computer yet?" opens a sheet whose "Send the link" opens Android's share sheet
       with the releases page. (The sheet could not be opened in the browser.)
 - [ ] "Scan the code" asks for the camera. Refuse once: the next page says why and asks again. Refuse twice: its button

@@ -15,12 +15,15 @@ export function ComposeBox({
   onChangeText,
   onSend,
   sending,
+  autoFocus = true,
 }: {
   text: string;
   onChangeText: (text: string) => void;
   onSend: () => void;
   /** The last one is still being stored. Typing goes on; Keep waits. */
   sending: boolean;
+  /** Off in the tour, whose script types by itself: no keyboard until someone touches the field. */
+  autoFocus?: boolean;
 }) {
   const tokens = useTokens();
   const selection = textSelectionColors(tokens.primary);
@@ -36,7 +39,7 @@ export function ComposeBox({
         <TextInput
           value={text}
           onChangeText={onChangeText}
-          autoFocus
+          autoFocus={autoFocus}
           multiline
           placeholder="A thought"
           accessibilityLabel="A thought"

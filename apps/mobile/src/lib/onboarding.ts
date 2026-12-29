@@ -6,10 +6,9 @@
 export type OnboardingStep = 'welcome' | 'tour' | 'connect' | 'talk' | 'set';
 export const ONBOARDING_STEPS: readonly OnboardingStep[] = ['welcome', 'tour', 'connect', 'talk', 'set'];
 
-/** The tour's demos, in order. The other three (a Thought, a voice memo, Search) show the
- *  three-section layout, so they join once that is in (`docs/plans/v0.46-mobile-onboarding.md`). */
-export type TourPart = 'share';
-export const TOUR_PARTS: readonly TourPart[] = ['share'];
+/** The tour's demos, in order. */
+export type TourPart = 'thought' | 'share' | 'voice' | 'find';
+export const TOUR_PARTS: readonly TourPart[] = ['thought', 'share', 'voice', 'find'];
 
 export interface OnboardingPlace {
   step: OnboardingStep;

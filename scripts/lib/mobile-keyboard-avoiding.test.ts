@@ -18,6 +18,7 @@ const EXPECTED = [
   "app/note/[id].tsx",
   "app/search.tsx",
   "components/capture/capture-host.tsx",
+  "components/onboarding/tour.tsx",
 ];
 
 function sourceFiles(dir: string): string[] {

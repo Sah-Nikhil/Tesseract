@@ -4,9 +4,6 @@ import {
   FadeOut,
   SlideInDown,
   SlideOutDown,
-  useAnimatedStyle,
-  useDerivedValue,
-  withTiming,
 } from 'react-native-reanimated';
 import { ActivityIndicator, StyleSheet } from 'react-native';
 
@@ -16,7 +13,7 @@ import { Image } from '@/tw/image';
 import type { IoniconName } from '@/components/ui/primitives';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
-import { withAlpha } from '@/lib/color';
+import { TouchRing } from './touch';
 import type { Demo } from './use-demo';
 
 /**
@@ -43,17 +40,11 @@ const PARAGRAPHS = [
   'Shoes matter more than you think. Two pairs, neither of them white.',
 ];
 
-/** Where the demo is touching: a ring that settles on the control it is about to press. */
+/** The ring, in the middle of what it is about to press. */
 function Touch({ on }: { on: boolean }) {
-  const tokens = useTokens();
-  const there = useDerivedValue(() => withTiming(on ? 1 : 0, { duration: 180 }), [on]);
-  const style = useAnimatedStyle(() => ({ opacity: there.value, transform: [{ scale: 1.5 - there.value * 0.5 }] }));
   return (
     <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
-      <Animated.View
-        className="h-[44px] w-[44px] rounded-full"
-        style={[{ backgroundColor: withAlpha(tokens.foreground, 0.22), borderWidth: 1.5, borderColor: withAlpha(tokens.foreground, 0.42) }, style]}
-      />
+      <TouchRing on={on} />
     </View>
   );
 }

@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import type { CanvasObject, ObjectType } from "@tesseract/shared";
+import { MEMO_AT, MEMO_CLEAN, MEMO_HEARD, MEMO_SUMMARY, MEMO_TITLE, NEW_NOTE } from "@tesseract/shared";
 import type GraphCanvas from "../../../graph/GraphCanvas";
 
 /**
@@ -33,11 +34,7 @@ export function sampleObject(id: string, type: ObjectType, title: string, extra:
   } as CanvasObject;
 }
 
-export const MEMO_TITLE = "Goa trip: night train and beach house";
-export const MEMO_SUMMARY = "Night train to Goa on Thursday. Check the beach house with Meera.";
-export const MEMO_CLEAN = "For the Goa trip we should take the night train on Thursday, and ask Meera about the beach house.";
-export { MEMO_AT, MEMO_HEARD } from "@tesseract/shared";
-export const NEW_NOTE = "Ask Meera for the beach house keys";
+export { MEMO_AT, MEMO_CLEAN, MEMO_HEARD, MEMO_SUMMARY, MEMO_TITLE, NEW_NOTE };
 export const SHELF = "Shelf for the hallway";
 
 export interface SampleCard {

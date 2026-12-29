@@ -56,7 +56,7 @@ export interface SectionBarProps {
   };
 }
 
-function Circle({ icon, label, onPress }: { icon: IoniconName; label: string; onPress: () => void }) {
+export function BarCircle({ icon, label, onPress }: { icon: IoniconName; label: string; onPress: () => void }) {
   const tokens = useTokens();
   return (
     <PressableSurface
@@ -72,16 +72,71 @@ function Circle({ icon, label, onPress }: { icon: IoniconName; label: string; on
   );
 }
 
-export function SectionBar({ state, navigation }: SectionBarProps) {
-  const insets = useSafeAreaInsets();
-  const router = useRouter();
+/** The pill alone: which section is open, and a way to each. The bar gives it the navigator's routes; the
+ *  tour (v0.46) gives it its own. */
+export function SectionPill({
+  routes,
+  index: current,
+  onPress,
+}: {
+  routes: readonly { key: string; name: string }[];
+  index: number;
+  onPress: (index: number) => void;
+}) {
   const tokens = useTokens();
   const reduceMotion = useReducedMotion();
 
   const knob = useAnimatedStyle(() => {
-    const x = state.index * SEGMENT_W;
+    const x = current * SEGMENT_W;
     return { transform: [{ translateX: reduceMotion ? withTiming(x, { duration: 0 }) : withSpring(x, SPRING) }] };
   });
+
+  return (
+    <View
+      accessibilityRole="tablist"
+      className="flex-row bg-surface-floating"
+      style={{ height: BAR_H, padding: PAD, borderRadius: BAR_H / 2, boxShadow: tokens['shadow-sm'] }}
+    >
+      <Animated.View
+        className="absolute bg-accent-soft"
+        style={[
+          { top: PAD, bottom: PAD, left: PAD, width: SEGMENT_W, borderRadius: BAR_H / 2 - PAD },
+          knob,
+        ]}
+      />
+      {routes.map((route, index) => {
+        const focused = current === index;
+        const label = SECTIONS.find((s) => s.route === route.name)?.label ?? route.name;
+        return (
+          <Pressable
+            key={route.key}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: focused }}
+            accessibilityLabel={label}
+            // The pill is 44dp; 2dp above and below make each segment a 48dp target.
+            hitSlop={{ top: 2 + PAD, bottom: 2 + PAD }}
+            android_ripple={null}
+            className="items-center justify-center"
+            style={{ width: SEGMENT_W }}
+            onPress={() => onPress(index)}
+          >
+            {route.name === 'index' ? (
+              <TesseractMark size={MARK_H} color={focused ? tokens['accent-text'] : tokens['muted-foreground']} />
+            ) : (
+              <Text variant="label" className={focused ? 'font-semibold text-accent-text' : 'font-semibold text-muted-foreground'}>
+                {label}
+              </Text>
+            )}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function SectionBar({ state, navigation }: SectionBarProps) {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
 
   return (
     <>
@@ -93,53 +148,21 @@ export function SectionBar({ state, navigation }: SectionBarProps) {
         className="absolute left-0 right-0 flex-row items-center justify-between px-4"
         style={{ top: insets.top + 8, height: BAR_H, zIndex: 2 }}
       >
-        <Circle icon="search" onPress={() => router.push('/search')} label="Search" />
+        <BarCircle icon="search" onPress={() => router.push('/search')} label="Search" />
 
         {/* It keeps its size while a list scrolls (user, 2026-12-29). */}
-        <View
-          accessibilityRole="tablist"
-          className="flex-row bg-surface-floating"
-          style={{ height: BAR_H, padding: PAD, borderRadius: BAR_H / 2, boxShadow: tokens['shadow-sm'] }}
-        >
-          <Animated.View
-            className="absolute bg-accent-soft"
-            style={[
-              { top: PAD, bottom: PAD, left: PAD, width: SEGMENT_W, borderRadius: BAR_H / 2 - PAD },
-              knob,
-            ]}
-          />
-          {state.routes.map((route, index) => {
-            const focused = state.index === index;
-            const label = SECTIONS.find((s) => s.route === route.name)?.label ?? route.name;
-            return (
-              <Pressable
-                key={route.key}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: focused }}
-                accessibilityLabel={label}
-                // The pill is 44dp; 2dp above and below make each segment a 48dp target.
-                hitSlop={{ top: 2 + PAD, bottom: 2 + PAD }}
-                android_ripple={null}
-                className="items-center justify-center"
-                style={{ width: SEGMENT_W }}
-                onPress={() => {
-                  const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-                  if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
-                }}
-              >
-                {route.name === 'index' ? (
-                  <TesseractMark size={MARK_H} color={focused ? tokens['accent-text'] : tokens['muted-foreground']} />
-                ) : (
-                  <Text variant="label" className={focused ? 'font-semibold text-accent-text' : 'font-semibold text-muted-foreground'}>
-                    {label}
-                  </Text>
-                )}
-              </Pressable>
-            );
-          })}
-        </View>
+        <SectionPill
+          routes={state.routes}
+          index={state.index}
+          onPress={(index) => {
+            const route = state.routes[index];
+            if (!route) return;
+            const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+            if (state.index !== index && !event.defaultPrevented) navigation.navigate(route.name);
+          }}
+        />
 
-        <Circle icon="person-outline" onPress={() => router.push('/settings')} label="Settings" />
+        <BarCircle icon="person-outline" onPress={() => router.push('/settings')} label="Settings" />
       </View>
     </>
   );
