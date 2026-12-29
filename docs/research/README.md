@@ -8,3 +8,4 @@ These notes are dated snapshots. They do not override the project's decisions or
 - [AI classifiers](ai-classifiers/JEV_VS_LAYA_TESSERACT.md): Jev and Laya research and comparisons for Tesseract.
 - [Connectivity](connectivity/EMBEDDED_CONNECTIVITY_RESEARCH.md): embedded connectivity and Tailscale research.
 - [Voice transcription](voice-transcription/WHISPER_WINDOW_RESEARCH.md): Whisper window measurements and phone transcription performance.
+- [Local models](local-models/LOCAL_TEXT_MODEL_TEST.md): smaller or better open models for each desktop AI job, December 2026, and a local test of three text models. The web research is in the same folder.

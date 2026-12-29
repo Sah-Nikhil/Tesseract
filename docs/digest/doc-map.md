@@ -55,7 +55,8 @@ root until 2026-09-26). `docs/research/connectivity/TAILSCALE_RESEARCH.md`
 short memo and the measurements behind v0.31.2's shorter window.
 `docs/research/voice-transcription/PHONE_LAB_2026_12.md` (2026-12-07) records the one-tap AI
 setup phone lab: about 65 speech models under whisper.rn and transcribe.cpp on one phone, in
-English, Hindi, Hinglish and silence. Dated snapshots; they settle
+English, Hindi, Hinglish and silence. `docs/research/local-models/` (2026-12-22) compares open models for each
+desktop AI job and records a local test of three text models. Dated snapshots; they settle
 nothing an ADR has not.
 
 ## Instructions to the agent (loaded automatically)
