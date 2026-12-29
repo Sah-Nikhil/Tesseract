@@ -4,7 +4,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { memo } from 'react';
-import { FlatList, useWindowDimensions } from 'react-native';
+import { FlatList, PixelRatio, useWindowDimensions } from 'react-native';
 import { dotStep } from '@tesseract/shared';
 
 import { Pressable, View } from '@/tw';
@@ -14,27 +14,25 @@ import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
 import { listCreatedAt } from '@/db/queries';
 import { useTokens } from '@/hooks/use-tokens';
-import { capturedWeeks, dayAt, WEEKS_SHOWN, type CapturedWeek } from '@/lib/captured-days';
+import { capturedWeeks, dayAt, gridSizes, WEEKS_SHOWN, type CapturedWeek, type GridSizes } from '@/lib/captured-days';
 import { withAlpha } from '@/lib/color';
 import { daysBetween } from '@/lib/day-view';
 
-const MONTH_H = 20;
+const MONTH_H = PixelRatio.roundToNearestPixel(20);
 /** How strong each step of `dotStep` is, as on the desktop. */
 const STRENGTH = [0.32, 0.55, 0.78, 1];
 
-const Week = memo(function Week({ week, newest, busiest, pitch, today, selected, onDay }: {
+const Week = memo(function Week({ week, newest, busiest, pitch, dot, ring: ringWidth, today, selected, onDay }: GridSizes & {
   week: CapturedWeek;
   /** At the right edge, where a month's name has to run the other way. */
   newest: boolean;
   busiest: number;
-  pitch: number;
   /** Which of its days is today or the open one, if any: 0 is Monday. */
   today: number | null;
   selected: number | null;
   onDay: (day: number) => void;
 }) {
   const tokens = useTokens();
-  const dot = Math.round(pitch * 0.7);
   return (
     <Pressable
       // One target a week, which works out the day itself: 112 of them would be slow to draw.
@@ -64,7 +62,7 @@ const Week = memo(function Week({ week, newest, busiest, pitch, today, selected,
             key={i}
             pointerEvents="none"
             className="items-center justify-center"
-            style={{ width: pitch, height: pitch, borderRadius: pitch / 2, borderWidth: ring ? 1.5 : 0, borderColor: ring ?? undefined }}
+            style={{ width: pitch, height: pitch, borderRadius: pitch / 2, borderWidth: ring ? ringWidth : 0, borderColor: ring ?? undefined }}
           >
             <View
               style={{
@@ -88,7 +86,9 @@ function within(week: CapturedWeek, day: number): number | null {
 }
 
 export function CapturedDays({ day, today, onDay }: { day: number; today: number; onDay: (day: number) => void }) {
-  const pitch = (useWindowDimensions().width - 2 * GUTTER) / WEEKS_SHOWN;
+  const { width, scale } = useWindowDimensions();
+  const sizes = gridSizes(width - 2 * GUTTER, scale);
+  const { pitch } = sizes;
   const { data: createdAts } = useQuery({
     // Under the month card's key, so whatever refreshes its dots refreshes these.
     queryKey: ['capturedDays', 'all'],
@@ -112,7 +112,7 @@ export function CapturedDays({ day, today, onDay }: { day: number; today: number
         data={weeks}
         keyExtractor={(w) => String(w.start)}
         renderItem={({ item, index }) => (
-          <Week week={item} newest={index < 2} busiest={busiest} pitch={pitch} today={within(item, today)} selected={within(item, day)} onDay={onDay} />
+          <Week week={item} newest={index < 2} busiest={busiest} {...sizes} today={within(item, today)} selected={within(item, day)} onDay={onDay} />
         )}
         getItemLayout={(_, index) => ({ length: pitch, offset: pitch * index, index })}
         initialNumToRender={WEEKS_SHOWN}

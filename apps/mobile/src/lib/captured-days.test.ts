@@ -1,4 +1,4 @@
-import { capturedWeeks, dayAt, WEEKS_SHOWN } from './captured-days';
+import { capturedWeeks, dayAt, gridSizes, WEEKS_SHOWN } from './captured-days';
 import { addDays } from './timeline-filter';
 
 const day = (y: number, m: number, d: number, h = 0) => new Date(y, m, d, h).getTime();
@@ -55,6 +55,18 @@ describe('v0_45_1 days you captured something', () => {
     // Monday 28 December to Sunday 3 January.
     expect(capturedWeeks([], TODAY).weeks[0]!.month).toBeNull();
     expect(capturedWeeks([], day(2027, 0, 1)).weeks[0]!.month).toContain('Jan');
+  });
+
+  test('v0_45_1 the ring and its dot share a centre on every screen, to the pixel', () => {
+    for (const scale of [1, 1.5, 2, 2.34375, 2.625, 2.75, 3, 3.5]) {
+      for (let width = 280; width <= 480; width += 1) {
+        const { pitch, dot, ring } = gridSizes(width, scale);
+        const px = [pitch, dot, ring, (pitch - dot) / 2, (pitch - 2 * ring - dot) / 2].map((n) => n * scale);
+        for (const n of px) expect(Math.abs(n - Math.round(n))).toBeLessThan(1e-6);
+        expect(px[4]).toBeGreaterThan(0);
+        expect(pitch * WEEKS_SHOWN).toBeLessThanOrEqual(width);
+      }
+    }
   });
 
   test('v0_45_1 a tap finds its day, and nothing over the months or on a day to come', () => {

@@ -54,6 +54,25 @@ export function capturedWeeks(createdAts: readonly number[], today: number): { w
   return { weeks, busiest };
 }
 
+export interface GridSizes {
+  /** From one dot to the next, and the ring around one. */
+  pitch: number;
+  dot: number;
+  ring: number;
+}
+
+/**
+ * The grid's sizes for `width` dp, on a screen of `scale` pixels per dp. Every one is a whole number of pixels
+ * and leaves the same number on both sides of a dot: in between, the ring and the dot in it are rounded apart
+ * and the dot sits a pixel low (the user's screenshot, 2026-12-30).
+ */
+export function gridSizes(width: number, scale: number): GridSizes {
+  const pitch = Math.floor((width * scale) / WEEKS_SHOWN);
+  const near = Math.round(pitch * 0.7);
+  const dot = (pitch - near) % 2 === 0 ? near : near - 1;
+  return { pitch: pitch / scale, dot: dot / scale, ring: Math.max(1, Math.round(1.5 * scale)) / scale };
+}
+
 /** The day at `y` in a column whose first dot starts at `top`, or null between and past them. */
 export function dayAt(week: CapturedWeek, y: number, top: number, pitch: number): number | null {
   const row = Math.floor((y - top) / pitch);
