@@ -4,7 +4,12 @@ import {
   formatAgo,
   formatSyncStatusLine,
   syncHealthLabel,
+  syncLine,
+  syncNotice,
+  waitingWords,
 } from './sync-state';
+import { DesktopUnreachableError } from './reachability';
+import { syncPausedMessage } from '@tesseract/shared';
 
 describe('v0_12 deriveSyncState', () => {
   it('pending while the object row itself is unpushed', () => {
@@ -130,5 +135,45 @@ describe('v0_19_3 syncHealthLabel', () => {
     expect(syncHealthLabel('pending')).toBe('Waiting to sync');
     expect(syncHealthLabel('ok')).toBe('Connected');
     expect(syncHealthLabel('never')).toBe('Not synced yet');
+  });
+});
+
+describe('v0_45_1 the profile menu says how the sync stands', () => {
+  const NOW = new Date(2026, 11, 29, 12, 0, 0).getTime();
+  const health = (lastSyncStatus: string | null, pendingCount = 0, syncing = false) =>
+    deriveSyncHealth({ syncing, pendingCount, lastSyncAt: lastSyncStatus === null ? null : NOW, lastSyncStatus });
+  const NOTHING = { objects: 0, attachments: 0, deletes: 0 };
+
+  it('v0_45_1 a desktop that is off is away, not failed', () => {
+    expect(health(String(new DesktopUnreachableError()))).toBe('away');
+    expect(health('TypeError: Network request failed')).toBe('away');
+    // The same run also had something go wrong: that is what to show.
+    expect(health(`${String(new DesktopUnreachableError())} (also: attachment x: boom)`)).toBe('failed');
+    expect(health('attachment 1: Error: 413')).toBe('failed');
+    expect(health(syncPausedMessage('desktop', 'Studio PC'))).toBe('paused');
+    expect(health(String(new DesktopUnreachableError()), 3, true)).toBe('syncing');
+  });
+
+  it('v0_45_1 the line in the bar', () => {
+    expect(syncLine('ok', NOW - 120_000, NOW)).toBe('Synced 2m ago');
+    expect(syncLine('pending', NOW, NOW)).toBe('Synced just now');
+    expect(syncLine('away', NOW, NOW)).toBe('Can’t be reached');
+  });
+
+  it('v0_45_1 what waits is named, and only what there is', () => {
+    expect(waitingWords(NOTHING)).toBeNull();
+    expect(waitingWords({ objects: 1, attachments: 0, deletes: 0 })).toBe('1 capture');
+    expect(waitingWords({ objects: 2, attachments: 0, deletes: 1 })).toBe('2 captures and 1 delete');
+    expect(waitingWords({ objects: 2, attachments: 1, deletes: 3 })).toBe('2 captures, 1 file and 3 deletes');
+  });
+
+  it('v0_45_1 a notice only when there is something to say, and an error word for word', () => {
+    expect(syncNotice('ok', 'ok', NOTHING)).toBeNull();
+    expect(syncNotice('pending', 'ok', { objects: 2, attachments: 0, deletes: 0 })).toBeNull();
+    expect(syncNotice('away', 'x', NOTHING)).toBeNull();
+    expect(syncNotice('away', 'x', { objects: 1, attachments: 0, deletes: 0 })?.text).toContain('1 capture. ');
+    expect(syncNotice('failed', 'attachment 1: Error: 413', NOTHING)).toMatchObject({ text: 'attachment 1: Error: 413', error: true });
+    const paused = syncNotice('paused', syncPausedMessage('desktop', 'Studio PC'), NOTHING)!;
+    expect(paused.text.startsWith('Update Tesseract on Studio PC.')).toBe(true);
   });
 });

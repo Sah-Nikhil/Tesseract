@@ -2389,6 +2389,12 @@ export async function listCreatedAt(db: DB, range: { from: number; to: number })
   return r.rows.map((row) => row.created_at as number);
 }
 
+/** v0.45.1: how many of each type are in the Vault, for the profile page. */
+export async function countByType(db: DB): Promise<Record<string, number>> {
+  const r = await db.execute('SELECT type, COUNT(*) AS n FROM objects WHERE deleted_at IS NULL GROUP BY type');
+  return Object.fromEntries(r.rows.map((row) => [row.type as string, row.n as number]));
+}
+
 // --- Search (v0.11 D10: local FTS5, keyword-only; v0.25: also the remote fallback) ---
 
 export async function searchObjects(db: DB, query: string, limit = 100): Promise<TesseractObject[]> {

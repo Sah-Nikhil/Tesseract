@@ -18,3 +18,4 @@ export * from './memo-cleanup';
 export * from './cleanup';
 export * from './sync-protocol';
 export * from './language-scripts';
+export * from './dot-step';

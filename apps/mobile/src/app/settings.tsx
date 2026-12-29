@@ -46,7 +46,7 @@ import { checkForUpdatesManual } from '@/lib/updates';
 import { getDb } from '@/db';
 import { countPipelineQueue, forgetSpelling, listLearnedSpellings } from '@/db/queries';
 import { runSync } from '@/api/sync';
-import { TRANSCRIPTION_QUEUE_KEY } from '@/components/stream/TranscriptionQueueDot';
+import { TRANSCRIPTION_QUEUE_KEY } from '@/hooks/use-capture';
 import { isPipelineServiceAvailable } from '@modules/pipeline-service';
 import {
   getShareSyncMode,

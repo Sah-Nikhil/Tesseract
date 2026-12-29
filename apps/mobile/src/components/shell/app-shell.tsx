@@ -3,11 +3,13 @@
 // pushed screen, or the pairing screen taking over when the desktop revokes this phone.
 
 import { usePathname } from 'expo-router';
-import { createContext, use, useState, type ReactNode } from 'react';
+import { createContext, use, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { View } from '@/tw';
 import { CaptureHost } from '@/components/capture/capture-host';
+import { ProfileMenu } from '@/components/shell/profile-menu';
 import { UndoBar } from '@/components/shell/undo-bar';
+import { profileMenuOpen, subscribeProfileMenu } from '@/lib/profile-menu';
 import { sectionForPath } from '@/lib/sections';
 
 /** What is behind a recording. A dimming view covers it too; where the system can't blur (Android
@@ -25,7 +27,8 @@ export function useCaptureLocked(): boolean {
 export function AppShell({ children }: { children: ReactNode }) {
   const [locked, setLocked] = useState(false);
   const path = usePathname();
-  const capture = sectionForPath(path)?.capture ?? false;
+  const section = sectionForPath(path);
+  const menu = useSyncExternalStore(subscribeProfileMenu, profileMenuOpen, profileMenuOpen) && section !== null && !locked;
   return (
     <CaptureLock value={locked}>
       <View className="flex-1 bg-background">
@@ -33,13 +36,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           // Never flattened away: Android would rebuild the screens under it when the blur comes and goes.
           collapsable={false}
           style={{ flex: 1, filter: locked ? LOCKED : undefined }}
-          importantForAccessibility={locked ? 'no-hide-descendants' : 'auto'}
-          accessibilityElementsHidden={locked}
+          importantForAccessibility={locked || menu ? 'no-hide-descendants' : 'auto'}
+          accessibilityElementsHidden={locked || menu}
         >
           {children}
         </View>
-        <CaptureHost visible={capture} pairing={path === '/pairing'} onLockChange={setLocked} />
+        <CaptureHost visible={section?.capture ?? false} pairing={path === '/pairing'} onLockChange={setLocked} />
         {locked ? null : <UndoBar />}
+        {menu ? <ProfileMenu /> : null}
       </View>
     </CaptureLock>
   );

@@ -6,8 +6,7 @@ import { pickFilesIntoSpool } from '@modules/share-intent';
 
 import { runPipelineQueue } from '@/ai/pipeline';
 import { runSync } from '@/api/sync';
-import { SYNC_STATUS_QUERY_KEY } from '@/components/stream/SyncStatusDot';
-import { TRANSCRIPTION_QUEUE_KEY } from '@/components/stream/TranscriptionQueueDot';
+import { SYNC_STATUS_QUERY_KEY } from '@/hooks/use-sync-status';
 import { getDb } from '@/db';
 import { captureRowsExist, createCapture, createLocalAttachment } from '@/db/queries';
 import { refreshLocalLists } from '@/hooks/use-refresh-local-lists';
@@ -25,6 +24,7 @@ import { audioMimeForPath } from '@/lib/wav-repair';
 // v0.45.1: every way the phone captures something, moved here from the Stream so the + button can
 // use it from any section. What each one does is unchanged.
 
+export const TRANSCRIPTION_QUEUE_KEY = ['transcriptionQueueCounts'];
 export const STREAM_QUERY_KEY = ['captureStream'];
 
 /**

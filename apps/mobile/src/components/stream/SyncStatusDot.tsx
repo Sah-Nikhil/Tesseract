@@ -25,6 +25,7 @@ import { Animated } from '@/tw/animated';
 import { Button } from '@/components/ui/button';
 import { Sheet } from '@/components/ui/sheet';
 import { Text } from '@/components/ui/text';
+import { SYNC_STATUS_QUERY_KEY, useSyncStatus } from '@/hooks/use-sync-status';
 import { useTokens } from '@/hooks/use-tokens';
 import { glow } from '@/lib/color';
 import type { Palette } from '@tesseract/shared';
@@ -40,13 +41,12 @@ import {
   type SyncHealth,
 } from '@/lib/sync-state';
 
-export const SYNC_STATUS_QUERY_KEY = ['syncStatus'];
-
 /** Token name per health. The palette gained `--info` (blue) for `syncing` in
  *  v0.19.3 — the warm palette had nothing that reads as "working, wait". */
 const DOT_CLASS: Record<SyncHealth, string> = {
   syncing: 'bg-info',
   failed: 'bg-destructive',
+  away: 'bg-muted-foreground',
   paused: 'bg-warn',
   pending: 'bg-warn',
   ok: 'bg-success',
@@ -60,6 +60,7 @@ const DOT_CLASS: Record<SyncHealth, string> = {
 const DOT_TOKEN: Record<SyncHealth, keyof Palette> = {
   syncing: 'info',
   failed: 'destructive',
+  away: 'muted-foreground',
   paused: 'warn',
   pending: 'warn',
   ok: 'success',
@@ -74,29 +75,6 @@ const DOT_SIZE = 10;
  *  tap. Twice this must stay under that gap. */
 export const SLOP_TOWARD_QUEUE = 3;
 
-function useSyncStatus() {
-  const syncing = useSyncActivity();
-  const { data } = useQuery({
-    queryKey: SYNC_STATUS_QUERY_KEY,
-    queryFn: async () => {
-      const db = await getDb();
-      const [pending, last] = await Promise.all([countPendingBreakdown(db), getLastSyncInfo()]);
-      return { pending, last };
-    },
-    refetchInterval: 4000, // cheap local reads, same cadence as the stream query
-  });
-
-  const pending = data?.pending ?? { objects: 0, attachments: 0, deletes: 0 };
-  const pendingCount = pending.objects + pending.attachments + pending.deletes;
-  const health = deriveSyncHealth({
-    syncing,
-    pendingCount,
-    lastSyncAt: data?.last.at ?? null,
-    lastSyncStatus: data?.last.status ?? null,
-  });
-  return { health, pending, pendingCount, last: data?.last ?? { at: null, status: null } };
-}
-
 /**
  * v0.19.3: the sync status, as a dot beside the screen title instead of a
  * permanently-parked red banner under it. The banner cost a full row of the Stream
@@ -107,7 +85,8 @@ function useSyncStatus() {
  */
 export function SyncStatusDot() {
   const [open, setOpen] = useState(false);
-  const { health, pending, pendingCount, last } = useSyncStatus();
+  const { health, waiting: pending, last } = useSyncStatus();
+  const pendingCount = pending.objects + pending.attachments + pending.deletes;
 
   return (
     <>

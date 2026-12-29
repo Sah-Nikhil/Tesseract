@@ -1,5 +1,5 @@
 // v0.45.1: the top bar every section shares. Search on the left, the three sections in a pill, and
-// the account circle on the right (Settings, until it gets its own sheet).
+// the profile circle on the right, which opens the profile menu (`profile-menu.tsx`).
 //
 // It floats over the pager rather than sitting above it, so each section's own box is the whole
 // window. That is what keeps `keyboardVerticalOffset={0}` right (`hooks/use-keyboard-open.ts`): a bar above
@@ -9,21 +9,28 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import type { ReactNode } from 'react';
+import { Keyboard } from 'react-native';
 import { useAnimatedStyle, useReducedMotion, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Pressable, View } from '@/tw';
 import { Animated } from '@/tw/animated';
 import { TopFade } from '@/components/shell/frame';
+import { ProfileFace, SyncBadge } from '@/components/shell/profile-face';
 import { Bloom } from '@/components/ui/bloom';
 import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
 import type { IoniconName } from '@/components/ui/primitives';
 import { TesseractMark } from '@/components/ui/tesseract-mark';
 import { Text } from '@/components/ui/text';
+import { useSyncStatus } from '@/hooks/use-sync-status';
 import { useTokens } from '@/hooks/use-tokens';
+import { setProfileMenuOpen } from '@/lib/profile-menu';
 import { SECTIONS } from '@/lib/sections';
+import { syncLine } from '@/lib/sync-state';
 
-const BAR_H = 44;
+export const BAR_H = 44;
+/** From the status bar down to the bar. */
+export const BAR_TOP = 8;
 const SEGMENT_W = 66;
 const PAD = 4;
 const MARK_H = 26;
@@ -31,7 +38,7 @@ const SPRING = { damping: 22, stiffness: 240, mass: 0.8 } as const;
 
 /** Where a section's content starts: below the status bar and the floating bar. */
 export function useSectionTop(): number {
-  return useSafeAreaInsets().top + 8 + BAR_H + 12;
+  return useSafeAreaInsets().top + BAR_TOP + BAR_H + 12;
 }
 
 /** The space under the floating bar, with a view's own controls on its last line. */
@@ -72,6 +79,27 @@ function Circle({ icon, label, onPress }: { icon: IoniconName; label: string; on
   );
 }
 
+function ProfileCircle() {
+  const tokens = useTokens();
+  const { health, last } = useSyncStatus();
+  return (
+    <PressableSurface
+      onPress={() => {
+        Keyboard.dismiss();
+        setProfileMenuOpen(true);
+      }}
+      scaleTo={0.94}
+      hitSlop={hitSlopFor(BAR_H)}
+      // The state of the sync without how long ago: that would be read out changed at every glance.
+      accessibilityLabel={`Your profile and desktop. ${health === 'ok' || health === 'pending' ? 'Synced' : syncLine(health, last.at, last.at ?? 0)}`}
+      style={{ width: BAR_H, height: BAR_H, borderRadius: BAR_H / 2, boxShadow: tokens['shadow-sm'] }}
+    >
+      <ProfileFace size={BAR_H} plain />
+      <SyncBadge health={health} />
+    </PressableSurface>
+  );
+}
+
 export function SectionBar({ state, navigation }: SectionBarProps) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -85,13 +113,13 @@ export function SectionBar({ state, navigation }: SectionBarProps) {
 
   return (
     <>
-      <TopFade height={insets.top + 8 + BAR_H + 14} />
+      <TopFade height={insets.top + BAR_TOP + BAR_H + 14} />
       {/* The one light for all three sections. One each would show two during a swipe. */}
       <Bloom />
       <View
         pointerEvents="box-none"
         className="absolute left-0 right-0 flex-row items-center justify-between px-4"
-        style={{ top: insets.top + 8, height: BAR_H, zIndex: 2 }}
+        style={{ top: insets.top + BAR_TOP, height: BAR_H, zIndex: 2 }}
       >
         <Circle icon="search" onPress={() => router.push('/search')} label="Search" />
 
@@ -139,7 +167,7 @@ export function SectionBar({ state, navigation }: SectionBarProps) {
           })}
         </View>
 
-        <Circle icon="person-outline" onPress={() => router.push('/settings')} label="Settings" />
+        <ProfileCircle />
       </View>
     </>
   );

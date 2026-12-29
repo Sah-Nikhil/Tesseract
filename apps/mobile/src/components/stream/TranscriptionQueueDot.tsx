@@ -10,6 +10,7 @@ import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { getDb } from '@/db';
 import { countPipelineQueue } from '@/db/queries';
+import { TRANSCRIPTION_QUEUE_KEY } from '@/hooks/use-capture';
 import { usePipelineRunning } from '@/hooks/use-pipeline-activity';
 import { SLOP_TOWARD_QUEUE } from './SyncStatusDot';
 
@@ -24,7 +25,7 @@ import { SLOP_TOWARD_QUEUE } from './SyncStatusDot';
 // always present stops being read, and "there is nothing being transcribed" is the
 // normal state of this app.
 
-export const TRANSCRIPTION_QUEUE_KEY = ['transcriptionQueueCounts'];
+
 
 export function TranscriptionQueueDot() {
   const router = useRouter();
