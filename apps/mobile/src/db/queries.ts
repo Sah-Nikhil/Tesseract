@@ -51,6 +51,30 @@ import {
 import { DELETED_OBJECT_FILES_SQL, releaseWavUnlessAudio } from './wavRelease';
 import { speechQueueLock } from './speechQueueLock';
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
+import type { DueTrash } from '../lib/trash-send';
+import {
+  KEEP_PURGED_OBJECT_SQL,
+  PURGE_ALREADY_KEPT_SQL,
+  REMEMBER_KEPT_PURGE_SQL,
+  SEND_FILES_AGAIN_SQL,
+  UNSENT_FILES_SQL,
+  UNSENT_NOTE_SQL,
+} from './tombstoneSql';
+import {
+  CLAIM_TRASH_SQL,
+  DUE_TRASH_SQL,
+  FORGET_TRASH_SQL,
+  GIVE_BACK_TRASH_SQL,
+  HIDE_OBJECT_SQL,
+  KEEP_REFUSED_TEXT_SQL,
+  PENDING_DELETES_SQL,
+  PROMISE_REFUSED_TEXT_SQL,
+  PROMISE_TRASH_SQL,
+  PULLED_DELETED_AT,
+  SETTLE_REFUSED_SQL,
+  SHOW_OBJECT_SQL,
+  TAKE_BACK_TRASH_SQL,
+} from './trashSql';
 import { CLEAR_COMMENT_SQL, COMMENT_CLEARED_COL, DROP_SENT_CLEAR_SQL, SET_COMMENT_SQL } from './bookmarkCommentSql';
 import { CLEAR_ATTACHMENT_PUSH_SQL, acknowledgeObjectPush } from './pushSql';
 import {
@@ -309,7 +333,7 @@ export async function listPurgedStreamCaptures(db: DB, limit = 200): Promise<Del
 /** Everything still waiting to reach the desktop (the Disconnect warning's count).
  * v0.31.1: a photo or memo waiting with its file counts once (`db/pendingSql.ts`). */
 export async function countPendingPush(db: DB): Promise<number> {
-  const r = await db.execute(`SELECT (${PENDING_OBJECTS_SQL}) + (${PENDING_ATTACHMENTS_SQL}) AS n`);
+  const r = await db.execute(`SELECT (${PENDING_OBJECTS_SQL}) + (${PENDING_ATTACHMENTS_SQL}) + (${PENDING_DELETES_SQL}) AS n`);
   return (r.rows[0]?.n as number) ?? 0;
 }
 
@@ -320,11 +344,13 @@ export async function countPendingPush(db: DB): Promise<number> {
  *  counted as the file only (`db/pendingSql.ts`). */
 export async function countPendingBreakdown(
   db: DB,
-): Promise<{ objects: number; attachments: number }> {
-  const r = await db.execute(PENDING_BREAKDOWN_SQL);
+): Promise<{ objects: number; attachments: number; deletes: number }> {
+  const r = await db.execute(`SELECT b.*, (${PENDING_DELETES_SQL}) AS deletes FROM (${PENDING_BREAKDOWN_SQL}) b`);
   return {
     objects: (r.rows[0]?.objects as number) ?? 0,
     attachments: (r.rows[0]?.attachments as number) ?? 0,
+    // v0.45.1: deletes the desktop hasn't taken.
+    deletes: (r.rows[0]?.deletes as number) ?? 0,
   };
 }
 
@@ -452,29 +478,34 @@ export async function createCapture(
     input.type === 'voice_memo'
       ? speechLanguagesColumn(input.speechLanguages ?? (await currentSpeechLanguages()))
       : null;
-  await db.execute(
-    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms, transcript_by, transcription_mode_at_capture, speech_languages) ` +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)',
-    [
-      input.id,
-      input.type,
-      input.title,
-      input.content,
-      'capture_stream',
-      input.createdAt ?? now,
-      now,
-      contentText,
-      input.wavPath ?? null,
-      input.pendingPipeline ?? null,
-      input.durationMs ?? null,
-      input.transcriptBy ?? null,
-      input.transcriptionModeAtCapture ?? null,
-      speechLanguages,
-    ],
-  );
-  if (input.comment) {
-    await setBookmarkComment(db, input.id, input.comment);
+  const insert = `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms, transcript_by, transcription_mode_at_capture, speech_languages) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`;
+  const values = [
+    input.id,
+    input.type,
+    input.title,
+    input.content,
+    'capture_stream',
+    input.createdAt ?? now,
+    now,
+    contentText,
+    input.wavPath ?? null,
+    input.pendingPipeline ?? null,
+    input.durationMs ?? null,
+    input.transcriptBy ?? null,
+    input.transcriptionModeAtCapture ?? null,
+    speechLanguages,
+  ];
+  const comment = input.comment?.trim();
+  if (!comment) {
+    await db.execute(insert, values);
+    return;
   }
+  // v0.45.1: the link and its comment together or not at all. Apart, a failed comment left the link
+  // stored, and trying again stored it twice. No write gate: nothing can hold a row that is new.
+  await db.transaction(async (tx) => {
+    await tx.execute(insert, values);
+    await tx.execute(SET_COMMENT_SQL, [input.id, comment]);
+  });
 }
 
 /**
@@ -513,6 +544,85 @@ async function setBookmarkCommentNow(db: DB, id: string, comment: string | null)
   });
 }
 
+/** v0.45.1 (ADR-0066): hides the Object and promises to tell the desktop `wait` ms from now. The clock is
+ *  read once the write has its turn, so waiting for a sync's transaction takes nothing off the time for
+ *  Undo. False when it is already in the Trash or gone. */
+export async function trashObjectHere(db: DB, id: string, wait: number): Promise<boolean> {
+  let hidden = false;
+  await noteWriteGate.localWrite(id, () =>
+    db.transaction(async (tx) => {
+      const now = nowMs();
+      hidden = ((await tx.execute(HIDE_OBJECT_SQL, [now, id])).rowsAffected ?? 0) > 0;
+      if (hidden) await tx.execute(PROMISE_TRASH_SQL, [id, now + wait, now]);
+    }),
+  );
+  return hidden;
+}
+
+/** Undo. False when it is too late: it is in the desktop's Trash, and only restored there. */
+export async function untrashObjectHere(db: DB, id: string): Promise<boolean> {
+  let back = false;
+  await noteWriteGate.localWrite(id, () =>
+    db.transaction(async (tx) => {
+      back = ((await tx.execute(TAKE_BACK_TRASH_SQL, [id])).rowsAffected ?? 0) > 0;
+      if (back) await tx.execute(SHOW_OBJECT_SQL, [id]);
+    }),
+  );
+  return back;
+}
+
+export async function listDueTrash(db: DB, now: number): Promise<DueTrash[]> {
+  const r = await db.execute(DUE_TRASH_SQL, [now]);
+  return r.rows.map((row) => ({
+    id: row.id as string,
+    sendAfter: row.send_after as number,
+    unsent: row.unsent === 1,
+    files: row.files === 1,
+  }));
+}
+
+export async function claimTrash(db: DB, { id, sendAfter, unsent }: DueTrash): Promise<boolean> {
+  return ((await db.execute(CLAIM_TRASH_SQL, [id, sendAfter, unsent ? 1 : 0])).rowsAffected ?? 0) > 0;
+}
+
+/** Gives up one delete that can never go through: the Object shows again. False when that delete is settled
+ *  already (Undo, or a delete on the desktop), and then nothing changes. */
+export async function giveBackTrash(db: DB, { id, sendAfter }: DueTrash): Promise<boolean> {
+  let back = false;
+  await noteWriteGate.syncWrite(id, () =>
+    db.transaction(async (tx) => {
+      back = ((await tx.execute(GIVE_BACK_TRASH_SQL, [id, sendAfter])).rowsAffected ?? 0) > 0;
+      if (back) await tx.execute(SHOW_OBJECT_SQL, [id]);
+    }),
+  );
+  return back;
+}
+
+export async function forgetTrash(db: DB, { id, sendAfter }: DueTrash): Promise<void> {
+  await db.execute(FORGET_TRASH_SQL, [id, sendAfter]);
+}
+
+/** The phone's text of a deleted Note goes to the Trash as its own Note (`KEEP_REFUSED_TEXT_SQL`). */
+export async function keepRefusedText(db: DB, id: string, newId: string): Promise<void> {
+  await noteWriteGate.syncWrite(id, () =>
+    db.transaction(async (tx) => {
+      if (((await tx.execute(KEEP_REFUSED_TEXT_SQL, [newId, id])).rowsAffected ?? 0) === 0) return;
+      await tx.execute(PROMISE_REFUSED_TEXT_SQL, [newId, id]);
+      await tx.execute(SETTLE_REFUSED_SQL, [id]);
+      await tx.execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(id)]);
+    }),
+  );
+}
+
+/** v0.45.1: what is being saved was purged on the desktop meanwhile. Not a save: an editor told it was one
+ *  forgets the words it holds, and they are nowhere else. */
+export class ObjectGoneError extends Error {
+  constructor() {
+    super('Deleted for good on your computer. Copy your text to keep it.');
+    this.name = 'ObjectGoneError';
+  }
+}
+
 /** D11: title/content edits from the Notes tab. Always sets `needs_push=1`. */
 export async function patchLocalObject(
   db: DB,
@@ -548,7 +658,8 @@ async function patchLocalObjectNow(
         id,
       ]);
     }
-    await tx.execute('UPDATE objects SET modified_at = MAX(?, modified_at + 1), needs_push = 1 WHERE id = ?', [now, id]);
+    const sent = await tx.execute('UPDATE objects SET modified_at = MAX(?, modified_at + 1), needs_push = 1 WHERE id = ?', [now, id]);
+    if ((sent.rowsAffected ?? 0) === 0) throw new ObjectGoneError();
   });
 }
 
@@ -942,7 +1053,9 @@ async function upsertFromServerInTx(
       'content=excluded.content, source=excluded.source, created_at=excluded.created_at, ' +
       'modified_at=excluded.modified_at, primary_collection_id=excluded.primary_collection_id, ' +
       'pinned=excluded.pinned, list_pinned=excluded.list_pinned, canvas_id=excluded.canvas_id, ' +
-      'canvas_x=excluded.canvas_x, canvas_y=excluded.canvas_y, deleted_at=excluded.deleted_at, ' +
+      'canvas_x=excluded.canvas_x, canvas_y=excluded.canvas_y, ' +
+      // v0.45.1 (ADR-0066): a delete made here that the desktop doesn't know of yet stands.
+      `deleted_at=${PULLED_DELETED_AT}, ` +
       'ai_enriched_by=excluded.ai_enriched_by, needs_push=0, content_text=excluded.content_text, ' +
       // COALESCE, not a plain overwrite: a pull that predates the desktop having
       // `duration_ms` (or any row the desktop hasn't been told about) must not blank
@@ -1848,9 +1961,27 @@ export async function applyKeptTranscript(
 }
 
 /** Apply a desktop tombstone atomically, returning unreferenced attachment paths after commit. */
-export async function applyTombstone(db: DB, id: string, purgedAt: number): Promise<string[]> {
+export async function applyTombstone(
+  db: DB,
+  id: string,
+  purgedAt: number,
+  fileExists: (path: string) => boolean,
+): Promise<string[]> {
   let paths: string[] = [];
   await db.transaction(async (tx) => {
+    if ((await tx.execute(PURGE_ALREADY_KEPT_SQL, [id, purgedAt])).rows.length > 0) return;
+    // v0.45.1: what the desktop never got is kept, not erased (`tombstoneSql.ts`).
+    const unsentText = (await tx.execute(UNSENT_NOTE_SQL, [id])).rows.length > 0;
+    const unsentFiles = (await tx.execute(UNSENT_FILES_SQL, [id])).rows.some((row) => fileExists(row.path as string));
+    if (unsentText || unsentFiles) {
+      await tx.execute(KEEP_PURGED_OBJECT_SQL, [id]);
+      await tx.execute(SEND_FILES_AGAIN_SQL, [id]);
+      await tx.execute(REMEMBER_KEPT_PURGE_SQL, [id, purgedAt]);
+      // The desktop's newer text that refused the phone's is gone.
+      await tx.execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(id)]);
+      await tx.commit();
+      return;
+    }
     // A Deletion Marker needs the Object's type and time. Only capture-stream rows get a marker.
     await tx.execute(
       'INSERT OR IGNORE INTO stream_tombstones (object_id, type, created_at, purged_at) ' +
@@ -2246,6 +2377,16 @@ export async function listTimeline(
     params,
   );
   return r.rows.map(rowToObject);
+}
+
+/** v0.45.1: when each live Object in `[from, to)` was captured, for the dots in Home's month. Times, not
+ *  days: which day one falls on depends on the phone's time zone (`daysOf`), which SQLite doesn't know. */
+export async function listCreatedAt(db: DB, range: { from: number; to: number }): Promise<number[]> {
+  const r = await db.execute(
+    'SELECT created_at FROM objects WHERE deleted_at IS NULL AND created_at >= ? AND created_at < ?',
+    [range.from, range.to],
+  );
+  return r.rows.map((row) => row.created_at as number);
 }
 
 // --- Search (v0.11 D10: local FTS5, keyword-only; v0.25: also the remote fallback) ---

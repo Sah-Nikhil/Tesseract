@@ -11,7 +11,7 @@ import { Text } from './text'
 import { useTokens } from '@/hooks/use-tokens'
 import { textSelectionColors } from '@/lib/text-selection'
 import { getDb } from '@/db'
-import { patchLocalObject } from '@/db/queries'
+import { ObjectGoneError, patchLocalObject } from '@/db/queries'
 import { runSync } from '@/api/sync'
 import { NoteRestoringError } from '@/lib/note-session'
 import { showToast } from '@/lib/toast'
@@ -76,6 +76,10 @@ function RenameModal({ target, onClose }: { target: RenameTarget; onClose: () =>
       // rename is refused rather than written around the restore.
       if (e instanceof NoteRestoringError) {
         showToast('This note is being restored. Rename it again when that finishes.')
+        return
+      }
+      if (e instanceof ObjectGoneError) {
+        showToast('This was deleted for good on your computer.')
         return
       }
       throw e

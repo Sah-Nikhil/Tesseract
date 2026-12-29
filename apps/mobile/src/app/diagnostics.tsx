@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { TranscribeCppCpuVariant, TranscribeCppLanguageHint } from '@tesseract/shared';
 
@@ -15,6 +15,8 @@ import { formatScriptCheckLine, formatScriptCounts } from '@/ai/scriptChecks';
 import { getScriptChecks, hydrateScriptChecks, subscribeScriptChecks } from '@/ai/scriptCheckLog';
 import { isLabBenchmarkRunning, isLabBuild, runLabBenchmark } from '@/ai/setup/labBenchmark';
 import { labHintParam, labVariantParam } from '@/ai/setup/labCatalog';
+import { runLabChatBenchmark, stopLabChatBenchmark } from '@/ai/setup/labChatBenchmark';
+import { labChatParams, type LabChatOptions } from '@/ai/setup/labChatCatalog';
 
 /**
  * v0.30.4 — Settings → About → Diagnostics.
@@ -36,7 +38,16 @@ export default function DiagnosticsScreen() {
   // `&only=<lab id>` runs just that catalog entry (run-lab.ps1 passes the one it pushed).
   // `&variant=armv8|dotprod` forces transcribe.cpp's CPU build (run-lab.ps1 -Variant);
   // `&hint=native|none` sets its language-hint mode (run-lab.ps1 -Hint).
-  const { run, only, variant, hint } = useLocalSearchParams<{ run?: string; only?: string; variant?: string; hint?: string }>();
+  // `?run=chat` starts the chat-model benchmark instead, with `&only=<model id>`,
+  // `&prompt=short|full` and `&repeat=<n>` (`docs/ops/chat-model-lab.md`).
+  const { run, only, variant, hint, prompt, repeat } = useLocalSearchParams<{
+    run?: string;
+    only?: string;
+    variant?: string;
+    hint?: string;
+    prompt?: string;
+    repeat?: string;
+  }>();
   const timings = useSyncExternalStore(subscribeTimings, getTimings);
   const scriptChecks = useSyncExternalStore(subscribeScriptChecks, getScriptChecks);
 
@@ -128,6 +139,7 @@ export default function DiagnosticsScreen() {
             variantError={labVariantParam(variant).error}
             hint={labHintParam(hint)}
           /> : null}
+        {isLabBuild() ? <LabChatGroup autoStart={run === 'chat'} only={only} prompt={prompt} repeat={repeat} /> : null}
       </ScrollView>
     </View>
   );
@@ -186,6 +198,71 @@ function LabBenchmarkGroup({
     >
       <GroupRow>
         <Button label={running ? 'Running…' : 'Run benchmark'} size="sm" disabled={running} onPress={start} />
+        {lines.map((line, i) => (
+          <Text key={`${i}-${line}`} variant="mono" className="mt-1.5">
+            {line}
+          </Text>
+        ))}
+      </GroupRow>
+    </Group>
+  );
+}
+
+/** What a tap runs: every model present, the full prompt, one pass. */
+const CHAT_DEFAULTS: LabChatOptions = { prompt: 'full', repeat: 1 };
+
+/**
+ * The chat-model benchmark (`ai/setup/labChatBenchmark.ts`), lab builds only like the group above.
+ * `autoStart` (the `?run=chat` deep link) starts one run when the screen opens; a link with a
+ * parameter that is not known shows why and starts nothing.
+ */
+function LabChatGroup({
+  autoStart,
+  only,
+  prompt,
+  repeat,
+}: {
+  autoStart: boolean;
+  only?: string;
+  prompt?: string;
+  repeat?: string;
+}) {
+  const { options, error } = useMemo(
+    (): { options?: LabChatOptions; error?: string } => (autoStart ? labChatParams({ only, prompt, repeat }) : {}),
+    [autoStart, only, prompt, repeat],
+  );
+  const [lines, setLines] = useState<string[]>(error ? [error] : []);
+  const [running, setRunning] = useState(false);
+  const autoStarted = useRef(false);
+  const start = (options: LabChatOptions) => {
+    if (isLabBenchmarkRunning()) return;
+    setRunning(true);
+    setLines([]);
+    const say = (line: string) => setLines((prev) => [...prev.slice(-30), line]);
+    void runLabChatBenchmark(say, options)
+      .catch((e: unknown) => say(`stopped: ${e instanceof Error ? e.message : String(e)}`))
+      .finally(() => setRunning(false));
+  };
+  useEffect(() => {
+    if (!autoStart || !options || autoStarted.current) return;
+    autoStarted.current = true;
+    const timer = setTimeout(() => start(options), 0);
+    return () => clearTimeout(timer);
+  }, [autoStart, options]);
+  return (
+    <Group
+      label="Lab chat models"
+      footnote="Asks every chat model in the lab folder invented questions over invented notes. Keep the screen on."
+      className="mb-6"
+    >
+      <GroupRow>
+        <Button
+          label={running ? 'Running…' : 'Run chat benchmark'}
+          size="sm"
+          disabled={running}
+          onPress={() => start(options ?? CHAT_DEFAULTS)}
+        />
+        {running ? <Button label="Stop" size="sm" variant="ghost" onPress={stopLabChatBenchmark} className="mt-2" /> : null}
         {lines.map((line, i) => (
           <Text key={`${i}-${line}`} variant="mono" className="mt-1.5">
             {line}

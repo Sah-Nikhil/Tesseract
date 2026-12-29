@@ -53,6 +53,9 @@ export interface ScreenHeaderProps {
    *  keep the end that tells them apart. Android honours `middle` only on one line. */
   titleEllipsize?: 'tail' | 'middle';
   className?: string;
+  /** Where the header starts, when something other than the status bar is above it: a
+   *  folder opened inside the Vault sits under the floating section bar. */
+  top?: number;
 }
 
 export function ScreenHeader({
@@ -65,6 +68,7 @@ export function ScreenHeader({
   titleLines = 1,
   titleEllipsize = 'tail',
   className,
+  top,
 }: ScreenHeaderProps) {
   const insets = useSafeAreaInsets();
   const tokens = useTokens();
@@ -72,7 +76,7 @@ export function ScreenHeader({
   return (
     <View
       className={cn('px-4 pb-3', className)}
-      style={{ paddingTop: insets.top + 12 }}
+      style={{ paddingTop: top ?? insets.top + 12 }}
     >
       {onBack ? (
         <PressableSurface

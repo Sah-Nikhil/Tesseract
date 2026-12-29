@@ -16,6 +16,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { ThemePreferenceProvider, useThemeHydrated } from '@/lib/theme-preference';
 import { Entering } from '@/components/onboarding/entering';
 import { PairingGate } from '@/components/pairing-gate';
+import { AppShell } from '@/components/shell/app-shell';
 import { Splash } from '@/components/splash';
 import { sweepMemoPieces } from '@/ai/memoPieceFiles';
 import { runPipelineQueue } from '@/ai/pipeline';
@@ -200,7 +201,9 @@ export default function RootLayout() {
                     within. */}
                 {ready ? (
                   <PairingGate>
-                    <Stack screenOptions={{ headerShown: false }} />
+                    <AppShell>
+                      <Stack screenOptions={{ headerShown: false }} />
+                    </AppShell>
                   </PairingGate>
                 ) : null}
               </BottomSheetModalProvider>

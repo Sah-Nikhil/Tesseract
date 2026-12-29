@@ -64,7 +64,10 @@ export const MEMOS_DIR = new Directory(Paths.document, 'memos');
  *  (`AudioRecorderManager.createRecordingFile`), which is expo's `Paths.document`. */
 const WORK_DIR = Paths.document;
 
-const STATE_FILE = new File(Paths.document, 'recorder-state.json');
+export const STATE_FILE = new File(Paths.document, 'recorder-state.json');
+/** v0.45.1: the same record, written first. A process killed in the middle of a write damages one of the two,
+ *  never both; once a memo's audio is in `memos/` the record is all that names it. */
+export const STATE_SPARE = new File(Paths.document, 'recorder-state.spare.json');
 
 /** Written by `RecorderTaskWatchService.onTaskRemoved` (pipeline-service). */
 const MARKER_FILE = new File(Paths.document, 'recorder-task-removed');
@@ -154,13 +157,32 @@ function serial<T>(fn: () => T | Promise<T>): Promise<T> {
 /** Recordings this process is finishing right now: never shown as cards, never cleaned. */
 const inFlight = new Set<string>();
 
+/** The stored record, or its spare when a write to it was cut short. Throws when it can't be read. */
+function readStored(): { state: RecorderState; quarantined: number } {
+  const read = (file: File) => {
+    const text = file.exists ? file.textSync() : null;
+    // A write killed right after it began leaves an empty file, which is not "nothing recorded".
+    return text === '' ? { state: EMPTY_RECORDER_STATE, quarantined: 1 } : parseRecorderState(text);
+  };
+  const stored = read(STATE_FILE);
+  if (stored.quarantined === 0 || !STATE_SPARE.exists) return stored;
+  const spare = read(STATE_SPARE);
+  return spare.quarantined === 0 ? spare : stored;
+}
+
+/** The last `readState` could not read the record, so what it returned says nothing about it. Every change
+ *  reads right before it writes; `writeState` refuses to put that answer over the real record. */
+let unread = false;
+
 function readState(): RecorderState {
+  unread = false;
   try {
-    const { state, quarantined } = parseRecorderState(STATE_FILE.exists ? STATE_FILE.textSync() : null);
+    const { state, quarantined } = readStored();
     if (quarantined > 0) recorderLog(`state: ${quarantined} invalid entr${quarantined === 1 ? 'y' : 'ies'} quarantined; their audio is found by name`);
     return state;
   } catch (e) {
-    recorderLog(`state unreadable (${errText(e)}); files are found by name instead`);
+    unread = true;
+    recorderLog(`state unreadable (${errText(e)}); nothing is written over it`);
     return EMPTY_RECORDER_STATE;
   }
 }
@@ -169,11 +191,15 @@ function readState(): RecorderState {
  *  on a failed write (the caller aborts with the files untouched). */
 function writeState(state: RecorderState): void {
   try {
+    if (unread) throw new Error('the stored one could not be read');
     if (!state.active && state.interrupted.length === 0 && state.pendingDeletes.length === 0) {
       if (STATE_FILE.exists) STATE_FILE.delete();
+      if (STATE_SPARE.exists) STATE_SPARE.delete();
       return;
     }
-    STATE_FILE.write(JSON.stringify(state));
+    const text = JSON.stringify(state);
+    STATE_SPARE.write(text);
+    STATE_FILE.write(text);
   } catch (e) {
     recorderLog(`state write failed: ${errText(e)}`);
     throw new Error('Could not save the recording state. The recording was kept.');
@@ -505,6 +531,21 @@ export function listInterrupted(): InterruptedCard[] {
   return visibleCards(readState());
 }
 
+/**
+ * v0.45.1: whether any recording is not a memo yet: recording, cut off, or being saved right now (which
+ * `listInterrupted` leaves out). Another Vault may be taken only on `none`. `unknown`: the record can't be
+ * read, or part of it is damaged. `readState` calls that empty; here it must not be.
+ */
+export function recordingsLeft(): 'none' | 'some' | 'unknown' {
+  try {
+    const { state, quarantined } = readStored();
+    if (quarantined > 0) return 'unknown';
+    return state.active || state.interrupted.length > 0 ? 'some' : 'none';
+  } catch {
+    return 'unknown';
+  }
+}
+
 export interface SettleResult {
   cards: InterruptedCard[];
   /** Finishing records left by an earlier process: replay them (`placeFinishing` → rows →
@@ -521,9 +562,10 @@ export interface SettleResult {
  */
 export function settleRecorder(nativeClosed: () => boolean): Promise<SettleResult> {
   return serial(() => {
+    let state = readState();
+    if (unread) return { cards: [], replay: [] };
     if (!nativeClosed()) {
       recorderLog('settle deferred: the native recorder is open or its status is unreadable');
-      const state = readState();
       return { cards: visibleCards(state), replay: [] };
     }
     const now = Date.now();
@@ -531,7 +573,6 @@ export function settleRecorder(nativeClosed: () => boolean): Promise<SettleResul
     let probe: KillProbe | null = null;
     const getProbe = () => (probe ??= readProbe(marker));
     const packageName = readHardwareProfile()?.packageName ?? null;
-    let state = readState();
     state = retryPendingDeletes(state);
     state = cleanJoinTemps(state);
     if (state.active) state = settleActive(state, getProbe, packageName, now);

@@ -25,6 +25,7 @@ export type TextVariant =
   | 'body'
   | 'bodyStrong'
   | 'label'
+  | 'detail'
   | 'caption'
   | 'overline'
   | 'mono';
@@ -49,6 +50,8 @@ const VARIANTS: Record<TextVariant, string> = {
   body: 'text-[15px] leading-[21px] text-foreground',
   bodyStrong: 'text-[15px] leading-[21px] font-semibold text-foreground',
   label: 'text-[13px] leading-[18px] font-medium text-foreground',
+  // The second line of a card (v0.45.1). `caption` is for what sits outside one.
+  detail: 'text-[13px] leading-[18px] text-muted-foreground',
   caption: 'text-[11.5px] leading-[16px] text-muted-foreground',
   // +1.2px tracking is doing real work: uppercase at 11px without tracking is a
   // dense grey smear. This is the one place letterspacing is opened, not closed.

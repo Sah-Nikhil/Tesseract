@@ -1,8 +1,8 @@
-import { File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
 
 import { getDb } from '@/db';
 import { sweepOrphanAudio } from '@/db/orphanAudio';
-import { MEMOS_DIR, recorderLog } from '@/lib/recorder-session';
+import { MEMOS_DIR, recorderLog, STATE_FILE, STATE_SPARE } from '@/lib/recorder-session';
 
 /**
  * v0.37.2 (the user's decision of 2026-12-22): removes, once per install, the audio that memos
@@ -15,10 +15,8 @@ export async function runOrphanAudioSweep(): Promise<void> {
     const done = await sweepOrphanAudio({
       query: async (sql, params = []) => (await db.execute(sql, params)).rows,
       list: () => (MEMOS_DIR.exists ? MEMOS_DIR.list().filter((f) => f instanceof File).map((f) => f.name) : []),
-      recorderState: () => {
-        const state = new File(Paths.document, 'recorder-state.json');
-        return state.exists ? state.textSync() : '';
-      },
+      // Both copies: one of them may be cut short (`recorder-session.ts`).
+      recorderState: () => [STATE_FILE, STATE_SPARE].map((f) => (f.exists ? f.textSync() : '')).join('\n'),
       remove: (name) => new File(MEMOS_DIR, name).delete(),
     });
     if (done) recorderLog(`left-over audio: ${done.removed} removed, ${done.failed} failed, ${done.unexplained} kept with no deletion marker`);

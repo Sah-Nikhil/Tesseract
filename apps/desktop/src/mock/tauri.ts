@@ -1179,6 +1179,7 @@ const COMMANDS: Record<string, Handler> = {
   "plugin:process|restart": () => null,
   // v0.31.1: `lib/theme.ts` sets the titlebar's theme with every theme change.
   "plugin:window|set_theme": () => null,
+  follow_system_colors: () => null,
   "plugin:process|exit": () => null,
 };
 

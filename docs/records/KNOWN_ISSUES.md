@@ -3283,3 +3283,20 @@ fixed in general in v0.37.2, at the user's decision (rounds 3 and 4, below).
   gone, and a file that can't open says why in a toast.
 - **Left:** a `.mov`, `.mkv` or `.avi` video the phone sent before v0.40.4 is stored as `.quicktime`, `.x-matroska` or `.x-msvideo`,
   which no Windows program opens; the app says it doesn't open this kind of file. New ones get the usual ending.
+
+## 2026-12-28 — The desktop stayed light on "System" after Light was chosen (fixed, checked in a test build)
+
+| Issue | Status | Notes |
+|---|---|---|
+| **Light, then System, stayed light on a dark Windows until a restart** | ✅ Fixed, checked in a TesseractTest build on Windows | Since v0.31.1 every theme change also sets the window's theme. Tauri passes a window's theme change on to WebView2's `PreferredColorScheme`, which pins the page's own `prefers-color-scheme`, and nothing un-pinned it. "System" then asked a pinned page what the system uses. `follow_system_colors` (`commands/system.rs`) hands the page back to Windows after each window theme set while on System (`lib/theme.ts`). `lib/theme.test.ts` fails without it. |
+| Changing Windows' own theme while the app is open on System | 🔍 Open | Covered by the same fix and by the test, not tried on a real desktop: it would have changed the user's own Windows theme. |
+| The same on a Mac | 🔍 Open | The command gives the window back to the system there (`set_theme(None)`). Not run. |
+
+## v0.45.1 — Found while moving the phone's recorder (2026-12-28)
+
+| Issue | Status | Notes |
+|---|---|---|
+| **A recording could be cut short or delivered to another Vault** (found by review, never seen on a phone) | ✅ Fixed, checked in a browser with a stand-in recorder | The recorder lived inside the sections. "Open in Tesseract" from a share built a second set of sections, whose recorder took the live one for a lost one and stopped it. A revoked pairing replaced the sections and left the microphone on with no Stop button; the next pairing then saved the recording there. Both are older than v0.45. The recorder now sits over the root navigator, and no pairing code is read while it is in use. |
+| A recording cut off under one Vault was still offered after pairing with another | ✅ Fixed in code, phone check pending | Since v0.37. Its Finish would have saved it into the new Vault. Scanning a code for another Vault now turns a waiting recording into a memo first, so the question about the notes on the phone counts it (user, 2026-12-29, `lib/waiting-recordings.ts`). |
+| **A long memo never got its title on the phone** (since v0.12) | ✅ Fixed in code, phone check pending | The transcript was cut at 12,000 characters, but the title model's context holds 2,048 tokens, instructions and reply included. llama.rn fails a longer prompt with "Context is full", so all three tries failed: always above about 7,900 characters of English, or 1,800 of Devanagari. The prompt is now measured with the model's own tokenizer, and a long memo keeps its start and end (`ai/moldFit.ts`). Memos already marked as failed need Retry; one the desktop has titled needs nothing. |
+| Keys on a connected keyboard can still reach the app behind a recording | 🔍 Open | Touch, Back and TalkBack are blocked. The recording itself can't be harmed by it. |

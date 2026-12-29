@@ -4454,6 +4454,94 @@ English and Hindi. The rows ticked with a date were seen with the first wording,
   lines stops after four.
 - [ ] A long title (note, link, file) takes one line and is shortened in the middle.
 
+## v0.45.1 part 1 — The three sections, a bare frame
+
+"Tesseract Test", beside the real app. Home and Chat are placeholders here. Seen in no other way yet: the code is
+type-checked, bundled and unit-tested only.
+
+**The keyboard**
+
+- [ ] Home → + → the pencil: the text box sits right on the keyboard, with no gap and nothing hidden.
+- [ ] Close the keyboard with Back, then again by swiping it away: no gap is left under the text box either time.
+- [ ] The same in Chat, and in Search (the left circle).
+- [ ] With three-button navigation as well as gestures, if the phone allows switching.
+
+**Swiping**
+
+- [ ] Swipe Home → Vault → Home → Chat, and tap the same in the pill (Vault, the logo, Chat). The highlight follows.
+- [ ] Open Search: the keyboard comes up with the field right on it. A few results sit just above the field.
+- [ ] Scroll the Stream, Notes, Folders and the Timeline up and down, also at a slant: the section never changes.
+- [ ] Swipe in from the screen's very edge: Android's Back happens, not a change of section.
+- [ ] Type half a thought, close the box, change section and open it again: the text is still there.
+
+**Back**
+
+- [ ] From the Vault and from Chat, Back goes to Home. From Home it leaves the app.
+- [ ] Press Back twice quickly from the Vault, and once in the middle of a swipe: no crash. Ten times each.
+- [ ] In a folder, Back goes to the folders. With the Views menu open, Back closes the menu.
+
+**Nothing lost**
+
+- [ ] The Views button opens Folders, Stream, Notes and Timeline, and each shows its list. Its last row scrolls clear of the button.
+- [ ] A thought, a photo, a file and a voice memo can each be captured with +, from Home and from the Vault.
+
+**The + button and recording**
+
+- [ ] Tap +: the four choices slide out from under it one after another, from the bottom up. Tap again: they go back. No stutter.
+- [ ] Press a choice without letting go: its name shows. The four icons are clear without it.
+- [ ] Hold +: recording starts, and goes on after letting go. The rest darkens and blurs.
+- [ ] While it records: no swipe, no tab, no list, no Back gets through. Back says why.
+- [ ] Pause, resume, stop: one memo of the full length. Discard: none.
+- [ ] Lock the phone while recording, unlock, stop: nothing is missing.
+- [ ] Force-stop the app while recording, open it: Home offers the recording, and Resume, Finish and Discard work.
+- [ ] Send three thoughts in a row without the box closing. Each is in the Timeline.
+- [ ] Record for ten seconds, go to the gallery, share a photo to Tesseract Test and choose "Open in Tesseract": the
+      recording is still running. Stop it: one memo of the full length. The same while it is paused.
+- [ ] Record, then revoke this phone on the test desktop: the pairing screen comes up with the recording's controls still
+      over it, and no code is read. Stop: the memo is in the Vault after pairing again.
+- [ ] Force-stop the app while recording, open it, leave the card, then scan the code of another Vault: the question counts one
+      more item, and the memo is there with the notes you keep.
+- [ ] The pairing screen shows a cut-off recording at the top, and it can be finished or discarded there.
+- [ ] Settings → Disconnect, pair again, press Back from Home: the app closes. No old screen comes back.
+- [ ] Open the Views menu, tap Home, press Back once: the app closes. Back in the Vault the menu is shut.
+- [ ] Search with a long list of results and the keyboard closed: the last one is clear of Android's own bar.
+- [ ] The Timeline's date filter is gone after leaving it and coming back.
+
+**Home and the cards**
+
+- [ ] Home opens on today. Drag the day row, slowly and with a flick: the days go under the pill and its date changes with them,
+      and it stops on a day. A tap on a day does the same. The section never changes, and the month does not open.
+- [ ] A double tap on the date goes back to today from any day, without the month flashing open.
+- [ ] The date opens the month. Days with captures have a dot. Pick one: the month closes and that day shows.
+- [ ] Capture something with +: it appears on Home at once, and its day gets a dot.
+- [ ] A new memo says "not transcribed yet" until it has been, then gets its title.
+- [ ] With the desktop off and the title model installed: a memo of ten minutes or more gets a title that fits it, and so
+      does a Hindi one of four. A short memo still does. An old one marked as failed gets its title after Retry.
+- [ ] After midnight, with the app left open on today, Home shows the new day.
+- [ ] Every card opens the right thing. Holding one renames it.
+- [ ] Folders, Tags, Notes and the Timeline scroll smoothly away under the bar, with a full Vault.
+- [ ] Large text: folder names, dates and cards are not cut off.
+
+**Swipe to delete** (needs the test desktop from this branch)
+
+- [ ] In Notes, the Timeline, a folder and a Tag, swipe a card right: it shows red with a bin and goes. Undo brings it back.
+- [ ] Hold a card until Rename opens, then drag without letting go: it is not deleted.
+- [ ] A short swipe springs back. A swipe left still changes the section, from anywhere on the list. The list scrolls as before.
+- [ ] After a few seconds it is in the desktop's Trash, with its text, audio or photo. Restore it there: it is back on the phone.
+- [ ] Delete in airplane mode, close the app, open it, go online: it still goes to the desktop's Trash and never comes back by itself.
+- [ ] Record a memo offline, delete it before it was ever sent, go online: the desktop's Trash has it, with its audio.
+- [ ] Two deletes quickly after each other: Undo brings back the second only.
+- [ ] Change a Note on both devices while offline, delete it on the phone, sync: the desktop's Trash has both texts.
+- [ ] Start a swipe and pull down the notification shade before letting go: the card springs back.
+- [ ] While a delete waits, the sync status says how many are still to delete, and Disconnect warns.
+- [ ] A Canvas doesn't delete and says why.
+- [ ] With an older desktop: the item stays hidden and the sync status asks to update the desktop.
+
+**After a sync**
+
+- [ ] After a sync, Notes, Folders and the Timeline show the new items.
+- [ ] Light, dark and large text. TalkBack reads "Vault", "Home" and "Chat" as tabs.
+
 ## v0.46 — Phone onboarding
 
 Use the test app (`docs/ops/paired-test-runs.md`), installed fresh or with its storage cleared. Until then this has only

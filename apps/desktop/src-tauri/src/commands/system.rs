@@ -4,6 +4,44 @@ use crate::vault::AppState;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
+/// Theme "System": the page's `prefers-color-scheme` follows the OS again.
+///
+/// Setting a window's theme also pins the page to it (tauri-runtime-wry passes every
+/// `ThemeChanged` to WebView2's `PreferredColorScheme`), and nothing in Tauri un-pins it. So after
+/// Light, "System" asked a page pinned to light what the system uses, and stayed light until a
+/// restart. `src/lib/theme.ts` calls this after each window theme it sets while on System.
+#[tauri::command]
+pub fn follow_system_colors(webview: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_13, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+        };
+        use windows::core::Interface;
+
+        webview
+            .with_webview(|page| {
+                // SAFETY: Tauri runs this on the main thread, the one that owns these COM objects.
+                let done = unsafe {
+                    page.controller()
+                        .CoreWebView2()
+                        .and_then(|core| core.cast::<ICoreWebView2_13>())
+                        .and_then(|core| core.Profile())
+                        .and_then(|profile| {
+                            profile.SetPreferredColorScheme(COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO)
+                        })
+                };
+                if let Err(e) = done {
+                    eprintln!("the page can't follow the system's colours: {e}");
+                }
+            })
+            .map_err(|e| e.to_string())
+    }
+    // Elsewhere the page takes the window's appearance, so un-pinning the window is enough.
+    #[cfg(not(windows))]
+    webview.set_theme(None).map_err(|e| e.to_string())
+}
+
 /// v0.4 Settings groundwork: which model-slot pieces are present, and where to put
 /// missing ones (D8). The v0.5 Settings screen turns "missing" into download buttons.
 #[derive(Serialize)]

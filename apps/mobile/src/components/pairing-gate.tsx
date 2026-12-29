@@ -86,9 +86,15 @@ export function PairingGate({ children }: { children: React.ReactNode }) {
     };
   }, [askIfNew]);
 
+  // v0.45.1: screens pushed over the sections go first, then the sections themselves are replaced, so
+  // the pairing screen is alone. Left underneath, they came back on Back after pairing with another
+  // Vault. Two steps, a render apart: `pathname` changes when the pushed ones are gone. A note open
+  // over the sections still saves first (its `beforeRemove` holds the first step).
   useEffect(() => {
-    if (navigatorReady && target) router.replace(target);
-  }, [navigatorReady, target, router]);
+    if (!navigatorReady || !target) return;
+    if (router.canDismiss()) router.dismissAll();
+    else router.replace(target);
+  }, [navigatorReady, target, pathname, router]);
 
   if (!gateKnows(snapshot, newPhone)) {
     return (

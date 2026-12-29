@@ -575,6 +575,34 @@ const MIGRATION_23: string[] = [
 // which replaced a pull-cursor rewind here).
 const MIGRATION_24: string[] = [`ALTER TABLE objects ADD COLUMN desktop_transcribe_error TEXT`];
 
+// v0.45.1 (ADR-0066): deletes made on this phone that the desktop hasn't been told about. The row itself
+// already has its `deleted_at`, which is what hides it everywhere; this is the promise to send it, kept
+// apart so no pull or push can lose it. Never synced. Gone with its Object, whatever removes that.
+const MIGRATION_25: string[] = [
+  `CREATE TABLE pending_trash (
+    object_id  TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+    send_after INTEGER NOT NULL
+  )`,
+];
+
+// v0.45.1 (review of ADR-0066): `hidden_at` is the `deleted_at` this phone wrote, so Undo can tell its own
+// delete from one the desktop made meanwhile; `claimed` is set by the sync just before it asks the desktop,
+// after which there is nothing left to undo here. A step of its own because test phones have step 25.
+const MIGRATION_26: string[] = [
+  `ALTER TABLE pending_trash ADD COLUMN hidden_at INTEGER`,
+  `ALTER TABLE pending_trash ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0`,
+];
+
+// v0.45.1 (fourth review of ADR-0066): the purge this phone answered by keeping the Object
+// (`tombstoneSql.ts`). A desktop from before that ADR goes on listing the purge after it took the Object
+// back, and the second time nothing on the phone is unsent any more. Never synced.
+const MIGRATION_27: string[] = [
+  `CREATE TABLE kept_purges (
+    object_id TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+    purged_at INTEGER NOT NULL
+  )`,
+];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -600,4 +628,7 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [22, MIGRATION_22],
   [23, MIGRATION_23],
   [24, MIGRATION_24],
+  [25, MIGRATION_25],
+  [26, MIGRATION_26],
+  [27, MIGRATION_27],
 ];

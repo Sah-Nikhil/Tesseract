@@ -19,6 +19,9 @@
 export const LOCAL_LIST_QUERY_KEYS: readonly (readonly string[])[] = [
   ['timeline'],
   ['notes'],
+  // v0.45.1: Home's day, every day, and the month card's dots.
+  ['day'],
+  ['capturedDays'],
   ['collections'],
   ['unfiledCount'],
   ['unfiledTypeCounts'],

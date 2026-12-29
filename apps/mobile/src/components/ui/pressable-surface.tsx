@@ -12,7 +12,7 @@
 // surface system built on light and edges.
 
 import type { ReactNode } from 'react';
-import type { Insets, StyleProp, ViewStyle } from 'react-native';
+import type { AccessibilityActionInfo, Insets, StyleProp, ViewStyle } from 'react-native';
 import {
   useAnimatedStyle,
   useReducedMotion,
@@ -48,6 +48,9 @@ export interface PressableSurfaceProps {
   disabled?: boolean;
   accessibilityLabel?: string;
   accessibilityRole?: 'button' | 'link' | 'none';
+  /** What a screen reader offers besides the tap, all handled by the one callback. */
+  accessibilityActions?: AccessibilityActionInfo[];
+  onAccessibilityAction?: () => void;
   className?: string;
   style?: StyleProp<ViewStyle>;
   /** How far in the press goes. Default suits a card or row; a small control
@@ -67,6 +70,8 @@ export function PressableSurface({
   disabled = false,
   accessibilityLabel,
   accessibilityRole = 'button',
+  accessibilityActions,
+  onAccessibilityAction,
   className,
   style,
   scaleTo = 0.97,
@@ -119,6 +124,8 @@ export function PressableSurface({
       disabled={disabled}
       accessibilityLabel={accessibilityLabel}
       accessibilityRole={accessibilityRole}
+      accessibilityActions={accessibilityActions}
+      onAccessibilityAction={onAccessibilityAction}
       // The ripple is suppressed deliberately and app-wide: Android's ripple is
       // a stock teal-grey circle that ignores the palette entirely, and it fights
       // the rounded corners of every surface here.

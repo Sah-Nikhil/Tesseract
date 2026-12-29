@@ -32,7 +32,7 @@ export function DeletedBubble({ deleted }: { deleted: DeletedCapture }) {
               {/* The same glyph the type carries everywhere else on the phone
                   (Timeline rows, and now here) — one map, `object-display.ts`. */}
               <Ionicons name={meta.icon} size={16} color={iconMuted} />
-              <Text className="text-muted-foreground text-sm">Deleted on desktop</Text>
+              <Text className="text-muted-foreground text-sm">Deleted</Text>
             </View>
             {/* ADR-0014's 15-day window, stated only while it is actually open.
                 Once the desktop purges for good the row is gone and this line goes

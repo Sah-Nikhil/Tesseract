@@ -173,9 +173,9 @@ describe('v0_24_10 addDays and startOfDay', () => {
 
 describe('v0_24_10 monthGrid', () => {
   it('always returns six rows of seven, whatever the month', () => {
-    // February 2026 starts on a Sunday and has 28 days — exactly four rows of
+    // February 2027 starts on a Monday and has 28 days — exactly four rows of
     // real days, the month most likely to collapse the grid and resize the sheet.
-    const feb = monthGrid(2026, 1);
+    const feb = monthGrid(2027, 1);
     expect(feb.weeks).toHaveLength(6);
     for (const week of feb.weeks) expect(week).toHaveLength(7);
 
@@ -184,10 +184,9 @@ describe('v0_24_10 monthGrid', () => {
   });
 
   it('pads the lead-in with nulls up to the first weekday', () => {
-    // 1 August 2026 is a Saturday, so six leading blanks.
+    // 1 August 2026 is a Saturday, so five leading blanks in a week that starts on Monday.
     const aug = monthGrid(2026, 7);
-    expect(aug.weeks[0].slice(0, 6)).toEqual([null, null, null, null, null, null]);
-    expect(aug.weeks[0][6]).toBe(day(2026, 7, 1));
+    expect(aug.weeks[0]).toEqual([null, null, null, null, null, day(2026, 7, 1), day(2026, 7, 2)]);
   });
 
   it('holds every day of the month exactly once, in order', () => {

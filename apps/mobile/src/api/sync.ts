@@ -4,15 +4,24 @@ import { SYNC_STATUS_RUNNING } from '@tesseract/shared';
 
 import {
   api,
+  ApiError,
   apiForPairing,
   checkCachedRoute,
   ConflictError,
   desktopTakesPartialMarkNow,
+  isMissingRoute,
   partialMarkKnownNow,
   syncCompatibilityNow,
 } from './client';
+import { sendTrash } from '../lib/trash-send';
+import { uuidv7 } from '../lib/uuid';
 import { getDb } from '../db';
 import {
+  claimTrash,
+  forgetTrash,
+  keepRefusedText,
+  listDueTrash,
+  giveBackTrash,
   clearAttachmentNeedsPush,
   clearNeedsPush,
   applyTombstone,
@@ -72,6 +81,15 @@ import { msSince, syncTrace } from './sync-trace';
  *  yet sent keep `needs_push`. */
 function endsRun(e: unknown): boolean {
   return isDesktopUnreachable(e) || isSyncPaused(e);
+}
+
+/** Whether a file is on the phone. One that can't be looked at counts as there: it may be the only copy. */
+function fileIsHere(path: string): boolean {
+  try {
+    return new FsFile(path).exists;
+  } catch {
+    return true;
+  }
 }
 
 /** `lib/pull-hold.ts`'s files, in the app's files dir. */
@@ -406,7 +424,7 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
  *  1. Push every `needs_push=1` row (POST if never seen server-side is indistinguishable
  *     from PATCH at this layer — mobile always POSTs; the server's upsert-by-id makes a
  *     repeat POST of an already-existing row a safe no-op-if-identical / update otherwise).
- *  2. Push pending attachments.
+ *  2. Push pending attachments. (The deletes made here go just before step 4, v0.45.1.)
  *  3. Pull + replace tag vocabulary, then Collections (`/tags`, `/collections` —
  *     small tables, wholesale upsert). **Must run before step 4** — an object
  *     pulled in step 4 can reference a Collection/tag id that doesn't exist locally
@@ -578,6 +596,9 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   let attachmentsPushed = 0;
   const pendingAttachments = await listPendingAttachmentPush(db);
   let uploadNo = 0;
+  // v0.45.1: files that will never go up, for the deletes that wait for them (step 3c).
+  // By Object: `waiting` for one that merely failed this time, which no other file's trouble excuses.
+  const fileTroubles = new Map<string, Set<'too-big' | 'gone' | 'waiting'>>();
   for (const att of pendingAttachments) {
     uploadNo += 1;
     // v0.37.2 (review B3): nor uploads anything more.
@@ -598,6 +619,8 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
       attachmentsPushed += 1;
     } catch (e) {
       if (endsRun(e)) throw e; // v0.31.8 (D), see the push loop
+      const trouble = e instanceof ApiError && e.status === 413 ? 'too-big' : fileIsHere(att.localPath) ? 'waiting' : 'gone';
+      fileTroubles.set(att.objectId, (fileTroubles.get(att.objectId) ?? new Set()).add(trouble));
       errors.push(`attachment ${att.id}: ${String(e)}`);
     }
   }
@@ -677,6 +700,31 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
     }
   }
 
+  // 3c. v0.45.1 (ADR-0066): the deletes made here. After step 3b, whose answers are from before the
+  // delete and would bring the row back once its promise is gone; before the pull, whose rows then say so.
+  const refusedNotes = new Set(pushStep.keptPending.map((row) => row.id));
+  const trashStep = await sendTrash(await listDueTrash(db, Date.now()), {
+    onItem: (n, total) => mark(gen, `trash ${n}/${total}`),
+    wasRefused: (id) => refusedNotes.has(id),
+    fileTrouble: (id) => {
+      const troubles = fileTroubles.get(id);
+      if (!troubles) return null;
+      return troubles.has('too-big') ? 'too-big' : troubles.has('waiting') ? null : 'gone';
+    },
+    giveBack: (item) => giveBackTrash(db, item),
+    keepRefusedText: (id) => keepRefusedText(db, id, uuidv7()),
+    claim: (item) => claimTrash(db, item),
+    send: (id) => {
+      if (!isCurrentRun(gen)) throw new SyncRunSupersededError();
+      return api.trashObject(id);
+    },
+    forget: (item) => forgetTrash(db, item),
+    isTooOld: isMissingRoute,
+    endsRun,
+  });
+  // First: the status shows one error, and these say what to do about it.
+  errors.unshift(...trashStep.errors);
+
   // 4. Pull objects, paginating on nextCursor. `upsertFromServer` reconciles each
   // object's tags/ext rows too (Part A2) — safe now that step 3 already landed
   // the vocabulary those tag ids reference.
@@ -752,7 +800,7 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   let tombstoneSkipped = false;
   for (const t of tombstones) {
     const applied = await noteWriteGate.pulledWrite(t.objectId, tombstoneStamp, async () => {
-      const paths = await applyTombstone(db, t.objectId, t.purgedAt);
+      const paths = await applyTombstone(db, t.objectId, t.purgedAt, fileIsHere);
       if (isCredentialCurrent(run.generation)) deleteCachedAttachmentFiles(paths);
     });
     if (!applied.applied) {

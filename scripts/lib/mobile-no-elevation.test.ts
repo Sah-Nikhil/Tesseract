@@ -82,10 +82,10 @@ describe("v0_31_32 the phone never glows with elevation", () => {
       "components/ui/surface.tsx",
       "components/ui/segmented.tsx",
       "components/ui/tab-plate.tsx",
-      "components/stream/InputBar.tsx",
+      "components/capture/recording-strip.tsx",
       "app/pairing.tsx",
-      "app/(tabs)/search.tsx",
-      "app/(tabs)/timeline.tsx",
+      "app/search.tsx",
+      "app/(tabs)/vault/timeline.tsx",
     ]) {
       expect(rels).toContain(f);
     }

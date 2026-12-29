@@ -35,12 +35,22 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   **Warmth goes by role (v0.35):** `accent-subtle` for content and selected states (captures,
   folders, the active tab), and `<Button variant="lead">` (`accent-soft`) for a screen's one
   main action, never two on a screen.
-- A folder tile is `components/ui/collection-tile.tsx` and must match the desktop's
-  `CollectionCard`: drawn, never a photo; width from `useWindowDimensions`, never `flex: 1`.
-  Its contents are in words (`coverSummary`), sorted `count desc, type asc`, the same as
-  Rust — a test pins it.
-- A list row is `components/ui/object-row.tsx`. Don't write a new one. (`TimelineRow` stays
-  separate on purpose.)
+- A folder tile is `components/ui/collection-tile.tsx`: a plain rounded tile since v0.45.1 (user,
+  2026-12-28), no longer the desktop's drawn folder; never a photo; width from
+  `useWindowDimensions`, never `flex: 1`. Its contents are in words (`coverSummary`), sorted
+  `count desc, type asc`, the same as Rust — a test pins it.
+- An Object in a list is `components/ui/object-row.tsx`, one card each since v0.45.1 (Home, every Vault
+  view, folders, Tags, Search). Don't write a new one. What it says is the pure `lib/object-card.ts`.
+- **A swipe to the right deletes in the Vault** (v0.45.1, ADR-0066): `components/vault/trash-row.tsx` around
+  `ObjectRow`. Never write `deleted_at` anywhere else: `trashObjectHere` hides the row and promises the delete
+  (`pending_trash`) in one transaction; the sync claims and sends it (`lib/trash-send.ts`) once the desktop has the row and
+  every file, after the put-off answers of step 3b and before the pull,
+  and `PULLED_DELETED_AT` keeps a pull from undoing it. A new writer of a pulled row uses that expression.
+- **A drag that must win over the sections' pager** starts sooner than its 16 dp: `activeOffsetX` of 8 to 12, and
+  `failOffsetY` so a list still scrolls (the day row, `trash-row.tsx`).
+- **The three sections share one frame** (`components/shell/`): the bar with its fade and the only `Bloom`
+  (`section-bar.tsx`), `BottomFade` behind the round buttons. A list runs the whole screen height and starts with
+  `paddingTop: useSectionTop()`; a section draws no `Bloom` of its own.
 - **The note editor's native theme is `lib/editor-theme.ts`** (v0.31.29). tentap keeps every
   colour it is not given, and its defaults are white: set a surface there, never inline.
   `scripts/lib/mobile-editor-theme.test.ts` walks tentap's own default theme.
@@ -118,7 +128,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   run.
 - **Tab screens stay mounted and read the database once**, and React Query's focus refetch
   never fires in React Native. Every local list is read again when a sync run ends and when
-  a tab gains focus (`lib/local-refresh.ts`, wired in `(tabs)/_layout.tsx`, v0.31.17). A new
+  a tab gains focus (`lib/local-refresh.ts`, wired in `(tabs)/_layout.tsx` and `(tabs)/vault/_layout.tsx`, v0.31.17). A new
   list on a tab puts its query key in `LOCAL_LIST_QUERY_KEYS`; a test scans the tab screens.
 - **A link's comment cleared here is a NULL `object_ext_bookmark` row until pushed**
   (v0.31.17, `db/bookmarkCommentSql.ts`): the push sends `comment: ''` for it and nothing for
@@ -196,6 +206,11 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Finishing a recording must not run twice** (`finalizeRef` in `useMemoRecorder`). Never
   call `File.move` straight into `memos/`, and don't "fix" a clash with `overwrite: true` — it
   would let a second run destroy the first recording.
+- **`useMemoRecorder` is used once, in `components/capture/capture-host.tsx`** (v0.45.1), which is drawn over the
+  root navigator (`components/shell/app-shell.tsx`) and hidden by a prop, never unmounted. A second hook takes a live
+  recording for a lost one, stops it and saves it (`scripts/lib/one-recorder.test.ts`). Never move it into a screen: a share
+  or a revoked pairing replaces those under a recording. From the press until the memo is written the app is dimmed, blurred
+  and can't be touched; code that acts without a touch asks `useCaptureLocked()`. Every way of capturing is `hooks/use-capture.ts`; the + button's geometry is `lib/capture-arc.ts`.
 - **The native recorder outlives the hook** (v0.31.12). audio-studio's recorder is a
   process-wide singleton; `useAudioRecorder` starts idle on every mount and only reads
   `status()` while it already says "recording". A rebuilt Stream over a live recording
@@ -219,8 +234,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Every `KeyboardAvoidingView` uses `behavior="padding"` on both platforms**, offset 0
   (v0.31.17): edge-to-edge never shrinks the window, so `undefined` on Android does nothing
   and the note editor's toolbar sat under the keyboard. A scan test
-  (`scripts/lib/mobile-keyboard-avoiding.test.ts`) fails on any other form. The Stream, Search
-  and the note editor have one; Browse has none.
+  (`scripts/lib/mobile-keyboard-avoiding.test.ts`) fails on any other form. The capture box, Chat, Search
+  and the note editor have one. A box as tall as the window also needs `enabled={avoid}` from
+  `hooks/use-keyboard-open.ts`, or Android leaves a gap when the keyboard closes.
 - **A `Sheet` with a text field takes `keyboardAware`** (v0.31.12) and uses gorhom's
   `BottomSheetTextInput`. Without it gorhom waits for a window resize that edge-to-edge never
   does, and the keyboard covers the whole sheet (`lib/sheet-keyboard.ts`).
@@ -363,7 +379,8 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `recorder-state.json` (pid, token = stem, `lastPart`) **before** the native start, then sets
   the token as the process-state summary and starts `RecorderTaskWatchService` (pipeline-service,
   never transcribe-cpp: its sources are a build hash). **A failed state write throws and nothing
-  starts.** Discard happens only on unambiguous evidence for that part (`killVerdict`): its own
+  starts.** The record is kept twice (`recorder-state.spare.json`, written first, v0.45.1), so a write cut
+  short leaves one whole, and after a read that failed nothing is written. Discard happens only on unambiguous evidence for that part (`killVerdict`): its own
   process's exit record (pid + main process + `summary === token` + after its start) with
   `REASON_USER_REQUESTED` and a "remove task" / "from pid N" description, or the swipe marker
   (`files/recorder-task-removed`: token, pid, near the WAV's last write). Everything else keeps
