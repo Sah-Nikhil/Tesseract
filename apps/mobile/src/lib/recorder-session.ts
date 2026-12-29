@@ -508,8 +508,13 @@ export function listInterrupted(): InterruptedCard[] {
 /** v0.45.1: whether any recording is not a memo yet: recording, cut off, or being saved right now (which
  *  `listInterrupted` leaves out). Another Vault may not be taken until none is. */
 export function hasUnfinishedRecordings(): boolean {
-  const state = readState();
-  return !!state.active || state.interrupted.length > 0;
+  try {
+    const { state } = parseRecorderState(STATE_FILE.exists ? STATE_FILE.textSync() : null);
+    return !!state.active || state.interrupted.length > 0;
+  } catch {
+    // Not `readState`, which reads an unreadable record as none: here "don't know" has to mean yes.
+    return true;
+  }
 }
 
 export interface SettleResult {

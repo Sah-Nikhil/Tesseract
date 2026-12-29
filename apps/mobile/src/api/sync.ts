@@ -4,6 +4,7 @@ import { SYNC_STATUS_RUNNING } from '@tesseract/shared';
 
 import {
   api,
+  ApiError,
   apiForPairing,
   checkCachedRoute,
   ConflictError,
@@ -20,6 +21,7 @@ import {
   forgetTrash,
   keepRefusedText,
   listDueTrash,
+  untrashObjectHere,
   clearAttachmentNeedsPush,
   clearNeedsPush,
   applyTombstone,
@@ -585,6 +587,8 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   let attachmentsPushed = 0;
   const pendingAttachments = await listPendingAttachmentPush(db);
   let uploadNo = 0;
+  // v0.45.1: files that will never go up, for the deletes that wait for them (step 3c).
+  const fileTrouble = new Map<string, 'too-big' | 'gone'>();
   for (const att of pendingAttachments) {
     uploadNo += 1;
     // v0.37.2 (review B3): nor uploads anything more.
@@ -605,6 +609,9 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
       attachmentsPushed += 1;
     } catch (e) {
       if (endsRun(e)) throw e; // v0.31.8 (D), see the push loop
+      const gone = !new FsFile(att.localPath).exists;
+      if (e instanceof ApiError && e.status === 413) fileTrouble.set(att.objectId, 'too-big');
+      else if (gone && fileTrouble.get(att.objectId) !== 'too-big') fileTrouble.set(att.objectId, 'gone');
       errors.push(`attachment ${att.id}: ${String(e)}`);
     }
   }
@@ -690,6 +697,8 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   const trashStep = await sendTrash(await listDueTrash(db, Date.now()), {
     onItem: (n, total) => mark(gen, `trash ${n}/${total}`),
     wasRefused: (id) => refusedNotes.has(id),
+    fileTrouble: (id) => fileTrouble.get(id) ?? null,
+    giveBack: (item) => untrashObjectHere(db, item.id),
     keepRefusedText: (id) => keepRefusedText(db, id, uuidv7()),
     claim: (item) => claimTrash(db, item),
     send: (id) => {

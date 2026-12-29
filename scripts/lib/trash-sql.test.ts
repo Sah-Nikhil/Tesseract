@@ -54,7 +54,8 @@ const undo = (db: Database, id: string) => {
   if (back) db.query(SHOW_OBJECT_SQL).run(id);
   return back;
 };
-const claim = (db: Database, id: string, sendAfter: number) => db.query(CLAIM_TRASH_SQL).run(id, sendAfter).changes > 0;
+const claim = (db: Database, id: string, sendAfter: number, unsent: 0 | 1 = 0) =>
+  db.query(CLAIM_TRASH_SQL).run(id, sendAfter, unsent).changes > 0;
 const forget = (db: Database, id: string, sendAfter: number) => db.query(FORGET_TRASH_SQL).run(id, sendAfter).changes > 0;
 /** The pull's write, reduced to the column in question. */
 const pull = (db: Database, id: string, deletedAt: number | null) =>
@@ -137,6 +138,14 @@ describe("v0_45_1 deleting on the phone", () => {
     expect(due(db, 0).map((d) => d.id)).toEqual(["a"]);
   });
 
+  test("v0_45_1 a row that got something new to send since it was read is not claimed", () => {
+    const db = phoneDb();
+    add(db, "a");
+    trash(db, "a", 100);
+    db.run("UPDATE objects SET needs_push = 1"); // a transcript just finished
+    expect(claim(db, "a", 106)).toBe(false);
+  });
+
   test("v0_45_1 a late answer about one delete doesn't settle the next one of the same card", () => {
     const db = phoneDb();
     add(db, "a");
@@ -179,7 +188,7 @@ describe("v0_45_1 deleting on the phone", () => {
     const db = phoneDb();
     add(db, "a", 1);
     trash(db, "a", 100);
-    claim(db, "a", 106);
+    expect(claim(db, "a", 106, 1)).toBe(true);
     db.query(KEEP_REFUSED_TEXT_SQL).run("copy", "a");
     db.query(PROMISE_REFUSED_TEXT_SQL).run("copy", "a");
     db.query(SETTLE_REFUSED_SQL).run("a");

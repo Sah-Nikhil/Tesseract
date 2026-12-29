@@ -19,7 +19,13 @@ export interface TrashSendDeps {
   onItem?: (index: number, total: number) => void;
   /** This run's push of the row was refused, because it was changed on the desktop too. */
   wasRefused: (id: string) => boolean;
-  /** Sends the phone's refused text to the Trash as a Note of its own. */
+  /** Why a file of it can't go up, when this run found out: too big for the desktop, or gone from the
+   *  phone. Null while it is only waiting its turn. */
+  fileTrouble: (id: string) => 'too-big' | 'gone' | null;
+  /** The delete is given up and the Object shows again. */
+  giveBack: (item: DueTrash) => Promise<unknown>;
+  /** Sends the phone's refused text to the Trash as a Note of its own. After the desktop took the delete,
+   *  so an older desktop, which can't, never gets a second live Note out of it. */
   keepRefusedText: (id: string) => Promise<void>;
   /** False when Undo was first. */
   claim: (item: DueTrash) => Promise<boolean>;
@@ -32,6 +38,8 @@ export interface TrashSendDeps {
   endsRun: (e: unknown) => boolean;
 }
 
+export const TRASH_FILE_TOO_BIG =
+  'A file is too big to send to your desktop, so it can’t be kept in the Trash. The item is back in your Vault.';
 export const TRASH_NEEDS_UPDATE = 'Update Tesseract on your desktop to delete from the phone. Until then it is only hidden here.';
 
 /** Sends every due delete that may go. One that fails for any reason stays promised and hidden. */
@@ -43,11 +51,19 @@ export async function sendTrash(due: readonly DueTrash[], deps: TrashSendDeps): 
     index += 1;
     deps.onItem?.(index, due.length);
     const refused = item.unsent && deps.wasRefused(item.id);
-    if (item.files || (item.unsent && !refused)) continue;
+    // A file that is gone from the phone can't be lost by a delete.
+    const trouble = item.files ? deps.fileTrouble(item.id) : 'gone';
+    if (trouble === null || (item.unsent && !refused)) continue;
     try {
+      // It would stay hidden for ever otherwise, with its only recording out of reach.
+      if (trouble === 'too-big') {
+        await deps.giveBack(item);
+        errors.push(TRASH_FILE_TOO_BIG);
+        continue;
+      }
       if (!(await deps.claim(item))) continue;
-      if (refused) await deps.keepRefusedText(item.id);
       await deps.send(item.id);
+      if (refused) await deps.keepRefusedText(item.id);
       await deps.forget(item);
       sent += 1;
     } catch (e) {

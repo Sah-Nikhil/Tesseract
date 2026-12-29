@@ -1,9 +1,9 @@
-import { sendTrash, TRASH_NEEDS_UPDATE, type DueTrash, type TrashSendDeps } from './trash-send';
+import { sendTrash, TRASH_FILE_TOO_BIG, TRASH_NEEDS_UPDATE, type DueTrash, type TrashSendDeps } from './trash-send';
 
 const item = (id: string, over: Partial<DueTrash> = {}): DueTrash => ({ id, sendAfter: 1, unsent: false, files: false, ...over });
 
 /** Runs the step and writes down everything it did, in order. */
-const run = async (due: DueTrash[], over: { fail?: Record<string, string>; undone?: string[]; refused?: string[] } = {}) => {
+const run = async (due: DueTrash[], over: { fail?: Record<string, string>; undone?: string[]; refused?: string[]; trouble?: 'too-big' | 'gone' } = {}) => {
   const did: string[] = [];
   const note = <T,>(what: string, value: T) => {
     did.push(what);
@@ -11,6 +11,8 @@ const run = async (due: DueTrash[], over: { fail?: Record<string, string>; undon
   };
   const deps: TrashSendDeps = {
     wasRefused: (id) => over.refused?.includes(id) ?? false,
+    fileTrouble: () => over.trouble ?? null,
+    giveBack: (i) => note(`back ${i.id}`, true),
     keepRefusedText: (id) => note(`keep ${id}`, undefined),
     claim: (i) => note(`claim ${i.id}`, !over.undone?.includes(i.id)),
     send: (id) => {
@@ -41,9 +43,18 @@ describe('v0_45_1 telling the desktop what was deleted here', () => {
     expect((await run([item('a', { unsent: true })])).did).toEqual([]);
   });
 
-  test('v0_45_1 a text the desktop refused is kept as its own Note before the delete goes', async () => {
+  test('v0_45_1 a file the desktop can never take gives the item back; one that is gone holds nothing back', async () => {
+    const big = await run([item('a', { files: true })], { trouble: 'too-big' });
+    expect(big.did).toEqual(['back a']);
+    expect(big.out).toEqual({ sent: 0, errors: [TRASH_FILE_TOO_BIG] });
+    expect((await run([item('a', { files: true })], { trouble: 'gone' })).did).toEqual(['claim a', 'send a', 'forget a']);
+  });
+
+  test('v0_45_1 a text the desktop refused is kept as its own Note, once the desktop took the delete', async () => {
     const r = await run([item('a', { unsent: true })], { refused: ['a'] });
-    expect(r.did).toEqual(['claim a', 'keep a', 'send a', 'forget a']);
+    expect(r.did).toEqual(['claim a', 'send a', 'keep a', 'forget a']);
+    // An older desktop would show the second Note as a live one.
+    expect((await run([item('a', { unsent: true })], { refused: ['a'], fail: { a: 'old' } })).did).toEqual(['claim a', 'send a']);
   });
 
   test('v0_45_1 Undo that came first wins', async () => {

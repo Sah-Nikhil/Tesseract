@@ -603,15 +603,16 @@ pub(crate) fn trash_object_write(conn: &Connection, id: &str) -> Result<TrashRes
         .query_row("SELECT type FROM objects WHERE id = ?1", [id], |r| r.get(0))
         .optional()
         .map_err(|e| e.to_string())?;
-    match kind.as_deref() {
-        None => return Ok(TrashResponse { trashed: false }),
-        Some("custom_canvas") => {
-            return Err(ApiError(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "a Canvas is deleted on the desktop, with everything on it".into(),
-            ))
-        }
-        Some(_) => {}
+    let Some(kind) = kind else {
+        return Ok(TrashResponse { trashed: false });
+    };
+    // By its link as well as its type: the delete follows the link, whatever the type says.
+    let hosts = crate::commands::canvas::canvas_of_host(conn, id).map_err(|e| e.to_string())?.is_some();
+    if hosts || kind == "custom_canvas" {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a Canvas is deleted on the desktop, with everything on it".into(),
+        ));
     }
     crate::db::in_savepoint(conn, || crate::commands::objects::delete_object_core(conn, id))?;
     Ok(TrashResponse { trashed: true })

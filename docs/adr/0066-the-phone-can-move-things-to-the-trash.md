@@ -24,7 +24,11 @@ desktop. Deleting already travelled the other way: the desktop sets `deleted_at`
   having no desktop. Until the desktop has taken it, no row the desktop sends brings the Object back.
 - **Sent only when the desktop has all of it.** The Object's row and every recording or photo of it go
   first; until they have arrived, the delete waits. Otherwise a failed upload and a purge 15 days later
-  would erase the only copy.
+  would erase the only copy. A file too big for the desktop can never arrive, so that delete is given up and
+  the Object shows again, with the reason in the sync status.
+- **A purge never erases what the desktop never got.** When the phone hears that an Object was purged and it
+  still holds a Note's unsent text or a file that never went up, the Object goes on under a new id and is sent
+  as new. This holds for deletes made on the desktop too, and was missing before.
 - **A Note changed on both sides keeps both texts.** The desktop's version goes to the Trash, and the
   phone's goes there as a Note of its own.
 - **A delete wins over an edit made on the desktop meanwhile.** Nothing is lost by that: the edited Object is
@@ -40,4 +44,8 @@ desktop. Deleting already travelled the other way: the desktop sets `deleted_at`
   hidden on the phone, the sync status asks to update the desktop, and the delete goes through after that.
 - If the desktop took a delete but its answer was lost, the phone sends it again. An Object restored on the
   desktop in between goes back to the Trash. It can be restored again.
+- A memo whose transcript finishes on the phone after its delete was sent is marked unsent again. If the desktop
+  has purged it before the next sync, it comes back as a memo. Rare (15 days without a sync) and nothing is lost.
+- A Markdown Note kept because of a conflict doesn't take its pictures along; they are with the desktop's version,
+  in the same Trash.
 - Pairing with another Vault keeps the promise only with the Objects that are kept.

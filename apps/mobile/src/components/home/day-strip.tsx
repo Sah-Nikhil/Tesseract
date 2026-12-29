@@ -167,9 +167,9 @@ export function DayStrip({
       at.set(grabbed.get() - e.translationX / DRAG_PER_DAY);
     })
     .onEnd((e, letGo) => {
-      // Taken away rather than let go (a call, a notification shade): back to where it was.
+      // Taken away rather than let go (a call, a notification shade): back to the day the list shows.
       if (!letGo) {
-        at.set(withSpring(Math.round(grabbed.get()), SNAP));
+        at.set(withSpring(index, SNAP));
         return;
       }
       const target = restingDay(Math.round(grabbed.get()), at.get(), -e.velocityX / DRAG_PER_DAY);

@@ -30,8 +30,11 @@ export const DUE_TRASH_SQL =
   'FROM pending_trash t JOIN objects o ON o.id = t.object_id ' +
   'WHERE t.claimed = 1 OR t.send_after <= ? ORDER BY t.send_after';
 
-/** Just before the desktop is asked. Binds (id, send after). Changes nothing if Undo was first. */
-export const CLAIM_TRASH_SQL = 'UPDATE pending_trash SET claimed = 1 WHERE object_id = ? AND send_after = ?';
+/** Just before the desktop is asked. Binds (id, send after, unsent as it was read). Changes nothing if Undo
+ *  was first, or if the row got something new to send since (a transcript that just finished). */
+export const CLAIM_TRASH_SQL =
+  'UPDATE pending_trash SET claimed = 1 WHERE object_id = ? AND send_after = ? ' +
+  'AND (SELECT needs_push FROM objects WHERE id = pending_trash.object_id) = ?';
 /** After the desktop took it. Binds (id, send after). */
 export const FORGET_TRASH_SQL = 'DELETE FROM pending_trash WHERE object_id = ? AND send_after = ?';
 

@@ -22,6 +22,7 @@ import {
   beginRecording,
   discardInterrupted,
   dropActive,
+  hasUnfinishedRecordings,
   listInterrupted,
   makeClientId,
   MEMOS_DIR,
@@ -152,7 +153,6 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
   const mountCheckedRef = useRef(false)
   /** The look at what an earlier process left behind, its half-done finishes included. */
   const settledRef = useRef<Promise<void>>(Promise.resolve())
-  const whenSettled = useCallback(() => settledRef.current, [])
 
   /**
    * v0.37 fix round 1 (review B4): a finishing record becomes a memo — its file(s) placed in
@@ -284,6 +284,13 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
         }),
     [deliver, refreshInterrupted],
   )
+
+  /** The look at launch is over; and one that had to be put off then, because the recorder's status could not
+   *  be read, is made now. */
+  const whenSettled = useCallback(async (): Promise<void> => {
+    await settledRef.current
+    if (hasUnfinishedRecordings()) await settleAndReplay()
+  }, [settleAndReplay])
 
   // v0.31.12: the composer mounting is the one moment an orphan can be found without a
   // failed tap: a rebuilt React tree is exactly how the hook ends up idle over a live

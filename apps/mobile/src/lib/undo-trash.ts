@@ -41,16 +41,19 @@ export function subscribeUndo(listener: () => void): () => void {
   };
 }
 
-const returning = new Map<string, () => void>();
+const returning = new Map<string, Set<() => void>>();
 
-/** A card that slid away may still be drawn when Undo comes quickly. It asks here to be told to slide back. */
+/** A card that slid away may still be drawn when Undo comes quickly, in more than one of the Vault's views.
+ *  Each asks here to be told to slide back. */
 export function onCardBack(id: string, slideBack: () => void): () => void {
-  returning.set(id, slideBack);
+  const cards = returning.get(id) ?? new Set();
+  returning.set(id, cards.add(slideBack));
   return () => {
-    if (returning.get(id) === slideBack) returning.delete(id);
+    cards.delete(slideBack);
+    if (cards.size === 0 && returning.get(id) === cards) returning.delete(id);
   };
 }
 
 export function cardIsBack(id: string): void {
-  returning.get(id)?.();
+  returning.get(id)?.forEach((slideBack) => slideBack());
 }

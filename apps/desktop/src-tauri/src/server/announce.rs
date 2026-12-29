@@ -343,6 +343,15 @@ mod tests {
         let canvas = make_object(&v.conn, "custom_canvas", "c");
         assert_eq!(trash(&canvas).unwrap_err().0, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(crate::commands::objects::fetch_one(&v.conn, &canvas).unwrap().deleted_at, None);
+        // Nor one whose type says something else: the delete follows its link to the Canvas.
+        let host = make_note(&v.conn, "host", &doc("x"));
+        v.conn
+            .execute_batch(&format!(
+                "INSERT INTO canvases (id, name, kind, created_at) VALUES ('cv', 'c', 'custom', 1);
+                 INSERT INTO object_ext_canvas (object_id, canvas_id, depth) VALUES ('{host}', 'cv', 1);"
+            ))
+            .unwrap();
+        assert_eq!(trash(&host).unwrap_err().0, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(rec.take(), vec![]);
     }
 

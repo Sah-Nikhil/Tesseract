@@ -52,6 +52,7 @@ import { DELETED_OBJECT_FILES_SQL, releaseWavUnlessAudio } from './wavRelease';
 import { speechQueueLock } from './speechQueueLock';
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
 import type { DueTrash } from '../lib/trash-send';
+import { DEFER_KEYS_SQL, HOLDS_UNSENT_SQL, MOVE_OBJECT_SQL, SEND_FILES_AGAIN_SQL } from './tombstoneSql';
 import {
   CLAIM_TRASH_SQL,
   DUE_TRASH_SQL,
@@ -572,8 +573,8 @@ export async function listDueTrash(db: DB, now: number): Promise<DueTrash[]> {
   }));
 }
 
-export async function claimTrash(db: DB, { id, sendAfter }: DueTrash): Promise<boolean> {
-  return ((await db.execute(CLAIM_TRASH_SQL, [id, sendAfter])).rowsAffected ?? 0) > 0;
+export async function claimTrash(db: DB, { id, sendAfter, unsent }: DueTrash): Promise<boolean> {
+  return ((await db.execute(CLAIM_TRASH_SQL, [id, sendAfter, unsent ? 1 : 0])).rowsAffected ?? 0) > 0;
 }
 
 export async function forgetTrash(db: DB, { id, sendAfter }: DueTrash): Promise<void> {
@@ -1932,6 +1933,13 @@ export async function applyKeptTranscript(
 export async function applyTombstone(db: DB, id: string, purgedAt: number): Promise<string[]> {
   let paths: string[] = [];
   await db.transaction(async (tx) => {
+    // v0.45.1: what the desktop never got goes on under a new id (`tombstoneSql.ts`).
+    if ((await tx.execute(HOLDS_UNSENT_SQL, [id])).rows.length > 0) {
+      const newId = uuidv7();
+      await tx.execute(DEFER_KEYS_SQL);
+      for (const sql of MOVE_OBJECT_SQL) await tx.execute(sql, [newId, id]);
+      await tx.execute(SEND_FILES_AGAIN_SQL, [newId]);
+    }
     // A Deletion Marker needs the Object's type and time. Only capture-stream rows get a marker.
     await tx.execute(
       'INSERT OR IGNORE INTO stream_tombstones (object_id, type, created_at, purged_at) ' +

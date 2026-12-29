@@ -29,6 +29,7 @@ const sizes = new Map<string, number>();
 const dirs = new Set<string>([FILES]);
 const faults = {
   open: new Set<string>(),
+  read: new Set<string>(),
   write: new Set<string>(),
   handleWrite: new Set<string>(),
   delete: new Set<string>(),
@@ -68,6 +69,7 @@ class MemFile {
     return mtimes.get(this.path) ?? null;
   }
   textSync() {
+    if (faults.read.has(this.path)) throw new Error(`read refused: ${this.path}`);
     if (!this.exists) throw new Error("missing");
     return new TextDecoder().decode(store.get(this.path)!);
   }
@@ -684,5 +686,33 @@ describe("v0_40 one interrupted recording at a time, and no new one beside it", 
     expect(bar).toContain("recorder.cardBusy !== null ? INTERRUPTED_BUSY_TOAST : INTERRUPTED_FIRST_TOAST");
     expect(bar).toContain("blocksNewRecording(recorder.interrupted)");
     expect(mic).toContain("return;");
+  });
+});
+
+describe("v0_45_1 whether another Vault may be taken", () => {
+  test("v0_45_1 not while a recording is running, cut off or being saved; only once it is a memo", async () => {
+    expect(S.hasUnfinishedRecordings()).toBe(false);
+    await recordAndDie();
+    expect(S.hasUnfinishedRecordings()).toBe(true);
+    const { cards } = await S.settleRecorder(closed);
+    expect(S.hasUnfinishedRecordings()).toBe(true);
+    const id = (await S.startFinishInterrupted(cards[0]!.id))!;
+    expect(S.listInterrupted()).toEqual([]); // no card while it is saved, and still not finished
+    expect(S.hasUnfinishedRecordings()).toBe(true);
+    await deliver(id);
+    expect(S.hasUnfinishedRecordings()).toBe(false);
+  });
+
+  test("v0_45_1 a record that can't be read counts as one, not as none", async () => {
+    await recordAndDie();
+    faults.read.add(STATE);
+    expect(S.listInterrupted()).toEqual([]);
+    expect(S.hasUnfinishedRecordings()).toBe(true);
+  });
+
+  test("v0_45_1 a look put off at launch finds the recording the next time", async () => {
+    await recordAndDie();
+    expect((await S.settleRecorder(() => false)).cards).toEqual([]);
+    expect((await S.settleRecorder(closed)).cards).toHaveLength(1);
   });
 });
