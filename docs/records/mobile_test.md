@@ -4511,6 +4511,7 @@ type-checked, bundled and unit-tested only.
 
 - [ ] Home opens on today. Drag the day row, slowly and with a flick: the days go under the pill and its date changes with them,
       and it stops on a day. A tap on a day does the same. The section never changes, and the month does not open.
+- [ ] A double tap on the date goes back to today from any day, without the month flashing open.
 - [ ] The date opens the month. Days with captures have a dot. Pick one: the month closes and that day shows.
 - [ ] Capture something with +: it appears on Home at once, and its day gets a dot.
 - [ ] A new memo says "not transcribed yet" until it has been, then gets its title.

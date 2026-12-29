@@ -1,12 +1,12 @@
 // v0.45.1: Home's day row. The pill stays in the middle and the days move through it, under a finger or
 // after a tap (the user's video, 2026-12-29): a day slides in under the pill's edge, its full date comes
 // in on that side while the last one leaves, and letting go snaps to a day. The pill opens the month
-// (`month-card.tsx`). A drag here belongs to the row; anywhere else on Home it changes the section.
+// (`month-card.tsx`), and a double tap on it goes back to today. A drag here belongs to the row; anywhere else on Home it changes the section.
 //
 // Everything is drawn from one number, `at`: which day is in the middle, counted from the day the row
 // was first shown, and anything in between while it moves. The places are `lib/day-view.ts`.
 
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   runOnJS,
@@ -30,6 +30,9 @@ const CELL = 44;
 const ROW_H = 50;
 const PILL_W = 146;
 const PILL_H = 42;
+/** How soon the second tap of a double tap comes. */
+const DOUBLE_MS = 260;
+const BACK_TO_TODAY = [{ name: 'today', label: 'Go to today' }];
 const SNAP = { damping: 24, stiffness: 230, mass: 0.8 } as const;
 
 /** A small day beside the pill. */
@@ -127,6 +130,31 @@ export function DayStrip({
   useEffect(() => moveTo(index), [index]);
 
   const settle = (target: number) => onDay(addDays(first, target));
+
+  const waiting = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopWaiting = () => {
+    if (waiting.current) clearTimeout(waiting.current);
+    waiting.current = null;
+  };
+  useEffect(() => stopWaiting, []);
+  const tapPill = () => {
+    if (waiting.current) {
+      stopWaiting();
+      onDay(today);
+      return;
+    }
+    // On today there is nowhere to go back to, so nothing to wait for.
+    if (day === today) {
+      onToggleMonth();
+      return;
+    }
+    // Closing needs no wait, opening does, or the month would flash up on the way to today.
+    if (monthOpen) onToggleMonth();
+    waiting.current = setTimeout(() => {
+      waiting.current = null;
+      if (!monthOpen) onToggleMonth();
+    }, DOUBLE_MS);
+  };
   const drag = Gesture.Pan()
     // Sooner than the pager's own 16 dp, so the row wins a drag that starts on it.
     .activeOffsetX([-8, 8])
@@ -165,7 +193,9 @@ export function DayStrip({
         ))}
         <View pointerEvents="box-none" className="absolute items-center" style={{ left: 0, right: 0, top: 4 }}>
           <PressableSurface
-            onPress={onToggleMonth}
+            onPress={tapPill}
+            accessibilityActions={day === today ? undefined : BACK_TO_TODAY}
+            onAccessibilityAction={() => onDay(today)}
             scaleTo={0.95}
             hitSlop={{ top: 4, bottom: 4 }}
             accessibilityLabel={`${dayTitle(day, today)}. ${monthOpen ? 'Close' : 'Open'} the month`}
