@@ -27,6 +27,11 @@ describe('v0.45.1 sections and views', () => {
 
   it('v0.45.1 a query or a longer address does not hide the view', () => {
     expect(viewForPath('/vault/notes?x=1').label).toBe('Notes');
-    expect(viewForPath('/vault/stream/x').label).toBe('Stream');
+    expect(viewForPath('/vault/timeline/x').label).toBe('Timeline');
+  });
+
+  it('v0.45.1 the Stream is gone, and an old link to it opens the Vault', () => {
+    expect(VIEWS.map((v) => v.label)).toEqual(['Folders', 'Notes', 'Tags', 'Timeline']);
+    expect(viewForPath('/vault/stream').label).toBe('Folders');
   });
 });

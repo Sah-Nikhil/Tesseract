@@ -116,6 +116,8 @@ export function CapturedDays({ day, today, onDay }: { day: number; today: number
         )}
         getItemLayout={(_, index) => ({ length: pitch, offset: pitch * index, index })}
         initialNumToRender={WEEKS_SHOWN}
+        // Two screens of older weeks ready, not ten.
+        windowSize={5}
         showsHorizontalScrollIndicator={false}
         style={{ height: MONTH_H + 7 * pitch }}
       />

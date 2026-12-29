@@ -1,45 +1,6 @@
-// Pure derivation of an item's sync stage from the two `needs_push` flags —
-// split out of the components (moldParse.ts pattern) so jest can cover it
-// without touching op-sqlite.
+// How the sync stands and how to say it. Pure, so jest can cover it without the database.
 
 import { isSyncPausedStatus, SYNC_PAUSED_PREFIX } from '@tesseract/shared';
-
-/**
- * pending   — object row not yet on the desktop (`objects.needs_push=1`)
- * uploading — row pushed, attachment binary still queued (`attachments.needs_push=1`)
- * synced    — both flags clear; the object is on the desktop Inbox
- */
-export type SyncState = 'pending' | 'uploading' | 'synced';
-
-export function deriveSyncState(needsPush: boolean, attachmentPending: boolean): SyncState {
-  if (needsPush) return 'pending';
-  if (attachmentPending) return 'uploading';
-  return 'synced';
-}
-
-export interface SyncStatusLineInput {
-  pendingCount: number;
-  lastSyncAt: number | null;
-  lastSyncStatus: string | null; // 'ok' | error string | null (never synced)
-  now?: number;
-}
-
-/** The Stream header's one-line summary. Pending work wins over the timestamp;
- * an error only annotates (the count already says something is stuck). */
-export function formatSyncStatusLine({ pendingCount, lastSyncAt, lastSyncStatus, now }: SyncStatusLineInput): string {
-  const failed = lastSyncStatus !== null && lastSyncStatus !== 'ok';
-  // v0.37.1 round 10 (ADR-0059): the phone and desktop speak different sync protocols.
-  const paused = isSyncPausedStatus(lastSyncStatus);
-  if (pendingCount > 0) {
-    const base = `${pendingCount} pending`;
-    if (paused) return `${base} — update needed, tap for details`;
-    return failed ? `${base} — sync failed, tap for details` : base;
-  }
-  if (paused) return 'Sync paused — update needed, tap for details';
-  if (lastSyncAt === null) return 'Not synced yet';
-  if (failed) return 'Sync failed — tap for details';
-  return `Synced · ${formatAgo(lastSyncAt, now ?? Date.now())}`;
-}
 
 /**
  * What the status badge shows (v0.19.3; on the profile circle since v0.45.1).
@@ -80,26 +41,6 @@ export function deriveSyncHealth({
   if (lastSyncAt === null) return 'never';
   if (pendingCount > 0) return 'pending';
   return 'ok';
-}
-
-/** One-word label for the detail sheet's heading. */
-export function syncHealthLabel(health: SyncHealth): string {
-  switch (health) {
-    case 'syncing':
-      return 'Syncing…';
-    case 'failed':
-      return 'Sync failed';
-    case 'away':
-      return 'Can’t be reached';
-    case 'paused':
-      return 'Update needed';
-    case 'pending':
-      return 'Waiting to sync';
-    case 'ok':
-      return 'Connected';
-    case 'never':
-      return 'Not synced yet';
-  }
 }
 
 export function formatAgo(then: number, now: number): string {

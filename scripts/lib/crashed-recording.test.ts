@@ -490,7 +490,7 @@ describe("v0_37 the interrupted recording survives restarts until the user acts"
   });
 
   test("v0_37 the card is with the recorder, built from components/ui, no hex colours", () => {
-    const card = read(join(SRC, "components/stream/InterruptedRecordingCard.tsx"));
+    const card = read(join(SRC, "components/capture/interrupted-recording-card.tsx"));
     expect(card.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
     for (const label of ['label="Resume"', 'label="Finish"', "'Tap again to discard' : 'Discard'"]) {
       expect(card.includes(label)).toBe(true);

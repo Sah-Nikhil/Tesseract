@@ -120,7 +120,6 @@ import { nowMs } from './index';
 import { ftsMatchQuery, keywordSearchSql, orderByIds } from './searchQuery';
 import { staleIds, supersededTags } from './syncDiff';
 import { TAGS_WITH_COUNTS_SQL, tagMembersSql } from './tagSql';
-import type { DeletedCapture } from '../lib/stream-entries';
 import { desktopFinalisesDraft, wordsChanged } from '../lib/transcript-diff';
 import { desktopTranscriptTiming } from '../ai/pipelineTimings';
 import { recordTiming } from '../ai/timingLog';
@@ -250,86 +249,6 @@ function rowToObject(row: Record<string, Scalar>): TesseractObject & {
   };
 }
 
-/** D6: Capture Stream — everything captured through this surface, newest first.
- * Return type includes v0.12's `pendingPipeline`/`draftTags` bolt-ons — CaptureBubble
- * reads both to render the transcribe→mold→filed lifecycle (D7) — plus the two
- * sync-stage flags (`needsPush` from the row itself, `attachmentPending` via the
- * EXISTS subquery) the per-bubble sync indicator derives its state from. */
-export async function listCaptureStream(
-  db: DB,
-  limit = 200,
-): Promise<
-  Array<
-    TesseractObject & {
-      needsPush: boolean;
-      pendingPipeline: string | null;
-      pipelineError: string | null;
-      draftTags: string[] | null;
-      attachmentPending: boolean;
-      syncedTags: string[];
-      speechLanguages: string[];
-    }
-  >
-> {
-  const r = await db.execute(
-    // v0.30.6: `SYNCED_TAG_NAMES_COL` — a desktop-enriched memo's bubble shows the
-    // Vault's tags, not the phone's draft (`lib/memo-bubble.ts`).
-    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL}, ${SYNCED_TAG_NAMES_COL}, speech_languages, ` +
-      'EXISTS(SELECT 1 FROM attachments a WHERE a.object_id = objects.id AND a.needs_push = 1) AS attachment_pending ' +
-      `FROM objects WHERE source = 'capture_stream' AND deleted_at IS NULL ` +
-      'ORDER BY created_at DESC LIMIT ?',
-    [limit],
-  );
-  return r.rows.map((row) => ({
-    ...rowToObject(row),
-    attachmentPending: !!row.attachment_pending,
-    syncedTags: parseSyncedTagNames(row.synced_tag_names),
-    // v0.37: the bubble checks a memo's languages against the installed models.
-    speechLanguages: memoSpeechLanguages(row.speech_languages),
-  }));
-}
-
-/** v0.20.1 (ADR-0027): the Stream's Deletion Markers for captures currently in the
- * desktop's Trash — soft-deleted, so the row is still here (`deleted_at` rides the
- * `?since=` pull as a plain field update, ADR-0014) and a restore on the desktop
- * simply makes it a live bubble again on the next pull.
- *
- * Three columns and no more, on purpose. `listCaptureStream` above deliberately
- * keeps its `deleted_at IS NULL` filter rather than widening to carry both states,
- * so a deleted capture's title, content, transcript and draft tags are never even
- * SELECTed — the renderer cannot leak what it was never handed. That is the
- * ADR-0027 rule ("a marker is not a preview") enforced at the query, not by
- * remembering to branch in the component. */
-export async function listTrashedStreamCaptures(db: DB, limit = 200): Promise<DeletedCapture[]> {
-  const r = await db.execute(
-    `SELECT id, type, created_at FROM objects ` +
-      `WHERE source = 'capture_stream' AND deleted_at IS NOT NULL ` +
-      'ORDER BY created_at DESC LIMIT ?',
-    [limit],
-  );
-  return r.rows.map((row) => ({
-    id: row.id as string,
-    type: row.type as ObjectType,
-    createdAt: row.created_at as number,
-    state: 'trashed' as const,
-  }));
-}
-
-/** The Markers for captures the desktop has since purged for good — the `objects`
- * row is gone, so this is the only surviving trace of them on the phone. */
-export async function listPurgedStreamCaptures(db: DB, limit = 200): Promise<DeletedCapture[]> {
-  const r = await db.execute(
-    'SELECT object_id, type, created_at FROM stream_tombstones ORDER BY created_at DESC LIMIT ?',
-    [limit],
-  );
-  return r.rows.map((row) => ({
-    id: row.object_id as string,
-    type: row.type as ObjectType,
-    createdAt: row.created_at as number,
-    state: 'purged' as const,
-  }));
-}
-
 /** Everything still waiting to reach the desktop (the Disconnect warning's count).
  * v0.31.1: a photo or memo waiting with its file counts once (`db/pendingSql.ts`). */
 export async function countPendingPush(db: DB): Promise<number> {
@@ -362,6 +281,19 @@ export async function getObject(db: DB, id: string): Promise<ReturnType<typeof r
     [id],
   );
   return r.rows[0] ? rowToObject(r.rows[0]) : null;
+}
+
+/** v0.45.1: a memo with what its own page needs besides: the Vault's tags, and the languages it was captured in
+ *  (checked against the installed models). */
+export async function getMemo(db: DB, id: string) {
+  const r = await db.execute(`SELECT ${OBJECT_COLS}, ${SYNCED_TAG_NAMES_COL}, speech_languages FROM objects WHERE id = ?`, [id]);
+  const row = r.rows[0];
+  if (!row) return null;
+  return {
+    ...rowToObject(row),
+    syncedTags: parseSyncedTagNames(row.synced_tag_names),
+    speechLanguages: memoSpeechLanguages(row.speech_languages),
+  };
 }
 
 /** v0.35: the two facts a phone restore needs about a note (`lib/note-restore.ts`):
