@@ -52,7 +52,14 @@ import { DELETED_OBJECT_FILES_SQL, releaseWavUnlessAudio } from './wavRelease';
 import { speechQueueLock } from './speechQueueLock';
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
 import type { DueTrash } from '../lib/trash-send';
-import { KEEP_PURGED_OBJECT_SQL, SEND_FILES_AGAIN_SQL, UNSENT_FILES_SQL, UNSENT_NOTE_SQL } from './tombstoneSql';
+import {
+  KEEP_PURGED_OBJECT_SQL,
+  PURGE_ALREADY_KEPT_SQL,
+  REMEMBER_KEPT_PURGE_SQL,
+  SEND_FILES_AGAIN_SQL,
+  UNSENT_FILES_SQL,
+  UNSENT_NOTE_SQL,
+} from './tombstoneSql';
 import {
   CLAIM_TRASH_SQL,
   DUE_TRASH_SQL,
@@ -607,6 +614,15 @@ export async function keepRefusedText(db: DB, id: string, newId: string): Promis
   );
 }
 
+/** v0.45.1: what is being saved was purged on the desktop meanwhile. Not a save: an editor told it was one
+ *  forgets the words it holds, and they are nowhere else. */
+export class ObjectGoneError extends Error {
+  constructor() {
+    super('Deleted for good on your computer. Copy your text to keep it.');
+    this.name = 'ObjectGoneError';
+  }
+}
+
 /** D11: title/content edits from the Notes tab. Always sets `needs_push=1`. */
 export async function patchLocalObject(
   db: DB,
@@ -642,7 +658,8 @@ async function patchLocalObjectNow(
         id,
       ]);
     }
-    await tx.execute('UPDATE objects SET modified_at = MAX(?, modified_at + 1), needs_push = 1 WHERE id = ?', [now, id]);
+    const sent = await tx.execute('UPDATE objects SET modified_at = MAX(?, modified_at + 1), needs_push = 1 WHERE id = ?', [now, id]);
+    if ((sent.rowsAffected ?? 0) === 0) throw new ObjectGoneError();
   });
 }
 
@@ -1952,12 +1969,14 @@ export async function applyTombstone(
 ): Promise<string[]> {
   let paths: string[] = [];
   await db.transaction(async (tx) => {
+    if ((await tx.execute(PURGE_ALREADY_KEPT_SQL, [id, purgedAt])).rows.length > 0) return;
     // v0.45.1: what the desktop never got is kept, not erased (`tombstoneSql.ts`).
     const unsentText = (await tx.execute(UNSENT_NOTE_SQL, [id])).rows.length > 0;
     const unsentFiles = (await tx.execute(UNSENT_FILES_SQL, [id])).rows.some((row) => fileExists(row.path as string));
     if (unsentText || unsentFiles) {
       await tx.execute(KEEP_PURGED_OBJECT_SQL, [id]);
       await tx.execute(SEND_FILES_AGAIN_SQL, [id]);
+      await tx.execute(REMEMBER_KEPT_PURGE_SQL, [id, purgedAt]);
       // The desktop's newer text that refused the phone's is gone.
       await tx.execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(id)]);
       await tx.commit();

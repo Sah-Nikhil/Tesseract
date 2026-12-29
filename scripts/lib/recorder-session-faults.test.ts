@@ -30,6 +30,8 @@ const dirs = new Set<string>([FILES]);
 const faults = {
   open: new Set<string>(),
   read: new Set<string>(),
+  /** Reads that still work before `read` starts refusing. */
+  readsLeft: new Map<string, number>(),
   write: new Set<string>(),
   handleWrite: new Set<string>(),
   delete: new Set<string>(),
@@ -69,7 +71,9 @@ class MemFile {
     return mtimes.get(this.path) ?? null;
   }
   textSync() {
-    if (faults.read.has(this.path)) throw new Error(`read refused: ${this.path}`);
+    const left = faults.readsLeft.get(this.path) ?? 0;
+    if (left > 0) faults.readsLeft.set(this.path, left - 1);
+    else if (faults.read.has(this.path)) throw new Error(`read refused: ${this.path}`);
     if (!this.exists) throw new Error("missing");
     return new TextDecoder().decode(store.get(this.path)!);
   }
@@ -203,6 +207,7 @@ const { partStem, EXIT_REASON } = await import("../../apps/mobile/src/lib/record
 // Helpers
 
 const STATE = `${FILES}/recorder-state.json`;
+const SPARE = `${FILES}/recorder-state.spare.json`;
 const MEMOS = `${FILES}/memos`;
 let seq = 0;
 
@@ -714,6 +719,44 @@ describe("v0_45_1 whether another Vault may be taken", () => {
     expect(store.get(STATE)).toEqual(kept);
     faults.read.clear();
     expect(S.recordingsLeft()).toBe("some");
+  });
+
+  test("v0_45_1 a read that fails half way through never costs the record of a memo already in memos/", async () => {
+    await recordAndDie();
+    const id = (await S.startFinishInterrupted((await S.settleRecorder(closed)).cards[0]!.id))!;
+    await S.placeFinishing(id);
+    S.releaseInFlight(id);
+    for (let working = 0; working < 4; working++) {
+      faults.read.add(STATE);
+      faults.readsLeft.set(STATE, working);
+      await S.settleRecorder(closed);
+      await S.beginRecording(null, freshId(), true).catch(() => null);
+      await S.dropActive();
+      expect([working, state()?.interrupted.map((s: any) => s.id)]).toEqual([working, [id]]);
+      faults.read.clear();
+      faults.readsLeft.clear();
+    }
+    expect((await S.settleRecorder(closed)).replay).toEqual([id]);
+  });
+
+  test("v0_45_1 a write cut short, at any length, leaves the other copy: the memo is still finished", async () => {
+    await recordAndDie();
+    const id = (await S.startFinishInterrupted((await S.settleRecorder(closed)).cards[0]!.id))!;
+    await S.placeFinishing(id);
+    S.releaseInFlight(id);
+    const whole = store.get(STATE)!;
+    expect(store.get(SPARE)).toEqual(whole);
+    for (const torn of [STATE, SPARE]) {
+      for (const length of [0, 1, Math.floor(whole.length / 2), whole.length - 1]) {
+        put(STATE, whole);
+        put(SPARE, whole);
+        put(torn, whole.slice(0, length));
+        expect(S.recordingsLeft()).toBe("some");
+        expect((await S.settleRecorder(closed)).replay).toEqual([id]);
+      }
+    }
+    await deliver(id);
+    expect([store.has(STATE), store.has(SPARE), S.recordingsLeft()]).toEqual([false, false, "none"]);
   });
 
   test("v0_45_1 nor is a damaged one", () => {

@@ -401,16 +401,47 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
     expect(await q.applyTombstone(run as never, "n", 2000, () => true)).toEqual([]);
     expect(kept()).toEqual([{ id: "n", content: "mine", deleted_at: null, needs_push: 1, local_path: null }]);
 
-    // A file, and again: a tombstone served twice changes nothing.
+    // A desktop that doesn't forget a purge lists it again once the text is sent. Not a second purge: the
+    // words typed since the text went up are only in the editor, which saves to this row.
+    db.run("UPDATE objects SET needs_push = 0 WHERE id = 'n'");
+    expect(await q.applyTombstone(run as never, "n", 2000, () => true)).toEqual([]);
+    expect(row(db)).not.toBeNull();
+
+    // A file, purged again later, and that listed twice.
     db.run("UPDATE objects SET needs_push = 0 WHERE id = 'n'");
     db.run("INSERT INTO attachments (id, object_id, file_path, local_path, created_at, needs_push) VALUES ('f', 'n', 'a/f', 'file:///memo', 1, 1)");
-    for (let i = 0; i < 2; i++) expect(await q.applyTombstone(run as never, "n", 2000, () => true)).toEqual([]);
+    for (let i = 0; i < 2; i++) expect(await q.applyTombstone(run as never, "n", 3000, () => true)).toEqual([]);
     expect(kept()).toEqual([{ id: "n", content: "mine", deleted_at: null, needs_push: 1, local_path: "file:///memo" }]);
 
     // A file that is no longer on the phone is nothing to keep it for.
     db.run("UPDATE objects SET needs_push = 0 WHERE id = 'n'");
-    expect(await q.applyTombstone(run as never, "n", 2000, () => false)).toEqual(["file:///memo"]);
+    expect(await q.applyTombstone(run as never, "n", 4000, () => false)).toEqual(["file:///memo"]);
     expect(row(db)).toBeNull();
+    expect(db.query("SELECT COUNT(*) AS n FROM kept_purges").get()).toEqual({ n: 0 });
+  });
+
+  test("v0_45_1 saving to what a purge removed fails, so the editor keeps the words", async () => {
+    const db = vaultA();
+    const conn = queueTopLevelWrites(awaitTransactionCommit(opSqlite(db) as never) as never) as never;
+    db.run("DELETE FROM objects WHERE id = 'n'");
+    const { createNoteDrafts } = await import("../../apps/mobile/src/lib/note-drafts");
+    const { createNoteAutosave } = await import("../../apps/mobile/src/lib/note-autosave");
+    const drafts = createNoteDrafts();
+    const errors: unknown[] = [];
+    const body = JSON.stringify(wrapPlainText("typed after"));
+    drafts.openBody("n", null);
+    const autosave = createNoteAutosave({
+      noteId: "n",
+      drafts,
+      debounceMs: 1,
+      write: (content) => q.patchLocalObject(conn, "n", { content }),
+      onSaveError: (e) => errors.push(e),
+    });
+    autosave.setRead(async () => body);
+    autosave.changed();
+    expect(await autosave.flushNow()).toBe(false);
+    expect(drafts.unsavedBody("n")?.content).toBe(body);
+    expect(errors[0]).toBeInstanceOf(q.ObjectGoneError);
   });
 
   test("v0_37_1 a bound write reports deferred SQLite constraint failures at commit", async () => {

@@ -28,7 +28,8 @@ desktop. Deleting already travelled the other way: the desktop sets `deleted_at`
   the Object shows again, with the reason in the sync status.
 - **A purge never erases what the desktop never got.** When the phone hears that an Object was purged and it
   still holds a Note's unsent text or a file that never went up, the Object stays, with its id, and is sent whole
-  again; the desktop takes it and drops the tombstone. This holds for deletes made on the desktop too, and was
+  again; the desktop takes it and drops the tombstone. The phone remembers which purge it answered this way
+  (`kept_purges`), because an older desktop lists the same one again. This holds for deletes made on the desktop too, and was
   missing before.
 - **A Note changed on both sides keeps both texts.** The desktop's version goes to the Trash, and the
   phone's goes there as a Note of its own.

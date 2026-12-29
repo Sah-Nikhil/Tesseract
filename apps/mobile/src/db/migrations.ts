@@ -593,6 +593,16 @@ const MIGRATION_26: string[] = [
   `ALTER TABLE pending_trash ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0`,
 ];
 
+// v0.45.1 (fourth review of ADR-0066): the purge this phone answered by keeping the Object
+// (`tombstoneSql.ts`). A desktop from before that ADR goes on listing the purge after it took the Object
+// back, and the second time nothing on the phone is unsent any more. Never synced.
+const MIGRATION_27: string[] = [
+  `CREATE TABLE kept_purges (
+    object_id TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+    purged_at INTEGER NOT NULL
+  )`,
+];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -620,4 +630,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [24, MIGRATION_24],
   [25, MIGRATION_25],
   [26, MIGRATION_26],
+  [27, MIGRATION_27],
 ];

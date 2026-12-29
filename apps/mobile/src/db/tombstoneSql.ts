@@ -21,3 +21,9 @@ export const KEEP_PURGED_OBJECT_SQL =
   'deleted_at = CASE WHEN id IN (SELECT object_id FROM pending_trash) THEN deleted_at ELSE NULL END WHERE id = ?';
 /** Files that had gone up were purged with it: they go again. */
 export const SEND_FILES_AGAIN_SQL = 'UPDATE attachments SET needs_push = 1 WHERE object_id = ? AND local_path IS NOT NULL';
+
+/** Binds (id, purgedAt). A row when this phone already kept the Object through this purge: it is listed again by
+ *  a desktop that doesn't forget purges, and by then the Object is sent and nothing else would save it. */
+export const PURGE_ALREADY_KEPT_SQL = 'SELECT 1 FROM kept_purges WHERE object_id = ? AND purged_at >= ?';
+/** Binds (id, purgedAt). */
+export const REMEMBER_KEPT_PURGE_SQL = 'INSERT OR REPLACE INTO kept_purges (object_id, purged_at) VALUES (?, ?)';

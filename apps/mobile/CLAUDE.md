@@ -365,7 +365,8 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `recorder-state.json` (pid, token = stem, `lastPart`) **before** the native start, then sets
   the token as the process-state summary and starts `RecorderTaskWatchService` (pipeline-service,
   never transcribe-cpp: its sources are a build hash). **A failed state write throws and nothing
-  starts.** Discard happens only on unambiguous evidence for that part (`killVerdict`): its own
+  starts.** The record is kept twice (`recorder-state.spare.json`, written first, v0.45.1), so a write cut
+  short leaves one whole, and after a read that failed nothing is written. Discard happens only on unambiguous evidence for that part (`killVerdict`): its own
   process's exit record (pid + main process + `summary === token` + after its start) with
   `REASON_USER_REQUESTED` and a "remove task" / "from pid N" description, or the swipe marker
   (`files/recorder-task-removed`: token, pid, near the WAV's last write). Everything else keeps
