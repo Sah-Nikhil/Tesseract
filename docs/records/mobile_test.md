@@ -4470,7 +4470,7 @@ type-checked, bundled and unit-tested only.
 
 - [ ] Swipe Home → Vault → Home → Chat, and tap the same in the pill (Vault, the logo, Chat). The highlight follows.
 - [ ] Open Search: the keyboard comes up with the field right on it. A few results sit just above the field.
-- [ ] Scroll the Stream, Notes, Folders and the Timeline up and down, also at a slant: the section never changes.
+- [ ] Scroll Notes, Folders, Tags and the Timeline up and down, also at a slant: the section never changes.
 - [ ] Swipe in from the screen's very edge: Android's Back happens, not a change of section.
 - [ ] Type half a thought, close the box, change section and open it again: the text is still there.
 
@@ -4482,7 +4482,7 @@ type-checked, bundled and unit-tested only.
 
 **Nothing lost**
 
-- [ ] The Views button opens Folders, Stream, Notes and Timeline, and each shows its list. Its last row scrolls clear of the button.
+- [ ] The Views button opens Folders, Notes, Tags and Timeline, and each shows its list. Its last row scrolls clear of the button.
 - [ ] A thought, a photo, a file and a voice memo can each be captured with +, from Home and from the Vault.
 
 **The + button and recording**
@@ -4546,3 +4546,28 @@ connected took 5 s. A Note purged on the desktop while it was being typed in on 
 
 - [ ] After a sync, Notes, Folders and the Timeline show the new items.
 - [ ] Light, dark and large text. TalkBack reads "Vault", "Home" and "Chat" as tabs.
+
+**The profile menu**
+
+- [ ] Tap the circle: it stretches into a bar without a jump, the panel rolls down, the rows rise. Tap the cross, beside it or
+      Back: the same way back, and the circle ends where it was.
+- [ ] Tap it five times quickly: it ends open or shut, never stuck, and the app can still be touched.
+- [ ] Sync now: the icon in the bar turns and the phone in it stays upright. The row is dimmed until it is done.
+- [ ] Desktop off: grey sign, "Can't be reached", and what is waiting. Desktop on again: green within a minute.
+- [ ] A row opens its screen, and Back from there shows Home without the menu.
+- [ ] Large text, a long desktop name and a long error: nothing is cut off that matters, and the panel scrolls.
+
+**Profile, and the days on Home**
+
+- [ ] Give a name and a picture, close the app, open it: both are there, also on the circle.
+- [ ] Change the picture, then remove it.
+- [ ] Tap dots in the grid, at the top and the bottom of a column: Home opens exactly that day.
+- [ ] Swipe the grid sideways: older weeks come, and the section doesn't change. Swipe up and down over it: Home scrolls.
+- [ ] Capture something: today's dot gets stronger.
+
+**A memo's own page** (what the Stream did)
+
+- [ ] A failed memo says why and "Try again" runs it; the page follows along by itself.
+- [ ] An incomplete one offers "Transcribe again" and "Keep this text", and keeps what you choose.
+- [ ] Without the model it needs, it offers the setup.
+- [ ] Start editing a transcript while the memo is still being worked on: what you type stays.
