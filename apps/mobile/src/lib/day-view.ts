@@ -38,7 +38,7 @@ export function pillPlace(offset: number): { x: number; opacity: number } {
 /** The day the row comes to rest on when it is let go at `at`, moving at `speed` days a second. */
 export function restingDay(start: number, at: number, speed: number): number {
   'worklet';
-  const wanted = Math.round(at + speed * 0.12);
+  const wanted = Math.round(at + speed * 0.06);
   return Math.min(start + FLICK_MAX, Math.max(start - FLICK_MAX, wanted));
 }
 

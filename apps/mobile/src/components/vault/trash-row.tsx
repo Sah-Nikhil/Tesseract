@@ -21,12 +21,14 @@ import { onCardBack } from '@/lib/undo-trash';
 const BACK = { damping: 26, stiffness: 260, mass: 0.8 } as const;
 
 export function TrashRow(props: ObjectRowProps & { object: TesseractObject }) {
-  const { object } = props;
+  const { object, onLongPress } = props;
   const tokens = useTokens();
   const { width } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
   const { trash } = useTrash();
   const x = useSharedValue(0);
+  /** The card was held and Rename opened: the same finger may not delete it as well. */
+  const held = useSharedValue(false);
 
   useEffect(() => onCardBack(object.id, () => x.set(withSpring(0, BACK))), [object.id, x]);
 
@@ -40,12 +42,16 @@ export function TrashRow(props: ObjectRowProps & { object: TesseractObject }) {
     .activeOffsetX(12)
     .failOffsetX(-6)
     .failOffsetY([-10, 10])
+    .onBegin(() => {
+      held.set(false);
+    })
     .onUpdate((e) => {
+      if (held.get()) return;
       x.set(Math.max(0, e.translationX));
     })
     .onEnd((e, letGo) => {
       // Not let go but taken away (a call, a notification shade): nothing was decided.
-      if (!letGo || !swipeDeletes(e.translationX, e.velocityX, width)) {
+      if (!letGo || held.get() || !swipeDeletes(e.translationX, e.velocityX, width)) {
         x.set(withSpring(0, BACK));
         return;
       }
@@ -76,7 +82,17 @@ export function TrashRow(props: ObjectRowProps & { object: TesseractObject }) {
       <GestureDetector gesture={swipe}>
         <Animated.View style={card}>
           {/* A screen reader can't swipe a card: it offers this among the card's actions. */}
-          <ObjectRow {...props} onDelete={remove} />
+          <ObjectRow
+            {...props}
+            onLongPress={
+              onLongPress &&
+              (() => {
+                held.set(true);
+                onLongPress();
+              })
+            }
+            onDelete={remove}
+          />
         </Animated.View>
       </GestureDetector>
     </View>

@@ -4525,6 +4525,7 @@ type-checked, bundled and unit-tested only.
 **Swipe to delete** (needs the test desktop from this branch)
 
 - [ ] In Notes, the Timeline, a folder and a Tag, swipe a card right: it shows red with a bin and goes. Undo brings it back.
+- [ ] Hold a card until Rename opens, then drag without letting go: it is not deleted.
 - [ ] A short swipe springs back. A swipe left still changes the section, from anywhere on the list. The list scrolls as before.
 - [ ] After a few seconds it is in the desktop's Trash, with its text, audio or photo. Restore it there: it is back on the phone.
 - [ ] Delete in airplane mode, close the app, open it, go online: it still goes to the desktop's Trash and never comes back by itself.

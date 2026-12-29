@@ -30,8 +30,10 @@ describe('v0_45_1 the day row and the month', () => {
   test('v0_45_1 let go, it rests on the nearest day, and a flick goes on but not far', () => {
     expect(restingDay(0, 0.4, 0)).toBe(0);
     expect(restingDay(0, 0.6, 0)).toBe(1);
-    expect(restingDay(0, 0.2, 4)).toBe(1);
-    expect(restingDay(0, -0.2, -4)).toBe(-1);
+    expect(restingDay(0, 0.35, 6)).toBe(1);
+    expect(restingDay(0, -0.35, -6)).toBe(-1);
+    // An unhurried swipe of about one day stays at one (tried on the phone, 2026-12-29).
+    expect(restingDay(0, 1.26, 3.6)).toBe(1);
     expect(restingDay(10, 11, 90)).toBe(13);
   });
 
