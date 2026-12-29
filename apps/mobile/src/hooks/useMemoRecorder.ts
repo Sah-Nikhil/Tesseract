@@ -22,13 +22,13 @@ import {
   beginRecording,
   discardInterrupted,
   dropActive,
-  hasUnfinishedRecordings,
   listInterrupted,
   makeClientId,
   MEMOS_DIR,
   parkActive,
   placeFinishing,
   recorderLog,
+  recordingsLeft,
   releaseInFlight,
   releaseRecordingToken,
   settleRecorder,
@@ -289,7 +289,7 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
    *  be read, is made now. */
   const whenSettled = useCallback(async (): Promise<void> => {
     await settledRef.current
-    if (hasUnfinishedRecordings()) await settleAndReplay()
+    if (recordingsLeft() === 'some') await settleAndReplay()
   }, [settleAndReplay])
 
   // v0.31.12: the composer mounting is the one moment an orphan can be found without a

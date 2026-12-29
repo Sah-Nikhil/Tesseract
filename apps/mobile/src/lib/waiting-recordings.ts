@@ -10,7 +10,7 @@ type Finish = () => Promise<boolean>;
 export const FINISH_WAIT_MS = 120_000;
 
 export const RECORDING_FIRST =
-  'A recording that was cut off isn’t saved yet. Finish or discard it above, then scan the code again.';
+  'A recording that was cut off isn’t saved yet. Finish or discard it above, then scan the code again. If nothing is there, close the app and open it once.';
 
 let finish: Finish | null = null;
 

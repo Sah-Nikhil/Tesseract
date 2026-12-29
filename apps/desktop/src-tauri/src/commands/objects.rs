@@ -1517,6 +1517,9 @@ pub(crate) fn upsert_object_core(
     // see unchanged content and skip recording for good.
     crate::db::in_savepoint(conn, || {
         let object = upsert_object_inner(conn, input)?;
+        // v0.45.1 (ADR-0066): it was purged here and a phone still had something of it that never
+        // arrived. It lives again, so no phone may be told to erase it.
+        conn.execute("DELETE FROM object_tombstones WHERE object_id = ?1", [&input.id]).map_err(|e| e.to_string())?;
         crate::memo_cleanup::serve_again_if_newer(conn, input)?;
         Ok(object)
     })

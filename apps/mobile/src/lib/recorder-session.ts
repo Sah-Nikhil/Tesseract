@@ -505,14 +505,27 @@ export function listInterrupted(): InterruptedCard[] {
   return visibleCards(readState());
 }
 
-/** v0.45.1: whether any recording is not a memo yet: recording, cut off, or being saved right now (which
- *  `listInterrupted` leaves out). Another Vault may not be taken until none is. */
-export function hasUnfinishedRecordings(): boolean {
+/**
+ * v0.45.1: whether any recording is not a memo yet: recording, cut off, or being saved right now (which
+ * `listInterrupted` leaves out). Another Vault may be taken only on `none`. `unknown`: the record can't be
+ * read, or part of it is damaged. `readState` calls that empty; here it must not be.
+ */
+export function recordingsLeft(): 'none' | 'some' | 'unknown' {
   try {
-    const { state } = parseRecorderState(STATE_FILE.exists ? STATE_FILE.textSync() : null);
-    return !!state.active || state.interrupted.length > 0;
+    const { state, quarantined } = parseRecorderState(STATE_FILE.exists ? STATE_FILE.textSync() : null);
+    if (quarantined > 0) return 'unknown';
+    return state.active || state.interrupted.length > 0 ? 'some' : 'none';
   } catch {
-    // Not `readState`, which reads an unreadable record as none: here "don't know" has to mean yes.
+    return 'unknown';
+  }
+}
+
+/** The record is there and can't be read at all. Settling would write an empty one over it. */
+function recordUnreadable(): boolean {
+  try {
+    if (STATE_FILE.exists) STATE_FILE.textSync();
+    return false;
+  } catch {
     return true;
   }
 }
@@ -533,6 +546,10 @@ export interface SettleResult {
  */
 export function settleRecorder(nativeClosed: () => boolean): Promise<SettleResult> {
   return serial(() => {
+    if (recordUnreadable()) {
+      recorderLog('settle deferred: the record of recordings cannot be read');
+      return { cards: [], replay: [] };
+    }
     if (!nativeClosed()) {
       recorderLog('settle deferred: the native recorder is open or its status is unreadable');
       const state = readState();

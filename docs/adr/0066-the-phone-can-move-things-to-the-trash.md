@@ -27,8 +27,9 @@ desktop. Deleting already travelled the other way: the desktop sets `deleted_at`
   would erase the only copy. A file too big for the desktop can never arrive, so that delete is given up and
   the Object shows again, with the reason in the sync status.
 - **A purge never erases what the desktop never got.** When the phone hears that an Object was purged and it
-  still holds a Note's unsent text or a file that never went up, the Object goes on under a new id and is sent
-  as new. This holds for deletes made on the desktop too, and was missing before.
+  still holds a Note's unsent text or a file that never went up, the Object stays, with its id, and is sent whole
+  again; the desktop takes it and drops the tombstone. This holds for deletes made on the desktop too, and was
+  missing before.
 - **A Note changed on both sides keeps both texts.** The desktop's version goes to the Trash, and the
   phone's goes there as a Note of its own.
 - **A delete wins over an edit made on the desktop meanwhile.** Nothing is lost by that: the edited Object is

@@ -52,11 +52,12 @@ import { DELETED_OBJECT_FILES_SQL, releaseWavUnlessAudio } from './wavRelease';
 import { speechQueueLock } from './speechQueueLock';
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
 import type { DueTrash } from '../lib/trash-send';
-import { DEFER_KEYS_SQL, HOLDS_UNSENT_SQL, MOVE_OBJECT_SQL, SEND_FILES_AGAIN_SQL } from './tombstoneSql';
+import { KEEP_PURGED_OBJECT_SQL, SEND_FILES_AGAIN_SQL, UNSENT_FILES_SQL, UNSENT_NOTE_SQL } from './tombstoneSql';
 import {
   CLAIM_TRASH_SQL,
   DUE_TRASH_SQL,
   FORGET_TRASH_SQL,
+  GIVE_BACK_TRASH_SQL,
   HIDE_OBJECT_SQL,
   KEEP_REFUSED_TEXT_SQL,
   PENDING_DELETES_SQL,
@@ -575,6 +576,19 @@ export async function listDueTrash(db: DB, now: number): Promise<DueTrash[]> {
 
 export async function claimTrash(db: DB, { id, sendAfter, unsent }: DueTrash): Promise<boolean> {
   return ((await db.execute(CLAIM_TRASH_SQL, [id, sendAfter, unsent ? 1 : 0])).rowsAffected ?? 0) > 0;
+}
+
+/** Gives up one delete that can never go through: the Object shows again. False when that delete is settled
+ *  already (Undo, or a delete on the desktop), and then nothing changes. */
+export async function giveBackTrash(db: DB, { id, sendAfter }: DueTrash): Promise<boolean> {
+  let back = false;
+  await noteWriteGate.syncWrite(id, () =>
+    db.transaction(async (tx) => {
+      back = ((await tx.execute(GIVE_BACK_TRASH_SQL, [id, sendAfter])).rowsAffected ?? 0) > 0;
+      if (back) await tx.execute(SHOW_OBJECT_SQL, [id]);
+    }),
+  );
+  return back;
 }
 
 export async function forgetTrash(db: DB, { id, sendAfter }: DueTrash): Promise<void> {
@@ -1930,15 +1944,24 @@ export async function applyKeptTranscript(
 }
 
 /** Apply a desktop tombstone atomically, returning unreferenced attachment paths after commit. */
-export async function applyTombstone(db: DB, id: string, purgedAt: number): Promise<string[]> {
+export async function applyTombstone(
+  db: DB,
+  id: string,
+  purgedAt: number,
+  fileExists: (path: string) => boolean,
+): Promise<string[]> {
   let paths: string[] = [];
   await db.transaction(async (tx) => {
-    // v0.45.1: what the desktop never got goes on under a new id (`tombstoneSql.ts`).
-    if ((await tx.execute(HOLDS_UNSENT_SQL, [id])).rows.length > 0) {
-      const newId = uuidv7();
-      await tx.execute(DEFER_KEYS_SQL);
-      for (const sql of MOVE_OBJECT_SQL) await tx.execute(sql, [newId, id]);
-      await tx.execute(SEND_FILES_AGAIN_SQL, [newId]);
+    // v0.45.1: what the desktop never got is kept, not erased (`tombstoneSql.ts`).
+    const unsentText = (await tx.execute(UNSENT_NOTE_SQL, [id])).rows.length > 0;
+    const unsentFiles = (await tx.execute(UNSENT_FILES_SQL, [id])).rows.some((row) => fileExists(row.path as string));
+    if (unsentText || unsentFiles) {
+      await tx.execute(KEEP_PURGED_OBJECT_SQL, [id]);
+      await tx.execute(SEND_FILES_AGAIN_SQL, [id]);
+      // The desktop's newer text that refused the phone's is gone.
+      await tx.execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(id)]);
+      await tx.commit();
+      return;
     }
     // A Deletion Marker needs the Object's type and time. Only capture-stream rows get a marker.
     await tx.execute(

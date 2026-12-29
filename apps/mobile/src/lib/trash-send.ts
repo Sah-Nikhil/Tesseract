@@ -22,8 +22,8 @@ export interface TrashSendDeps {
   /** Why a file of it can't go up, when this run found out: too big for the desktop, or gone from the
    *  phone. Null while it is only waiting its turn. */
   fileTrouble: (id: string) => 'too-big' | 'gone' | null;
-  /** The delete is given up and the Object shows again. */
-  giveBack: (item: DueTrash) => Promise<unknown>;
+  /** The delete is given up and the Object shows again. False when it was settled some other way. */
+  giveBack: (item: DueTrash) => Promise<boolean>;
   /** Sends the phone's refused text to the Trash as a Note of its own. After the desktop took the delete,
    *  so an older desktop, which can't, never gets a second live Note out of it. */
   keepRefusedText: (id: string) => Promise<void>;
@@ -57,8 +57,7 @@ export async function sendTrash(due: readonly DueTrash[], deps: TrashSendDeps): 
     try {
       // It would stay hidden for ever otherwise, with its only recording out of reach.
       if (trouble === 'too-big') {
-        await deps.giveBack(item);
-        errors.push(TRASH_FILE_TOO_BIG);
+        if (await deps.giveBack(item)) errors.push(TRASH_FILE_TOO_BIG);
         continue;
       }
       if (!(await deps.claim(item))) continue;

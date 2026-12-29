@@ -852,7 +852,7 @@ GET  /health                           -> { ok, vaultId, version, syncProtocol, 
 -- over HTTP (desktop's own UI has had both since v0.6/v0.8, only via Tauri IPC).
 -- See docs/records/KNOWN_ISSUES.md §v0.10/§v0.11.
 GET  /tags                             -> Tag[]                     (the whole vocabulary; no bulk object↔tag membership endpoint exists — see KNOWN_ISSUES §v0.11)
-POST /objects/:id/trash                -> { trashed: boolean }      (v0.45.1, ADR-0066: the desktop's "Move to Trash", asked for by the phone; false = no such Object here; 422 for a Custom Canvas; repeatable)
+POST /objects/:id/trash                -> { trashed: boolean }      (v0.45.1, ADR-0066: the desktop's "Move to Trash", asked for by the phone; false = no such Object here; 422 for a Custom Canvas; repeatable). `POST /objects` for a purged id brings the Object back and drops its tombstone (the phone sends one again only when something of it never arrived)
 GET  /objects/:id/tags                 -> Tag[]                     (one object's current tags)
 POST /objects/:id/tags                 <- { name: string }  -> Tag   (pins the object, ADR-0002 — same rule as the desktop IPC `add_tag`)
 DELETE /objects/:id/tags/:tagId        -> 200                        (pins the object, ADR-0002 — same rule as the desktop IPC `remove_tag`)

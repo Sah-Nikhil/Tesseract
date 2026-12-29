@@ -36,7 +36,7 @@ import { withAlpha } from '@/lib/color';
 import { draftAfterSend } from '@/lib/draft-after-send';
 import { askForNotificationsIfNeeded } from '@/lib/notifications';
 import { blocksNewRecording, INTERRUPTED_BUSY_TOAST, INTERRUPTED_FIRST_TOAST } from '@/lib/recording-interrupt';
-import { hasUnfinishedRecordings, listInterrupted } from '@/lib/recorder-session';
+import { listInterrupted, recordingsLeft } from '@/lib/recorder-session';
 import { showToast } from '@/lib/toast';
 import { onFinishWaiting } from '@/lib/waiting-recordings';
 
@@ -100,7 +100,7 @@ export function CaptureHost({
   const finishWaiting = useEffectEvent(async () => {
     await recorder.whenSettled();
     for (const { id } of listInterrupted()) await recorder.finishInterrupted(id);
-    return !hasUnfinishedRecordings();
+    return recordingsLeft() === 'none';
   });
   useEffect(() => onFinishWaiting(() => finishWaiting()), []);
 

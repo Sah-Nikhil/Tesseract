@@ -691,23 +691,34 @@ describe("v0_40 one interrupted recording at a time, and no new one beside it", 
 
 describe("v0_45_1 whether another Vault may be taken", () => {
   test("v0_45_1 not while a recording is running, cut off or being saved; only once it is a memo", async () => {
-    expect(S.hasUnfinishedRecordings()).toBe(false);
+    expect(S.recordingsLeft()).toBe("none");
     await recordAndDie();
-    expect(S.hasUnfinishedRecordings()).toBe(true);
+    expect(S.recordingsLeft()).toBe("some");
     const { cards } = await S.settleRecorder(closed);
-    expect(S.hasUnfinishedRecordings()).toBe(true);
+    expect(S.recordingsLeft()).toBe("some");
     const id = (await S.startFinishInterrupted(cards[0]!.id))!;
     expect(S.listInterrupted()).toEqual([]); // no card while it is saved, and still not finished
-    expect(S.hasUnfinishedRecordings()).toBe(true);
+    expect(S.recordingsLeft()).toBe("some");
     await deliver(id);
-    expect(S.hasUnfinishedRecordings()).toBe(false);
+    expect(S.recordingsLeft()).toBe("none");
   });
 
-  test("v0_45_1 a record that can't be read counts as one, not as none", async () => {
+  test("v0_45_1 a record that can't be read is not \"none\", and settling never writes over it", async () => {
     await recordAndDie();
+    const { cards } = await S.settleRecorder(closed);
+    await S.placeFinishing((await S.startFinishInterrupted(cards[0]!.id))!); // its audio is in memos/ now
+    const kept = store.get(STATE);
     faults.read.add(STATE);
-    expect(S.listInterrupted()).toEqual([]);
-    expect(S.hasUnfinishedRecordings()).toBe(true);
+    expect(S.recordingsLeft()).toBe("unknown");
+    expect(await S.settleRecorder(closed)).toEqual({ cards: [], replay: [] });
+    expect(store.get(STATE)).toEqual(kept);
+    faults.read.clear();
+    expect(S.recordingsLeft()).toBe("some");
+  });
+
+  test("v0_45_1 nor is a damaged one", () => {
+    put(STATE, new TextEncoder().encode('{"v":1,"interr'));
+    expect(S.recordingsLeft()).toBe("unknown");
   });
 
   test("v0_45_1 a look put off at launch finds the recording the next time", async () => {

@@ -35,6 +35,11 @@ export const DUE_TRASH_SQL =
 export const CLAIM_TRASH_SQL =
   'UPDATE pending_trash SET claimed = 1 WHERE object_id = ? AND send_after = ? ' +
   'AND (SELECT needs_push FROM objects WHERE id = pending_trash.object_id) = ?';
+/** A delete that can never go through is given up. Binds (id, send after). Like Undo, not over a delete the
+ *  desktop made itself; a promise from before step 26 doesn't say which one hid the row. */
+export const GIVE_BACK_TRASH_SQL =
+  'DELETE FROM pending_trash WHERE object_id = ? AND send_after = ? ' +
+  'AND (hidden_at IS NULL OR hidden_at = (SELECT deleted_at FROM objects WHERE id = pending_trash.object_id))';
 /** After the desktop took it. Binds (id, send after). */
 export const FORGET_TRASH_SQL = 'DELETE FROM pending_trash WHERE object_id = ? AND send_after = ?';
 

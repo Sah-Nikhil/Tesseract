@@ -21,7 +21,7 @@ import {
   forgetTrash,
   keepRefusedText,
   listDueTrash,
-  untrashObjectHere,
+  giveBackTrash,
   clearAttachmentNeedsPush,
   clearNeedsPush,
   applyTombstone,
@@ -81,6 +81,15 @@ import { msSince, syncTrace } from './sync-trace';
  *  yet sent keep `needs_push`. */
 function endsRun(e: unknown): boolean {
   return isDesktopUnreachable(e) || isSyncPaused(e);
+}
+
+/** Whether a file is on the phone. One that can't be looked at counts as there: it may be the only copy. */
+function fileIsHere(path: string): boolean {
+  try {
+    return new FsFile(path).exists;
+  } catch {
+    return true;
+  }
 }
 
 /** `lib/pull-hold.ts`'s files, in the app's files dir. */
@@ -588,7 +597,8 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   const pendingAttachments = await listPendingAttachmentPush(db);
   let uploadNo = 0;
   // v0.45.1: files that will never go up, for the deletes that wait for them (step 3c).
-  const fileTrouble = new Map<string, 'too-big' | 'gone'>();
+  // By Object: `waiting` for one that merely failed this time, which no other file's trouble excuses.
+  const fileTroubles = new Map<string, Set<'too-big' | 'gone' | 'waiting'>>();
   for (const att of pendingAttachments) {
     uploadNo += 1;
     // v0.37.2 (review B3): nor uploads anything more.
@@ -609,9 +619,8 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
       attachmentsPushed += 1;
     } catch (e) {
       if (endsRun(e)) throw e; // v0.31.8 (D), see the push loop
-      const gone = !new FsFile(att.localPath).exists;
-      if (e instanceof ApiError && e.status === 413) fileTrouble.set(att.objectId, 'too-big');
-      else if (gone && fileTrouble.get(att.objectId) !== 'too-big') fileTrouble.set(att.objectId, 'gone');
+      const trouble = e instanceof ApiError && e.status === 413 ? 'too-big' : fileIsHere(att.localPath) ? 'waiting' : 'gone';
+      fileTroubles.set(att.objectId, (fileTroubles.get(att.objectId) ?? new Set()).add(trouble));
       errors.push(`attachment ${att.id}: ${String(e)}`);
     }
   }
@@ -697,8 +706,12 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   const trashStep = await sendTrash(await listDueTrash(db, Date.now()), {
     onItem: (n, total) => mark(gen, `trash ${n}/${total}`),
     wasRefused: (id) => refusedNotes.has(id),
-    fileTrouble: (id) => fileTrouble.get(id) ?? null,
-    giveBack: (item) => untrashObjectHere(db, item.id),
+    fileTrouble: (id) => {
+      const troubles = fileTroubles.get(id);
+      if (!troubles) return null;
+      return troubles.has('too-big') ? 'too-big' : troubles.has('waiting') ? null : 'gone';
+    },
+    giveBack: (item) => giveBackTrash(db, item),
     keepRefusedText: (id) => keepRefusedText(db, id, uuidv7()),
     claim: (item) => claimTrash(db, item),
     send: (id) => {
@@ -709,7 +722,8 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
     isTooOld: isMissingRoute,
     endsRun,
   });
-  errors.push(...trashStep.errors);
+  // First: the status shows one error, and these say what to do about it.
+  errors.unshift(...trashStep.errors);
 
   // 4. Pull objects, paginating on nextCursor. `upsertFromServer` reconciles each
   // object's tags/ext rows too (Part A2) — safe now that step 3 already landed
@@ -786,7 +800,7 @@ async function runSyncInner(gen: number, errors: string[], run: RunPairing): Pro
   let tombstoneSkipped = false;
   for (const t of tombstones) {
     const applied = await noteWriteGate.pulledWrite(t.objectId, tombstoneStamp, async () => {
-      const paths = await applyTombstone(db, t.objectId, t.purgedAt);
+      const paths = await applyTombstone(db, t.objectId, t.purgedAt, fileIsHere);
       if (isCredentialCurrent(run.generation)) deleteCachedAttachmentFiles(paths);
     });
     if (!applied.applied) {

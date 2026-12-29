@@ -367,7 +367,7 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
     db.run("INSERT INTO attachments (id, object_id, file_path, local_path, created_at, needs_push) VALUES ('f', 'n', 'a/f', 'file:///memo', 1, 1)");
     const runA = bindToPairing(conn, { vaultId: "vault-a", isCurrent: () => true });
     const switching = switchTo(conn, "vault-b", true);
-    const tombstone = q.applyTombstone(runA as never, "n", 2000).catch((e: unknown) => e);
+    const tombstone = q.applyTombstone(runA as never, "n", 2000, () => true).catch((e: unknown) => e);
     await switching;
 
     expect(await tombstone).toBeInstanceOf(PairingChangedError);
@@ -382,9 +382,9 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
     db.run("INSERT INTO attachments (id, object_id, file_path, local_path, created_at) VALUES ('f', 'n', 'a/f', 'file:///memo', 1)");
     const run = bindToPairing(opSqlite(db), { vaultId: "vault-a", isCurrent: () => true });
 
-    // Everything of it had reached the desktop. (Otherwise it goes on under a new id, below.)
+    // Everything of it had reached the desktop. (Otherwise it stays, below.)
     db.run("UPDATE objects SET needs_push = 0 WHERE id = 'n'");
-    expect(await q.applyTombstone(run as never, "n", 2000)).toEqual(["file:///memo"]);
+    expect(await q.applyTombstone(run as never, "n", 2000, () => true)).toEqual(["file:///memo"]);
     expect(row(db)).toBeNull();
     expect(db.query("SELECT purged_at FROM stream_tombstones WHERE object_id = 'n'").get()).toEqual({ purged_at: 2000 });
   });
@@ -392,14 +392,25 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
   test("v0_45_1 a tombstone erases neither the text nor the file the desktop never got", async () => {
     const db = vaultA();
     db.run("PRAGMA foreign_keys = ON");
-    db.run("UPDATE objects SET needs_push = 1, content = 'mine' WHERE id = 'n'");
-    db.run("INSERT INTO attachments (id, object_id, file_path, local_path, created_at, needs_push) VALUES ('f', 'n', 'a/f', 'file:///memo', 1, 1)");
     const run = bindToPairing(awaitTransactionCommit(opSqlite(db) as never), { vaultId: "vault-a", isCurrent: () => true });
+    const kept = () =>
+      db.query("SELECT o.id, o.content, o.deleted_at, o.needs_push, a.local_path FROM objects o LEFT JOIN attachments a ON a.object_id = o.id").all();
 
-    expect(await q.applyTombstone(run as never, "n", 2000)).toEqual([]);
+    // Text: it stays under its own id, which an open editor saves to.
+    db.run("UPDATE objects SET needs_push = 1, content = 'mine', deleted_at = 5 WHERE id = 'n'");
+    expect(await q.applyTombstone(run as never, "n", 2000, () => true)).toEqual([]);
+    expect(kept()).toEqual([{ id: "n", content: "mine", deleted_at: null, needs_push: 1, local_path: null }]);
+
+    // A file, and again: a tombstone served twice changes nothing.
+    db.run("UPDATE objects SET needs_push = 0 WHERE id = 'n'");
+    db.run("INSERT INTO attachments (id, object_id, file_path, local_path, created_at, needs_push) VALUES ('f', 'n', 'a/f', 'file:///memo', 1, 1)");
+    for (let i = 0; i < 2; i++) expect(await q.applyTombstone(run as never, "n", 2000, () => true)).toEqual([]);
+    expect(kept()).toEqual([{ id: "n", content: "mine", deleted_at: null, needs_push: 1, local_path: "file:///memo" }]);
+
+    // A file that is no longer on the phone is nothing to keep it for.
+    db.run("UPDATE objects SET needs_push = 0 WHERE id = 'n'");
+    expect(await q.applyTombstone(run as never, "n", 2000, () => false)).toEqual(["file:///memo"]);
     expect(row(db)).toBeNull();
-    const kept = db.query("SELECT o.content, o.needs_push, a.local_path FROM objects o JOIN attachments a ON a.object_id = o.id").all();
-    expect(kept).toEqual([{ content: "mine", needs_push: 1, local_path: "file:///memo" }]);
   });
 
   test("v0_37_1 a bound write reports deferred SQLite constraint failures at commit", async () => {

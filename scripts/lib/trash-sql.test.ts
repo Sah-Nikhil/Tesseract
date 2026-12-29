@@ -12,6 +12,7 @@ import {
   CLAIM_TRASH_SQL,
   DUE_TRASH_SQL,
   FORGET_TRASH_SQL,
+  GIVE_BACK_TRASH_SQL,
   HIDE_OBJECT_SQL,
   KEEP_REFUSED_TEXT_SQL,
   PENDING_DELETES_SQL,
@@ -164,6 +165,24 @@ describe("v0_45_1 deleting on the phone", () => {
     pull(db, "a", 150);
     expect(undo(db, "a")).toBe(false);
     expect(deletedAt(db, "a")).toBe(150);
+  });
+
+  test("v0_45_1 giving up one delete touches neither a later one nor the desktop's own", () => {
+    const db = phoneDb();
+    const giveBack = (id: string, sendAfter: number) => db.query(GIVE_BACK_TRASH_SQL).run(id, sendAfter).changes > 0;
+    add(db, "a");
+    trash(db, "a", 100);
+    undo(db, "a");
+    trash(db, "a", 200);
+    expect(giveBack("a", 106)).toBe(false);
+    pull(db, "a", 250);
+    expect(giveBack("a", 206)).toBe(false);
+
+    // A promise from before step 26 has no `hidden_at`, and must not be stuck for that.
+    add(db, "old");
+    trash(db, "old", 100);
+    db.run("UPDATE pending_trash SET hidden_at = NULL WHERE object_id = 'old'");
+    expect(giveBack("old", 106)).toBe(true);
   });
 
   test("v0_45_1 a row from a desktop that doesn't know yet doesn't bring it back; a restore made there does", () => {
