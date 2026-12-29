@@ -6937,7 +6937,8 @@ three-section layout (v0.45.1), which its tour shows.
       copy of the app made of its real parts, with an invented Vault, and can be tried. Again from Settings → About.
 - [x] **The logo's table of lines and the sample memo are shared** with the desktop (`packages/shared`).
 - [x] Refusing the camera twice no longer leaves a button that does nothing: it opens Android's settings.
-- [x] Independent review (GPT-6.2 Sol): seven findings, six fixed, and a second look at the fixes found three more. A late approval no longer replaces a newer pairing, and a phone
+- [x] Independent review (GPT-6.2 Sol): seven findings, six fixed, a second look at the fixes found three more, and a third, of the demos and the join
+      with the new layout, three (all fixed). A late approval no longer replaces a newer pairing, and a phone
       revoked on "Connected" goes back to the scanner with the reason. Left out on purpose: AI setup's notes on mixing languages,
       which stay in Settings (the user wants close to no text here).
 - [x] Joined with the new layout (v0.45.1, `t3/mobile-three-section-navigation` at `c6e1b6ba`). The user would like both in one PR.

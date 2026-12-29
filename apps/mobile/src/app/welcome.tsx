@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { BackHandler } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 
@@ -8,7 +8,7 @@ import { TalkPage } from '@/components/onboarding/talk-page';
 import { TourPage } from '@/components/onboarding/tour';
 import { WelcomePage } from '@/components/onboarding/welcome-page';
 import { nextPlace, previousPlace, TOUR_PARTS } from '@/lib/onboarding';
-import { goToPlace, useOnboardingPlace } from '@/lib/onboarding-store';
+import { goToPlace, setOnboardingOpen, useOnboardingPlace } from '@/lib/onboarding-store';
 
 /**
  * v0.46: the phone's first run (`docs/plans/v0.46-mobile-onboarding.md`). `PairingGate` sends a phone
@@ -20,6 +20,11 @@ import { goToPlace, useOnboardingPlace } from '@/lib/onboarding-store';
 export default function WelcomeScreen() {
   const router = useRouter();
   const place = useOnboardingPlace();
+
+  useEffect(() => {
+    setOnboardingOpen(true);
+    return () => setOnboardingOpen(false);
+  }, []);
 
   const back = previousPlace(place);
   const goBack = () => {

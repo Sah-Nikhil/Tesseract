@@ -71,6 +71,8 @@ export interface MiniState {
   text: string;
   query: string;
   rows: TesseractObject[];
+  /** The memo that is open. None named is the newest with words, which is what the script opens. */
+  memo: string | null;
   touch: Spot | null;
   /** The recording's length so far, in tenths of a second, and whether it is paused. */
   ticks: number;
@@ -78,7 +80,7 @@ export interface MiniState {
   /** Someone's own hand opened the field, so the keyboard may come up. */
   typing: boolean;
 }
-export const MINI_START: MiniState = { section: HOME, panel: null, text: '', query: '', rows: [PACKING], touch: null, typing: false, ticks: 0, paused: false };
+export const MINI_START: MiniState = { section: HOME, panel: null, text: '', query: '', rows: [PACKING], memo: null, touch: null, typing: false, ticks: 0, paused: false };
 
 /** The small app's state, and everything a finger or a script can do to it. Nothing leaves it. */
 export function useMiniApp(first: MiniState) {
@@ -249,11 +251,20 @@ export function MiniApp({ app, onTouch }: { app: Mini; onTouch: () => void }) {
   const calm = useReducedMotion();
   const window = useWindowDimensions();
   const [stage, setStage] = useState({ width: 0, height: 0 });
-  const { state, patch } = app;
+  const { state } = app;
+  // A finger is noticed by the responder below, but TalkBack presses a button without touching the screen.
+  // So everything a person can do here also says that someone took over.
+  const mine =
+    <A extends unknown[]>(act: (...args: A) => void) =>
+    (...args: A) => {
+      onTouch();
+      act(...args);
+    };
+  const patch = mine(app.patch);
   const scale = stage.width > 0 ? Math.min(1, stage.width / DESIGN_W) : 1;
   const width = stage.width / scale;
   const height = stage.height / scale;
-  const memo = state.rows.find((r) => r.type === 'voice_memo' && r.content);
+  const memo = state.rows.find((r) => r.type === 'voice_memo' && r.content && (state.memo === null || r.id === state.memo));
   const locked = state.panel === 'recording';
   const covering = state.panel === 'search' || (state.panel === 'memo' && memo !== undefined);
 
@@ -294,7 +305,7 @@ export function MiniApp({ app, onTouch }: { app: Mini; onTouch: () => void }) {
                   <Folders width={width} />
                 </View>
                 <View style={{ width }}>
-                  <Home rows={state.rows} onOpen={(o) => (o.type === 'voice_memo' && o.content ? patch({ panel: 'memo' }) : undefined)} />
+                  <Home rows={state.rows} onOpen={(o) => (o.type === 'voice_memo' && o.content ? patch({ panel: 'memo', memo: o.id }) : undefined)} />
                 </View>
                 <View className="items-center justify-center px-10" style={{ width }}>
                   <Text variant="body" className="text-center text-muted-foreground">
@@ -320,14 +331,14 @@ export function MiniApp({ app, onTouch }: { app: Mini; onTouch: () => void }) {
               <CaptureArc
                 open={state.panel === 'arc'}
                 onToggle={() => patch({ panel: state.panel === 'arc' ? null : 'arc' })}
-                onChoose={app.choose}
-                onHold={app.record}
+                onChoose={mine(app.choose)}
+                onHold={mine(app.record)}
               />
             </View>
           ) : null}
           {state.panel === 'compose' ? (
             <Animated.View entering={calm ? undefined : FadeInDown.duration(220)} className="absolute" style={{ left: 12, right: 12, bottom: 10 }}>
-              <ComposeBox text={state.text} onChangeText={(text) => patch({ text })} onSend={app.keep} sending={false} autoFocus={state.typing} />
+              <ComposeBox text={state.text} onChangeText={(text) => patch({ text })} onSend={mine(app.keep)} sending={false} autoFocus={state.typing} />
             </Animated.View>
           ) : null}
           {locked ? (
@@ -344,7 +355,7 @@ export function MiniApp({ app, onTouch }: { app: Mini; onTouch: () => void }) {
                 busy={false}
                 onDiscard={() => patch({ panel: null })}
                 onTogglePause={() => patch({ paused: !state.paused })}
-                onFinish={app.finish}
+                onFinish={mine(app.finish)}
               />
             </Animated.View>
           ) : null}

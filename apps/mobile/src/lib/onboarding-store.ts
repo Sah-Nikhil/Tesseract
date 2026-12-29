@@ -25,6 +25,20 @@ export function useOnboardingPlace(): OnboardingPlace {
   return useSyncExternalStore(subscribe, () => place, () => place);
 }
 
+// --- Whether the first run is on screen or under it ------------------------------------------------
+//
+// Something shared from another app opens on top of whatever is there and then goes to the sections. In
+// the middle of the first run it has to come back here instead: the sections aren't up yet.
+let open = false;
+
+export function setOnboardingOpen(is: boolean): void {
+  open = is;
+}
+
+export function isOnboardingOpen(): boolean {
+  return open;
+}
+
 // --- What was answered on "How do you talk?" ---------------------------------------------------
 //
 // Kept here and not read back from the AI setup record: applying a choice first checks the phone, which

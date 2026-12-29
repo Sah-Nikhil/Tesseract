@@ -4557,6 +4557,9 @@ run in a desktop browser, with the camera, database and pairing replaced by stan
       hold + to record, pause, stop, open the memo, swipe between the sections, search for "rice".
 - [ ] Holding + in the demo records nothing real: no microphone question and no memo in the app afterwards.
 - [ ] While the demo records, the small app behind is dimmed and blurred like the real one.
+- [ ] TalkBack: pressing Pause while the demo plays stops the script there.
+- [ ] Share something from another app on "How do you talk?" and press "Open in Tesseract": the same page is back, and the
+      share is on Home at the end.
 - [ ] The app's own + button is not over any page of the first run or of the replayed tour.
 - [ ] Connect: the picture plays, and "Not on your computer yet?" opens a sheet whose "Send the link" opens Android's share sheet
       with the releases page. (The sheet could not be opened in the browser.)
