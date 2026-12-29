@@ -237,7 +237,8 @@ export default function MemoViewScreen() {
           <MemoProgress memo={memo} view={progress.view} addLanguages={progress.addLanguages} />
         ) : null}
 
-        <View className="mb-2 flex-row items-center gap-2">
+        {/* No heading over nothing: without words, what is said above is all there is. */}
+        <View className="mb-2 flex-row items-center gap-2" style={progress?.view.body === 'hidden' ? { display: 'none' } : undefined}>
           <Text variant="overline">Transcript</Text>
           {progress?.view.incompleteTranscript && !editing && (
             <Text
