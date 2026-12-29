@@ -72,7 +72,6 @@ export function cardText(o: CardObject): CardText {
 /** A search result's second line: the card's own if the words are in it or in the title, else the
  *  place in the body where they are, which for a memo or a link the card doesn't show. */
 export function matchedDetail(o: CardObject, card: CardText, query: string): string | null {
-  if (card.plain) return null;
   const has = (text: string | null) => !!text && highlightSegments(text, query).some((s) => s.match);
   if (card.detail && has(card.detail)) return excerptAround(card.detail, query);
   const body = has(card.title) ? null : snippetOf(o);

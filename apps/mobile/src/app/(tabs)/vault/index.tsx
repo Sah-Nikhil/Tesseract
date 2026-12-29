@@ -8,7 +8,6 @@ import { GUTTER, VIEWS_BUTTON_CLEARANCE } from '@/components/shell/vault-views';
 import { CollectionTile } from '@/components/ui/collection-tile';
 import { EmptyState } from '@/components/ui/primitives';
 import { OpenedGroup, type Empty } from '@/components/vault/opened-group';
-import { useShrinkOnScroll } from '@/hooks/use-shrink-on-scroll';
 import { getDb } from '@/db';
 import {
   type CollectionWithCount,
@@ -90,7 +89,6 @@ export default function FoldersScreen() {
   return <FolderGrid tiles={tiles} onOpen={setOpen} />;
 }
 
-/** Its own component, so it starts from the top again after a folder was open (`useShrinkOnScroll`). */
 function FolderGrid({
   tiles,
   onOpen,
@@ -99,7 +97,6 @@ function FolderGrid({
   onOpen: (folder: { id: string | null; name: string }) => void;
 }) {
   const top = useSectionTop();
-  const shrink = useShrinkOnScroll();
   // Two columns of whatever the screen is wide, minus the gutters and the one gap
   // between them. Measured, not `flex: 1` — see `CollectionTile`'s `width` prop.
   const { width: screenWidth } = useWindowDimensions();
@@ -108,7 +105,6 @@ function FolderGrid({
   return (
     <View className="flex-1 bg-background">
       <FlatList
-        {...shrink}
         data={tiles}
         keyExtractor={(c) => c.id}
         numColumns={GRID_COLUMNS}

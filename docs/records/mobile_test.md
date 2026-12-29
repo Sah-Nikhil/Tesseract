@@ -4469,7 +4469,6 @@ type-checked, bundled and unit-tested only.
 **Swiping**
 
 - [ ] Swipe Home → Vault → Home → Chat, and tap the same in the pill (Vault, the logo, Chat). The highlight follows.
-- [ ] Scroll any list down: the pill shrinks to the section's name. At the top, or with a tap on it, it grows again.
 - [ ] Open Search: the keyboard comes up with the field right on it. A few results sit just above the field.
 - [ ] Scroll the Stream, Notes, Folders and the Timeline up and down, also at a slant: the section never changes.
 - [ ] Swipe in from the screen's very edge: Android's Back happens, not a change of section.
@@ -4507,7 +4506,8 @@ type-checked, bundled and unit-tested only.
 
 **Home and the cards**
 
-- [ ] Home opens on today. Tap yesterday, then a day further: the row slides and the list follows. No stutter.
+- [ ] Home opens on today. Drag the day row, slowly and with a flick: the days go under the pill and its date changes with them,
+      and it stops on a day. A tap on a day does the same. The section never changes, and the month does not open.
 - [ ] The date opens the month. Days with captures have a dot. Pick one: the month closes and that day shows.
 - [ ] Capture something with +: it appears on Home at once, and its day gets a dot.
 - [ ] A new memo says "not transcribed yet" until it has been, then gets its title.

@@ -10,7 +10,6 @@ import { PressableSurface } from '@/components/ui/pressable-surface';
 import { EmptyState } from '@/components/ui/primitives';
 import { Text } from '@/components/ui/text';
 import { OpenedGroup, type Empty } from '@/components/vault/opened-group';
-import { useShrinkOnScroll } from '@/hooks/use-shrink-on-scroll';
 import { getDb } from '@/db';
 import { listTagMembers, listTagsWithCounts } from '@/db/queries';
 
@@ -48,14 +47,11 @@ export default function TagsScreen() {
   return <TagPills tags={tags} onOpen={setOpen} />;
 }
 
-/** Its own component, so it starts from the top again after a Tag was open (`useShrinkOnScroll`). */
 function TagPills({ tags, onOpen }: { tags: TagCount[] | undefined; onOpen: (tag: { id: string; name: string }) => void }) {
   const top = useSectionTop();
-  const shrink = useShrinkOnScroll();
   return (
     <View className="flex-1 bg-background">
       <ScrollView
-        {...shrink}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingTop: top, paddingHorizontal: GUTTER, paddingBottom: VIEWS_BUTTON_CLEARANCE }}
       >

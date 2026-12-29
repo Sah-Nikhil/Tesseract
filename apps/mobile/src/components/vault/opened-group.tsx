@@ -14,7 +14,6 @@ import { ObjectRow } from '@/components/ui/object-row';
 import { EmptyState } from '@/components/ui/primitives';
 import { RenameTitleDialog, renameTargetFor, type RenameTarget } from '@/components/ui/rename-title-dialog';
 import { ScreenHeader } from '@/components/ui/screen-header';
-import { useShrinkOnScroll } from '@/hooks/use-shrink-on-scroll';
 import { isRenamable, openRouteFor } from '@/lib/object-display';
 
 export type Empty = { icon: ComponentProps<typeof Ionicons>['name']; message: string; hint: string };
@@ -33,7 +32,6 @@ export function OpenedGroup({
 }) {
   const router = useRouter();
   const top = useSectionTop();
-  const shrink = useShrinkOnScroll();
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
 
   // v0.31.17: Android's Back goes back to the folders, like the header's own button. Which folder is
@@ -52,7 +50,6 @@ export function OpenedGroup({
   return (
     <View className="flex-1 bg-background">
       <FlatList
-        {...shrink}
         data={objects ?? []}
         keyExtractor={(o) => o.id}
         showsVerticalScrollIndicator={false}

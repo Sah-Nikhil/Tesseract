@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { FlatList } from 'react-native';
 
 import { View } from '@/tw';
@@ -16,7 +16,7 @@ import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
 import { listTimeline } from '@/db/queries';
 import { useToday } from '@/hooks/use-today';
-import { useShrinkOnScroll } from '@/hooks/use-shrink-on-scroll';
+import { homeTurn, subscribeHomeTurn } from '@/lib/home-day';
 import { isRenamable, openRouteFor } from '@/lib/object-display';
 import { addDays } from '@/lib/timeline-filter';
 
@@ -28,11 +28,11 @@ const DAY_LIMIT = 200;
 export default function HomeScreen() {
   const router = useRouter();
   const top = useSectionTop();
-  const shrink = useShrinkOnScroll();
   const today = useToday();
   // Null is "today", so an app left open over midnight moves on with it.
-  const [picked, setPicked] = useState<number | null>(null);
-  const day = picked ?? today;
+  const turn = useSyncExternalStore(subscribeHomeTurn, homeTurn, homeTurn);
+  const [picked, setPicked] = useState<{ day: number; turn: number } | null>(null);
+  const day = picked?.turn === turn ? picked.day : today;
   const [monthOpen, setMonthOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
 
@@ -40,12 +40,11 @@ export default function HomeScreen() {
     queryKey: ['day', day],
     queryFn: async () => listTimeline(await getDb(), null, DAY_LIMIT, { from: day, to: addDays(day, 1) }),
   });
-  const pick = (next: number) => setPicked(next === today ? null : next);
+  const pick = (next: number) => setPicked(next === today ? null : { day: next, turn });
 
   return (
     <View className="flex-1 bg-background">
       <FlatList
-        {...shrink}
         data={captured ?? []}
         keyExtractor={(o) => o.id}
         showsVerticalScrollIndicator={false}

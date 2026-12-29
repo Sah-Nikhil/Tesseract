@@ -1,24 +1,44 @@
-import { daysOf, dayTitle, monthRange, monthWeeks, STRIP_REACH, stripDays, stripPlace } from './day-view';
+import { daysBetween, daysOf, dayTitle, monthRange, monthWeeks, pillPlace, restingDay, stripPlace } from './day-view';
 
 const day = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m, d, h, min).getTime();
 
 describe('v0_45_1 the day row and the month', () => {
-  test('v0_45_1 the open day is in the middle, and the row crosses a year', () => {
-    const days = stripDays(day(2026, 11, 31));
-    expect(days[STRIP_REACH]).toBe(day(2026, 11, 31));
-    expect(days[STRIP_REACH + 2]).toBe(day(2027, 0, 2));
-    expect(days).toHaveLength(7);
+  test('v0_45_1 at rest two days show on each side, clear of the pill', () => {
+    expect([-3, -2, -1, 1, 2, 3].map((o) => stripPlace(o).opacity > 0)).toEqual([false, true, true, true, true, false]);
+    expect(stripPlace(1).x - 22).toBeGreaterThan(73);
+    expect(stripPlace(-1).x).toBe(-stripPlace(1).x);
   });
 
-  test('v0_45_1 every day of the row is a midnight, clock changes included', () => {
-    for (const start of [day(2026, 2, 29), day(2026, 9, 25), day(2026, 2, 8), day(2026, 10, 1)]) {
-      for (const d of stripDays(start)) expect(new Date(d).getHours()).toBe(0);
+  test('v0_45_1 the row never jumps while it is dragged', () => {
+    for (const place of [stripPlace, pillPlace]) {
+      for (let o = -4; o < 4; o += 0.01) {
+        const a = place(o);
+        const b = place(o + 0.01);
+        expect(b.x).toBeGreaterThan(a.x);
+        expect(b.x - a.x).toBeLessThan(1.1);
+        expect(Math.abs(b.opacity - a.opacity)).toBeLessThan(0.03);
+      }
     }
   });
 
-  test('v0_45_1 two days show on each side, and the middle is left to the pill', () => {
-    expect([-3, -2, -1, 0, 1, 2, 3].map((o) => stripPlace(o).opacity > 0)).toEqual([false, true, true, false, true, true, false]);
-    expect(stripPlace(-1).x).toBe(-stripPlace(1).x);
+  test('v0_45_1 the pill shows one date at rest, and both only while they cross', () => {
+    expect([-1, 0, 1].map((o) => pillPlace(o).opacity)).toEqual([0, 1, 0]);
+    expect(pillPlace(0.5).opacity).toBeCloseTo(pillPlace(-0.5).opacity);
+    expect(pillPlace(0.5).opacity).toBeGreaterThan(0);
+  });
+
+  test('v0_45_1 let go, it rests on the nearest day, and a flick goes on but not far', () => {
+    expect(restingDay(0, 0.4, 0)).toBe(0);
+    expect(restingDay(0, 0.6, 0)).toBe(1);
+    expect(restingDay(0, 0.2, 4)).toBe(1);
+    expect(restingDay(0, -0.2, -4)).toBe(-1);
+    expect(restingDay(10, 11, 90)).toBe(13);
+  });
+
+  test('v0_45_1 days are counted right over a clock change and a new year', () => {
+    expect(daysBetween(day(2026, 2, 1), day(2026, 3, 1))).toBe(31);
+    expect(daysBetween(day(2026, 9, 1), day(2026, 10, 30))).toBe(60);
+    expect(daysBetween(day(2027, 0, 2), day(2026, 11, 28))).toBe(-5);
   });
 
   test('v0_45_1 a capture belongs to the day it was made on, up to the last minute', () => {
@@ -39,6 +59,6 @@ describe('v0_45_1 the day row and the month', () => {
 
   test('v0_45_1 the year is named only when it is another one', () => {
     expect(dayTitle(day(2026, 11, 28), day(2026, 11, 28))).toBe('Mon, 28 Dec');
-    expect(dayTitle(day(2027, 0, 4), day(2026, 11, 28))).toBe('Mon, 4 Jan 2027');
+    expect(dayTitle(day(2027, 0, 4), day(2026, 11, 28))).toBe('4 Jan 2027');
   });
 });

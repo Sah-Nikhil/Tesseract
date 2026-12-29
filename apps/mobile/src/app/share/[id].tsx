@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useRouter } from 'expo-router';
 
 import { View } from '@/tw';
+import { showTodayOnHome } from '@/lib/home-day';
 import { drainShareInbox } from '@/lib/share-drain';
 
 /**
@@ -26,7 +27,9 @@ export default function ShareLanding() {
     void drainShareInbox()
       .catch(() => undefined)
       .finally(() => {
-        if (live) router.dismissTo('/');
+        if (!live) return;
+        showTodayOnHome();
+        router.dismissTo('/');
       });
     return () => {
       live = false;

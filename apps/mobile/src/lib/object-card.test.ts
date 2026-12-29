@@ -57,6 +57,10 @@ describe('v0_45_1 what a card says', () => {
     const memo = { ...base, type: 'voice_memo' as const, title: 'Walk', durationMs: 84_000, content: 'ask about the keys' };
     expect(said(memo, 'keys')).toBe('ask about the keys');
     expect(said(memo, 'walk')).toBe('1:24, voice memo');
+    // Typed words found through the summary the desktop wrote about them.
+    const words = { ...base, content: doc('Cluly for mobile.'), aiSummary: 'An app that tracks a call' };
+    expect(said(words, 'track')).toBe('An app that tracks a call');
+    expect(said(words, 'mobile')).toBeNull();
   });
 
   test('v0_45_1 a drawing never shows its raw scene', () => {

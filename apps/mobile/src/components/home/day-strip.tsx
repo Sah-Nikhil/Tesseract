@@ -1,34 +1,55 @@
-// v0.45.1: Home's day row: the open day in a pill in the middle, two days on each side. The row slides
-// when a neighbour is tapped; the pill opens the month (`month-card.tsx`).
+// v0.45.1: Home's day row. The pill stays in the middle and the days move through it, under a finger or
+// after a tap (the user's video, 2026-12-29): a day slides in under the pill's edge, its full date comes
+// in on that side while the last one leaves, and letting go snaps to a day. The pill opens the month
+// (`month-card.tsx`). A drag here belongs to the row; anywhere else on Home it changes the section.
+//
+// Everything is drawn from one number, `at`: which day is in the middle, counted from the day the row
+// was first shown, and anything in between while it moves. The places are `lib/day-view.ts`.
 
-import { Easing, FadeIn, useAnimatedStyle, useDerivedValue, useReducedMotion, withTiming } from 'react-native-reanimated';
+import { useEffect, useEffectEvent, useState } from 'react';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import {
+  runOnJS,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  type SharedValue,
+} from 'react-native-reanimated';
 
 import { Pressable, View } from '@/tw';
 import { Animated } from '@/tw/animated';
 import { PressableSurface } from '@/components/ui/pressable-surface';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
-import { dayTitle, STRIP_REACH, stripDays, stripPlace } from '@/lib/day-view';
+import { daysBetween, dayTitle, DRAG_PER_DAY, pillPlace, restingDay, STRIP_REACH, stripPlace } from '@/lib/day-view';
+import { addDays } from '@/lib/timeline-filter';
 
 const CELL = 44;
 const ROW_H = 50;
 const PILL_W = 146;
 const PILL_H = 42;
-const SLIDE = { duration: 380, easing: Easing.bezier(0.2, 0.85, 0.25, 1) };
+const SNAP = { damping: 24, stiffness: 230, mass: 0.8 } as const;
 
-function DayCell({ day, offset, onPress }: { day: number; offset: number; onPress: () => void }) {
-  const reduceMotion = useReducedMotion();
-  const { x, opacity } = stripPlace(offset);
-  const at = useDerivedValue(() => (reduceMotion ? x : withTiming(x, SLIDE)), [x, reduceMotion]);
-  const seen = useDerivedValue(() => (reduceMotion ? opacity : withTiming(opacity, SLIDE)), [opacity, reduceMotion]);
-  const style = useAnimatedStyle(() => ({ opacity: seen.value, transform: [{ translateX: at.value }] }));
+/** A small day beside the pill. */
+function DayCell({ day, index, at, reachable, onPress }: {
+  day: number;
+  index: number;
+  at: SharedValue<number>;
+  reachable: boolean;
+  onPress: () => void;
+}) {
+  const style = useAnimatedStyle(() => {
+    const { x, opacity } = stripPlace(index - at.value);
+    return { opacity, transform: [{ translateX: x }] };
+  });
   const date = new Date(day);
-  const shown = opacity > 0;
   return (
     <Animated.View
-      pointerEvents={shown ? 'auto' : 'none'}
-      accessibilityElementsHidden={!shown}
-      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+      pointerEvents={reachable ? 'auto' : 'none'}
+      accessibilityElementsHidden={!reachable}
+      importantForAccessibility={reachable ? 'auto' : 'no-hide-descendants'}
       className="absolute"
       style={[{ left: '50%', top: 1, width: CELL, height: 48, marginLeft: -CELL / 2 }, style]}
     >
@@ -48,6 +69,21 @@ function DayCell({ day, offset, onPress }: { day: number; offset: number; onPres
   );
 }
 
+/** A day's full date inside the pill. */
+function PillDate({ title, index, at, warm }: { title: string; index: number; at: SharedValue<number>; warm: boolean }) {
+  const style = useAnimatedStyle(() => {
+    const { x, opacity } = pillPlace(index - at.value);
+    return { opacity, transform: [{ translateX: x }] };
+  });
+  return (
+    <Animated.View className="absolute inset-0 items-center justify-center" style={style}>
+      <Text variant="heading" className={warm ? 'text-accent-text' : undefined} numberOfLines={1}>
+        {title}
+      </Text>
+    </Animated.View>
+  );
+}
+
 export function DayStrip({
   day,
   today,
@@ -62,36 +98,86 @@ export function DayStrip({
   onToggleMonth: () => void;
 }) {
   const tokens = useTokens();
-  const title = dayTitle(day, today);
+  const reduceMotion = useReducedMotion();
+  const [first] = useState(day);
+  const index = daysBetween(first, day);
+  const at = useSharedValue(index);
+  const grabbed = useSharedValue(0);
+  /** The day nearest the middle now, which decides what is drawn. */
+  const [middle, setMiddle] = useState(index);
+
+  useAnimatedReaction(
+    () => Math.round(at.value),
+    (now, before) => {
+      if (now !== before) runOnJS(setMiddle)(now);
+    },
+  );
+
+  // The day changed from outside: a tap, the month, midnight. A far one comes in from the side it is on
+  // instead of running past every day between.
+  const moveTo = useEffectEvent((target: number) => {
+    const from = at.get();
+    if (reduceMotion) {
+      at.set(target);
+      return;
+    }
+    if (Math.abs(target - from) > 3) at.set(target - Math.sign(target - from) * 1.5);
+    at.set(withSpring(target, SNAP));
+  });
+  useEffect(() => moveTo(index), [index]);
+
+  const settle = (target: number) => onDay(addDays(first, target));
+  const drag = Gesture.Pan()
+    // Sooner than the pager's own 16 dp, so the row wins a drag that starts on it.
+    .activeOffsetX([-8, 8])
+    .failOffsetY([-14, 14])
+    .onStart(() => {
+      grabbed.set(at.get());
+    })
+    .onUpdate((e) => {
+      at.set(grabbed.get() - e.translationX / DRAG_PER_DAY);
+    })
+    .onEnd((e) => {
+      const target = restingDay(Math.round(grabbed.get()), at.get(), -e.velocityX / DRAG_PER_DAY);
+      at.set(reduceMotion ? target : withSpring(target, SNAP));
+      runOnJS(settle)(target);
+    });
+
+  const drawn = Array.from({ length: STRIP_REACH * 2 + 1 }, (_, i) => middle + i - STRIP_REACH);
   return (
-    <View style={{ height: ROW_H, marginHorizontal: -4, marginBottom: 12, overflow: 'hidden' }}>
-      {stripDays(day).map((d, i) => (
-        // Keyed by the day, so a day that stays in the row slides to its new place.
-        <DayCell key={d} day={d} offset={i - STRIP_REACH} onPress={() => onDay(d)} />
-      ))}
-      <View pointerEvents="box-none" className="absolute items-center" style={{ left: 0, right: 0, top: 4 }}>
-        <PressableSurface
-          onPress={onToggleMonth}
-          scaleTo={0.95}
-          hitSlop={{ top: 4, bottom: 4 }}
-          accessibilityLabel={`${title}. ${monthOpen ? 'Close' : 'Open'} the month`}
-          className="items-center justify-center"
-          style={{
-            minWidth: PILL_W,
-            height: PILL_H,
-            paddingHorizontal: 14,
-            borderRadius: PILL_H / 2,
-            backgroundColor: monthOpen ? tokens['accent-soft'] : tokens['surface-floating'],
-            boxShadow: tokens['shadow-sm'],
-          }}
-        >
-          <Animated.View key={day} entering={FadeIn.duration(220)}>
-            <Text variant="heading" className={monthOpen ? 'text-accent-text' : undefined} numberOfLines={1}>
-              {title}
-            </Text>
-          </Animated.View>
-        </PressableSurface>
+    <GestureDetector gesture={drag}>
+      <View collapsable={false} style={{ height: ROW_H, marginHorizontal: -4, marginBottom: 12, overflow: 'hidden' }}>
+        {drawn.map((i) => (
+          <DayCell
+            key={i}
+            day={addDays(first, i)}
+            index={i}
+            at={at}
+            reachable={i !== middle && Math.abs(i - middle) <= 2}
+            onPress={() => settle(i)}
+          />
+        ))}
+        <View pointerEvents="box-none" className="absolute items-center" style={{ left: 0, right: 0, top: 4 }}>
+          <PressableSurface
+            onPress={onToggleMonth}
+            scaleTo={0.95}
+            hitSlop={{ top: 4, bottom: 4 }}
+            accessibilityLabel={`${dayTitle(day, today)}. ${monthOpen ? 'Close' : 'Open'} the month`}
+            style={{
+              width: PILL_W,
+              height: PILL_H,
+              borderRadius: PILL_H / 2,
+              overflow: 'hidden',
+              backgroundColor: monthOpen ? tokens['accent-soft'] : tokens['surface-floating'],
+              boxShadow: tokens['shadow-sm'],
+            }}
+          >
+            {[middle - 1, middle, middle + 1].map((i) => (
+              <PillDate key={i} title={dayTitle(addDays(first, i), today)} index={i} at={at} warm={monthOpen} />
+            ))}
+          </PressableSurface>
+        </View>
       </View>
-    </View>
+    </GestureDetector>
   );
 }

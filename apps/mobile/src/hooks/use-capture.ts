@@ -12,7 +12,9 @@ import { getDb } from '@/db';
 import { captureRowsExist, createCapture, createLocalAttachment } from '@/db/queries';
 import { refreshLocalLists } from '@/hooks/use-refresh-local-lists';
 import { ATTACH_MIME_TYPES, attachToast, parsePickResult, pickNeedsPipeline, spooledFiles } from '@/lib/attach-files';
+import { showTodayOnHome } from '@/lib/home-day';
 import { drainNewShareEntries } from '@/lib/share-drain';
+import { startOfDay } from '@/lib/timeline-filter';
 import { wrapPlainText } from '@/lib/tiptap';
 import { showToast } from '@/lib/toast';
 import { captureTranscription, shouldDiscardWav } from '@/lib/transcription-mode';
@@ -103,6 +105,7 @@ export function useCapture() {
         const firstLine = text.split('\n')[0]?.slice(0, 80) ?? null;
         await createCapture(db, { id: uuidv7(), type: 'note', title: firstLine, content: wrapPlainText(text) });
       }
+      showTodayOnHome();
       refresh();
       syncThenRefresh();
     },
@@ -115,6 +118,7 @@ export function useCapture() {
       const objectId = uuidv7();
       await createCapture(db, { id: objectId, type: 'image', title: null, content: null });
       await createLocalAttachment(db, { id: uuidv7(), objectId, localPath: uri, mimeType });
+      showTodayOnHome();
       refresh();
       syncThenRefresh();
     },
@@ -130,6 +134,7 @@ export function useCapture() {
     if (spooledFiles(pick).length > 0) {
       // A failed drain leaves the entries in the spool; the next sync trigger retries.
       await drainNewShareEntries().catch(() => undefined);
+      showTodayOnHome();
       refresh();
       syncThenRefresh();
       // A picked audio file is queued for `decode`, like a shared voice note.
@@ -204,6 +209,7 @@ export function useCapture() {
       // After the attachment row exists, never before: until then the WAV could be the
       // only trace of the recording this phone can find again.
       if (shouldDiscardWav(transcription, wavPath, localAudioPath)) discardWav(wavPath, localAudioPath);
+      if (recordedAt === undefined || recordedAt >= startOfDay(Date.now())) showTodayOnHome();
       refresh();
       // The first sync pushes the memo row and its audio *before* the pipeline runs
       // (minutes of on-device inference), so the recording is safe on the desktop
