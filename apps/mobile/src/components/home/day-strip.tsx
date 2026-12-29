@@ -130,14 +130,20 @@ export function DayStrip({
   const drag = Gesture.Pan()
     // Sooner than the pager's own 16 dp, so the row wins a drag that starts on it.
     .activeOffsetX([-8, 8])
-    .failOffsetY([-14, 14])
+    // Wide, because a quick diagonal start would otherwise be given up and change the section.
+    .failOffsetY([-26, 26])
     .onStart(() => {
       grabbed.set(at.get());
     })
     .onUpdate((e) => {
       at.set(grabbed.get() - e.translationX / DRAG_PER_DAY);
     })
-    .onEnd((e) => {
+    .onEnd((e, letGo) => {
+      // Taken away rather than let go (a call, a notification shade): back to where it was.
+      if (!letGo) {
+        at.set(withSpring(Math.round(grabbed.get()), SNAP));
+        return;
+      }
       const target = restingDay(Math.round(grabbed.get()), at.get(), -e.velocityX / DRAG_PER_DAY);
       at.set(reduceMotion ? target : withSpring(target, SNAP));
       runOnJS(settle)(target);

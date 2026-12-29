@@ -505,6 +505,13 @@ export function listInterrupted(): InterruptedCard[] {
   return visibleCards(readState());
 }
 
+/** v0.45.1: whether any recording is not a memo yet: recording, cut off, or being saved right now (which
+ *  `listInterrupted` leaves out). Another Vault may not be taken until none is. */
+export function hasUnfinishedRecordings(): boolean {
+  const state = readState();
+  return !!state.active || state.interrupted.length > 0;
+}
+
 export interface SettleResult {
   cards: InterruptedCard[];
   /** Finishing records left by an earlier process: replay them (`placeFinishing` → rows →

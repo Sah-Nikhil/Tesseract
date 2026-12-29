@@ -10,7 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -586,28 +586,32 @@ pub(crate) async fn trash_object(
     let state = app.state::<AppState>();
     let out = super::announce::write_announced_with(
         &state.db,
-        |conn| trash_ids(conn, &id),
+        |_| Ok(vec![id.clone()]),
         |conn| trash_object_write(conn, &id),
         super::announce::to_app(&app),
     )?;
     Ok(Json(out))
 }
 
-/// A Custom Canvas takes everything on it along (`delete_object_core`), and each is announced.
-pub(crate) fn trash_ids(conn: &Connection, id: &str) -> Result<Vec<String>, String> {
-    let mut ids = vec![id.to_string()];
-    ids.extend(crate::commands::canvas::descendant_object_ids(conn, id)?);
-    Ok(ids)
-}
-
 /// The desktop's own "Move to Trash". Sent again (the phone resends until it hears back), it
 /// changes nothing: an Object already in the Trash keeps the day it went in.
+///
+/// A Custom Canvas is refused: `delete_object_core` takes everything on it along, and the phone
+/// named one Object and can't show the rest.
 pub(crate) fn trash_object_write(conn: &Connection, id: &str) -> Result<TrashResponse, ApiError> {
-    let here: i64 = conn
-        .query_row("SELECT COUNT(*) FROM objects WHERE id = ?1", [id], |r| r.get(0))
+    let kind: Option<String> = conn
+        .query_row("SELECT type FROM objects WHERE id = ?1", [id], |r| r.get(0))
+        .optional()
         .map_err(|e| e.to_string())?;
-    if here == 0 {
-        return Ok(TrashResponse { trashed: false });
+    match kind.as_deref() {
+        None => return Ok(TrashResponse { trashed: false }),
+        Some("custom_canvas") => {
+            return Err(ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "a Canvas is deleted on the desktop, with everything on it".into(),
+            ))
+        }
+        Some(_) => {}
     }
     crate::db::in_savepoint(conn, || crate::commands::objects::delete_object_core(conn, id))?;
     Ok(TrashResponse { trashed: true })

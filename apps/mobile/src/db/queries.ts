@@ -51,7 +51,21 @@ import {
 import { DELETED_OBJECT_FILES_SQL, releaseWavUnlessAudio } from './wavRelease';
 import { speechQueueLock } from './speechQueueLock';
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
-import { DUE_TRASH_SQL, FORGET_TRASH_SQL, HIDE_OBJECT_SQL, PROMISE_TRASH_SQL, PULLED_DELETED_AT, SHOW_OBJECT_SQL } from './trashSql';
+import type { DueTrash } from '../lib/trash-send';
+import {
+  CLAIM_TRASH_SQL,
+  DUE_TRASH_SQL,
+  FORGET_TRASH_SQL,
+  HIDE_OBJECT_SQL,
+  KEEP_REFUSED_TEXT_SQL,
+  PENDING_DELETES_SQL,
+  PROMISE_REFUSED_TEXT_SQL,
+  PROMISE_TRASH_SQL,
+  PULLED_DELETED_AT,
+  SETTLE_REFUSED_SQL,
+  SHOW_OBJECT_SQL,
+  TAKE_BACK_TRASH_SQL,
+} from './trashSql';
 import { CLEAR_COMMENT_SQL, COMMENT_CLEARED_COL, DROP_SENT_CLEAR_SQL, SET_COMMENT_SQL } from './bookmarkCommentSql';
 import { CLEAR_ATTACHMENT_PUSH_SQL, acknowledgeObjectPush } from './pushSql';
 import {
@@ -310,7 +324,7 @@ export async function listPurgedStreamCaptures(db: DB, limit = 200): Promise<Del
 /** Everything still waiting to reach the desktop (the Disconnect warning's count).
  * v0.31.1: a photo or memo waiting with its file counts once (`db/pendingSql.ts`). */
 export async function countPendingPush(db: DB): Promise<number> {
-  const r = await db.execute(`SELECT (${PENDING_OBJECTS_SQL}) + (${PENDING_ATTACHMENTS_SQL}) AS n`);
+  const r = await db.execute(`SELECT (${PENDING_OBJECTS_SQL}) + (${PENDING_ATTACHMENTS_SQL}) + (${PENDING_DELETES_SQL}) AS n`);
   return (r.rows[0]?.n as number) ?? 0;
 }
 
@@ -321,11 +335,13 @@ export async function countPendingPush(db: DB): Promise<number> {
  *  counted as the file only (`db/pendingSql.ts`). */
 export async function countPendingBreakdown(
   db: DB,
-): Promise<{ objects: number; attachments: number }> {
-  const r = await db.execute(PENDING_BREAKDOWN_SQL);
+): Promise<{ objects: number; attachments: number; deletes: number }> {
+  const r = await db.execute(`SELECT b.*, (${PENDING_DELETES_SQL}) AS deletes FROM (${PENDING_BREAKDOWN_SQL}) b`);
   return {
     objects: (r.rows[0]?.objects as number) ?? 0,
     attachments: (r.rows[0]?.attachments as number) ?? 0,
+    // v0.45.1: deletes the desktop hasn't taken.
+    deletes: (r.rows[0]?.deletes as number) ?? 0,
   };
 }
 
@@ -519,38 +535,61 @@ async function setBookmarkCommentNow(db: DB, id: string, comment: string | null)
   });
 }
 
-/** v0.45.1 (ADR-0066): hides the Object and promises to tell the desktop after `sendAfter`. False when it
- *  is already in the Trash or gone. */
-export async function trashObjectHere(db: DB, id: string, now: number, sendAfter: number): Promise<boolean> {
+/** v0.45.1 (ADR-0066): hides the Object and promises to tell the desktop `wait` ms from now. The clock is
+ *  read once the write has its turn, so waiting for a sync's transaction takes nothing off the time for
+ *  Undo. False when it is already in the Trash or gone. */
+export async function trashObjectHere(db: DB, id: string, wait: number): Promise<boolean> {
   let hidden = false;
   await noteWriteGate.localWrite(id, () =>
     db.transaction(async (tx) => {
+      const now = nowMs();
       hidden = ((await tx.execute(HIDE_OBJECT_SQL, [now, id])).rowsAffected ?? 0) > 0;
-      if (hidden) await tx.execute(PROMISE_TRASH_SQL, [id, sendAfter]);
+      if (hidden) await tx.execute(PROMISE_TRASH_SQL, [id, now + wait, now]);
     }),
   );
   return hidden;
 }
 
-/** Undo. False once the desktop has been told: it is in the Trash there, and only restored there. */
+/** Undo. False when it is too late: it is in the desktop's Trash, and only restored there. */
 export async function untrashObjectHere(db: DB, id: string): Promise<boolean> {
   let back = false;
   await noteWriteGate.localWrite(id, () =>
     db.transaction(async (tx) => {
-      back = ((await tx.execute(FORGET_TRASH_SQL, [id])).rowsAffected ?? 0) > 0;
+      back = ((await tx.execute(TAKE_BACK_TRASH_SQL, [id])).rowsAffected ?? 0) > 0;
       if (back) await tx.execute(SHOW_OBJECT_SQL, [id]);
     }),
   );
   return back;
 }
 
-export async function listDueTrash(db: DB, now: number): Promise<{ id: string; unsent: boolean }[]> {
+export async function listDueTrash(db: DB, now: number): Promise<DueTrash[]> {
   const r = await db.execute(DUE_TRASH_SQL, [now]);
-  return r.rows.map((row) => ({ id: row.id as string, unsent: row.unsent === 1 }));
+  return r.rows.map((row) => ({
+    id: row.id as string,
+    sendAfter: row.send_after as number,
+    unsent: row.unsent === 1,
+    files: row.files === 1,
+  }));
 }
 
-export async function forgetTrash(db: DB, id: string): Promise<void> {
-  await db.execute(FORGET_TRASH_SQL, [id]);
+export async function claimTrash(db: DB, { id, sendAfter }: DueTrash): Promise<boolean> {
+  return ((await db.execute(CLAIM_TRASH_SQL, [id, sendAfter])).rowsAffected ?? 0) > 0;
+}
+
+export async function forgetTrash(db: DB, { id, sendAfter }: DueTrash): Promise<void> {
+  await db.execute(FORGET_TRASH_SQL, [id, sendAfter]);
+}
+
+/** The phone's text of a deleted Note goes to the Trash as its own Note (`KEEP_REFUSED_TEXT_SQL`). */
+export async function keepRefusedText(db: DB, id: string, newId: string): Promise<void> {
+  await noteWriteGate.syncWrite(id, () =>
+    db.transaction(async (tx) => {
+      if (((await tx.execute(KEEP_REFUSED_TEXT_SQL, [newId, id])).rowsAffected ?? 0) === 0) return;
+      await tx.execute(PROMISE_REFUSED_TEXT_SQL, [newId, id]);
+      await tx.execute(SETTLE_REFUSED_SQL, [id]);
+      await tx.execute(DELETE_PUSH_REFUSAL_SQL, [pushRefusalKey(id)]);
+    }),
+  );
 }
 
 /** D11: title/content edits from the Notes tab. Always sets `needs_push=1`. */

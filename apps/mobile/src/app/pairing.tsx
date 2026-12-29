@@ -33,7 +33,7 @@ import {
   vaultQuestion,
   type VaultChoice,
 } from '@/lib/vault-switch';
-import { finishWaitingRecordings } from '@/lib/waiting-recordings';
+import { finishWaitingRecordings, RECORDING_FIRST } from '@/lib/waiting-recordings';
 import { localDataSummary } from '@/db/vault-switch';
 import { VaultContentsChangedError, type VaultPairingChoiceSnapshot } from '@/db/vaultSwitchSql';
 import { ApiError, pairWithDesktop, revokeUncommittedPairing } from '@/api/client';
@@ -194,7 +194,12 @@ export default function PairingScreen() {
       let local = await localDataSummary().catch(() => null);
       // v0.45.1: a recording that was cut off becomes a memo of the Vault it was made in, so the
       // question below counts it. Only for another Vault: with the same one it can wait on its card.
-      if (local && local.choiceSnapshot.vaultId !== payload.vaultId && (await finishWaitingRecordings()) > 0) {
+      if (local && local.choiceSnapshot.vaultId !== payload.vaultId) {
+        if (!(await finishWaitingRecordings())) {
+          setState({ kind: 'error', message: RECORDING_FIRST });
+          handledRef.current = false;
+          return;
+        }
         local = await localDataSummary().catch(() => null);
       }
       if (!local) {

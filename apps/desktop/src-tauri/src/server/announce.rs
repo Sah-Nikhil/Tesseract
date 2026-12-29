@@ -314,12 +314,10 @@ mod tests {
         let trash = |id: &str| {
             write_announced_with(
                 &db,
-                |c| handlers::trash_ids(c, id),
+                |_| Ok(vec![id.to_string()]),
                 |c| handlers::trash_object_write(c, id),
                 rec.emitter(&db),
             )
-            .unwrap()
-            .trashed
         };
         let row = || {
             let o = crate::commands::objects::fetch_one(&v.conn, &id).unwrap();
@@ -327,18 +325,24 @@ mod tests {
         };
         let before = row().1;
 
-        assert!(trash(&id));
+        assert!(trash(&id).unwrap().trashed);
         assert_eq!(rec.take(), one(&id));
         let first = row();
         // In the Trash, and with a newer `modified_at`, so the next pull tells the phone.
         assert!(first.0.is_some() && first.1 >= before);
 
         // The answer got lost and the phone sends it again: the 15 days don't start over.
-        assert!(trash(&id));
+        assert!(trash(&id).unwrap().trashed);
         assert_eq!((rec.take(), row()), (vec![], first));
 
         // Never pushed, or purged: nothing to do, and not an error.
-        assert!(!trash("no-such-object"));
+        assert!(!trash("no-such-object").unwrap().trashed);
+        assert_eq!(rec.take(), vec![]);
+
+        // A Canvas would take everything on it along, and the phone named only the Canvas.
+        let canvas = make_object(&v.conn, "custom_canvas", "c");
+        assert_eq!(trash(&canvas).unwrap_err().0, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(crate::commands::objects::fetch_one(&v.conn, &canvas).unwrap().deleted_at, None);
         assert_eq!(rec.take(), vec![]);
     }
 

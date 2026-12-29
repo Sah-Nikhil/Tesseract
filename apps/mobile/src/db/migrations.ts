@@ -585,6 +585,14 @@ const MIGRATION_25: string[] = [
   )`,
 ];
 
+// v0.45.1 (review of ADR-0066): `hidden_at` is the `deleted_at` this phone wrote, so Undo can tell its own
+// delete from one the desktop made meanwhile; `claimed` is set by the sync just before it asks the desktop,
+// after which there is nothing left to undo here. A step of its own because test phones have step 25.
+const MIGRATION_26: string[] = [
+  `ALTER TABLE pending_trash ADD COLUMN hidden_at INTEGER`,
+  `ALTER TABLE pending_trash ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0`,
+];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -611,4 +619,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [23, MIGRATION_23],
   [24, MIGRATION_24],
   [25, MIGRATION_25],
+  [26, MIGRATION_26],
 ];

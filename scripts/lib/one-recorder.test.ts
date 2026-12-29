@@ -53,7 +53,8 @@ describe("v0_45_1 one recorder for the whole app", () => {
       expect(pairing).toContain(s);
       return pairing.indexOf(s);
     };
-    expect(at("await finishWaitingRecordings()")).toBeLessThan(at("vaultPairingFor(local.choiceSnapshot.vaultId"));
+    // And one that can't be saved stops the pairing.
+    expect(at("if (!(await finishWaitingRecordings())) {")).toBeLessThan(at("vaultPairingFor(local.choiceSnapshot.vaultId"));
     expect(readFileSync(join(SRC, HOST), "utf8")).toContain("onFinishWaiting(() => finishWaiting())");
   });
 

@@ -36,7 +36,7 @@ import { withAlpha } from '@/lib/color';
 import { draftAfterSend } from '@/lib/draft-after-send';
 import { askForNotificationsIfNeeded } from '@/lib/notifications';
 import { blocksNewRecording, INTERRUPTED_BUSY_TOAST, INTERRUPTED_FIRST_TOAST } from '@/lib/recording-interrupt';
-import { listInterrupted } from '@/lib/recorder-session';
+import { hasUnfinishedRecordings, listInterrupted } from '@/lib/recorder-session';
 import { showToast } from '@/lib/toast';
 import { onFinishWaiting } from '@/lib/waiting-recordings';
 
@@ -54,10 +54,14 @@ type Work = keyof typeof WORK;
 
 export function CaptureHost({
   visible,
+  pairing,
   onLockChange,
 }: {
   /** Whether the open screen has the + button. The recorder doesn't care. */
   visible: boolean;
+  /** The pairing screen is open. A cut-off recording is offered there too, at the top: it has to be
+   *  finished or discarded before another Vault is taken (`lib/waiting-recordings.ts`). */
+  pairing: boolean;
   /** True from the press that starts a recording until its memo is written. */
   onLockChange: (locked: boolean) => void;
 }) {
@@ -94,10 +98,9 @@ export function CaptureHost({
   });
 
   const finishWaiting = useEffectEvent(async () => {
-    const waiting = listInterrupted().map((r) => r.id);
-    for (const id of waiting) await recorder.finishInterrupted(id);
-    const left = new Set(listInterrupted().map((r) => r.id));
-    return waiting.filter((id) => !left.has(id)).length;
+    await recorder.whenSettled();
+    for (const { id } of listInterrupted()) await recorder.finishInterrupted(id);
+    return !hasUnfinishedRecordings();
   });
   useEffect(() => onFinishWaiting(() => finishWaiting()), []);
 
@@ -219,7 +222,7 @@ export function CaptureHost({
       });
   };
 
-  const cardShown = visible && !locked && !open && recorder.interrupted.length > 0;
+  const cardShown = (visible || pairing) && !locked && !open && recorder.interrupted.length > 0;
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -238,7 +241,7 @@ export function CaptureHost({
       ) : null}
 
       {cardShown ? (
-        <View className="absolute" style={{ left: EDGE, right: EDGE, bottom: insets.bottom + 90 }}>
+        <View className="absolute" style={{ left: EDGE, right: EDGE, ...(pairing ? { top: insets.top + 16 } : { bottom: insets.bottom + 90 }) }}>
           {recorder.interrupted.slice(0, 1).map((r) => (
             <InterruptedRecordingCard
               key={r.id}

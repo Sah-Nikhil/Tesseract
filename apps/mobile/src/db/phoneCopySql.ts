@@ -70,7 +70,8 @@ export const RESCUE_OWNER_SQL =
   'SELECT title, content, content_format, ' +
   '(needs_push = 1 OR id IN (SELECT object_id FROM attachments WHERE needs_push = 1)) AS unsent, ' +
   // v0.36 review: a note in the desktop's Trash is out of the phone's reach too.
-  '(deleted_at IS NOT NULL) AS trashed ' +
+  // v0.45.1: but not one this phone is still deleting, which Undo can bring back with its copy.
+  '(deleted_at IS NOT NULL AND id NOT IN (SELECT object_id FROM pending_trash)) AS trashed ' +
   'FROM objects WHERE id = ?';
 
 /** Whether a note is still on the phone where its screens can reach it (not gone, not in

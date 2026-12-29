@@ -86,8 +86,8 @@ function useSyncStatus() {
     refetchInterval: 4000, // cheap local reads, same cadence as the stream query
   });
 
-  const pending = data?.pending ?? { objects: 0, attachments: 0 };
-  const pendingCount = pending.objects + pending.attachments;
+  const pending = data?.pending ?? { objects: 0, attachments: 0, deletes: 0 };
+  const pendingCount = pending.objects + pending.attachments + pending.deletes;
   const health = deriveSyncHealth({
     syncing,
     pendingCount,
@@ -221,7 +221,7 @@ function SyncDetailSheet({
 }: {
   onClose: () => void;
   health: SyncHealth;
-  pending: { objects: number; attachments: number };
+  pending: { objects: number; attachments: number; deletes: number };
   pendingCount: number;
   last: { at: number | null; status: string | null };
 }) {
@@ -258,7 +258,7 @@ function SyncDetailSheet({
       {pendingCount > 0 ? (
         <DetailRow
           label=""
-          value={`${pending.objects} note${pending.objects === 1 ? '' : 's'} · ${pending.attachments} file${pending.attachments === 1 ? '' : 's'}`}
+          value={`${pending.objects} note${pending.objects === 1 ? '' : 's'} · ${pending.attachments} file${pending.attachments === 1 ? '' : 's'}${pending.deletes > 0 ? ` · ${pending.deletes} to delete` : ''}`}
           muted
         />
       ) : null}

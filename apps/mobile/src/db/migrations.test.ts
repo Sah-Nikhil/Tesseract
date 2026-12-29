@@ -547,10 +547,9 @@ describe('v0_37_2 MIGRATION_24 (the desktop says why it could not transcribe a m
 const m25 = MIGRATIONS.find((m) => m[0] === 25)?.[1];
 
 describe('v0_45_1 MIGRATION_25 (deletes waiting to be sent, ADR-0066)', () => {
-  it('v0_45_1 is registered at key 25, exactly once, and is now the highest', () => {
+  it('v0_45_1 is registered at keys 25 and 26, exactly once, and 26 is now the highest', () => {
     const keys = MIGRATIONS.map((m) => m[0]);
-    expect(keys.filter((n) => n === 25)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(25);
+    expect(keys.filter((n) => n >= 25)).toEqual([25, 26]);
   });
 
   it('v0_45_1 only adds a table: no row of the phone is touched', () => {

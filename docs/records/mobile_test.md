@@ -4501,6 +4501,7 @@ type-checked, bundled and unit-tested only.
       over it, and no code is read. Stop: the memo is in the Vault after pairing again.
 - [ ] Force-stop the app while recording, open it, leave the card, then scan the code of another Vault: the question counts one
       more item, and the memo is there with the notes you keep.
+- [ ] The pairing screen shows a cut-off recording at the top, and it can be finished or discarded there.
 - [ ] Settings → Disconnect, pair again, press Back from Home: the app closes. No old screen comes back.
 - [ ] Open the Views menu, tap Home, press Back once: the app closes. Back in the Vault the menu is shut.
 - [ ] Search with a long list of results and the keyboard closed: the last one is clear of Android's own bar.
@@ -4528,6 +4529,9 @@ type-checked, bundled and unit-tested only.
 - [ ] Delete in airplane mode, close the app, open it, go online: it still goes to the desktop's Trash and never comes back by itself.
 - [ ] Record a memo offline, delete it before it was ever sent, go online: the desktop's Trash has it, with its audio.
 - [ ] Two deletes quickly after each other: Undo brings back the second only.
+- [ ] Change a Note on both devices while offline, delete it on the phone, sync: the desktop's Trash has both texts.
+- [ ] Start a swipe and pull down the notification shade before letting go: the card springs back.
+- [ ] While a delete waits, the sync status says how many are still to delete, and Disconnect warns.
 - [ ] A Canvas doesn't delete and says why.
 - [ ] With an older desktop: the item stays hidden and the sync status asks to update the desktop.
 

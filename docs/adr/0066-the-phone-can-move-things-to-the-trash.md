@@ -18,15 +18,19 @@ desktop. Deleting already travelled the other way: the desktop sets `deleted_at`
 - **It goes to the desktop's Trash, not away.** It waits there 15 days like anything else. The phone has no
   Trash screen; it is restored on the desktop.
 - **Undo for five seconds, on the phone only.** Until that time is over the desktop is not told, so Undo
-  has nothing to take back there.
+  has nothing to take back there. The sync claims a delete just before it asks the desktop; Undo works only
+  on an unclaimed one, so the two can't both win.
 - **The delete is a promise kept in the phone's database** (`pending_trash`). It survives closing the app and
   having no desktop. Until the desktop has taken it, no row the desktop sends brings the Object back.
-- **Sent after the rows and files of the same sync, before the pull.** A capture deleted before it was ever
-  sent still reaches the Trash whole, so it can be restored.
+- **Sent only when the desktop has all of it.** The Object's row and every recording or photo of it go
+  first; until they have arrived, the delete waits. Otherwise a failed upload and a purge 15 days later
+  would erase the only copy.
+- **A Note changed on both sides keeps both texts.** The desktop's version goes to the Trash, and the
+  phone's goes there as a Note of its own.
 - **A delete wins over an edit made on the desktop meanwhile.** Nothing is lost by that: the edited Object is
   in the Trash.
 - **A Custom Canvas can't be deleted from the phone.** Everything on it goes with it, and the phone can't
-  show what that is.
+  show what that is. The desktop refuses it too, whoever asks.
 
 ## Consequences
 

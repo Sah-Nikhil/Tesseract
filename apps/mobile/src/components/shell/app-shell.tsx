@@ -24,7 +24,8 @@ export function useCaptureLocked(): boolean {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [locked, setLocked] = useState(false);
-  const capture = sectionForPath(usePathname())?.capture ?? false;
+  const path = usePathname();
+  const capture = sectionForPath(path)?.capture ?? false;
   return (
     <CaptureLock value={locked}>
       <View className="flex-1 bg-background">
@@ -36,9 +37,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           accessibilityElementsHidden={locked}
         >
           {children}
-          <UndoBar />
         </View>
-        <CaptureHost visible={capture} onLockChange={setLocked} />
+        <CaptureHost visible={capture} pairing={path === '/pairing'} onLockChange={setLocked} />
+        {locked ? null : <UndoBar />}
       </View>
     </CaptureLock>
   );

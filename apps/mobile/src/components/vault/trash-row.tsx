@@ -4,6 +4,7 @@
 
 import { Ionicons } from '@expo/vector-icons';
 import type { TesseractObject } from '@tesseract/shared';
+import { useEffect } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -15,6 +16,7 @@ import { RADIUS } from '@/components/ui/surface';
 import { useTokens } from '@/hooks/use-tokens';
 import { useTrash } from '@/hooks/use-trash';
 import { swipeDeletes } from '@/lib/swipe-delete';
+import { onCardBack } from '@/lib/undo-trash';
 
 const BACK = { damping: 26, stiffness: 260, mass: 0.8 } as const;
 
@@ -25,6 +27,8 @@ export function TrashRow(props: ObjectRowProps & { object: TesseractObject }) {
   const reduceMotion = useReducedMotion();
   const { trash } = useTrash();
   const x = useSharedValue(0);
+
+  useEffect(() => onCardBack(object.id, () => x.set(withSpring(0, BACK))), [object.id, x]);
 
   const remove = () => {
     void trash(object).then((gone) => {
@@ -39,8 +43,9 @@ export function TrashRow(props: ObjectRowProps & { object: TesseractObject }) {
     .onUpdate((e) => {
       x.set(Math.max(0, e.translationX));
     })
-    .onEnd((e) => {
-      if (!swipeDeletes(e.translationX, e.velocityX, width)) {
+    .onEnd((e, letGo) => {
+      // Not let go but taken away (a call, a notification shade): nothing was decided.
+      if (!letGo || !swipeDeletes(e.translationX, e.velocityX, width)) {
         x.set(withSpring(0, BACK));
         return;
       }

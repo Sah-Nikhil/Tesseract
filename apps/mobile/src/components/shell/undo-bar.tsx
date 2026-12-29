@@ -1,4 +1,5 @@
 // v0.45.1: "Moved to Trash" with Undo, over whatever screen is open. Android's own toast can't hold a button.
+// It sits between the two round buttons: above them a cut-off recording's card would cover it.
 
 import { useSyncExternalStore } from 'react';
 import { FadeInDown, FadeOutDown } from 'react-native-reanimated';
@@ -19,7 +20,7 @@ export function UndoBar() {
   const { undo } = useTrash();
   if (!item) return null;
   return (
-    <View pointerEvents="box-none" className="absolute items-center" style={{ left: 16, right: 16, bottom: insets.bottom + 88 }}>
+    <View pointerEvents="box-none" className="absolute items-center" style={{ left: 16, right: 16, bottom: insets.bottom + 21 }}>
       <Animated.View
         key={item.id}
         entering={FadeInDown.duration(200)}

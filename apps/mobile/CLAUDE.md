@@ -43,7 +43,8 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   view, folders, Tags, Search). Don't write a new one. What it says is the pure `lib/object-card.ts`.
 - **A swipe to the right deletes in the Vault** (v0.45.1, ADR-0066): `components/vault/trash-row.tsx` around
   `ObjectRow`. Never write `deleted_at` anywhere else: `trashObjectHere` hides the row and promises the delete
-  (`pending_trash`) in one transaction, the sync sends it (`lib/trash-send.ts`) after the files and before the pull,
+  (`pending_trash`) in one transaction; the sync claims and sends it (`lib/trash-send.ts`) once the desktop has the row and
+  every file, after the put-off answers of step 3b and before the pull,
   and `PULLED_DELETED_AT` keeps a pull from undoing it. A new writer of a pulled row uses that expression.
 - **A drag that must win over the sections' pager** starts sooner than its 16 dp: `activeOffsetX` of 8 to 12, and
   `failOffsetY` so a list still scrolls (the day row, `trash-row.tsx`).

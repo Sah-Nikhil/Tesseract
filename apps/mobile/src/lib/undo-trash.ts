@@ -40,3 +40,17 @@ export function subscribeUndo(listener: () => void): () => void {
     listeners.delete(listener);
   };
 }
+
+const returning = new Map<string, () => void>();
+
+/** A card that slid away may still be drawn when Undo comes quickly. It asks here to be told to slide back. */
+export function onCardBack(id: string, slideBack: () => void): () => void {
+  returning.set(id, slideBack);
+  return () => {
+    if (returning.get(id) === slideBack) returning.delete(id);
+  };
+}
+
+export function cardIsBack(id: string): void {
+  returning.get(id)?.();
+}

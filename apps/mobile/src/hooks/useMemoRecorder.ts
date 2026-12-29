@@ -150,6 +150,9 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
   /** In-flight start, so a second mic tap joins it — see `start`. */
   const startingRef = useRef<Promise<boolean> | null>(null)
   const mountCheckedRef = useRef(false)
+  /** The look at what an earlier process left behind, its half-done finishes included. */
+  const settledRef = useRef<Promise<void>>(Promise.resolve())
+  const whenSettled = useCallback(() => settledRef.current, [])
 
   /**
    * v0.37 fix round 1 (review B4): a finishing record becomes a memo — its file(s) placed in
@@ -295,10 +298,12 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
       // working file no recording names, was cut off. Kept as a card unless the evidence says
       // the user closed the app while it recorded. `settleRecorder` re-checks that the
       // recorder is known closed (an unreadable status defers it).
-      void settleAndReplay()
+      settledRef.current = settleAndReplay()
       return
     }
-    void recoverAndReport('mount').finally(() => void settleAndReplay())
+    settledRef.current = recoverAndReport('mount')
+      .catch(() => false)
+      .then(() => settleAndReplay())
   })
   useEffect(() => {
     checkForOrphanOnMount()
@@ -670,5 +675,6 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
     resumeInterrupted,
     finishInterrupted: finishInterruptedRecording,
     discardInterrupted: discardInterruptedRecording,
+    whenSettled,
   }
 }

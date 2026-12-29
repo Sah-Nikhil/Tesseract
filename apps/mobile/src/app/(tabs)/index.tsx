@@ -33,7 +33,9 @@ export default function HomeScreen() {
   const turn = useSyncExternalStore(subscribeHomeTurn, homeTurn, homeTurn);
   const [picked, setPicked] = useState<{ day: number; turn: number } | null>(null);
   const day = picked?.turn === turn ? picked.day : today;
-  const [monthOpen, setMonthOpen] = useState(false);
+  // Open for this turn only: a capture shows today, and the month closes with the day it was open on.
+  const [monthTurn, setMonthTurn] = useState<number | null>(null);
+  const monthOpen = monthTurn === turn;
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
 
   const { data: captured } = useQuery({
@@ -56,7 +58,7 @@ export default function HomeScreen() {
               today={today}
               monthOpen={monthOpen}
               onDay={pick}
-              onToggleMonth={() => setMonthOpen(!monthOpen)}
+              onToggleMonth={() => setMonthTurn(monthOpen ? null : turn)}
             />
             {monthOpen ? (
               <MonthCard
@@ -64,7 +66,7 @@ export default function HomeScreen() {
                 today={today}
                 onDay={(next) => {
                   pick(next);
-                  setMonthOpen(false);
+                  setMonthTurn(null);
                 }}
               />
             ) : null}
