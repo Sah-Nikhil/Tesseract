@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   useAnimatedProps,
@@ -32,6 +32,8 @@ const SPRING = { damping: 24, stiffness: 260, mass: 0.9 } as const;
 /** The drift is slow, so thirty pictures a second are plenty; the bubble still follows the finger at
  *  the screen's own rate, because moving it redraws too. */
 const DRIFT_MS = 33;
+/** The most one picture may move the drift on, so a pause (the app in the background) is no leap. */
+const DRIFT_MOST_MS = 100;
 
 const BOLD = STRANDS.filter((_, i) => i % 2 === 0);
 const FAINT = STRANDS.filter((_, i) => i % 2 === 1);
@@ -50,6 +52,35 @@ function Strands({ strands, side, color, opacity, strokeWidth, position, seconds
   });
   return <AnimatedPath animatedProps={props} fill="none" stroke={color} strokeOpacity={opacity} strokeWidth={strokeWidth} strokeLinecap="round" />;
 }
+
+/**
+ * The threads and their drift. Apart from the slider, and with a clock of its own, so that picking a
+ * level never touches them: Reanimated starts `timeSinceFirstFrame` at 0 again whenever the component
+ * with the frame callback renders, which made the threads jump each time the slider reached a level.
+ */
+const Threads = memo(function Threads({ position, width }: { position: SharedValue<number>; width: number }) {
+  const tokens = useTokens();
+  const calm = useReducedMotion();
+  const seconds = useSharedValue(0);
+  const drawnAt = useSharedValue(0);
+
+  useFrameCallback(({ timestamp }) => {
+    const since = timestamp - drawnAt.value;
+    if (since < DRIFT_MS) return;
+    drawnAt.value = timestamp;
+    seconds.value += Math.min(since, DRIFT_MOST_MS) / 1000;
+  }, !calm);
+
+  const moving = { position, seconds, width };
+  return (
+    <Svg width={width} height={HEIGHT}>
+      <Strands {...moving} strands={FAINT} side="after" color={tokens['muted-foreground']} opacity={0.3} strokeWidth={1} />
+      <Strands {...moving} strands={BOLD} side="after" color={tokens['muted-foreground']} opacity={0.55} strokeWidth={1} />
+      <Strands {...moving} strands={FAINT} side="before" color={tokens.primary} opacity={0.5} strokeWidth={1.35} />
+      <Strands {...moving} strands={BOLD} side="before" color={tokens.primary} opacity={0.95} strokeWidth={1.35} />
+    </Svg>
+  );
+});
 
 /** What there is of the logo always fills the bubble: one cube, two, then all of it. */
 function BubbleLayer({ lines, width, least, color, position }: { lines: readonly LogoLine[]; width: number; least: number; color: string; position: SharedValue<number> }) {
@@ -74,15 +105,7 @@ export function LevelSlider({ level, onChange, label }: { level: MemoCleanup; on
   const at = MEMO_CLEANUP_OPTIONS.findIndex((o) => o.value === level);
   const [width, setWidth] = useState(0);
   const position = useSharedValue(at / LAST);
-  const seconds = useSharedValue(0);
   const held = useSharedValue(0);
-  const drawnAt = useSharedValue(0);
-
-  useFrameCallback((frame) => {
-    if (frame.timestamp - drawnAt.value < DRIFT_MS) return;
-    drawnAt.value = frame.timestamp;
-    seconds.value = frame.timeSinceFirstFrame / 1000;
-  }, !calm);
 
   const settle = (n: number) => {
     const next = Math.min(LAST, Math.max(0, n));
@@ -123,7 +146,6 @@ export function LevelSlider({ level, onChange, label }: { level: MemoCleanup; on
       { scale: 1 + held.value * 0.1 },
     ],
   }));
-  const moving = { position, seconds, width };
 
   return (
     <View>
@@ -140,12 +162,7 @@ export function LevelSlider({ level, onChange, label }: { level: MemoCleanup; on
         >
           {width > 0 ? (
             <>
-              <Svg width={width} height={HEIGHT}>
-                <Strands {...moving} strands={FAINT} side="after" color={tokens['muted-foreground']} opacity={0.3} strokeWidth={1} />
-                <Strands {...moving} strands={BOLD} side="after" color={tokens['muted-foreground']} opacity={0.55} strokeWidth={1} />
-                <Strands {...moving} strands={FAINT} side="before" color={tokens.primary} opacity={0.5} strokeWidth={1.35} />
-                <Strands {...moving} strands={BOLD} side="before" color={tokens.primary} opacity={0.95} strokeWidth={1.35} />
-              </Svg>
+              <Threads position={position} width={width} />
               <Animated.View
                 pointerEvents="none"
                 className="absolute left-0 items-center justify-center rounded-full bg-primary"

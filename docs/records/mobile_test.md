@@ -4577,6 +4577,8 @@ run in a desktop browser, with the camera, database and pairing replaced by stan
 - [ ] On "Connected", disconnect this phone from the desktop before pressing Continue: the scanner comes back with the reason.
 - [ ] "How do you talk?": the slider follows the finger smoothly, a tap on the line and on a name both move it, and the page
       still scrolls up and down when dragged from the slider.
+- [ ] The threads behind the slider keep moving, without a jump, as it reaches Fast, Balanced or Accurate. (2026-12-31, first
+      build: failed, they started again at each level. Fixed; measured in the browser, not yet on the phone.)
 - [ ] Follow the three connect steps on a desktop whose Phone sync is off: nothing is missing.
 - [ ] Continue starts the download on Wi-Fi (Settings shows it). "Not now" starts nothing, and is gone when you come back after Continue.
 - [ ] The Notifications switch shows Android's question. On a phone that already allows them the row isn't there.
