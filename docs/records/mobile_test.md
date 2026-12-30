@@ -4557,13 +4557,10 @@ connected took 5 s. A Note purged on the desktop while it was being typed in on 
 - [ ] A row opens its screen, and Back from there shows Home without the menu.
 - [ ] Large text, a long desktop name and a long error: nothing is cut off that matters, and the panel scrolls.
 
-**Profile, and the days on Home**
+**Profile**
 
 - [ ] Give a name and a picture, close the app, open it: both are there, also on the circle.
 - [ ] Change the picture, then remove it.
-- [ ] Tap dots in the grid, at the top and the bottom of a column: Home opens exactly that day.
-- [ ] Swipe the grid sideways: older weeks come, and the section doesn't change. Swipe up and down over it: Home scrolls.
-- [ ] Capture something: today's dot gets stronger.
 
 **A memo's own page** (what the Stream did)
 

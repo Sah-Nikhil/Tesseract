@@ -1,10 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { FlatList } from 'react-native';
 
 import { View } from '@/tw';
-import { CapturedDays } from '@/components/home/captured-days';
 import { DayStrip } from '@/components/home/day-strip';
 import { MonthCard } from '@/components/home/month-card';
 import { BottomFade } from '@/components/shell/frame';
@@ -43,13 +42,11 @@ export default function HomeScreen() {
     queryKey: ['day', day],
     queryFn: async () => listTimeline(await getDb(), null, DAY_LIMIT, { from: day, to: addDays(day, 1) }),
   });
-  const list = useRef<FlatList>(null);
   const pick = (next: number) => setPicked(next === today ? null : { day: next, turn });
 
   return (
     <View className="flex-1 bg-background">
       <FlatList
-        ref={list}
         data={captured ?? []}
         keyExtractor={(o) => o.id}
         showsVerticalScrollIndicator={false}
@@ -75,17 +72,6 @@ export default function HomeScreen() {
             ) : null}
             {captured && captured.length > 0 ? <ListLabel first>Captured</ListLabel> : null}
           </>
-        }
-        ListFooterComponent={
-          <CapturedDays
-            day={day}
-            today={today}
-            onDay={(next) => {
-              pick(next);
-              setMonthTurn(null);
-              list.current?.scrollToOffset({ offset: 0, animated: true });
-            }}
-          />
         }
         renderItem={({ item }) => (
           <ObjectRow

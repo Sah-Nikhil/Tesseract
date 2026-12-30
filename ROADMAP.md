@@ -6930,7 +6930,7 @@ the Graph (v0.42) was under it.
 Vault, Home and Chat side by side instead of five tabs. Plan: `docs/plans/v0.45.1-the-new-layout.md`; ADR-0065 and ADR-0066.
 
 - [x] **The frame**: a pill at the top, swiping between sections, one + button with the recorder over the whole app.
-- [x] **Home**: one day, a day row and a month, and a dot for every day something was captured on.
+- [x] **Home**: one day, a day row, and a month with a dot under every day something was captured on.
 - [x] **The Vault**: Folders, Notes, Tags and the Timeline as cards. The Stream is gone; its memo actions are on the memo's page.
 - [x] **Deleting from the phone**: swipe right, Undo, then the desktop's Trash (`POST /objects/:id/trash`). Tested between a real
       phone and a test desktop, and four review rounds. A purge no longer erases what the phone had not sent.

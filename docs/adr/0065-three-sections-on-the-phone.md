@@ -18,8 +18,7 @@ open on the day, to capture from anywhere, and to have a place for the assistant
 - **Three sections side by side: Vault, Home, Chat**, changed by a swipe or by the pill at the top. The app opens on
   Home. Home and Chat swapped with Vault for a day and were put back: the Vault is leftmost, so a swipe to the right
   is free there for deleting (ADR-0066).
-- **Home** is one day: a row of days, a month under the date, and what was captured on that day. Below it, a dot for
-  every day, stronger the more it holds, as in the desktop's Timeline.
+- **Home** is one day: a row of days, a month under the date, and what was captured on that day.
 - **The Vault** holds the lists: Folders, Notes, Tags and the Timeline, behind one Views button.
 - **One + button captures**, on Home and in the Vault; holding it records. The recorder belongs to the app and not to
   a screen, so nothing that opens or closes can stop a recording. The app is dimmed and locked while it runs.

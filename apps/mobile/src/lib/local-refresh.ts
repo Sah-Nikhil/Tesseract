@@ -19,7 +19,7 @@
 export const LOCAL_LIST_QUERY_KEYS: readonly (readonly string[])[] = [
   ['timeline'],
   ['notes'],
-  // v0.45.1: Home's day, every day, the dots of its month and its grid, and the profile page's counts.
+  // v0.45.1: Home's day, every day, the dots of its month, and the profile page's counts.
   ['day'],
   ['capturedDays'],
   ['countByType'],
