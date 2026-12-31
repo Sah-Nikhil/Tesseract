@@ -199,6 +199,7 @@ interface RecorderSessionModule {
   releaseInFlight(id: string): void;
   discardInterrupted(id: string, captureExists: (objectId: string) => Promise<boolean>): Promise<void>;
   listInterrupted(): Card[];
+  recordingsLeft(): "none" | "some" | "unknown";
 }
 const S = (await import(SESSION_MODULE)) as RecorderSessionModule;
 const { partStem, EXIT_REASON } = await import("../../apps/mobile/src/lib/recording-interrupt");
