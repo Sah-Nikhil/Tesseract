@@ -185,8 +185,9 @@ jobs:
   visual:
     name: Playwright screenshots (Windows)
     runs-on: windows-latest
-    # Allow time for dependency setup as well as the full screenshot suite.
-    timeout-minutes: 30
+    # The full suite takes about 35 minutes with setup: a private repository gets a smaller
+    # Windows runner, so the tests run one at a time instead of two.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
