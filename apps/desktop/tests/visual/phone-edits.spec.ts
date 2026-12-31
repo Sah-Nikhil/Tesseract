@@ -75,6 +75,10 @@ async function openNote(page: Page) {
   return editor;
 }
 
+/** How long "Changed on your phone" may take. It always comes, but on GitHub's two-core machine it can need
+ *  more than 3 s (2027-01-01: about 5 s with the page slowed ten times). */
+const NOTICE_WAIT = 10_000;
+
 /** Type into the open note, then let the phone write it within the 600 ms autosave wait. */
 /**
  * Test-only (fix round 18 follow-up): pin the order "the phone's edit lands before the typing's
@@ -306,7 +310,7 @@ test("v0_36 a pending autosave can't save older text over a phone edit the scree
   // with the editor's old base and Rust refuses it.
   await phoneEdit(page, NOTE_ID, "PHONE-RACE landed first", { announce: false });
   const strip = page.getByRole("status", { name: "Changed on your phone" });
-  await expect(strip).toBeVisible({ timeout: 3000 });
+  await expect(strip).toBeVisible({ timeout: NOTICE_WAIT });
   expect(await storedContent(page, NOTE_ID)).toContain("PHONE-RACE landed first");
   await expect(editor).toContainText("DESK-RACE");
   await expect.poll(async () => (await calls(page)).checkpoints).toBeGreaterThan(0);
@@ -448,7 +452,7 @@ test("v0_36 a refused autosave, then leaving the note: the typing is saved, the 
   await phoneEdit(page, NOTE_ID, "PHONE-N1 written on the phone", { announce: false });
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
   // The autosave fires, is refused, and raises the strip: the held save is spent.
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   // The user ignores the strip and opens another note.
   await page.locator("aside").first().getByText("Cosine similarity over raw").first().click();
   await expect.poll(async () => storedContent(page, NOTE_ID), { timeout: 3000 }).toContain("DESK-AFTER-REFUSAL");
@@ -611,7 +615,7 @@ test("v0_36 leaving with the strip up on beforeunload sends one call at once (re
   await page.keyboard.type(" QUIT-STRIP");
   await phoneEdit(page, NOTE_ID, "PHONE-QUIT written on the phone", { announce: false });
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   await recordInvokes(page);
   const sent = await page.evaluate(() => {
     window.dispatchEvent(new Event("beforeunload"));
@@ -633,7 +637,7 @@ test("v0_36 the strip clears with unsaved typing: the typing is saved, even when
   await phoneEdit(page, NOTE_ID, "PHONE-R2 written on the phone", { announce: false });
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
   const strip = page.getByRole("status", { name: "Changed on your phone" });
-  await expect(strip).toBeVisible({ timeout: 3000 });
+  await expect(strip).toBeVisible({ timeout: NOTICE_WAIT });
   // The phone goes back to the text this typing was based on: the strip comes down.
   await page.evaluate(
     ([id, content]) => (window as unknown as MockWindow).__tesseract_mock.phoneEdit(id, { content }),
@@ -674,7 +678,7 @@ test("v0_36 a refused save that settles after leaving doesn't overwrite the newe
       ids: ["obj-note-review"],
     }),
   );
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   await page.keyboard.type(" R3-SECOND");
   await page.locator("aside").first().getByText("Cosine similarity over raw").first().click();
   await expect.poll(async () => storedContent(page, NOTE_ID), { timeout: 3000 }).toContain("R3-SECOND");
@@ -796,7 +800,7 @@ test("v0_36 after leaving with the strip up, reopening the note shows the typing
   // The phone's edit is announced while the typing is unsaved: the strip comes up.
   await phoneEdit(page, NOTE_ID, "PHONE-REOPEN written on the phone");
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   await page.locator("aside").first().getByText("Cosine similarity over raw").first().click();
   await expect.poll(async () => storedContent(page, NOTE_ID), { timeout: 3000 }).toContain("DESK-REOPEN");
   // Back to the note: the editor must show what is stored, not the phone's cached text.
@@ -858,7 +862,7 @@ test("v0_36 closing with the strip up keeps the typing over the phone's change b
   await page.keyboard.type(" CLOSE-STRIP");
   await phoneEdit(page, NOTE_ID, "PHONE-CLOSE written on the phone");
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   await orderLog(page);
   await requestClose(page, "close");
   await expect.poll(async () => order(page), { timeout: 3000 }).toContain("finish_close");
@@ -939,7 +943,7 @@ test("v0_36 an older queued save can't overwrite the typing kept on leaving (Ter
   await page.waitForTimeout(800); // save 2 queued behind it, holding "… Q-ONE Q-TWO"
   await page.keyboard.type(" Q-THREE");
   await phoneEdit(page, NOTE_ID, "PHONE-Q written on the phone");
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   await page.locator("aside").first().getByText("Cosine similarity over raw").first().click();
   // Long enough for both queued saves to have had their turn.
   await page.waitForTimeout(3500);
@@ -955,7 +959,7 @@ test("v0_36 Keep mine doesn't overwrite a second phone edit landing during the c
   await phoneEdit(page, NOTE_ID, "PHONE-ONE written first");
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
   const strip = page.getByRole("status", { name: "Changed on your phone" });
-  await expect(strip).toBeVisible({ timeout: 3000 });
+  await expect(strip).toBeVisible({ timeout: NOTICE_WAIT });
   // The next checkpoint (Keep mine's) is followed at once by a second, unannounced phone edit.
   await page.evaluate(
     ([id, second]) => {
@@ -997,7 +1001,7 @@ test("v0_36 a failed keep on hide changes nothing on screen: strip up, typing un
   await phoneEdit(page, NOTE_ID, "PHONE-HF written on the phone");
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
   const strip = page.getByRole("status", { name: "Changed on your phone" });
-  await expect(strip).toBeVisible({ timeout: 3000 });
+  await expect(strip).toBeVisible({ timeout: NOTICE_WAIT });
   await orderLog(page);
   await requestClose(page, "hide");
   await expect.poll(async () => order(page), { timeout: 3000 }).toContain("finish_close");
@@ -1072,7 +1076,7 @@ test("v0_36 a phone edit ignored during a restore is looked at again when the re
   await expect(page.getByText("Couldn't restore this version")).toBeVisible({ timeout: 8000 });
   await page.getByRole("button", { name: "Back to current" }).click();
   // The draft is unsaved and the phone wrote: the strip, without any further event.
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   await expect(editor).toContainText("DRAFT-R");
 });
 
@@ -1113,7 +1117,7 @@ test("v0_36 hiding with the strip up keeps the typing, and on showing offers the
   await phoneEdit(page, NOTE_ID, "PHONE-HIDE written on the phone");
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
   const strip = page.getByRole("status", { name: "Changed on your phone" });
-  await expect(strip).toBeVisible({ timeout: 3000 });
+  await expect(strip).toBeVisible({ timeout: NOTICE_WAIT });
   await orderLog(page);
   await requestClose(page, "hide");
   await expect.poll(async () => order(page), { timeout: 3000 }).toContain("finish_close");
@@ -1146,7 +1150,7 @@ test("v0_36 a second close while one runs keeps the typing once and finishes onc
   await page.keyboard.type(" DOUBLE-CLOSE");
   await phoneEdit(page, NOTE_ID, "PHONE-DOUBLE");
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   await lateAnswers(page, "keep_desktop_typing", 500);
   await orderLog(page);
   await requestClose(page, "close");
@@ -1181,7 +1185,7 @@ async function hideWithStrip(page: Page, typed: string, phone: string) {
   await page.keyboard.type(typed);
   await phoneEdit(page, NOTE_ID, phone);
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   return editor;
 }
 
@@ -1342,7 +1346,7 @@ async function keptToastFor(page: Page, title: string, id: string, typed: string
   await page.keyboard.type(typed);
   await phoneEdit(page, id, phone);
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   await orderLog(page);
   await requestClose(page, "hide");
   await expect.poll(async () => order(page), { timeout: 3000 }).toContain("finish_close");
@@ -2354,7 +2358,7 @@ test("v0_36 a stale Canvas save can't replace typing kept on leaving Notes (full
   await page.keyboard.type(" A2-D");
   await phoneEdit(page, "obj-note-field", "PHONE-A2 written on the phone");
   await saveGate.open(); // saves sent while typing reach the note after the phone edit
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   // Leaving keeps D over P (P to History).
   await page.locator("aside").first().getByText(NOTE).first().click();
   await expect.poll(async () => storedContent(page, "obj-note-field"), { timeout: 3000 }).toContain("A2-D");
@@ -2450,7 +2454,7 @@ test("v0_36 a hide's keep that resumes late writes nothing over newer text (revi
   await page.waitForTimeout(800); // A is sent, and held
   await page.keyboard.type(" R18-B");
   await phoneEdit(page, NOTE_ID, "PHONE-R18 written on the phone");
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   // ✕ to the tray: its keep waits for A, past the hide's budget; the hide goes ahead.
   await requestClose(page, "hide");
   await expect.poll(async () => closed(page), { timeout: 4000 }).toEqual(["hide:1"]);
@@ -2509,7 +2513,7 @@ test("v0_36 a timed-out hide's keep and the quit after it keep the typing once (
   await page.waitForTimeout(800);
   await page.keyboard.type(" R18Q-B");
   await phoneEdit(page, NOTE_ID, "PHONE-R18Q written on the phone");
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   await requestClose(page, "hide"); // its keep waits for A past the budget
   await expect.poll(async () => closed(page), { timeout: 4000 }).toEqual(["hide:1"]);
   await requestClose(page, "quit"); // a second keep for the same typing, also waiting for A
@@ -2532,7 +2536,7 @@ async function typeAfterHeldHideKeep(page: Page, fail: boolean) {
   await page.keyboard.type(" R19-A");
   await phoneEdit(page, NOTE_ID, "PHONE-R19 written on the phone");
   await saveGate.open();
-  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("status", { name: "Changed on your phone" })).toBeVisible({ timeout: NOTICE_WAIT });
   await page.evaluate((fail) => {
     const w = window as unknown as MockWindow & { __releaseKeep?: () => void; __keeps?: string[] };
     const m = w.__tesseract_mock;
@@ -2599,7 +2603,7 @@ test("v0_36 typing after a timed-out hide's keep is rescued when every keep fail
 });
 
 test("v0_36 quit reports typing after a running keep as unsaved (review r18)", async ({ page }) => {
-  test.setTimeout(30_000);
+  test.setTimeout(60_000);
   await typeAfterHeldHideKeep(page, false);
   // Every later keep hangs too: the quit asks after 10 s, and Copy text and quit must carry B.
   await page.evaluate(() =>
