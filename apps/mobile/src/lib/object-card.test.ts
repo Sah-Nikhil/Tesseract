@@ -41,6 +41,9 @@ describe('v0_45_1 what a card says', () => {
     expect(cardText({ ...memo, pendingPipeline: 'transcribe:1' }).detail).toBe('1:24, not transcribed yet');
     expect(cardText({ ...memo, pendingPipeline: 'transcribe:failed' }).detail).toBe('1:24, couldn’t be transcribed');
     expect(cardText({ ...memo, transcriptBy: 'desktop_pending' }).detail).toBe('1:24, waiting for the desktop');
+    const gaveUp = { ...memo, transcriptBy: 'desktop_pending' as const, desktopTranscribeError: 'the transcription engine is not installed' };
+    expect(cardText(gaveUp).detail).toBe('1:24, couldn’t be transcribed');
+    expect(cardText({ ...gaveUp, content: 'words' }).detail).toBe('1:24, voice memo');
     expect(cardText({ ...memo, durationMs: null }).detail).toBe('Voice memo');
   });
 

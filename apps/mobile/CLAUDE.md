@@ -148,8 +148,8 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   the time its own clear lands — the awaits in a run interleave with the UI, and v0.31.14's
   watchdog lets an abandoned run keep going for minutes — and an unconditional clear marked that
   edit synced without ever sending it.
-- **The sync dot** (`components/stream/SyncStatusDot.tsx`) gets its colour from the pure
-  `deriveSyncHealth` (`lib/sync-state.ts`), and "syncing right now" from a subscription, not a
+- **The sync badge** (`components/shell/sync-symbol.tsx`, on the profile circle and in its menu) gets its shape from the
+  pure `deriveSyncHealth` (`lib/sync-state.ts`), and "syncing right now" from a subscription, not a
   poll.
 - **The phone reports itself to the desktop** (v0.27, ADR-0042). `api/sync-report.ts` sends a
   report at the start and end of each sync; it is best-effort and never fails the sync.
@@ -259,9 +259,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   a desktop title. **Compare `ai_enriched_by` with `IS`, never `=`**: it is NULL on every fresh
   memo, and a `NOT (… = 'desktop')` drops them all from the queue silently. The statements run
   against real SQLite in `scripts/lib/draft-superseded.test.ts`.
-- **The Stream bubble never hides a memo behind its queue step.** Player and transcript show as
-  soon as they exist; the step is one line under them. The decisions are the pure
-  `lib/memo-bubble.ts`.
+- **A memo is never hidden behind its queue step.** On its page the player and transcript show as
+  soon as they exist; the step and its actions are above them (`components/memo/memo-progress.tsx`). The
+  decisions are the pure `lib/memo-bubble.ts`.
 - **The wake lock must always be released:** a 2-hour limit, release in `onDestroy`, and
   `stopPipelineService()` in the queue's `finally`. The service is `START_NOT_STICKY`.
 - **Every queue step runs under a deadline** (`withDeadline(work(), stepDeadlineMs(…))`,
@@ -374,9 +374,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   by `lib/partial-accept-store.ts` (the generic `lib/synced-setting.ts`, the mode's rules) on
   every `/health` probe; the desktop runs the clock.
 - **One interrupted recording at a time** (v0.40, user 2026-12-24): `beginRecording` refuses a new recording
-  while one waits (`INTERRUPTED_FIRST_TOAST`), the mic dims and says why, and the Stream shows one card,
+  while one waits (`INTERRUPTED_FIRST_TOAST`), the mic dims and says why, and one card shows over Home and the Vault,
   oldest first. Resume, Finish or Discard opens the way again.
-- **A recording cut off by the app's end waits on the Stream; in doubt, keep the audio**
+- **A recording cut off by the app's end waits on a card (`capture-host.tsx`); in doubt, keep the audio**
   (v0.37, ADR-0058 2026-12-12 + fix round 1; replaces the 2026-12-08 auto-rescue, which looked
   for `recording_<ms>_<uuid>.wav` and never found anything: audio-studio names each file
   `<filename>.wav` / `.m4a` in the files dir, a fresh UUID per file when no `filename` is

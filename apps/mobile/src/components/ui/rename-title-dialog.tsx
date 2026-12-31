@@ -19,7 +19,7 @@ import { showToast } from '@/lib/toast'
 /** Every query that renders an Object's title. A rename touches one row but shows
  *  on several surfaces, and mobile has no shared invalidator like desktop's
  *  `invalidateObjectViews` — this list is it. */
-const TITLE_QUERY_KEYS = [['timeline'], ['captureStream'], ['notes'], ['collectionMembers'], ['search']]
+const TITLE_QUERY_KEYS = [['timeline'], ['day'], ['notes'], ['collectionMembers'], ['search']]
 
 export interface RenameTarget {
   id: string

@@ -16,6 +16,7 @@ const EXPECTED = [
   "app/(tabs)/chat.tsx",
   "app/memo/[id].tsx",
   "app/note/[id].tsx",
+  "app/profile.tsx",
   "app/search.tsx",
   "components/capture/capture-host.tsx",
   "components/onboarding/tour.tsx",

@@ -26,7 +26,7 @@ import { ComposeBox } from '@/components/capture/compose-box';
 import { RecordingStrip } from '@/components/capture/recording-strip';
 import { RADIUS } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
-import { InterruptedRecordingCard } from '@/components/stream/InterruptedRecordingCard';
+import { InterruptedRecordingCard } from '@/components/capture/interrupted-recording-card';
 import { useCapture } from '@/hooks/use-capture';
 import { useKeyboardBar } from '@/hooks/use-keyboard-open';
 import { useTokens } from '@/hooks/use-tokens';
@@ -269,8 +269,7 @@ export function CaptureHost({
       ) : null}
 
       {open === 'compose' ? (
-        // The box is the whole window, so the offset stays 0 (`vault/stream.tsx`'s old derivation, now in
-        // `hooks/use-keyboard-open.ts`).
+        // The box is the whole window, so the offset stays 0 (`hooks/use-keyboard-open.ts`).
         <KeyboardAvoidingView
           behavior="padding"
           enabled={avoid}

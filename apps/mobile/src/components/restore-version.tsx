@@ -92,7 +92,7 @@ export function RestoreVersionControl({ noteId, versionId, generation }: { noteI
     LOCAL_LIST_QUERY_KEYS.forEach((queryKey) => {
       void qc.invalidateQueries({ queryKey: [...queryKey] });
     });
-    void qc.invalidateQueries({ queryKey: ['captureStream'] });
+    void qc.invalidateQueries({ queryKey: ['day'] });
     void qc.invalidateQueries({ queryKey: ['noteHistory', noteId] });
   };
 

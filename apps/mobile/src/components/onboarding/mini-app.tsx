@@ -24,7 +24,8 @@ import { ComposeBox } from '@/components/capture/compose-box';
 import { RecordingStrip } from '@/components/capture/recording-strip';
 import { DayStrip } from '@/components/home/day-strip';
 import { ListLabel } from '@/components/shell/list-label';
-import { BarCircle, SectionPill } from '@/components/shell/section-bar';
+import { SyncBadge } from '@/components/shell/profile-face';
+import { BAR_EDGE, BarCircle, SectionPill } from '@/components/shell/section-bar';
 import { CollectionTile } from '@/components/ui/collection-tile';
 import { ObjectRow } from '@/components/ui/object-row';
 import { PressableSurface } from '@/components/ui/pressable-surface';
@@ -314,10 +315,13 @@ export function MiniApp({ app, onTouch }: { app: Mini; onTouch: () => void }) {
                 </View>
               </Animated.View>
             </GestureDetector>
-            <View pointerEvents="box-none" className="absolute left-0 right-0 flex-row items-center justify-between px-4" style={{ top: 12 }}>
+            <View pointerEvents="box-none" className="absolute left-0 right-0 flex-row items-center justify-between" style={{ top: 12, paddingHorizontal: BAR_EDGE }}>
               <BarCircle icon="search" label="Search" onPress={() => patch({ panel: 'search', query: '', typing: true })} />
               <SectionPill routes={ROUTES} index={state.section} onPress={go} />
-              <BarCircle icon="person-outline" label="Settings" onPress={() => undefined} />
+              <View>
+                <BarCircle icon="person-outline" label="Your profile and desktop" onPress={() => undefined} />
+                <SyncBadge health="ok" />
+              </View>
             </View>
           </View>
 

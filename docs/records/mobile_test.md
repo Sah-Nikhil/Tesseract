@@ -4470,7 +4470,7 @@ type-checked, bundled and unit-tested only.
 
 - [ ] Swipe Home → Vault → Home → Chat, and tap the same in the pill (Vault, the logo, Chat). The highlight follows.
 - [ ] Open Search: the keyboard comes up with the field right on it. A few results sit just above the field.
-- [ ] Scroll the Stream, Notes, Folders and the Timeline up and down, also at a slant: the section never changes.
+- [ ] Scroll Notes, Folders, Tags and the Timeline up and down, also at a slant: the section never changes.
 - [ ] Swipe in from the screen's very edge: Android's Back happens, not a change of section.
 - [ ] Type half a thought, close the box, change section and open it again: the text is still there.
 
@@ -4482,7 +4482,7 @@ type-checked, bundled and unit-tested only.
 
 **Nothing lost**
 
-- [ ] The Views button opens Folders, Stream, Notes and Timeline, and each shows its list. Its last row scrolls clear of the button.
+- [ ] The Views button opens Folders, Notes, Tags and Timeline, and each shows its list. Its last row scrolls clear of the button.
 - [ ] A thought, a photo, a file and a voice memo can each be captured with +, from Home and from the Vault.
 
 **The + button and recording**
@@ -4524,12 +4524,17 @@ type-checked, bundled and unit-tested only.
 
 **Swipe to delete** (needs the test desktop from this branch)
 
+Run on 2026-12-29 over ADB, build c6e1b6ba on both sides, a real phone on mobile data and a test desktop with a copy of
+a test Vault: a memo and a thought deleted while the desktop was off reached its Trash within seconds of it starting,
+the memo's audio with it (photos not tried); a memo restored there was back on the phone in 35 s; a delete with both
+connected took 5 s. A Note purged on the desktop while it was being typed in on the phone came back with every word.
+
 - [ ] In Notes, the Timeline, a folder and a Tag, swipe a card right: it shows red with a bin and goes. Undo brings it back.
-- [ ] Hold a card until Rename opens, then drag without letting go: it is not deleted.
+- [x] Hold a card until Rename opens, then drag without letting go: it is not deleted.
 - [ ] A short swipe springs back. A swipe left still changes the section, from anywhere on the list. The list scrolls as before.
-- [ ] After a few seconds it is in the desktop's Trash, with its text, audio or photo. Restore it there: it is back on the phone.
+- [x] After a few seconds it is in the desktop's Trash, with its text, audio or photo. Restore it there: it is back on the phone.
 - [ ] Delete in airplane mode, close the app, open it, go online: it still goes to the desktop's Trash and never comes back by itself.
-- [ ] Record a memo offline, delete it before it was ever sent, go online: the desktop's Trash has it, with its audio.
+- [x] Record a memo offline, delete it before it was ever sent, go online: the desktop's Trash has it, with its audio.
 - [ ] Two deletes quickly after each other: Undo brings back the second only.
 - [ ] Change a Note on both devices while offline, delete it on the phone, sync: the desktop's Trash has both texts.
 - [ ] Start a swipe and pull down the notification shade before letting go: the card springs back.
@@ -4541,6 +4546,28 @@ type-checked, bundled and unit-tested only.
 
 - [ ] After a sync, Notes, Folders and the Timeline show the new items.
 - [ ] Light, dark and large text. TalkBack reads "Vault", "Home" and "Chat" as tabs.
+
+**The profile menu**
+
+- [ ] Tap the circle: it stretches into a bar without a jump, the panel rolls down, the rows rise. Tap the cross, beside it or
+      Back: the same way back, and the circle ends where it was.
+- [ ] Tap it five times quickly: it ends open or shut, never stuck, and the app can still be touched.
+- [ ] Sync now: the icon in the bar turns and the phone in it stays upright. The row is dimmed until it is done.
+- [ ] Desktop off: grey sign, "Can't be reached", and what is waiting. Desktop on again: green within a minute.
+- [ ] A row opens its screen, and Back from there shows Home without the menu.
+- [ ] Large text, a long desktop name and a long error: nothing is cut off that matters, and the panel scrolls.
+
+**Profile**
+
+- [ ] Give a name and a picture, close the app, open it: both are there, also on the circle.
+- [ ] Change the picture, then remove it.
+
+**A memo's own page** (what the Stream did)
+
+- [ ] A failed memo says why and "Try again" runs it; the page follows along by itself.
+- [ ] An incomplete one offers "Transcribe again" and "Keep this text", and keeps what you choose.
+- [ ] Without the model it needs, it offers the setup.
+- [ ] Start editing a transcript while the memo is still being worked on: what you type stays.
 
 ## v0.46 — Phone onboarding
 

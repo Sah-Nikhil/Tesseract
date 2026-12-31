@@ -52,7 +52,7 @@ describe('v0_31 decode', () => {
     // download the drafting model" for it would be the v0.30.3 mislabel again.
     expect(needsWhisper('decode')).toBe(true);
     expect(stageLabel('decode')).toBe('Transcription');
-    expect(missingModelLabel('decode')).toBe('Tap to set up transcription');
+    expect(missingModelLabel('decode')).toBe('Transcription isn’t set up on this phone.');
     expect(queueNotificationText('decode', 1)).toBe('Transcribing a voice memo');
     expect(needsWhisper('mold')).toBe(false);
   });
@@ -145,12 +145,12 @@ describe('v0_30_3 missingModelLabel', () => {
   test('v0_30_3 a memo waiting on the drafting model says it is already transcribed', () => {
     const label = missingModelLabel('mold');
     expect(label).toMatch(/^Transcribed/);
-    expect(label).toMatch(/Drafting model missing/);
+    expect(label).toMatch(/writes titles/);
     expect(label).not.toMatch(/set up transcription/);
   });
 
   test('v0_30_3 a memo waiting on Whisper still asks to set up transcription', () => {
-    expect(missingModelLabel('transcribe')).toBe('Tap to set up transcription');
+    expect(missingModelLabel('transcribe')).toBe('Transcription isn’t set up on this phone.');
   });
 });
 

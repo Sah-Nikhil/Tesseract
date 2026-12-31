@@ -6,8 +6,7 @@ import { pickFilesIntoSpool } from '@modules/share-intent';
 
 import { runPipelineQueue } from '@/ai/pipeline';
 import { runSync } from '@/api/sync';
-import { SYNC_STATUS_QUERY_KEY } from '@/components/stream/SyncStatusDot';
-import { TRANSCRIPTION_QUEUE_KEY } from '@/components/stream/TranscriptionQueueDot';
+import { SYNC_STATUS_QUERY_KEY } from '@/hooks/use-sync-status';
 import { getDb } from '@/db';
 import { captureRowsExist, createCapture, createLocalAttachment } from '@/db/queries';
 import { refreshLocalLists } from '@/hooks/use-refresh-local-lists';
@@ -25,7 +24,7 @@ import { audioMimeForPath } from '@/lib/wav-repair';
 // v0.45.1: every way the phone captures something, moved here from the Stream so the + button can
 // use it from any section. What each one does is unchanged.
 
-export const STREAM_QUERY_KEY = ['captureStream'];
+export const TRANSCRIPTION_QUEUE_KEY = ['transcriptionQueueCounts'];
 
 /**
  * v0.31.11 (ADR-0050): in `desktop` mode the raw WAV is nobody's input, so it goes as
@@ -48,10 +47,8 @@ export function useCaptureRefresh(): { refresh: () => void; syncThenRefresh: () 
   const qc = useQueryClient();
 
   const refreshCaptures = useCallback(() => {
-    void qc.invalidateQueries({ queryKey: STREAM_QUERY_KEY });
     void qc.invalidateQueries({ queryKey: SYNC_STATUS_QUERY_KEY });
-    // v0.26: the header's second dot counts what is still waiting to be
-    // transcribed, and a recording that just landed is exactly a change to it.
+    // v0.26: how many memos are still waiting to be transcribed, and a recording that just landed is exactly a change to it.
     void qc.invalidateQueries({ queryKey: TRANSCRIPTION_QUEUE_KEY });
   }, [qc]);
 

@@ -159,12 +159,6 @@ The minimal record that a Purge happened — an id and a time — so the other d
 copy too instead of bringing it back.
 _Avoid_: Gravestone, deletion record
 
-**Deletion Marker**:
-What a deleted capture leaves in the phone's **Capture Stream**: the type's icon and "Deleted
-on desktop". It holds nothing of the Object and offers no action; it just shows the capture
-was deleted, not lost.
-_Avoid_: Deleted bubble, ghost, placeholder
-
 ### Finding things
 
 **Timeline**:
@@ -194,13 +188,9 @@ _Avoid_: bot, AI (as its name)
 
 **Home**:
 The screen the phone app opens on: what needs the user's attention now. It shows things that
-live in the Vault and holds nothing of its own. Planned, not built.
+live in the Vault and holds nothing of its own. Today that is one day's captures, and a dot for
+every day something was captured on; reminders come later.
 _Avoid_: Daily Brief, dashboard, feed
-
-**Capture Stream**:
-The phone's chat-style view of what you captured there. Each bubble is a live view of a real
-Object, not a message.
-_Avoid_: Chat, Inbox chat, messages
 
 **Transcription Queue**:
 The phone's list of voice memos waiting to be transcribed and titled on the phone, one at a
@@ -252,8 +242,7 @@ request. A Device that has never reported is *unknown*, not *failing*.
 - Sync changes Objects; Insights only suggests.
 - A trashed Object keeps its Collection, Tags and Relationships; Sync and Insights skip it.
   Purge ends it and leaves a Tombstone.
-- A Deletion Marker appears only in the Capture Stream; other phone screens simply omit deleted
-  Objects. Both devices can delete; restoring happens on the desktop.
+- The phone simply omits deleted Objects. Both devices can delete; restoring happens on the desktop.
 
 ## Example dialogue
 

@@ -2,6 +2,8 @@
 
 **Status:** accepted (2026-08-01). Extends [ADR-0014](0014-trash-with-tombstones.md) (soft delete + tombstones), and is bounded by [ADR-0007](0007-capture-stream-is-a-view-not-a-model.md) (the Capture Stream is a rendering, not a data model). Uses the pull mechanics of [ADR-0009](0009-laptop-only-backend-for-v1.md)'s laptop-only backend.
 
+**Ended 2026-12-29 by [ADR-0065](0065-three-sections-on-the-phone.md) (v0.45.1):** the Capture Stream is gone, and its markers with it. `stream_tombstones` is still written, for the clean-up of left-over audio.
+
 ## Context
 
 ADR-0014 made deletion work correctly across devices. Trashing sets `deleted_at`, which rides the `GET /objects?since=` pull as an ordinary field update; purging (after 15 days) hard-deletes the row and writes an `object_tombstones` entry the phone pulls and applies locally. Both halves are right, and neither was ever questioned.

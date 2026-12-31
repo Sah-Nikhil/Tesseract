@@ -12,6 +12,8 @@
 > renumbering stash from an earlier session had to be discarded on 2026-08-13
 > precisely because that kind of shuffle does not survive a branch.
 
+> **Amended 2026-12-29 by [ADR-0065](0065-three-sections-on-the-phone.md) (v0.45.1):** § 5, the tab bar at the bottom, is replaced by three sections with a floating bar at the top.
+
 ## Context
 
 `apps/mobile` worked but had never been designed. It carried the visual residue of

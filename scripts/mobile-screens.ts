@@ -434,14 +434,6 @@ const SHOTS: Shot[] = [
     },
   },
   {
-    name: "stream",
-    // The Views button says which view is open. "Vault" alone is always in the bar at the top.
-    settle: "Views. Stream is open",
-    go: async () => {
-      await deepLink("vault/stream");
-    },
-  },
-  {
     name: "compose",
     settle: "A thought, captured from the tour",
     go: async () => {
@@ -654,7 +646,7 @@ async function recordTour(outFile: string) {
 async function walkTheApp() {
   await deepLink("");
   await sleep(2500);
-  for (const view of ["vault", "vault/stream", "vault/notes", "vault/timeline"]) {
+  for (const view of ["vault", "vault/notes", "vault/timeline"]) {
     await deepLink(view);
     await sleep(2200);
   }

@@ -140,7 +140,7 @@ function BookmarkDetail({
     savedHere.current = text.trim() || null;
     setSavedForRender(savedHere.current);
     void qc.invalidateQueries({ queryKey: ['note', id] });
-    void qc.invalidateQueries({ queryKey: ['captureStream'] });
+    void qc.invalidateQueries({ queryKey: ['day'] });
   };
 
   // v0.18.2: saved on blur, like the desktop Inspector's comment box — a remark is

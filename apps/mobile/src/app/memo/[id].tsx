@@ -29,6 +29,7 @@ import {
 import { ensureAttachmentDownloaded } from '@/api/attachments';
 import { isSyncing, runSync, subscribeSyncActivity } from '@/api/sync';
 import { AudioPlayer } from '@/components/ui/audio-player';
+import { MemoProgress, useMemoView } from '@/components/memo/memo-progress';
 import { Bloom } from '@/components/ui/bloom';
 import { Button } from '@/components/ui/button';
 import { playMemoFrom, useMemoPlayback } from '@/components/ui/memo-player';
@@ -37,7 +38,7 @@ import { Surface } from '@/components/ui/surface';
 import { shortDate } from '@/components/ui/object-row';
 import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
-import { getObject, learnSpelling, memoSpellingSuggestions, setMemoTranscript, setTranscriptView } from '@/db/queries';
+import { getMemo, learnSpelling, memoSpellingSuggestions, setMemoTranscript, setTranscriptView } from '@/db/queries';
 import { useTokens } from '@/hooks/use-tokens';
 import { desktopFailureFor, isDraftTranscript, missingTranscriptLabel } from '@/lib/memo-bubble';
 import { onRunEnd } from '@/lib/local-refresh';
@@ -50,7 +51,7 @@ import { ScrollView, TextInput, View } from '@/tw';
 
 /** Every list that shows a memo's transcript or its AI title (as `rename-title-dialog`'s
  *  list for titles): an edit touches one row that several surfaces render. */
-const TRANSCRIPT_QUERY_KEYS = [['timeline'], ['captureStream'], ['notes'], ['collectionMembers'], ['search']];
+const TRANSCRIPT_QUERY_KEYS = [['timeline'], ['day'], ['notes'], ['collectionMembers'], ['search']];
 
 /**
  * v0.20.8 — a Voice Memo's detail screen: play the recording, read the transcript.
@@ -84,11 +85,11 @@ export default function MemoViewScreen() {
   const playback = useMemoPlayback(id);
 
   const { data: memo } = useQuery({
-    queryKey: ['note', id], // same key as the note screen — one cached row, not two
-    queryFn: async () => {
-      const db = await getDb();
-      return getObject(db, id);
-    },
+    // Under the note screen's key, so whatever refreshes that refreshes this.
+    queryKey: ['note', id, 'memo'],
+    queryFn: async () => getMemo(await getDb(), id),
+    // While the phone still has work to do on it, what it says changes by itself.
+    refetchInterval: (query) => (query.state.data?.pendingPipeline ? 3000 : false),
   });
   // v0.37.2 review round 2 (S7): read the memo again when a sync run ends, so a screen left open
   // while the memo waits on the desktop shows the failure (or its clear, or the transcript) the
@@ -120,6 +121,8 @@ export default function MemoViewScreen() {
   const lines = audioUri ? transcriptLines(paragraphs, memo?.transcriptSegments) : null;
   const heard = playback.playing || playback.currentTime > 0;
   const lit = lines && heard ? activeLineIndex(lines, playback.currentTime * 1000) : -1;
+
+  const progress = useMemoView(memo, transcript.length > 0);
 
   const editing = draft !== null;
   const saveable = editing && canSaveTranscript(paragraphs, draft) && !saving;
@@ -230,8 +233,22 @@ export default function MemoViewScreen() {
           </View>
         </Surface>
 
-        <View className="mb-2 flex-row items-center gap-2">
+        {memo && progress && !editing ? (
+          <MemoProgress memo={memo} view={progress.view} addLanguages={progress.addLanguages} />
+        ) : null}
+
+        {/* No heading over nothing: without words, what is said above is all there is. */}
+        <View className="mb-2 flex-row items-center gap-2" style={progress?.view.body === 'hidden' ? { display: 'none' } : undefined}>
           <Text variant="overline">Transcript</Text>
+          {progress?.view.incompleteTranscript && !editing && (
+            <Text
+              variant="overline"
+              className="text-accent-text"
+              accessibilityLabel="Incomplete transcript. The transcription stopped early."
+            >
+              Incomplete
+            </Text>
+          )}
           {draftLabel && !editing && (
             <Text
               variant="overline"
@@ -318,7 +335,10 @@ export default function MemoViewScreen() {
           // Selectable, because the transcript is the one thing on this screen worth
           // copying out.
           <Text variant="body" className="leading-[23px]" selectable>
-            {transcript ||
+            {transcript || progress?.view.body === 'hidden' ? (
+              // Without words, what the phone is doing about it is already said above.
+              transcript
+            ) : (
               // v0.31.11 (ADR-0050): a memo left for the desktop says so.
               // v0.37.2: and one the desktop gave up on says why, and where to try again.
               missingTranscriptLabel(
@@ -331,7 +351,8 @@ export default function MemoViewScreen() {
                   stage: memo?.pendingPipeline,
                   desktopTranscribeError: memo?.desktopTranscribeError,
                 }),
-              )}
+              )
+            )}
           </Text>
         )}
         {/* v0.37.1 (ADR-0060, 2026-12-10): an edited Hindi transcript no longer follows the
@@ -359,6 +380,18 @@ export default function MemoViewScreen() {
           <Text variant="caption" className="mt-3 text-muted-foreground">
             {STALE_ORIGINAL_NOTE}
           </Text>
+        ) : null}
+        {progress && progress.view.tags.length > 0 && !editing ? (
+          <View className="mt-6">
+            <Text variant="overline" className="mb-2">{progress.view.draftTags ? 'Tags, a first draft' : 'Tags'}</Text>
+            <View className="flex-row flex-wrap gap-2">
+              {progress.view.tags.map((tag) => (
+                <View key={tag} className="rounded-full bg-accent-subtle px-3 py-1.5">
+                  <Text variant="label">{tag}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
         ) : null}
         {asks.map((a) => (
           <View key={a.word} className="mt-3 gap-2">

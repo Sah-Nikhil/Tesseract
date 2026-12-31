@@ -84,14 +84,14 @@ export function stageLabel(step: PipelineStep): string {
   return needsWhisper(step) ? 'Transcription' : 'Drafting';
 }
 
-/** v0.30.3: what the Stream bubble says when the model this step needs is not
+/** v0.30.3: what a memo's page says when the model this step needs is not
  * downloaded. It said "Tap to set up transcription" for both steps, so a memo that was
  * already transcribed and waiting only on the drafting model (Qwen3) claimed its
  * transcription was missing. */
 export function missingModelLabel(step: PipelineStep): string {
   return needsWhisper(step)
-    ? 'Tap to set up transcription'
-    : 'Transcribed · Drafting model missing, tap to download';
+    ? 'Transcription isn’t set up on this phone.'
+    : 'Transcribed. The model that writes titles isn’t on this phone.';
 }
 
 /** The reason a `transcribe` row whose WAV is gone fails **terminally**, first

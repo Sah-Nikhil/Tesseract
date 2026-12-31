@@ -8,7 +8,7 @@ import { hindiScriptStore } from '@/lib/hindi-script-store';
 import { refreshLocalLists } from './use-refresh-local-lists';
 
 /** The memo lists and the open memo that show transcripts (the memo screen's own keys). */
-const TRANSCRIPT_KEYS = [['captureStream'], ['note'], ['search']];
+const TRANSCRIPT_KEYS = [['day'], ['note'], ['search']];
 
 /**
  * v0.37.1 (ADR-0060, 2026-12-10): when the Hindi script changes — chosen here, or adopted from

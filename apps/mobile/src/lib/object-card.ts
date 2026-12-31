@@ -5,7 +5,7 @@ import { formatDuration, type TesseractObject } from '@tesseract/shared';
 import { parseStage } from '../ai/pipelineStage';
 import { flattenTiptap } from '../db/flatten';
 import { excerptAround, highlightSegments } from './highlight';
-import { isWaitingForDesktop } from './memo-bubble';
+import { desktopFailureFor, isWaitingForDesktop } from './memo-bubble';
 import { rowLabel, TYPE_META } from './object-display';
 
 export interface CardText {
@@ -20,7 +20,7 @@ const AUTO_TITLE_MAX = 80;
 
 type CardObject = Pick<
   TesseractObject,
-  'type' | 'title' | 'aiTitle' | 'aiSummary' | 'content' | 'durationMs' | 'transcriptBy'
+  'type' | 'title' | 'aiTitle' | 'aiSummary' | 'content' | 'durationMs' | 'transcriptBy' | 'desktopTranscribeError'
 > & { pendingPipeline?: string | null };
 
 /** An address without its scheme, `www.` and path. */
@@ -36,14 +36,24 @@ export function snippetOf(o: Pick<TesseractObject, 'aiSummary' | 'content'>): st
 function memoDetail(o: CardObject): string {
   const hasTranscript = !!o.content?.trim();
   const stage = o.pendingPipeline ? parseStage(o.pendingPipeline) : null;
+  // The desktop tried and gave up, so nothing is on its way: the rule of the memo's own page.
+  const gaveUp =
+    desktopFailureFor({
+      transcriptBy: o.transcriptBy,
+      hasTranscript,
+      stage: o.pendingPipeline,
+      desktopTranscribeError: o.desktopTranscribeError,
+    }) !== null;
   const state =
-    !hasTranscript && isWaitingForDesktop(o.transcriptBy, hasTranscript)
-      ? 'waiting for the desktop'
-      : !hasTranscript && stage
-        ? stage.failed
-          ? 'couldn’t be transcribed'
-          : 'not transcribed yet'
-        : 'voice memo';
+    gaveUp
+      ? 'couldn’t be transcribed'
+      : !hasTranscript && isWaitingForDesktop(o.transcriptBy, hasTranscript)
+        ? 'waiting for the desktop'
+        : !hasTranscript && stage
+          ? stage.failed
+            ? 'couldn’t be transcribed'
+            : 'not transcribed yet'
+          : 'voice memo';
   const duration = formatDuration(o.durationMs);
   return duration ? `${duration}, ${state}` : (state[0]?.toUpperCase() ?? '') + state.slice(1);
 }
