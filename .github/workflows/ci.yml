@@ -45,11 +45,8 @@ on:
       - '**/AGENTS.md'
       - '**/agent.md'
       - 'orchestration.md'
-  # Daily, for what breaks with no commit: a runner image, a transitive dependency
-  # published under a caret range, a cache that stops restoring. A scheduled
-  # failure emails the repo owner.
-  schedule:
-    - cron: "17 3 * * *"
+  # On demand too. There is no daily run (removed 2027-01-01): the repository is private and
+  # its minutes are limited.
   workflow_dispatch:
 
 # PRs: one run per PR, and a new push cancels the old one. Everything else gets a
@@ -185,9 +182,9 @@ jobs:
   visual:
     name: Playwright screenshots (Windows)
     runs-on: windows-latest
-    # The full suite takes about 35 minutes with setup: a private repository gets a smaller
+    # The full suite takes about 40 minutes with setup: a private repository gets a smaller
     # Windows runner, so the tests run one at a time instead of two.
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -283,7 +280,7 @@ jobs:
           path: speech-engine-built
           key: speech-engine-${{ runner.os }}-${{ hashFiles('apps/desktop/native/speech-server/**', 'apps/mobile/modules/transcribe-cpp/android/cmake/**', 'apps/mobile/modules/transcribe-cpp/android/src/main/cpp/**', 'scripts/build-speech-server.ts', 'scripts/lib/engine-build.ts', 'scripts/licences/upstream/transcribe.cpp-*') }}
       - uses: oven-sh/setup-bun@v2
-      - if: steps.built.outputs.cache-hit != 'true' || github.event_name == 'schedule'
+      - if: steps.built.outputs.cache-hit != 'true'
         run: |
           bun scripts/build-speech-server.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

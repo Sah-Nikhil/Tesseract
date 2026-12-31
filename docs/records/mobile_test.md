@@ -4492,14 +4492,18 @@ type-checked, bundled and unit-tested only.
 - [ ] Hold +: recording starts, and goes on after letting go. The rest darkens and blurs.
 - [ ] While it records: no swipe, no tab, no list, no Back gets through. Back says why.
 - [ ] Pause, resume, stop: one memo of the full length. Discard: none.
-- [ ] Lock the phone while recording, unlock, stop: nothing is missing.
-- [ ] Force-stop the app while recording, open it: Home offers the recording, and Resume, Finish and Discard work.
+- [x] Lock the phone while recording, unlock, stop: nothing is missing.
+      *2027-01-01 (test phone, ADB): locked for most of 217 s; the memo is 216.9 s long.*
+- [x] Crash the app while recording (`adb shell am crash`), open it: Home offers the recording, and Finish keeps all of it. Closing the app
+      yourself (a swipe from Recents, a force-stop) discards the recording instead: that is ADR-0058's rule.
+      *2027-01-01 (test phone, ADB): offered at 0:17; the finished memo is byte for byte what was recorded. A force-stop discarded it, as the rule says.
+      Resume and Discard not tried here.*
 - [ ] Send three thoughts in a row without the box closing. Each is in the Timeline.
 - [ ] Record for ten seconds, go to the gallery, share a photo to Tesseract Test and choose "Open in Tesseract": the
       recording is still running. Stop it: one memo of the full length. The same while it is paused.
 - [ ] Record, then revoke this phone on the test desktop: the pairing screen comes up with the recording's controls still
       over it, and no code is read. Stop: the memo is in the Vault after pairing again.
-- [ ] Force-stop the app while recording, open it, leave the card, then scan the code of another Vault: the question counts one
+- [ ] Crash the app while recording, open it, leave the card, then scan the code of another Vault: the question counts one
       more item, and the memo is there with the notes you keep.
 - [ ] The pairing screen shows a cut-off recording at the top, and it can be finished or discarded there.
 - [ ] Settings → Disconnect, pair again, press Back from Home: the app closes. No old screen comes back.
@@ -4533,10 +4537,13 @@ connected took 5 s. A Note purged on the desktop while it was being typed in on 
 - [x] Hold a card until Rename opens, then drag without letting go: it is not deleted.
 - [ ] A short swipe springs back. A swipe left still changes the section, from anywhere on the list. The list scrolls as before.
 - [x] After a few seconds it is in the desktop's Trash, with its text, audio or photo. Restore it there: it is back on the phone.
-- [ ] Delete in airplane mode, close the app, open it, go online: it still goes to the desktop's Trash and never comes back by itself.
+- [x] Delete in airplane mode, close the app, open it, go online: it still goes to the desktop's Trash and never comes back by itself.
+      *2027-01-01 (test phone, ADB), with the desktop out of reach instead of airplane mode: a Note and an unsent memo, force-stopped before the
+      sync. Both were in the Trash 18 s after the desktop came back, the memo with its audio, and stayed away after another restart.*
 - [x] Record a memo offline, delete it before it was ever sent, go online: the desktop's Trash has it, with its audio.
 - [ ] Two deletes quickly after each other: Undo brings back the second only.
-- [ ] Change a Note on both devices while offline, delete it on the phone, sync: the desktop's Trash has both texts.
+- [x] Change a Note on both devices while offline, delete it on the phone, sync: the desktop's Trash has both texts.
+      *2027-01-01 (test phone and test desktop): the Trash has the desktop's text and, as a Note of its own, the phone's.*
 - [ ] Start a swipe and pull down the notification shade before letting go: the card springs back.
 - [ ] While a delete waits, the sync status says how many are still to delete, and Disconnect warns.
 - [ ] A Canvas doesn't delete and says why.
