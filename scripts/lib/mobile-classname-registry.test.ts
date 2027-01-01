@@ -269,7 +269,7 @@ describe("v0_30_1 mobile className registry", () => {
   });
 
   test("v0_30_1 a generic call site still shows its attributes", () => {
-    // `app/(tabs)/index.tsx` renders `<FlatList<StreamRow<StreamEntry<StreamObject>>>`.
+    // As the Stream's list was (removed in v0.45.1).
     // Stopping at the first `>` would hide every attribute that follows it.
     const generic = [
       `<FlatList<Row<Entry<Obj>>>`,

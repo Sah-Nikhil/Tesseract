@@ -190,9 +190,8 @@ Guards that stop you early (each exits non-zero, changes nothing):
 Open the Actions tab; the run is named for the tag. When it goes green the GitHub
 Release with the installer, APK and `latest.json` is live.
 
-`ci.yml` also runs on every push and PR to `main`, on a daily schedule and on
-demand (`workflow_dispatch`). The daily run is there for what breaks with no
-commit behind it. Its jobs are the release gate, so **adding a job to `ci.yml`
+`ci.yml` also runs on every push and PR to `main`, and on demand
+(`workflow_dispatch`). Its jobs are the release gate, so **adding a job to `ci.yml`
 gates releases from the moment it lands** — and a skipped job is not a success.
 
 ---

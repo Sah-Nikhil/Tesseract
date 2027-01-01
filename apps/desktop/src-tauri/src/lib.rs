@@ -350,6 +350,7 @@ pub fn run() {
             memo_timings::memo_timings_progress,
             memo_timings::cancel_memo_timings,
             commands::system::model_status,
+            commands::system::follow_system_colors,
             sync::run_sync,
             sync::retag::retag_preview,
             sync::retag::start_retag,

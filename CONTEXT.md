@@ -29,6 +29,11 @@ An Object that is a rich-text document, like Apple Notes. Images, drawings and t
 a Note's body are part of the Note, not Objects of their own.
 _Avoid_: Document, page
 
+**Thought**:
+A short piece of text the user wanted to keep, with no title and no page. It can be turned into
+a **Note**. Planned, not built: today a typed message on the phone becomes a Note.
+_Avoid_: message, idea, quick note
+
 **Content Format**:
 How a Note's body is stored — rich text (the default) or markdown — chosen once when the Note
 is created. It changes storage, not what the Note is.
@@ -140,7 +145,8 @@ proposed. Approving files the Notes; it doesn't pin them.
 
 **Trash**:
 Where a deleted Object waits for 15 days, keeping everything, hidden from normal views.
-Restoring puts it back exactly as it was. Only Objects go to Trash.
+Restoring puts it back exactly as it was. Only Objects go to Trash. The phone can put them
+there too (ADR-0066); only the desktop shows the Trash and restores.
 _Avoid_: Archive, recycle bin, soft delete
 
 **Purge**:
@@ -152,12 +158,6 @@ _Avoid_: Hard delete, permanent delete
 The minimal record that a Purge happened — an id and a time — so the other device deletes its
 copy too instead of bringing it back.
 _Avoid_: Gravestone, deletion record
-
-**Deletion Marker**:
-What a deleted capture leaves in the phone's **Capture Stream**: the type's icon and "Deleted
-on desktop". It holds nothing of the Object and offers no action; it just shows the capture
-was deleted, not lost.
-_Avoid_: Deleted bubble, ghost, placeholder
 
 ### Finding things
 
@@ -177,12 +177,20 @@ current results into it. Sync can still add new members later.
 **Search History**:
 A list of past search queries — not results.
 
+### The assistant
+
+**Alfie**:
+Tesseract's assistant. It answers from the user's own Vault and saves something only when the
+user asks for it or accepts its offer. Planned, not built.
+_Avoid_: bot, AI (as its name)
+
 ### The phone
 
-**Capture Stream**:
-The phone's chat-style view of what you captured there. Each bubble is a live view of a real
-Object, not a message.
-_Avoid_: Chat, Inbox chat, messages
+**Home**:
+The screen the phone app opens on: what needs the user's attention now. It shows things that
+live in the Vault and holds nothing of its own. Today that is one day's captures, and a dot for
+every day something was captured on; reminders come later.
+_Avoid_: Daily Brief, dashboard, feed
 
 **Transcription Queue**:
 The phone's list of voice memos waiting to be transcribed and titled on the phone, one at a
@@ -234,8 +242,7 @@ request. A Device that has never reported is *unknown*, not *failing*.
 - Sync changes Objects; Insights only suggests.
 - A trashed Object keeps its Collection, Tags and Relationships; Sync and Insights skip it.
   Purge ends it and leaves a Tombstone.
-- A Deletion Marker appears only in the Capture Stream; other phone screens simply omit deleted
-  Objects. Deleting and restoring happen on the desktop.
+- The phone simply omits deleted Objects. Both devices can delete; restoring happens on the desktop.
 
 ## Example dialogue
 

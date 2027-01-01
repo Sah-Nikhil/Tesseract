@@ -32,7 +32,7 @@ import { castShadow, withAlpha } from '@/lib/color';
  *  than the 8px `--radius` the shared palette carries for desktop: a phone is
  *  held, its own corners are round, and a 20px card sits inside that. Desktop's
  *  radius is unchanged and unrelated. */
-export const RADIUS = { sm: 12, md: 16, lg: 20, xl: 28, pill: 999 } as const;
+export const RADIUS = { sm: 12, md: 16, lg: 20, xl: 28, card: 26, tile: 30, pill: 999 } as const;
 
 /** BLUR KILL SWITCH.
  *

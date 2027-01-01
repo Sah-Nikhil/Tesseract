@@ -2,6 +2,8 @@
 
 **Status:** accepted (2026-09-15). **The two-queues question this ADR leaves open in its Consequences is settled by [ADR-0043](0043-the-phone-transcribes-what-it-hears.md)** (v0.28). *(Pointer added 2026-09-24.)* Applies [ADR-0030](0030-a-failed-job-must-say-why-and-say-it-unprompted.md) — written for the desktop's `sync_jobs` — to the phone's on-device pipeline, deliberately and by citation rather than re-derivation. Sits beside [ADR-0009](0009-laptop-only-backend-for-v1.md) D5's one-heavy-model-at-a-time rule, which it does not change.
 
+**Amended 2026-12-29 by [ADR-0065](0065-three-sections-on-the-phone.md) (v0.45.1):** the queue is reached from the profile menu and from Settings; the dot in the Stream's header is gone with the Stream.
+
 ## Context
 
 A voice memo recorded on the phone is transcribed on the phone: `whisper.rn` with `ggml-large-v3-turbo-q5_0.bin` (574 MB), CPU-only on Android, then Qwen3-1.7B Q8_0 (1.83 GB) for the title, summary and tags. The desktop has no whisper binary and no audio slot at all — `ai/slots.rs` registers exactly four (Text, Generative, Captioning, Image) and Settings says so. The audio does upload, but only as a stored file.

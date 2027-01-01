@@ -1,13 +1,10 @@
 import { initLlama, type LlamaContext } from 'llama.rn'
+import { fitMoldPrompt, MOLD_CONTEXT_TOKENS, MOLD_REPLY_TOKENS } from './moldFit'
 import { leakedThinking, parseMold, type MoldResult } from './moldParse'
-import { MOLD_SYSTEM_PROMPT } from './prompts/moldPrompt'
 import { recordTiming } from './timingLog'
 import { resolveTitleModelPath } from './setup/resolver'
 
 export type { MoldResult }
-
-// ~3K tokens (D4) — plenty for a voice memo, keeps the KV cache small on-device.
-const MAX_TRANSCRIPT_CHARS = 12_000
 
 /**
  * v0.12 D3/D4 — mold a transcript into a draft title/summary/tags. Loads Qwen3-1.7B
@@ -29,6 +26,10 @@ const MAX_TRANSCRIPT_CHARS = 12_000
  * never applies and nothing enforces it. `sawThinkBlock` in the recorded timing is
  * how we find out when it doesn't hold — a leaked reasoning block spends the whole
  * `n_predict` budget, and parseMold strips it, so it is otherwise invisible.
+ *
+ * v0.45.1: a long memo is shortened to what the context really holds (`moldFit.ts`). Until then
+ * it was cut at 12,000 characters, which can be far more than the context, and then its draft
+ * failed on every try.
  */
 export async function moldTranscript(
   transcript: string,
@@ -39,18 +40,14 @@ export async function moldTranscript(
   if (!modelPath) throw new Error('the title model is not installed')
 
   const loadStart = Date.now()
-  const ctx = await initLlama({ model: modelPath, n_ctx: 2048, n_gpu_layers: 0 })
+  const ctx = await initLlama({ model: modelPath, n_ctx: MOLD_CONTEXT_TOKENS, n_gpu_layers: 0 })
   const loadMs = Date.now() - loadStart
   try {
-    const clipped = transcript.slice(0, MAX_TRANSCRIPT_CHARS)
-    const prompt =
-      `<|im_start|>system\n${MOLD_SYSTEM_PROMPT}\n/no_think<|im_end|>\n` +
-      `<|im_start|>user\n${clipped}<|im_end|>\n` +
-      `<|im_start|>assistant\n`
     const computeStart = Date.now()
+    const prompt = await fitMoldPrompt(transcript, async (text) => (await ctx.tokenize(text)).tokens.length)
     const out = await ctx.completion({
       prompt,
-      n_predict: 256,
+      n_predict: MOLD_REPLY_TOKENS,
       temperature: 0.2,
       top_p: 0.9,
       stop: ['<|im_end|>', '<|endoftext|>'],

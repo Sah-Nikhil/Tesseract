@@ -30,7 +30,7 @@ export async function reportSyncOutcome(
     const db = await getDb();
     const pending = await countPendingBreakdown(db);
     await client.sendSyncReport({
-      pendingObjects: pending.objects,
+      pendingObjects: pending.objects + pending.deletes,
       pendingAttachments: pending.attachments,
       status,
     });

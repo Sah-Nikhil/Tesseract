@@ -141,3 +141,6 @@ windows = { version = "0.61", features = [
     "Win32_System_Ioctl",
     "Win32_System_Registry",
 ] }
+# `commands::system::follow_system_colors`: Tauri can set the page's colour scheme but not
+# hand it back to Windows. The same version wry uses, so nothing new is compiled.
+webview2-com = "0.38"

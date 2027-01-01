@@ -306,6 +306,56 @@ mod tests {
     }
 
     #[test]
+    fn v0_45_1_the_phone_trashes_once_and_says_when_there_is_nothing_to_trash() {
+        let v = TestVault::new();
+        let db = shared_db(&v);
+        let rec = Recorder::new();
+        let id = make_note(&v.conn, "n", &doc("desk"));
+        let trash = |id: &str| {
+            write_announced_with(
+                &db,
+                |_| Ok(vec![id.to_string()]),
+                |c| handlers::trash_object_write(c, id),
+                rec.emitter(&db),
+            )
+        };
+        let row = || {
+            let o = crate::commands::objects::fetch_one(&v.conn, &id).unwrap();
+            (o.deleted_at, o.modified_at)
+        };
+        let before = row().1;
+
+        assert!(trash(&id).unwrap().trashed);
+        assert_eq!(rec.take(), one(&id));
+        let first = row();
+        // In the Trash, and with a newer `modified_at`, so the next pull tells the phone.
+        assert!(first.0.is_some() && first.1 >= before);
+
+        // The answer got lost and the phone sends it again: the 15 days don't start over.
+        assert!(trash(&id).unwrap().trashed);
+        assert_eq!((rec.take(), row()), (vec![], first));
+
+        // Never pushed, or purged: nothing to do, and not an error.
+        assert!(!trash("no-such-object").unwrap().trashed);
+        assert_eq!(rec.take(), vec![]);
+
+        // A Canvas would take everything on it along, and the phone named only the Canvas.
+        let canvas = make_object(&v.conn, "custom_canvas", "c");
+        assert_eq!(trash(&canvas).unwrap_err().0, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(crate::commands::objects::fetch_one(&v.conn, &canvas).unwrap().deleted_at, None);
+        // Nor one whose type says something else: the delete follows its link to the Canvas.
+        let host = make_note(&v.conn, "host", &doc("x"));
+        v.conn
+            .execute_batch(&format!(
+                "INSERT INTO canvases (id, name, kind, created_at) VALUES ('cv', 'c', 'custom', 1);
+                 INSERT INTO object_ext_canvas (object_id, canvas_id, depth) VALUES ('{host}', 'cv', 1);"
+            ))
+            .unwrap();
+        assert_eq!(trash(&host).unwrap_err().0, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(rec.take(), vec![]);
+    }
+
+    #[test]
     fn v0_36_adding_and_removing_a_tag_announce_and_re_adding_the_same_tag_does_not() {
         let v = TestVault::new();
         let db = shared_db(&v);

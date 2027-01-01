@@ -2,6 +2,7 @@ import { File, UploadType, type UploadResult } from 'expo-file-system';
 import Zeroconf, { type ZeroconfService } from 'react-native-zeroconf';
 import type {
   AddTagRequest,
+  TrashObjectResponse,
   Attachment,
   Collection,
   DeviceCommandsResponse,
@@ -126,6 +127,11 @@ export class ApiError extends Error {
   constructor(public status: number, public body: unknown) {
     super(`API error ${status}`);
   }
+}
+
+/** The desktop answered, but has no such route: it is older than what was asked of it. */
+export function isMissingRoute(e: unknown): boolean {
+  return e instanceof ApiError && (e.status === 404 || e.status === 405);
 }
 
 /** D8: a stale `PATCH` comes back 409 with the current row — callers branch on this. */
@@ -1670,6 +1676,8 @@ function makeApi(bound?: number, owner?: RunOwner) {
     listRomanizeOverrides: () => req<RomanizeOverridesBody>('/romanize-overrides'),
     putRomanizeOverrides: (body: RomanizeOverridesBody) =>
       req<RomanizeOverridesBody>('/romanize-overrides', { method: 'PUT', body }),
+    // v0.45.1 (ADR-0066): a desktop older than this answers 404 (`isMissingRoute`).
+    trashObject: (objectId: string) => req<TrashObjectResponse>(`/objects/${objectId}/trash`, { method: 'POST' }),
     listObjectTags: (objectId: string) => req<Tag[]>(`/objects/${objectId}/tags`),
     addTag: (objectId: string, name: string) =>
       req<Tag>(`/objects/${objectId}/tags`, { method: 'POST', body: { name } satisfies AddTagRequest }),

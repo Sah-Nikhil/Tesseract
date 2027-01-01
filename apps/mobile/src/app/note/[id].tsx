@@ -15,6 +15,7 @@ import {
   getPhoneCopyRescue,
   getPushRefusal,
   listPhoneCopies,
+  ObjectGoneError,
   patchLocalObject,
   removePhoneCopyPart,
   setBookmarkComment,
@@ -139,7 +140,7 @@ function BookmarkDetail({
     savedHere.current = text.trim() || null;
     setSavedForRender(savedHere.current);
     void qc.invalidateQueries({ queryKey: ['note', id] });
-    void qc.invalidateQueries({ queryKey: ['captureStream'] });
+    void qc.invalidateQueries({ queryKey: ['day'] });
   };
 
   // v0.18.2: saved on blur, like the desktop Inspector's comment box — a remark is
@@ -283,7 +284,7 @@ function EditableNote({
         // body (after a restore that changed nothing) never starts from an older body.
         qc.setQueryData<TesseractObject | null>(['note', id], (old) => (old ? { ...old, content: body } : old));
       },
-      onSaveError: (e) => showToast(`Couldn't save this note: ${String(e)}`),
+      onSaveError: (e) => showToast(e instanceof ObjectGoneError ? e.message : `Couldn't save this note: ${String(e)}`),
     }),
   );
 

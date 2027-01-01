@@ -518,6 +518,26 @@ mod tests {
         assert_eq!(versions(&kept), 1);
     }
 
+    /// ADR-0066: a phone sends an Object again when the desktop purged it before the phone's text or
+    /// recording had arrived. A tombstone left behind would make every phone erase it.
+    #[test]
+    fn v0_45_1_an_object_sent_again_after_a_purge_has_no_tombstone() {
+        let mut v = TestVault::new();
+        let id = make_object(&v.conn, "note", "n");
+        v.conn.execute("UPDATE objects SET deleted_at = ?1 WHERE id = ?2", params![now_ms() - 20 * DAY_MS, id]).unwrap();
+        let vault_path = v.vault_path().to_path_buf();
+        run_purge_pass(&mut v.conn, &vault_path).unwrap();
+        assert_eq!(list_tombstones_core(&v.conn, 0).unwrap().len(), 1);
+        let push: crate::models::IncomingObject = serde_json::from_value(serde_json::json!({
+            "id": id, "type": "note", "title": "n", "content": "mine", "source": "capture_stream",
+            "createdAt": 1, "modifiedAt": 2
+        }))
+        .unwrap();
+        crate::commands::objects::upsert_object_core(&v.conn, &push).unwrap();
+        assert_eq!(crate::commands::objects::fetch_one(&v.conn, &id).unwrap().content.as_deref(), Some("mine"));
+        assert!(list_tombstones_core(&v.conn, 0).unwrap().is_empty());
+    }
+
     #[test]
     fn v0_8_5_purge_writes_tombstone() {
         let mut v = TestVault::new();

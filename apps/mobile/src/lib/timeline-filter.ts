@@ -167,7 +167,7 @@ export interface MonthGrid {
   month: number;
   /** "August 2026". */
   label: string;
-  /** Always SIX rows of seven cells, Sunday first; `null` is padding. */
+  /** Always SIX rows of seven cells, Monday first (v0.45.1, with Home's month); `null` is padding. */
   weeks: (number | null)[][];
 }
 
@@ -183,7 +183,7 @@ export function monthGrid(year: number, month: number): MonthGrid {
   const dayCount = new Date(year, month + 1, 0).getDate();
   const cells: (number | null)[] = [];
 
-  for (let i = 0; i < first.getDay(); i++) cells.push(null);
+  for (let i = 0; i < (first.getDay() + 6) % 7; i++) cells.push(null);
   for (let d = 1; d <= dayCount; d++) cells.push(new Date(year, month, d).getTime());
   while (cells.length < 42) cells.push(null);
 
@@ -199,17 +199,17 @@ export function monthGrid(year: number, month: number): MonthGrid {
 }
 
 /**
- * Column headings for the grid, Sunday first, in the device's language.
+ * Column headings for the grid, Monday first, in the device's language.
  *
  * Built from real dates rather than a hardcoded `['S','M','T',…]` so a phone set
- * to any other language gets its own initials. 4 January 1970 was a Sunday, which
+ * to any other language gets its own initials. 5 January 1970 was a Monday, which
  * is the only fact this needs. Module scope, not render: it is deterministic, and
  * seven `toLocaleDateString` calls per frame is not.
  */
 export const WEEKDAY_INITIALS: string[] = (() => {
   const out: string[] = [];
   for (let i = 0; i < 7; i++) {
-    out.push(new Date(1970, 0, 4 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
+    out.push(new Date(1970, 0, 5 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
   }
   return out;
 })();

@@ -29,6 +29,9 @@ const sizes = new Map<string, number>();
 const dirs = new Set<string>([FILES]);
 const faults = {
   open: new Set<string>(),
+  read: new Set<string>(),
+  /** Reads that still work before `read` starts refusing. */
+  readsLeft: new Map<string, number>(),
   write: new Set<string>(),
   handleWrite: new Set<string>(),
   delete: new Set<string>(),
@@ -68,6 +71,9 @@ class MemFile {
     return mtimes.get(this.path) ?? null;
   }
   textSync() {
+    const left = faults.readsLeft.get(this.path) ?? 0;
+    if (left > 0) faults.readsLeft.set(this.path, left - 1);
+    else if (faults.read.has(this.path)) throw new Error(`read refused: ${this.path}`);
     if (!this.exists) throw new Error("missing");
     return new TextDecoder().decode(store.get(this.path)!);
   }
@@ -149,7 +155,6 @@ const native = {
   pid: 5000 as number | null,
   exits: [] as unknown[] | null,
   tokens: [] as string[],
-  watch: [] as string[],
 };
 const logs: string[] = [];
 
@@ -162,14 +167,6 @@ mock.module("@modules/pipeline-service", () => ({
   readRecentExits: () => native.exits,
   setRecordingToken: (t: string) => {
     native.tokens.push(t);
-    return true;
-  },
-  startTaskWatch: (t: string) => {
-    native.watch.push(`start ${t}`);
-    return true;
-  },
-  stopTaskWatch: () => {
-    native.watch.push("stop");
     return true;
   },
 }));
@@ -193,6 +190,7 @@ interface RecorderSessionModule {
   releaseInFlight(id: string): void;
   discardInterrupted(id: string, captureExists: (objectId: string) => Promise<boolean>): Promise<void>;
   listInterrupted(): Card[];
+  recordingsLeft(): "none" | "some" | "unknown";
 }
 const S = (await import(SESSION_MODULE)) as RecorderSessionModule;
 const { partStem, EXIT_REASON } = await import("../../apps/mobile/src/lib/recording-interrupt");
@@ -201,6 +199,7 @@ const { partStem, EXIT_REASON } = await import("../../apps/mobile/src/lib/record
 // Helpers
 
 const STATE = `${FILES}/recorder-state.json`;
+const SPARE = `${FILES}/recorder-state.spare.json`;
 const MEMOS = `${FILES}/memos`;
 let seq = 0;
 
@@ -268,22 +267,23 @@ beforeEach(() => {
   native.pid = 5000;
   native.exits = [];
   native.tokens = [];
-  native.watch = [];
   logs.length = 0;
   rows.length = 0;
 });
 
 // ---------------------------------------------------------------------------------------------
 
-describe("v0_37 fix round 1: only unambiguous evidence discards (B1, B2, B3)", () => {
-  test("v0_37 a force-stop or swipe of the recording's own process discards", async () => {
+describe("v0_37 a recording the app ended in is kept", () => {
+  test("v0_45_3 a swipe or a force-stop keeps it too, and Finish makes the whole memo", async () => {
     for (const description of ["remove task", "stop com.v3sper.tesseract.test due to from pid 12345"]) {
+      store.clear();
       const begun = await recordAndDie();
       native.exits = [exitRec({ reason: EXIT_REASON.USER_REQUESTED, description, summary: begun.stem })];
       const { cards } = await S.settleRecorder(closed);
-      expect(cards).toEqual([]);
-      expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(false);
-      expect(store.has(`${FILES}/${begun.stem}.m4a`)).toBe(false);
+      expect(cards.map((c) => [c.id, c.durationMs, c.canResume])).toEqual([[begun.session.id, 1500, true]]);
+      await S.startFinishInterrupted(begun.session.id);
+      expect((await deliver(begun.session.id)).durationMs).toBe(1500);
+      expect(dataSizeOf(`${MEMOS}/${begun.session.id}.wav`)).toBe(48_000);
     }
   });
 
@@ -488,7 +488,7 @@ function repaired(b: Uint8Array): Uint8Array {
 }
 
 describe("v0_37 fix round 1: should-fix 1–7", () => {
-  test("v0_37 SF1 a swipe that stopped the recorder without an exit discards only that part", async () => {
+  test("v0_45_3 a swipe while resuming, which ends no process, keeps both parts", async () => {
     const first = await recordAndDie();
     await S.settleRecorder(closed);
     const id = first.session.id;
@@ -496,16 +496,9 @@ describe("v0_37 fix round 1: should-fix 1–7", () => {
     const begun = (await S.beginRecording(id, freshId(), true))!;
     const t = Date.now();
     put(`${FILES}/${begun.stem}.wav`, repaired(wav()), t);
-    put(`${FILES}/recorder-task-removed`, new TextEncoder().encode(`${begun.stem}\n5000\n${t + 300}\n`));
     const { cards } = await S.settleRecorder(closed);
-    expect(cards.map((c) => [c.id, c.durationMs])).toEqual([[id, 1500]]); // the earlier part stays
-    expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(false);
-    expect(store.has(`${FILES}/recorder-task-removed`)).toBe(false);
-    // A marker for another part, or far from the last write, is not evidence.
-    const b2 = (await S.beginRecording(id, freshId(), true))!;
-    put(`${FILES}/${b2.stem}.wav`, repaired(wav()), t);
-    put(`${FILES}/recorder-task-removed`, new TextEncoder().encode(`${begun.stem}\n5000\n${t}\n`));
-    expect((await S.settleRecorder(closed)).cards[0]!.durationMs).toBe(3000);
+    expect(cards.map((c) => [c.id, c.durationMs])).toEqual([[id, 3000]]);
+    expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(true);
   });
 
   test("v0_37 SF2 a header repair that failed at settle is redone before Finish moves it", async () => {
@@ -676,13 +669,90 @@ describe("v0_40 one interrupted recording at a time, and no new one beside it", 
     expect(await S.beginRecording(null, freshId(), true)).not.toBeNull();
   });
 
-  test("v0_40 the Stream shows one card, and the mic says why it starts nothing", () => {
-    const bar = readFileSync(join(import.meta.dir, "../../apps/mobile/src/components/stream/InputBar.tsx"), "utf8");
+  test("v0_40 the app shows one card, and the mic says why it starts nothing", () => {
+    const bar = readFileSync(join(import.meta.dir, "../../apps/mobile/src/components/capture/capture-host.tsx"), "utf8");
     expect(bar).toContain("recorder.interrupted.slice(0, 1).map(");
     const mic = bar.slice(bar.indexOf("if (micWaits) {"), bar.indexOf(".then(() => recorder.start())"));
     expect(mic).toContain("showToast(micWaitsFor);");
     expect(bar).toContain("recorder.cardBusy !== null ? INTERRUPTED_BUSY_TOAST : INTERRUPTED_FIRST_TOAST");
     expect(bar).toContain("blocksNewRecording(recorder.interrupted)");
     expect(mic).toContain("return;");
+  });
+});
+
+describe("v0_45_1 whether another Vault may be taken", () => {
+  test("v0_45_1 not while a recording is running, cut off or being saved; only once it is a memo", async () => {
+    expect(S.recordingsLeft()).toBe("none");
+    await recordAndDie();
+    expect(S.recordingsLeft()).toBe("some");
+    const { cards } = await S.settleRecorder(closed);
+    expect(S.recordingsLeft()).toBe("some");
+    const id = (await S.startFinishInterrupted(cards[0]!.id))!;
+    expect(S.listInterrupted()).toEqual([]); // no card while it is saved, and still not finished
+    expect(S.recordingsLeft()).toBe("some");
+    await deliver(id);
+    expect(S.recordingsLeft()).toBe("none");
+  });
+
+  test("v0_45_1 a record that can't be read is not \"none\", and settling never writes over it", async () => {
+    await recordAndDie();
+    const { cards } = await S.settleRecorder(closed);
+    await S.placeFinishing((await S.startFinishInterrupted(cards[0]!.id))!); // its audio is in memos/ now
+    const kept = store.get(STATE);
+    faults.read.add(STATE);
+    expect(S.recordingsLeft()).toBe("unknown");
+    expect(await S.settleRecorder(closed)).toEqual({ cards: [], replay: [] });
+    expect(store.get(STATE)).toEqual(kept);
+    faults.read.clear();
+    expect(S.recordingsLeft()).toBe("some");
+  });
+
+  test("v0_45_1 a read that fails half way through never costs the record of a memo already in memos/", async () => {
+    await recordAndDie();
+    const id = (await S.startFinishInterrupted((await S.settleRecorder(closed)).cards[0]!.id))!;
+    await S.placeFinishing(id);
+    S.releaseInFlight(id);
+    for (let working = 0; working < 4; working++) {
+      faults.read.add(STATE);
+      faults.readsLeft.set(STATE, working);
+      await S.settleRecorder(closed);
+      await S.beginRecording(null, freshId(), true).catch(() => null);
+      await S.dropActive();
+      expect([working, state()?.interrupted.map((s: any) => s.id)]).toEqual([working, [id]]);
+      faults.read.clear();
+      faults.readsLeft.clear();
+    }
+    expect((await S.settleRecorder(closed)).replay).toEqual([id]);
+  });
+
+  test("v0_45_1 a write cut short, at any length, leaves the other copy: the memo is still finished", async () => {
+    await recordAndDie();
+    const id = (await S.startFinishInterrupted((await S.settleRecorder(closed)).cards[0]!.id))!;
+    await S.placeFinishing(id);
+    S.releaseInFlight(id);
+    const whole = store.get(STATE)!;
+    expect(store.get(SPARE)).toEqual(whole);
+    for (const torn of [STATE, SPARE]) {
+      for (const length of [0, 1, Math.floor(whole.length / 2), whole.length - 1]) {
+        put(STATE, whole);
+        put(SPARE, whole);
+        put(torn, whole.slice(0, length));
+        expect(S.recordingsLeft()).toBe("some");
+        expect((await S.settleRecorder(closed)).replay).toEqual([id]);
+      }
+    }
+    await deliver(id);
+    expect([store.has(STATE), store.has(SPARE), S.recordingsLeft()]).toEqual([false, false, "none"]);
+  });
+
+  test("v0_45_1 nor is a damaged one", () => {
+    put(STATE, new TextEncoder().encode('{"v":1,"interr'));
+    expect(S.recordingsLeft()).toBe("unknown");
+  });
+
+  test("v0_45_1 a look put off at launch finds the recording the next time", async () => {
+    await recordAndDie();
+    expect((await S.settleRecorder(() => false)).cards).toEqual([]);
+    expect((await S.settleRecorder(closed)).cards).toHaveLength(1);
   });
 });

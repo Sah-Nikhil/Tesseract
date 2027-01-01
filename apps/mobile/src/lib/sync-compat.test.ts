@@ -1,7 +1,7 @@
 import { SYNC_PROTOCOL, SYNC_PROTOCOL_HEADER, syncCompatFromHealth } from '@tesseract/shared';
 
 import { pushPendingRows } from './push-loop';
-import { deriveSyncHealth, formatSyncStatusLine, syncHealthLabel } from './sync-state';
+import { deriveSyncHealth, syncLine, syncNotice } from './sync-state';
 import {
   acceptCompat,
   authHeaders,
@@ -98,16 +98,14 @@ describe('v0_37_1 round 10 the status says which device to update', () => {
     expect(deriveSyncHealth(base)).toBe('paused');
     expect(deriveSyncHealth({ ...base, syncing: true })).toBe('syncing');
     expect(deriveSyncHealth({ ...base, lastSyncStatus: 'Error: API error 426' })).toBe('failed');
-    expect(syncHealthLabel('paused')).toBe('Update needed');
+    expect(syncLine('paused', 1, 1)).toBe('Sync is paused');
   });
 
-  it('v0_37_1 the Stream header keeps the pending count and points to the details', () => {
-    expect(formatSyncStatusLine({ pendingCount: 4, lastSyncAt: 1, lastSyncStatus: status })).toBe(
-      '4 pending — update needed, tap for details',
-    );
-    expect(formatSyncStatusLine({ pendingCount: 0, lastSyncAt: 1, lastSyncStatus: status })).toBe(
-      'Sync paused — update needed, tap for details',
-    );
+  it('v0_37_1 the profile menu names the device to update and says nothing is lost', () => {
+    const notice = syncNotice('paused', status, { objects: 4, attachments: 0, deletes: 0 });
+    expect(notice?.error).toBe(false);
+    expect(notice?.text).toMatch(/^Update Tesseract on/);
+    expect(notice?.text).toContain('stay on this phone');
   });
 });
 

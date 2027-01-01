@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useRouter } from 'expo-router';
 
 import { View } from '@/tw';
+import { showTodayOnHome } from '@/lib/home-day';
 import { drainShareInbox } from '@/lib/share-drain';
 
 /**
@@ -14,6 +15,9 @@ import { drainShareInbox } from '@/lib/share-drain';
  * in both timing modes. With "Right away" off, nothing else would drain before the
  * Stream first renders. The sync itself is left to `useSyncTrigger`, which waits for the
  * launch to finish.
+ *
+ * v0.45.1: `dismissTo`, not `replace`: with the app already open it goes back to the sections that are
+ * there, where `replace` built a second set over them.
  */
 export default function ShareLanding() {
   const router = useRouter();
@@ -23,7 +27,9 @@ export default function ShareLanding() {
     void drainShareInbox()
       .catch(() => undefined)
       .finally(() => {
-        if (live) router.replace('/');
+        if (!live) return;
+        showTodayOnHome();
+        router.dismissTo('/');
       });
     return () => {
       live = false;

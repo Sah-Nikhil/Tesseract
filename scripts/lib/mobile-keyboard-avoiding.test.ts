@@ -6,11 +6,20 @@ import { join, relative } from "node:path";
 // (2026-10-02). Its `KeyboardAvoidingView` had `behavior={Platform.OS === 'ios' ?
 // 'padding' : undefined}`, tentap's README form, written for a window that resizes for
 // the keyboard. Expo SDK 54+ draws edge-to-edge, where it no longer does, so on
-// Android the box did nothing and the toolbar sat under the keyboard. The Stream and
+// Android the box did nothing and the toolbar sat under the keyboard. The capture box and
 // Search use `behavior="padding"` on both platforms for the same reason
-// ((tabs)/index.tsx). Every KeyboardAvoidingView in the app must avoid on Android.
+// (hooks/use-keyboard-open.ts). Every KeyboardAvoidingView in the app must avoid on Android.
 
 const SRC = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
+
+const EXPECTED = [
+  "app/(tabs)/chat.tsx",
+  "app/memo/[id].tsx",
+  "app/note/[id].tsx",
+  "app/profile.tsx",
+  "app/search.tsx",
+  "components/capture/capture-host.tsx",
+];
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -36,9 +45,9 @@ describe("v0_31_17 every KeyboardAvoidingView avoids the keyboard on Android", (
     })),
   );
 
-  test("v0_31_17 the scan sees the app's three, the note editor's among them", () => {
-    expect(found.length).toBeGreaterThanOrEqual(3);
-    expect(found.some((k) => k.file === "app/note/[id].tsx")).toBe(true);
+  // By name: a screen that loses its view fails here instead of hiding its field on a phone.
+  test("v0_31_17 every screen with a text field at the bottom has one", () => {
+    expect([...new Set(found.map((k) => k.file))].sort()).toEqual(EXPECTED);
   });
 
   test("v0_31_17 each one says behavior=\"padding\", never a platform split", () => {

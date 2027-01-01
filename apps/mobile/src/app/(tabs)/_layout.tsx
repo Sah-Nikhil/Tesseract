@@ -1,48 +1,43 @@
-import { Tabs } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
+import { TopTabs } from 'expo-router/js-top-tabs';
 
-import { TabPlate, TAB_BAR_HEIGHT } from '@/components/ui/tab-plate';
+import { SectionBar, type SectionBarProps } from '@/components/shell/section-bar';
 import { refreshLocalLists, useRefreshAfterSync } from '@/hooks/use-refresh-local-lists';
+import { SECTIONS } from '@/lib/sections';
 
-// The bar itself is `components/ui/tab-plate.tsx` (v0.24, ADR-0036) — a
-// full-width opaque plate carrying an inset pill with a spring indicator. Read
-// that file's header before changing anything here: the plate's opacity and its
-// unchanged 58px height are what keep every screen's bottom padding and the
-// Stream's `keyboardVerticalOffset={0}` algebra valid.
-
-// Re-exported (v0.18.2) rather than inlined so a screen reasoning about the chrome
-// beneath it doesn't have to reach for `useBottomTabBarHeight()` — that would mean
-// importing @react-navigation/bottom-tabs directly (not a declared dependency here;
-// it arrives transitively through expo-router, and bun's flattened layout makes
-// that a fragile thing to reach for).
+// v0.45.1: three sections side by side, Vault · Home · Chat, changed by the pill at the top or by a
+// swipe. They replace the five bottom tabs of v0.10 D9; Notes, Browse, Timeline and the Stream are
+// the Vault's views now, and Search is a screen of its own.
 //
-// v0.19.2: the Stream no longer reads it. It was being passed as that screen's
-// `keyboardVerticalOffset`, which is exactly the surplus that showed up as a black
-// band under the composer — see the algebra in `(tabs)/index.tsx`.
-export { TAB_BAR_HEIGHT };
-
-// v0.10 D9: Stream is the capture-first default; Search/Timeline stay separate,
-// non-chat surfaces on mobile (ADR-0007/CONTEXT.md verbatim). No Canvas tab — no
-// roadmap phase puts the spatial canvas on the phone.
-//
-// `tabBarHideOnKeyboard` is deliberately NOT set — see tab-plate.tsx's header.
-export default function TabLayout() {
+// - `tabBarPosition="bottom"` only decides the drawing order: the bar is placed at the top by its own
+//   style, and has to come after the pager to be over it (`section-bar.tsx` says why it floats).
+// - `animationEnabled: false` is for taps and Back. Expo's #46621 is a crash in this pager after a
+//   quick double Back, in the slide it runs for a change made by code. A finger still slides.
+// - Back from Vault or Chat goes Home, then leaves the app.
+// - The + button and the recorder are over the whole app, not in here (`components/shell/app-shell.tsx`).
+export default function SectionsLayout() {
   const qc = useQueryClient();
-  // v0.31.17: the tab screens stay mounted and read the database once, so a sync run
-  // ending and a tab coming into focus are what read it again (`lib/local-refresh.ts`).
-  // Here, not per screen, because the navigator outlives every screen pushed over it.
+  // v0.31.17: the sections stay mounted and read the database once, so a sync run ending and a
+  // section coming into focus are what read it again (`lib/local-refresh.ts`). Here, not per
+  // screen, because the navigator outlives every screen pushed over it.
   useRefreshAfterSync();
   return (
-    <Tabs
-      screenOptions={{ headerShown: false }}
-      screenListeners={{ focus: () => refreshLocalLists(qc) }}
-      tabBar={(props) => <TabPlate {...props} />}
+    <TopTabs
+      initialRouteName="index"
+      backBehavior="initialRoute"
+      tabBarPosition="bottom"
+      screenOptions={{ lazy: true, animationEnabled: false }}
+      // The Vault's own navigator refreshes when the Vault comes into focus, so not twice from here.
+      screenListeners={({ route }: { route: { name: string } }) => ({
+        focus: () => {
+          if (route.name !== 'vault') refreshLocalLists(qc);
+        },
+      })}
+      tabBar={(props: SectionBarProps) => <SectionBar {...props} />}
     >
-      <Tabs.Screen name="index" options={{ title: 'Stream' }} />
-      <Tabs.Screen name="notes" options={{ title: 'Notes' }} />
-      <Tabs.Screen name="browse" options={{ title: 'Browse' }} />
-      <Tabs.Screen name="timeline" options={{ title: 'Timeline' }} />
-      <Tabs.Screen name="search" options={{ title: 'Search' }} />
-    </Tabs>
+      {SECTIONS.map((s) => (
+        <TopTabs.Screen key={s.route} name={s.route} options={{ title: s.label }} />
+      ))}
+    </TopTabs>
   );
 }

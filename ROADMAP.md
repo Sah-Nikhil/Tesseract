@@ -6924,3 +6924,27 @@ the Graph (v0.42) was under it.
 - [ ] Work `user_test.md` § v0.43: seen in the browser mock only.
 
 **Suite (2026-12-25):** cargo 1065, bun 1487, browser 453 (with v0.42 and v0.43.1), jest not run (no phone change).
+
+## v0.45.1 — Three sections on the phone (2026-12-29, phone and desktop)
+
+Vault, Home and Chat side by side instead of five tabs. Plan: `docs/plans/v0.45.1-the-new-layout.md`; ADR-0065 and ADR-0066.
+
+- [x] **The frame**: a pill at the top, swiping between sections, one + button with the recorder over the whole app.
+- [x] **Home**: one day, a day row, and a month with a dot under every day something was captured on.
+- [x] **The Vault**: Folders, Notes, Tags and the Timeline as cards. The Stream is gone; its memo actions are on the memo's page.
+- [x] **Deleting from the phone**: swipe right, Undo, then the desktop's Trash (`POST /objects/:id/trash`). Tested between a real
+      phone and a test desktop, and four review rounds. A purge no longer erases what the phone had not sent.
+- [x] **The profile menu** from the circle: how the sync stands, Sync now, voice memos, Settings, and a page with a name and picture.
+- [x] **Fixes on the way**: long memos get a title, a cut-off recording can't be lost with its record, the desktop's System theme follows.
+- [ ] Work `mobile_test.md` § v0.45.1: partly done on the phone over ADB.
+- [ ] Chat is a placeholder until `docs/plans/v0.47-basic-chat.md`. Reminders on Home come with their own step.
+
+**Suite (2026-12-29):** cargo 1067, bun 1534, jest 1441.
+
+## v0.45.3 — Closing the app keeps the recording (2027-01-01, phone)
+
+- [x] **A swipe out of Recents or a force-stop no longer discards what was being recorded** (ADR-0058, amended). The card offers it, as after
+      a crash. The evidence rules, the swipe's watch service and its marker file are removed.
+- [x] Work `mobile_test.md` § v0.45.3 (2027-01-01, a real phone).
+
+**Next (user, 2027-01-01):** onboarding (v0.46), then Thoughts, then tasks and reminders, then the basic chat (`docs/plans/v0.47-basic-chat.md`).

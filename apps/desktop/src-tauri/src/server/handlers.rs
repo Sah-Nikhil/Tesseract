@@ -10,7 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -567,6 +567,55 @@ pub(crate) fn patch_object_write(conn: &Connection, id: &str, req: &PatchRequest
         crate::commands::versions::VersionSource::Phone,
     )?;
     Ok(Json(updated).into_response())
+}
+
+// --- POST /objects/:id/trash (v0.45.1, ADR-0066) ---
+
+/// `trashed: false` means there is no such Object here: purged already, or a capture whose
+/// push hasn't arrived. Not a 404, which is what a desktop without this route answers, and the
+/// phone has to tell the two apart (it keeps the delete and asks for an update only for that one).
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct TrashResponse {
+    pub(crate) trashed: bool,
+}
+
+pub(crate) async fn trash_object(
+    State(app): State<AppHandle>,
+    Path(id): Path<String>,
+) -> Result<Json<TrashResponse>, ApiError> {
+    let state = app.state::<AppState>();
+    let out = super::announce::write_announced_with(
+        &state.db,
+        |_| Ok(vec![id.clone()]),
+        |conn| trash_object_write(conn, &id),
+        super::announce::to_app(&app),
+    )?;
+    Ok(Json(out))
+}
+
+/// The desktop's own "Move to Trash". Sent again (the phone resends until it hears back), it
+/// changes nothing: an Object already in the Trash keeps the day it went in.
+///
+/// A Custom Canvas is refused: `delete_object_core` takes everything on it along, and the phone
+/// named one Object and can't show the rest.
+pub(crate) fn trash_object_write(conn: &Connection, id: &str) -> Result<TrashResponse, ApiError> {
+    let kind: Option<String> = conn
+        .query_row("SELECT type FROM objects WHERE id = ?1", [id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(kind) = kind else {
+        return Ok(TrashResponse { trashed: false });
+    };
+    // By its link as well as its type: the delete follows the link, whatever the type says.
+    let hosts = crate::commands::canvas::canvas_of_host(conn, id).map_err(|e| e.to_string())?.is_some();
+    if hosts || kind == "custom_canvas" {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a Canvas is deleted on the desktop, with everything on it".into(),
+        ));
+    }
+    crate::db::in_savepoint(conn, || crate::commands::objects::delete_object_core(conn, id))?;
+    Ok(TrashResponse { trashed: true })
 }
 
 // --- GET /objects/:id/versions, GET /objects/:id/versions/:versionId (v0.35, ADR-0055) ---

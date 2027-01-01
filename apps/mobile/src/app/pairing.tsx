@@ -20,6 +20,7 @@ import { Bloom } from '@/components/ui/bloom';
 import { Button } from '@/components/ui/button';
 import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
+import { useCaptureLocked } from '@/components/shell/app-shell';
 import { useTokens } from '@/hooks/use-tokens';
 import { glow, withAlpha } from '@/lib/color';
 import { pairingSaveDefinitelyUncommitted, savePairing } from '@/lib/pairing-store';
@@ -32,6 +33,7 @@ import {
   vaultQuestion,
   type VaultChoice,
 } from '@/lib/vault-switch';
+import { finishWaitingRecordings, RECORDING_FIRST } from '@/lib/waiting-recordings';
 import { localDataSummary } from '@/db/vault-switch';
 import { VaultContentsChangedError, type VaultPairingChoiceSnapshot } from '@/db/vaultSwitchSql';
 import { ApiError, pairWithDesktop, revokeUncommittedPairing } from '@/api/client';
@@ -95,6 +97,9 @@ const FRAME = Math.round(
 export default function PairingScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const tokens = useTokens();
+  // v0.45.1: a recording can still be running here when the desktop revoked this phone. Its memo goes
+  // into the notes that are on the phone now, so no code is read until it is saved or discarded.
+  const recording = useCaptureLocked();
   const [state, setState] = useState<ScanState>({ kind: 'scanning' });
   const handledRef = useRef(false);
   const approvingRef = useRef(false);
@@ -186,7 +191,17 @@ export default function PairingScreen() {
       handledRef.current = true;
       // v0.31.15 (ADR-0051): a Vault the phone's notes didn't come from is asked about
       // before the code is claimed, so "Cancel" costs nothing. The QR names its Vault.
-      const local = await localDataSummary().catch(() => null);
+      let local = await localDataSummary().catch(() => null);
+      // v0.45.1: a recording that was cut off becomes a memo of the Vault it was made in, so the
+      // question below counts it. Only for another Vault: with the same one it can wait on its card.
+      if (local && local.choiceSnapshot.vaultId !== payload.vaultId) {
+        if (!(await finishWaitingRecordings())) {
+          setState({ kind: 'error', message: RECORDING_FIRST });
+          handledRef.current = false;
+          return;
+        }
+        local = await localDataSummary().catch(() => null);
+      }
       if (!local) {
         setState({ kind: 'error', message: 'Couldn’t check the notes on this phone. Scan the code again to retry.' });
         handledRef.current = false;
@@ -238,7 +253,7 @@ export default function PairingScreen() {
             style={{ flex: 1 }}
             facing="back"
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-            onBarcodeScanned={state.kind === 'scanning' ? onScanned : undefined}
+            onBarcodeScanned={state.kind === 'scanning' && !recording ? onScanned : undefined}
           />
           {/* A warm scan frame over the live camera. Not decoration: a full-bleed
               camera feed with no reticle gives no clue how close to hold the phone,

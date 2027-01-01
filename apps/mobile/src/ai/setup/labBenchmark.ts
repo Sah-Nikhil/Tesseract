@@ -18,6 +18,7 @@ import {
 } from '@modules/pipeline-service';
 import { shareLog } from '@modules/share-intent';
 
+import { claimLab, isLabBusy, releaseLab } from './labBusy';
 import {
   isTooSlow,
   LAB_CATALOG,
@@ -167,7 +168,7 @@ const HASH_CACHE = 'hash-cache.json';
  * results that way). Creating it through the folder checks the folder instead, which the app
  * owns; after that the plain write works.
  */
-function labFile(labDir: string, name: string): File {
+export function labFile(labDir: string, name: string): File {
   const f = new File(labDir, name);
   if (!f.exists) new Directory(labDir).createFile(name, 'application/json');
   return new File(labDir, name);
@@ -195,10 +196,9 @@ async function verifiedHash(file: File, cache: Record<string, HashCacheRecord>):
   return hash;
 }
 
-let busy = false;
-
+/** Whether any lab run (this one or the chat-model benchmark) is going. */
 export function isLabBenchmarkRunning(): boolean {
-  return busy;
+  return isLabBusy();
 }
 
 /**
@@ -215,13 +215,13 @@ export async function runLabBenchmark(
   say: (line: string) => void,
   { only, variant, hint }: { only?: string; variant?: TranscribeCppCpuVariant; hint?: TranscribeCppLanguageHint } = {},
 ): Promise<{ resultsPath: string; rows: number }> {
-  if (busy) throw new Error('A benchmark is already running.');
+  if (isLabBusy()) throw new Error('A benchmark is already running.');
   if (!isLabBuild()) throw new Error('Not a lab build.');
   if (isPipelineRunning()) {
     trace('stopped: the transcription queue is working');
     throw new Error('The transcription queue is working. Try again when it is idle.');
   }
-  busy = true;
+  claimLab();
   const log = (line: string) => {
     trace(line);
     say(line);
@@ -496,7 +496,7 @@ export async function runLabBenchmark(
     trace(`stopped: ${e instanceof Error ? e.message : String(e)}`);
     throw e;
   } finally {
-    busy = false;
+    releaseLab();
     releasePipeline();
   }
 }

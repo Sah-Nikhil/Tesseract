@@ -3936,6 +3936,7 @@ very long memo, or one that loops). Design: docs/plans/one-tap-ai-setup.md step 
 
 ### v0.37 — A recording cut off by the app's end (ADR-0058, 2026-12-12; fix round 1)
 
+**Since v0.45.3 closing the app yourself keeps the recording too: the "no card" rows below no longer hold.**
 Replaces the 2026-12-08 "becomes a memo" items: that rescue never found the recorder's files
 (2026-12-12 run). **Rule since fix round 1: in doubt, the audio is kept and the card shown**; a
 part is discarded only when the evidence names that part. Watch `adb logcat -s TesseractShare`
@@ -4453,3 +4454,135 @@ English and Hindi. The rows ticked with a date were seen with the first wording,
 - [ ] A long note with no title is cut the same way, and "Read more" opens the note. A list of many short
   lines stops after four.
 - [ ] A long title (note, link, file) takes one line and is shortened in the middle.
+
+## v0.45.1 part 1 — The three sections, a bare frame
+
+"Tesseract Test", beside the real app. Home and Chat are placeholders here. Seen in no other way yet: the code is
+type-checked, bundled and unit-tested only.
+
+**The keyboard**
+
+- [ ] Home → + → the pencil: the text box sits right on the keyboard, with no gap and nothing hidden.
+- [ ] Close the keyboard with Back, then again by swiping it away: no gap is left under the text box either time.
+- [ ] The same in Chat, and in Search (the left circle).
+- [ ] With three-button navigation as well as gestures, if the phone allows switching.
+
+**Swiping**
+
+- [ ] Swipe Home → Vault → Home → Chat, and tap the same in the pill (Vault, the logo, Chat). The highlight follows.
+- [ ] Open Search: the keyboard comes up with the field right on it. A few results sit just above the field.
+- [ ] Scroll Notes, Folders, Tags and the Timeline up and down, also at a slant: the section never changes.
+- [ ] Swipe in from the screen's very edge: Android's Back happens, not a change of section.
+- [ ] Type half a thought, close the box, change section and open it again: the text is still there.
+
+**Back**
+
+- [ ] From the Vault and from Chat, Back goes to Home. From Home it leaves the app.
+- [ ] Press Back twice quickly from the Vault, and once in the middle of a swipe: no crash. Ten times each.
+- [ ] In a folder, Back goes to the folders. With the Views menu open, Back closes the menu.
+
+**Nothing lost**
+
+- [ ] The Views button opens Folders, Notes, Tags and Timeline, and each shows its list. Its last row scrolls clear of the button.
+- [ ] A thought, a photo, a file and a voice memo can each be captured with +, from Home and from the Vault.
+
+**The + button and recording**
+
+- [ ] Tap +: the four choices slide out from under it one after another, from the bottom up. Tap again: they go back. No stutter.
+- [ ] Press a choice without letting go: its name shows. The four icons are clear without it.
+- [ ] Hold +: recording starts, and goes on after letting go. The rest darkens and blurs.
+- [ ] While it records: no swipe, no tab, no list, no Back gets through. Back says why.
+- [ ] Pause, resume, stop: one memo of the full length. Discard: none.
+- [x] Lock the phone while recording, unlock, stop: nothing is missing.
+      *2027-01-01 (test phone, ADB): locked for most of 217 s; the memo is 216.9 s long.*
+- [x] Crash the app while recording (`adb shell am crash`), open it: Home offers the recording, and Finish keeps all of it. (Closing it yourself: § v0.45.3.)
+      *2027-01-01 (test phone, ADB): offered at 0:17; the finished memo is byte for byte what was recorded. A force-stop discarded it, as the rule was then.
+      Resume and Discard not tried here.*
+- [ ] Send three thoughts in a row without the box closing. Each is in the Timeline.
+- [ ] Record for ten seconds, go to the gallery, share a photo to Tesseract Test and choose "Open in Tesseract": the
+      recording is still running. Stop it: one memo of the full length. The same while it is paused.
+- [ ] Record, then revoke this phone on the test desktop: the pairing screen comes up with the recording's controls still
+      over it, and no code is read. Stop: the memo is in the Vault after pairing again.
+- [ ] Crash the app while recording, open it, leave the card, then scan the code of another Vault: the question counts one
+      more item, and the memo is there with the notes you keep.
+- [ ] The pairing screen shows a cut-off recording at the top, and it can be finished or discarded there.
+- [ ] Settings → Disconnect, pair again, press Back from Home: the app closes. No old screen comes back.
+- [ ] Open the Views menu, tap Home, press Back once: the app closes. Back in the Vault the menu is shut.
+- [ ] Search with a long list of results and the keyboard closed: the last one is clear of Android's own bar.
+- [ ] The Timeline's date filter is gone after leaving it and coming back.
+
+**Home and the cards**
+
+- [ ] Home opens on today. Drag the day row, slowly and with a flick: the days go under the pill and its date changes with them,
+      and it stops on a day. A tap on a day does the same. The section never changes, and the month does not open.
+- [ ] A double tap on the date goes back to today from any day, without the month flashing open.
+- [ ] The date opens the month. Days with captures have a dot. Pick one: the month closes and that day shows.
+- [ ] Capture something with +: it appears on Home at once, and its day gets a dot.
+- [ ] A new memo says "not transcribed yet" until it has been, then gets its title.
+- [ ] With the desktop off and the title model installed: a memo of ten minutes or more gets a title that fits it, and so
+      does a Hindi one of four. A short memo still does. An old one marked as failed gets its title after Retry.
+- [ ] After midnight, with the app left open on today, Home shows the new day.
+- [ ] Every card opens the right thing. Holding one renames it.
+- [ ] Folders, Tags, Notes and the Timeline scroll smoothly away under the bar, with a full Vault.
+- [ ] Large text: folder names, dates and cards are not cut off.
+
+**Swipe to delete** (needs the test desktop from this branch)
+
+Run on 2026-12-29 over ADB, build c6e1b6ba on both sides, a real phone on mobile data and a test desktop with a copy of
+a test Vault: a memo and a thought deleted while the desktop was off reached its Trash within seconds of it starting,
+the memo's audio with it (photos not tried); a memo restored there was back on the phone in 35 s; a delete with both
+connected took 5 s. A Note purged on the desktop while it was being typed in on the phone came back with every word.
+
+- [ ] In Notes, the Timeline, a folder and a Tag, swipe a card right: it shows red with a bin and goes. Undo brings it back.
+- [x] Hold a card until Rename opens, then drag without letting go: it is not deleted.
+- [ ] A short swipe springs back. A swipe left still changes the section, from anywhere on the list. The list scrolls as before.
+- [x] After a few seconds it is in the desktop's Trash, with its text, audio or photo. Restore it there: it is back on the phone.
+- [x] Delete in airplane mode, close the app, open it, go online: it still goes to the desktop's Trash and never comes back by itself.
+      *2027-01-01 (test phone, ADB), with the desktop out of reach instead of airplane mode: a Note and an unsent memo, force-stopped before the
+      sync. Both were in the Trash 18 s after the desktop came back, the memo with its audio, and stayed away after another restart.*
+- [x] Record a memo offline, delete it before it was ever sent, go online: the desktop's Trash has it, with its audio.
+- [ ] Two deletes quickly after each other: Undo brings back the second only.
+- [x] Change a Note on both devices while offline, delete it on the phone, sync: the desktop's Trash has both texts.
+      *2027-01-01 (test phone and test desktop): the Trash has the desktop's text and, as a Note of its own, the phone's.*
+- [ ] Start a swipe and pull down the notification shade before letting go: the card springs back.
+- [ ] While a delete waits, the sync status says how many are still to delete, and Disconnect warns.
+- [ ] A Canvas doesn't delete and says why.
+- [ ] With an older desktop: the item stays hidden and the sync status asks to update the desktop.
+
+**After a sync**
+
+- [ ] After a sync, Notes, Folders and the Timeline show the new items.
+- [ ] Light, dark and large text. TalkBack reads "Vault", "Home" and "Chat" as tabs.
+
+**The profile menu**
+
+- [ ] Tap the circle: it stretches into a bar without a jump, the panel rolls down, the rows rise. Tap the cross, beside it or
+      Back: the same way back, and the circle ends where it was.
+- [ ] Tap it five times quickly: it ends open or shut, never stuck, and the app can still be touched.
+- [ ] Sync now: the icon in the bar turns and the phone in it stays upright. The row is dimmed until it is done.
+- [ ] Desktop off: grey sign, "Can't be reached", and what is waiting. Desktop on again: green within a minute.
+- [ ] A row opens its screen, and Back from there shows Home without the menu.
+- [ ] Large text, a long desktop name and a long error: nothing is cut off that matters, and the panel scrolls.
+
+**Profile**
+
+- [ ] Give a name and a picture, close the app, open it: both are there, also on the circle.
+- [ ] Change the picture, then remove it.
+
+**A memo's own page** (what the Stream did)
+
+- [ ] A failed memo says why and "Try again" runs it; the page follows along by itself.
+- [ ] An incomplete one offers "Transcribe again" and "Keep this text", and keeps what you choose.
+- [ ] Without the model it needs, it offers the setup.
+- [ ] Start editing a transcript while the memo is still being worked on: what you type stays.
+
+## v0.45.3 — Closing the app keeps the recording
+
+Run on 2027-01-01 over ADB on a real phone. The swipe was `am stack remove <task>`, which ends the app the same way ("remove task").
+
+- [x] Record, swipe the app away from Recents, open it: the card offers the recording at its full length. Finish makes the memo.
+      *Offered at 0:14, every byte kept. Finished later with two more parts: 31.5 s, the same sound as the three parts in a row.*
+- [x] The same with a force-stop. *As a third part: 0:32.*
+- [x] Resume the card, swipe the app away again: the card comes back with both parts' length.
+      *Reopened at once, in the process that was still alive: 0:25, both parts.*
+- [x] Discard on the card still removes it for good. *Gone after a restart too.*

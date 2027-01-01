@@ -214,7 +214,7 @@ function dump(): Node[] {
 
 /** Matches loosely: the app writes "Transcription pending…" with a real ellipsis. */
 const matches = (node: Node, needle: string) =>
-  node.label.toLowerCase().includes(needle.toLowerCase());
+  [node.label, node.text].some((t) => t.toLowerCase().includes(needle.toLowerCase()));
 
 async function waitForText(needle: string, timeoutMs = 15_000): Promise<Node> {
   const deadline = Date.now() + timeoutMs;
@@ -411,6 +411,8 @@ interface Shot {
   /** What has to be on screen before the shutter fires. */
   settle: string;
   go: () => Promise<void>;
+  /** Puts back what `go` left open, after the shot. */
+  leave?: () => Promise<void>;
 }
 
 /**
@@ -425,55 +427,60 @@ const SEMANTIC_QUERY = value("semantic-query") ?? "funding to study abroad";
 
 const SHOTS: Shot[] = [
   {
-    name: "stream",
-    settle: "Capture a thought",
+    name: "home",
+    settle: "Open the month",
     go: async () => {
       await deepLink("");
     },
   },
   {
-    name: "stream-composer",
-    // Not the placeholder: it is gone the moment anything is typed, and a settle
-    // string that the shot's own actions erase can never match.
-    settle: "Stream",
+    name: "compose",
+    settle: "A thought, captured from the tour",
     go: async () => {
       await deepLink("");
-      await tap("Capture a thought");
-      // Typed rather than pasted: the send affordance only appears with content in
-      // the field, and that transition is the thing worth a picture. Nothing is sent
-      // — the shot ends with the draft in the composer, so this writes no Object.
+      // The + button and the pencil have no words on screen, only spoken names.
+      await tap("Capture. Hold to record a voice memo");
+      await sleep(900);
+      await tap("Thought");
+      await sleep(700);
+      // Nothing is sent: the shot ends with the draft in the box, so this writes no Object.
       typeText("A thought, captured from the tour");
       await sleep(700);
+    },
+    // Left open, the box would be over every shot after this one.
+    leave: async () => {
+      await tap("Close", { clickableOnly: true });
+      await waitForText("Capture. Hold to record a voice memo");
     },
   },
   {
     name: "notes",
-    settle: "Notes",
+    settle: "Views. Notes is open",
     go: async () => {
-      await deepLink("notes");
+      await deepLink("vault/notes");
     },
   },
   {
     name: "note-detail",
     settle: "",
     go: async () => {
-      await deepLink("notes");
-      await waitForText("Notes");
+      await deepLink("vault/notes");
+      await waitForText("New");
       await tapFirstRowBelow(300);
     },
   },
   {
     name: "browse",
-    settle: "Browse",
+    settle: "Views. Folders is open",
     go: async () => {
-      await deepLink("browse");
+      await deepLink("vault");
     },
   },
   {
     name: "timeline",
-    settle: "Timeline",
+    settle: "Views. Timeline is open",
     go: async () => {
-      await deepLink("timeline");
+      await deepLink("vault/timeline");
     },
   },
   // --- Search: both modes, empty and answered (v0.25, ADR-0037) -------------
@@ -639,8 +646,8 @@ async function recordTour(outFile: string) {
 async function walkTheApp() {
   await deepLink("");
   await sleep(2500);
-  for (const tabName of ["Notes", "Browse", "Timeline"]) {
-    await tap(tabName, { clickableOnly: true });
+  for (const view of ["vault", "vault/notes", "vault/timeline"]) {
+    await deepLink(view);
     await sleep(2200);
   }
   // Both search modes on camera, in the order the screen defaults to them. The deep
@@ -727,6 +734,7 @@ try {
         if (shot.settle) await waitForText(shot.settle);
         await sleep(600); // let animations land before the shutter
         screencap(shot.name);
+        await shot.leave?.();
       } catch (e) {
         failed += 1;
         console.error(`  ${shot.name}: ${(e as Error).message}`);
