@@ -6966,6 +6966,7 @@ three-section layout (v0.45.1), which its tour shows.
       revoked on "Connected" goes back to the scanner with the reason. Left out on purpose: AI setup's notes on mixing languages,
       which stay in Settings (the user wants close to no text here).
 - [x] Joined with the finished layout (v0.45.1 to v0.45.3, PR #76 at `f0850d2e`). Its own PR follows that one (user, 2026-12-31).
+- [x] Three checks of migrations 0022 and 0035 compare times from SQLite's own clock; one failed by chance on PR #76's CI.
 - [ ] `mobile_test.md` § v0.46: seen in a browser only, never on a phone.
 
-**Suite (2027-01-01, with v0.45.3):** bun 1530, jest 1461. cargo not run (no Rust change of its own).
+**Suite (2027-01-01, with v0.45.3):** cargo 1067, bun 1530, jest 1461.
