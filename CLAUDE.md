@@ -113,9 +113,11 @@ of truth.
 - A feature counts as checked only when its section in `docs/records/user_test.md` (desktop)
   or `docs/records/mobile_test.md` (phone) has been worked through. Add a section there for
   each version. Daily use doesn't count: it only exercises what you happen to use.
-- There is no Android emulator in CI, and the phone's database, network and sync code has no
-  automated tests. "It works on the phone" is always a person (or an ADB run) saying so. What
-  has and hasn't been checked: `WHATS_LEFT.md` § "Built recently".
+- There is no Android emulator in CI. The phone's queries, migrations and whole sync run are
+  tested on a real SQLite (`scripts/lib/phone-db.testkit.ts`), with the desktop, the files and
+  the native modules faked; its screens, recorder and network are not. "It works on the phone"
+  is always a person (or an ADB run) saying so. What has and hasn't been checked:
+  `WHATS_LEFT.md` § "Built recently".
 
 ## Test builds (never the real install)
 

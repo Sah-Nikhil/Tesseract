@@ -8,43 +8,20 @@ import { describe, expect, test } from "bun:test";
 
 import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import { runMigrations, type MigrationDb } from "../../apps/mobile/src/db/migrationRunner";
+import { connect, type Hooks } from "./phone-db.testkit";
 
-/** bun:sqlite as op-sqlite's `execute` / `transaction`. `failOutsideTx` makes a statement
- *  matching it throw when run outside a transaction — the app killed between the commit and
- *  a version write made after it. */
-function adapter(db: Database, failOutsideTx?: RegExp): MigrationDb {
-  let inTx = false;
-  const execute = async (sql: string, params: unknown[] = []) => {
-    if (!inTx && failOutsideTx?.test(sql)) throw new Error("killed");
-    const st = db.prepare(sql);
-    if (/^\s*(SELECT|PRAGMA)/i.test(sql) && !/=/.test(sql)) return { rows: st.all(...(params as never[])) as Record<string, unknown>[] };
-    st.run(...(params as never[]));
-    return { rows: [] };
-  };
-  const a: MigrationDb = {
-    execute,
-    transaction: async (fn) => {
-      db.run("BEGIN");
-      inTx = true;
-      try {
-        await fn(a);
-        db.run("COMMIT");
-      } catch (e) {
-        db.run("ROLLBACK");
-        throw e;
-      } finally {
-        inTx = false;
-      }
-    },
-  };
-  return a;
-}
+const adapter = (db: Database, hooks?: Hooks) => connect(db, hooks) as unknown as MigrationDb;
 
 const version = (db: Database) => (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
 const hasColumn = (db: Database, table: string, col: string) =>
   (db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === col);
 
 describe("v0_37_1 the phone's migration runner (fix round 1, B2)", () => {
+  // A reused or misplaced number would be skipped for good on a phone that is already past it.
+  test("the versions run 1, 2, 3 … with none twice, missing or out of order", () => {
+    expect(MIGRATIONS.map(([n]) => n)).toEqual(MIGRATIONS.map((_, i) => i + 1));
+  });
+
   test("v0_37_1 a fresh phone reaches the newest version", async () => {
     const db = new Database(":memory:");
     await runMigrations(adapter(db), MIGRATIONS);
@@ -56,7 +33,10 @@ describe("v0_37_1 the phone's migration runner (fix round 1, B2)", () => {
     const db = new Database(":memory:");
     await runMigrations(adapter(db), MIGRATIONS.filter((m) => m[0] <= 17));
     // An app killed right after a migration's commit could not have written a version outside it.
-    await runMigrations(adapter(db, /PRAGMA user_version\s*=/), MIGRATIONS);
+    const before = (sql: string) => {
+      if (/PRAGMA user_version\s*=/.test(sql) && !db.inTransaction) throw new Error("killed");
+    };
+    await runMigrations(adapter(db, { before }), MIGRATIONS);
     expect(version(db)).toBe(MIGRATIONS[MIGRATIONS.length - 1][0]);
     expect(hasColumn(db, "objects", "transcript_original")).toBe(true);
   });

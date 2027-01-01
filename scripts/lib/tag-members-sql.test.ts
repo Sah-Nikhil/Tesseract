@@ -4,19 +4,11 @@
 // `apps/mobile/src/db/tagSql.ts`; they run here on the phone's own schema (every
 // migration in `apps/mobile/src/db/migrations.ts`) with foreign keys on.
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
-import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import { TAGS_WITH_COUNTS_SQL, tagMembersSql } from "../../apps/mobile/src/db/tagSql";
-
-function phoneDb(): Database {
-  const db = new Database(":memory:");
-  db.run("PRAGMA foreign_keys = OFF");
-  for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-  db.run("PRAGMA foreign_keys = ON");
-  return db;
-}
+import { phoneDb } from "./phone-db.testkit";
 
 function object(db: Database, id: string, modifiedAt: number, deletedAt: number | null = null) {
   db.run(

@@ -1,10 +1,9 @@
 // v0.45.1 (reviews of ADR-0066): a purge on the desktop must not erase what the desktop never got. Run
 // against a real SQLite engine with the phone's own schema (`apps/mobile/src/db/tombstoneSql.ts`); the real
 // `applyTombstone` runs in `sync-write-queue.test.ts`.
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
-import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import {
   KEEP_PURGED_OBJECT_SQL,
   SEND_FILES_AGAIN_SQL,
@@ -12,14 +11,8 @@ import {
   UNSENT_NOTE_SQL,
 } from "../../apps/mobile/src/db/tombstoneSql";
 import { HIDE_OBJECT_SQL, PROMISE_TRASH_SQL } from "../../apps/mobile/src/db/trashSql";
+import { phoneDb } from "./phone-db.testkit";
 
-function phoneDb(): Database {
-  const db = new Database(":memory:");
-  db.run("PRAGMA foreign_keys = OFF");
-  for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-  db.run("PRAGMA foreign_keys = ON");
-  return db;
-}
 const add = (db: Database, id: string, type: string, needsPush: 0 | 1, deletedAt: number | null = 50) =>
   db
     .query("INSERT INTO objects (id, type, source, created_at, modified_at, needs_push, deleted_at) VALUES (?, ?, 'capture_stream', 1, 1, ?, ?)")

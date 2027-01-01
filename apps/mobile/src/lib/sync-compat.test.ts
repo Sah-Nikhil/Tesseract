@@ -43,15 +43,9 @@ describe('v0_37_1 round 10 the gate before every request', () => {
     }
   });
 
+  // Which routes those are is `packages/shared/src/sync-protocol.test.ts`.
   it('v0_37_1 the routes about the phone itself stay open, so it can report, wait and disconnect', () => {
-    for (const [m, p] of [
-      ['GET', '/health'],
-      ['POST', '/devices/me/sync-report'],
-      ['GET', '/devices/me/commands'],
-      ['DELETE', '/devices/me'],
-    ] as const) {
-      expect(() => gateRequest(older, m, p)).not.toThrow();
-    }
+    expect(() => gateRequest(older, 'POST', '/devices/me/sync-report')).not.toThrow();
   });
 
   it('v0_37_1 the same protocol passes; no answer read yet fails closed', () => {

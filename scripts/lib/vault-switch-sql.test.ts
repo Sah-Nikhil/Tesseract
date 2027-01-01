@@ -5,23 +5,15 @@
 // that takes too much, or a Collection deleted while an Object still points at it, only
 // shows up in a real engine.
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
-import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import { PUT_PHONE_COPY_SQL, phoneCopyKey, phoneCopyRescueKey } from "../../apps/mobile/src/db/phoneCopySql";
 import { pushRefusalKey } from "../../apps/mobile/src/db/pushRefusalSql";
 import { applyVaultIdChange, applyVaultPairing, COMMITTED_PAIRING_KEY, DATA_VAULT_KEY, readLocalVaultIdentity, unsentVaultSnapshot, VaultContentsChangedError, type VaultPairingChoiceSnapshot } from "../../apps/mobile/src/db/vaultSwitchSql";
 import { encodePhoneCopy, type PhoneCopy } from "../../apps/mobile/src/lib/phone-copy";
 import { encodePhoneCopyRescue, parsePhoneCopyRescue, type SqlExec } from "../../apps/mobile/src/lib/phone-copy-rescue";
-
-function phoneDb(): Database {
-  const db = new Database(":memory:");
-  db.run("PRAGMA foreign_keys = OFF");
-  for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-  db.run("PRAGMA foreign_keys = ON");
-  return db;
-}
+import { phoneDb } from "./phone-db.testkit";
 
 function object(db: Database, id: string, opts: { needsPush?: number; collection?: string | null; wav?: string | null } = {}) {
   db.run(

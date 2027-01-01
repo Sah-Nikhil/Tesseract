@@ -13,29 +13,9 @@ import { describe, expect, test } from "bun:test";
 import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import { runMigrations, type MigrationDb } from "../../apps/mobile/src/db/migrationRunner";
 import { parseTranscriptionMode } from "../../apps/mobile/src/lib/transcription-mode";
+import { connect } from "./phone-db.testkit";
 
-function adapter(db: Database): MigrationDb {
-  const execute = async (sql: string, params: unknown[] = []) => {
-    const st = db.prepare(sql);
-    if (/^\s*(SELECT|PRAGMA)/i.test(sql) && !/=/.test(sql)) return { rows: st.all(...(params as never[])) as Record<string, unknown>[] };
-    st.run(...(params as never[]));
-    return { rows: [] };
-  };
-  const a: MigrationDb = {
-    execute,
-    transaction: async (fn) => {
-      db.run("BEGIN");
-      try {
-        await fn(a);
-        db.run("COMMIT");
-      } catch (e) {
-        db.run("ROLLBACK");
-        throw e;
-      }
-    },
-  };
-  return a;
-}
+const adapter = (db: Database) => connect(db) as unknown as MigrationDb;
 
 const version = (db: Database) => (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
 

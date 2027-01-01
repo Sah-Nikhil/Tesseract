@@ -8,18 +8,13 @@
 // column and repair point, the pull taking, clearing and keeping the field, and the push
 // allowlist never sending it.
 
-import { Database } from "bun:sqlite";
-import { describe, expect, mock, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { connect, MOBILE, phoneDb as phone, stubNativeModules } from "./phone-db.testkit";
 
-const MOBILE = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
-mock.module("expo-file-system", () => ({ File: class {}, Paths: {}, Directory: class {} }));
-mock.module("expo-crypto", () => ({
-  getRandomBytes: (n: number) => crypto.getRandomValues(new Uint8Array(n)),
-}));
-mock.module(join(MOBILE, "db", "index.ts"), () => ({ nowMs: () => Date.now(), getDb: () => null }));
-mock.module(join(MOBILE, "ai", "timingLog.ts"), () => ({ recordTiming: () => {} }));
+stubNativeModules();
 
 const { MIGRATIONS } = await import("../../apps/mobile/src/db/migrations");
 const q = await import("../../apps/mobile/src/db/queries");
@@ -27,38 +22,7 @@ const { desktopFailureFor, missingTranscriptLabel, WAITING_FOR_DESKTOP_LABEL } =
 const { onRunEnd } = await import("../../apps/mobile/src/lib/local-refresh");
 const { answerDesktopError } = await import("../../apps/mobile/src/db/pushSql");
 
-type Exec = { rows: Record<string, unknown>[]; rowsAffected: number };
-
-/** bun:sqlite behind op-sqlite's `execute` / `transaction`. */
-function adapter(db: Database) {
-  const execute = async (sql: string, params: unknown[] = []): Promise<Exec> => {
-    const st = db.prepare(sql);
-    if (/^\s*(SELECT|WITH|PRAGMA)/i.test(sql)) return { rows: st.all(...(params as never[])) as Record<string, unknown>[], rowsAffected: 0 };
-    const r = st.run(...(params as never[]));
-    return { rows: [], rowsAffected: r.changes };
-  };
-  type Adapter = { execute: typeof execute; transaction: (fn: (tx: Adapter) => Promise<void>) => Promise<void> };
-  const a: Adapter = {
-    execute,
-    transaction: async (fn) => {
-      db.run("BEGIN");
-      try {
-        await fn(a);
-        db.run("COMMIT");
-      } catch (e) {
-        db.run("ROLLBACK");
-        throw e;
-      }
-    },
-  };
-  return a as never;
-}
-
-function phone(upTo = Number.MAX_SAFE_INTEGER): Database {
-  const db = new Database(":memory:");
-  for (const [n, statements] of MIGRATIONS) if (n <= upTo) for (const sql of statements) db.run(sql);
-  return db;
-}
+const adapter = (db: Database) => connect(db) as never;
 
 function migrate(db: Database, from: number) {
   for (const [n, statements] of MIGRATIONS) if (n > from) for (const sql of statements) db.run(sql);

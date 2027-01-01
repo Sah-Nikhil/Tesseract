@@ -4,19 +4,12 @@
 // beside `fts_objects`. Triggers and FTS5 only show what they do in a real engine, so
 // this runs the phone's own migrations in bun:sqlite with foreign keys on.
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
 import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import { ftsMatchQuery, keywordSearchSql } from "../../apps/mobile/src/db/searchQuery";
-
-function phoneDb(upTo = Infinity): Database {
-  const db = new Database(":memory:");
-  db.run("PRAGMA foreign_keys = OFF");
-  for (const [n, statements] of MIGRATIONS) if (n <= upTo) for (const sql of statements) db.run(sql);
-  db.run("PRAGMA foreign_keys = ON");
-  return db;
-}
+import { phoneDb } from "./phone-db.testkit";
 
 function object(db: Database, id: string, type: string, title: string | null, contentText: string | null) {
   db.run(

@@ -10,7 +10,7 @@ import {
   pushedUserEditAndView,
 } from './hindi-transcript';
 
-// No spread or array destructuring: see db/migrations.test.ts (no @babel/runtime helpers here).
+// No spread or array destructuring: they make babel emit a runtime helper, which this workspace may not resolve.
 
 const HINDI = 'मुझे नहीं पता कल मिलते हैं';
 const LATIN = 'Mujhe nahi pata kal milte hain';

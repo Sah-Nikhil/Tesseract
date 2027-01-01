@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { crc32, inflateSync } from "node:zlib";
 
+import { FIXTURE_IMAGES_BASE64 } from "../../apps/mobile/src/mock/ui-fixture-data";
 import { inputTextCommand } from "./adb-input-text";
 
 // The UI fixture replaces a phone's Vault with invented data and turns its network off.
@@ -43,6 +45,27 @@ describe("v0_35 the mobile UI fixture stays out of real builds", () => {
     // A plain `import` would run the module in every build.
     expect(layout).not.toMatch(/^import .*mock\/ui-fixture/m);
     expect(layout).toMatch(/if \(UI_FIXTURE\) \{[\s\S]{0,200}?require\('@\/mock\/ui-fixture'\)/);
+  });
+
+  it("its images are whole PNGs, so the seeded photos show", () => {
+    for (const [name, base64] of Object.entries(FIXTURE_IMAGES_BASE64)) {
+      const png = Buffer.from(base64, "base64");
+      expect(png.subarray(0, 8).toString("latin1")).toBe("\x89PNG\r\n\x1a\n");
+      const chunks: { type: string; data: Buffer }[] = [];
+      for (let at = 8; at < png.length; ) {
+        const end = at + 8 + png.readUInt32BE(at);
+        expect([name, png.readUInt32BE(end)]).toEqual([name, crc32(png.subarray(at + 4, end))]);
+        chunks.push({ type: png.toString("latin1", at + 4, at + 8), data: png.subarray(at + 8, end) });
+        at = end + 4;
+      }
+      const header = chunks[0].data;
+      const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[header[9]]!;
+      const rowBytes = 1 + Math.ceil((header.readUInt32BE(0) * header[8] * channels) / 8);
+      const pixels = inflateSync(Buffer.concat(chunks.filter((c) => c.type === "IDAT").map((c) => c.data)));
+      expect(pixels.length).toBeGreaterThan(0);
+      expect(pixels.length).toBe(rowBytes * header.readUInt32BE(4));
+      expect(chunks.at(-1)!.type).toBe("IEND");
+    }
   });
 
   it("v0_35 the fixture build runs no background work", () => {

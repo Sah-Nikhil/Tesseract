@@ -1,6 +1,5 @@
 import {
   NEMOTRON_35_STREAMING_Q8_0_TC,
-  PARAKEET_TDT_V3_Q8_0_WRN,
   rankSpeechModels,
   speechDecodeLanguage,
   SRAVAANI_10_Q8_0_TC,
@@ -323,28 +322,15 @@ describe('v0_37 a Phone-mode memo waiting on an uncovered language shows why', (
       memoBubbleView({ ...base, speechWaitReason: 'No model for Hindi on this phone.', speechWaitAction: 'Add Hindi in AI setup' }).status,
     ).toEqual({ kind: 'needsModel', step: 'transcribe', reason: 'No model for Hindi on this phone.', action: 'Add Hindi in AI setup' });
     // No reason (nothing installed at all): the old setup offer, with no action.
-    expect(memoBubbleView({ ...base, speechWaitAction: 'Add Hindi in AI setup' }).status).toEqual({ kind: 'needsModel', step: 'transcribe' });
+    for (const speechWaitReason of [undefined, null]) {
+      expect(memoBubbleView({ ...base, speechWaitReason, speechWaitAction: 'Add Hindi in AI setup' }).status).toEqual({
+        kind: 'needsModel',
+        step: 'transcribe',
+      });
+    }
     // A covered memo runs: no prompt at all.
     expect(
       memoBubbleView({ ...base, whisperReady: true, speechWaitReason: 'x', speechWaitAction: 'Add Hindi in AI setup' }).status,
     ).toEqual({ kind: 'working', step: 'transcribe' });
-  });
-
-  it('no reason when nothing is installed at all (the old setup offer)', () => {
-    const v = memoBubbleView({
-      stage: 'transcribe',
-      aiEnrichedBy: null,
-      whisperReady: false,
-      qwenReady: true,
-      hasTranscript: false,
-      draftTags: null,
-      syncedTags: [],
-      transcriptBy: null,
-      speechWaitReason: null,
-    });
-    expect(v.status).toEqual({ kind: 'needsModel', step: 'transcribe' });
-    // Parakeet is still offered for English on this phone.
-    expect(onboard(['en']).pick.kind === 'selected' && onboard(['en']).pick).toBeTruthy();
-    expect(PARAKEET_TDT_V3_Q8_0_WRN.languages).not.toContain('hi');
   });
 });

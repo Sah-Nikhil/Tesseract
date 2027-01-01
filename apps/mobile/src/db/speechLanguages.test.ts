@@ -1,5 +1,3 @@
-import { speechDecodeLanguage } from '@tesseract/shared';
-
 import { memoSpeechLanguages, pushedSpeechLanguages, speechLanguagesColumn } from './speechLanguages';
 
 describe("v0_37 a memo's speech languages (ADR-0060)", () => {
@@ -20,15 +18,9 @@ describe("v0_37 a memo's speech languages (ADR-0060)", () => {
     expect(memoSpeechLanguages('["zz"]')).toEqual(['en']);
   });
 
-  test('v0_37 the stored languages come back as captured and decide the decode language', () => {
-    const one = memoSpeechLanguages(speechLanguagesColumn(['hi']));
-    const two = memoSpeechLanguages(speechLanguagesColumn(['en', 'hi']));
-    expect(one).toEqual(['hi']);
-    expect(two).toEqual(['en', 'hi']);
-    // One language is forced; several mean Whisper detects; an old memo stays English.
-    expect(speechDecodeLanguage(one)).toBe('hi');
-    expect(speechDecodeLanguage(two)).toBe('auto');
-    expect(speechDecodeLanguage(memoSpeechLanguages(null))).toBe('en');
+  test('v0_37 the stored languages come back as captured', () => {
+    expect(memoSpeechLanguages(speechLanguagesColumn(['hi']))).toEqual(['hi']);
+    expect(memoSpeechLanguages(speechLanguagesColumn(['en', 'hi']))).toEqual(['en', 'hi']);
   });
 
   test('v0_37 the push carries a voice memo s languages and nothing else', () => {

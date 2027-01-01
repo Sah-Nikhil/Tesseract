@@ -5,10 +5,9 @@
 // phone's own schema (every migration in `apps/mobile/src/db/migrations.ts`). The jest flows
 // in `apps/mobile/src/lib/push-loop.test.ts` assume exactly these rules.
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
-import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import { DROP_SENT_CLEAR_SQL } from "../../apps/mobile/src/db/bookmarkCommentSql";
 import { acknowledgeObjectPush, CLEAR_OBJECT_PUSH_SQL } from "../../apps/mobile/src/db/pushSql";
 import {
@@ -19,14 +18,7 @@ import {
   pushRefusalKey,
 } from "../../apps/mobile/src/db/pushRefusalSql";
 import { encodePushRefusal, parsePushRefusal } from "../../apps/mobile/src/lib/push-refusal";
-
-function phoneDb(): Database {
-  const db = new Database(":memory:");
-  db.run("PRAGMA foreign_keys = OFF");
-  for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-  db.run("PRAGMA foreign_keys = ON");
-  return db;
-}
+import { phoneDb } from "./phone-db.testkit";
 
 function note(db: Database, id: string, modifiedAt: number, needsPush: 0 | 1) {
   db.query(

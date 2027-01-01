@@ -39,17 +39,11 @@ describe('v0_31_19 a finished pull writes its repair point before its cursor', (
     };
   }
 
-  it('v0_31_19 the repair point goes first, so a death between them re-pulls instead of losing links', async () => {
+  // The other order would leave a cursor at 9000 with no record that the pages from 3000
+  // dropped a Collection or tag link, and nothing would ever ask for them again.
+  it.each([3000, null])('v0_31_19 the repair point (%p) goes first, so a death between them re-pulls', async (repullFrom) => {
     const { order, writer } = recorder();
-    await commitPullPoint({ cursor: 9000, repullFrom: 3000 }, writer);
-    // The other order would leave a cursor at 9000 with no record that the pages from
-    // 3000 dropped a Collection or tag link, and nothing would ever ask for them again.
-    expect(order).toEqual(['repullFrom=3000', 'cursor=9000']);
-  });
-
-  it('v0_31_19 a run that dropped nothing clears the repair point, still first', async () => {
-    const { order, writer } = recorder();
-    await commitPullPoint({ cursor: 9000, repullFrom: null }, writer);
-    expect(order).toEqual(['repullFrom=null', 'cursor=9000']);
+    await commitPullPoint({ cursor: 9000, repullFrom }, writer);
+    expect(order).toEqual([`repullFrom=${repullFrom}`, 'cursor=9000']);
   });
 });
