@@ -85,9 +85,6 @@ internal class AudioStudioRecorder : CrashStoppable {
   }
 
   override fun close() {
-    // The recording ends with this crash: a swipe while the dialog is up must not be read as
-    // "the user closed the app while recording", which discards the part.
-    RecorderTaskWatchService.forgetToken()
     getInstance.invoke(companion)?.let { cleanup.invoke(it) }
   }
 }

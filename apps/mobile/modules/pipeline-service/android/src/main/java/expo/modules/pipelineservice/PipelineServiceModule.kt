@@ -105,21 +105,10 @@ class PipelineServiceModule : Module() {
       DeviceProbe.recentExits(context, max)
     }
 
-    // v0.37 fix round 1: the recording part's token in this process's exit record, and the
-    // swipe watch (RecorderTaskWatchService) that writes the task-removal marker.
+    // v0.37 fix round 1: the recording part's token in this process's exit record.
     Function("setRecordingToken") { token: String ->
       val context = appContext.reactContext ?: return@Function false
       DeviceProbe.setRecordingToken(context, token)
-    }
-
-    Function("startTaskWatch") { token: String ->
-      val context = appContext.reactContext ?: return@Function false
-      RecorderTaskWatchService.start(context, token)
-    }
-
-    Function("stopTaskWatch") {
-      val context = appContext.reactContext ?: return@Function false
-      RecorderTaskWatchService.stop(context)
     }
 
     Function("labDir") {

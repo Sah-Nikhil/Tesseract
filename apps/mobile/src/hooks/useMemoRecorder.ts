@@ -61,8 +61,8 @@ export type { CapturedMemo } from '@/lib/recorder-session'
  *
  * v0.37 (ADR-0058, 2026-12-12): every recording is written down before its native start
  * (`lib/recorder-session.ts`), under a file name of ours (`partStem`). A recording the app was
- * killed in waits on the Stream as interrupted (Resume / Finish / Discard), unless the user
- * ended the app themself, which discards it (`lib/recording-interrupt.ts`).
+ * killed in waits as interrupted (Resume / Finish / Discard), however the app ended (v0.45.3,
+ * `lib/recording-interrupt.ts`).
  */
 
 /** Soft target length for a quick memo (~2 minutes). */
@@ -302,9 +302,8 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
     mountCheckedRef.current = true
     if (!hasOrphan(readNativeStatus(), studio.isRecording || studio.isPaused)) {
       // v0.37 (ADR-0058, 2026-12-12): no recording open, so one still marked active, or a
-      // working file no recording names, was cut off. Kept as a card unless the evidence says
-      // the user closed the app while it recorded. `settleRecorder` re-checks that the
-      // recorder is known closed (an unreadable status defers it).
+      // working file no recording names, was cut off. Kept as a card. `settleRecorder`
+      // re-checks that the recorder is known closed (an unreadable status defers it).
       settledRef.current = settleAndReplay()
       return
     }

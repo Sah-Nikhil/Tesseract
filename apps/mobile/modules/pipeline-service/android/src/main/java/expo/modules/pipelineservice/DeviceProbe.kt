@@ -158,11 +158,9 @@ internal object DeviceProbe {
 
   /**
    * v0.37 (ADR-0058, 2026-12-12): why the app's recent processes ended, newest first, from
-   * `ActivityManager.getHistoricalProcessExitReasons` (API 30+). The recorder reads it at the
-   * launch after a recording was cut off: a user exit (force-stop, swipe) discards the part,
-   * anything else keeps it as an interrupted recording. Null below API 30 or when Android
-   * refuses, which the caller reads as "unknown" and keeps the audio. Nothing is decided here
-   * (`lib/recording-interrupt.ts` does).
+   * `ActivityManager.getHistoricalProcessExitReasons` (API 30+). The recorder writes it to the
+   * log at the launch after a recording was cut off; nothing is decided by it (v0.45.3). Null below
+   * API 30 or when Android refuses.
    */
   fun recentExits(context: Context, max: Int): List<Map<String, Any?>>? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
@@ -192,8 +190,7 @@ internal object DeviceProbe {
    * v0.37 fix round 1: the recording part's token as this process's state summary
    * (`ActivityManager.setProcessStateSummary`, API 30+, at most 128 bytes). Android hands it
    * back in this process's `ApplicationExitInfo`, which is how a later launch knows the exit
-   * record belongs to the process that recorded that part. False below API 30 or on refusal
-   * (the part is then never discarded automatically).
+   * record belongs to the process that recorded that part. False below API 30 or on refusal.
    */
   fun setRecordingToken(context: Context, token: String): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false

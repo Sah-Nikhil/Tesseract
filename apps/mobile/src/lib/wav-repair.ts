@@ -6,9 +6,8 @@
 // leaves the samples on disk with both sizes still 0, and a reader that trusts the `data` size
 // sees no samples at all.
 //
-// What happens to such a recording is the 2026-12-12 amendment (`lib/recording-interrupt.ts`,
-// `lib/recorder-session.ts`): it waits on the Stream as interrupted, or is discarded when the
-// user ended the app. These are the header's pure rules, used by both.
+// Such a recording waits as interrupted (`lib/recording-interrupt.ts`, `lib/recorder-session.ts`).
+// These are the header's pure rules, used by both.
 
 /** audio-studio's header: RIFF/WAVE, a 16-byte `fmt ` chunk at 12, `data` at 36. */
 export const AUDIO_STUDIO_HEADER_BYTES = 44;

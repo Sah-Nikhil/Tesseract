@@ -155,7 +155,6 @@ const native = {
   pid: 5000 as number | null,
   exits: [] as unknown[] | null,
   tokens: [] as string[],
-  watch: [] as string[],
 };
 const logs: string[] = [];
 
@@ -168,14 +167,6 @@ mock.module("@modules/pipeline-service", () => ({
   readRecentExits: () => native.exits,
   setRecordingToken: (t: string) => {
     native.tokens.push(t);
-    return true;
-  },
-  startTaskWatch: (t: string) => {
-    native.watch.push(`start ${t}`);
-    return true;
-  },
-  stopTaskWatch: () => {
-    native.watch.push("stop");
     return true;
   },
 }));
@@ -276,22 +267,23 @@ beforeEach(() => {
   native.pid = 5000;
   native.exits = [];
   native.tokens = [];
-  native.watch = [];
   logs.length = 0;
   rows.length = 0;
 });
 
 // ---------------------------------------------------------------------------------------------
 
-describe("v0_37 fix round 1: only unambiguous evidence discards (B1, B2, B3)", () => {
-  test("v0_37 a force-stop or swipe of the recording's own process discards", async () => {
+describe("v0_37 a recording the app ended in is kept", () => {
+  test("v0_45_3 a swipe or a force-stop keeps it too, and Finish makes the whole memo", async () => {
     for (const description of ["remove task", "stop com.v3sper.tesseract.test due to from pid 12345"]) {
+      store.clear();
       const begun = await recordAndDie();
       native.exits = [exitRec({ reason: EXIT_REASON.USER_REQUESTED, description, summary: begun.stem })];
       const { cards } = await S.settleRecorder(closed);
-      expect(cards).toEqual([]);
-      expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(false);
-      expect(store.has(`${FILES}/${begun.stem}.m4a`)).toBe(false);
+      expect(cards.map((c) => [c.id, c.durationMs, c.canResume])).toEqual([[begun.session.id, 1500, true]]);
+      await S.startFinishInterrupted(begun.session.id);
+      expect((await deliver(begun.session.id)).durationMs).toBe(1500);
+      expect(dataSizeOf(`${MEMOS}/${begun.session.id}.wav`)).toBe(48_000);
     }
   });
 
@@ -496,7 +488,7 @@ function repaired(b: Uint8Array): Uint8Array {
 }
 
 describe("v0_37 fix round 1: should-fix 1–7", () => {
-  test("v0_37 SF1 a swipe that stopped the recorder without an exit discards only that part", async () => {
+  test("v0_45_3 a swipe while resuming, which ends no process, keeps both parts", async () => {
     const first = await recordAndDie();
     await S.settleRecorder(closed);
     const id = first.session.id;
@@ -504,16 +496,9 @@ describe("v0_37 fix round 1: should-fix 1–7", () => {
     const begun = (await S.beginRecording(id, freshId(), true))!;
     const t = Date.now();
     put(`${FILES}/${begun.stem}.wav`, repaired(wav()), t);
-    put(`${FILES}/recorder-task-removed`, new TextEncoder().encode(`${begun.stem}\n5000\n${t + 300}\n`));
     const { cards } = await S.settleRecorder(closed);
-    expect(cards.map((c) => [c.id, c.durationMs])).toEqual([[id, 1500]]); // the earlier part stays
-    expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(false);
-    expect(store.has(`${FILES}/recorder-task-removed`)).toBe(false);
-    // A marker for another part, or far from the last write, is not evidence.
-    const b2 = (await S.beginRecording(id, freshId(), true))!;
-    put(`${FILES}/${b2.stem}.wav`, repaired(wav()), t);
-    put(`${FILES}/recorder-task-removed`, new TextEncoder().encode(`${begun.stem}\n5000\n${t}\n`));
-    expect((await S.settleRecorder(closed)).cards[0]!.durationMs).toBe(3000);
+    expect(cards.map((c) => [c.id, c.durationMs])).toEqual([[id, 3000]]);
+    expect(store.has(`${FILES}/${begun.stem}.wav`)).toBe(true);
   });
 
   test("v0_37 SF2 a header repair that failed at settle is redone before Finish moves it", async () => {
