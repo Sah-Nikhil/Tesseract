@@ -303,6 +303,26 @@ pub(crate) fn record_attachment(
     })
 }
 
+/// A finished phone upload: `temp` gets its final name and its row, under the one database lock
+/// the caller holds. Renamed before taking that lock, the file had no row for a moment, and a
+/// Trash clean-up running just then deleted it (`trash::sweep_orphans`) while the phone was told
+/// the upload had worked.
+pub(crate) fn place_upload(
+    conn: &Connection,
+    temp: &Path,
+    id: &str,
+    object_id: &str,
+    rel: &str,
+    abs: &Path,
+    mime: &str,
+) -> Result<Attachment, String> {
+    if let Err(e) = fs::rename(temp, abs) {
+        let _ = fs::remove_file(temp);
+        return Err(e.to_string());
+    }
+    record_attachment(conn, id, object_id, rel, abs, mime)
+}
+
 /// Persist a pasted image as a Vault attachment inside a Note (ADR-0001): a file +
 /// `attachments` row, never an Object. Paste has no source path, so it ships bytes.
 #[tauri::command]

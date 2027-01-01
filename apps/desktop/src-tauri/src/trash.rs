@@ -6,7 +6,7 @@
 use crate::commands::objects::{fetch_one, now_ms, row_to_object, COLS};
 use crate::models::{Tombstone, TesseractObject};
 use crate::vault::AppState;
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
 use tauri::{AppHandle, Manager, State};
@@ -167,11 +167,12 @@ pub fn restore_object(state: State<AppState>, id: String) -> Result<TesseractObj
 /// D4: hard-delete one trashed Object within its own transaction. vec0 tables have
 /// no FK cascade, so their rows are deleted explicitly; the `objects` row's FK
 /// cascade takes the ext-table/tags/relationships/attachments *rows*. Attachment
-/// *files* are removed best-effort after commit-worthy state is set — a failure
-/// here does not roll back the transaction (D5's orphan sweep is the backstop).
+/// *files* are removed best-effort after the commit: a crash in between leaves files
+/// without a row, which D5's orphan sweep removes.
 /// (No FTS5 row exists yet — v0.9 will add a DELETE trigger that covers this for
 /// free, see that plan's D2.)
-fn purge_one(tx: &Transaction, vault: &Path, object_id: &str) -> Result<(), String> {
+fn purge_one(conn: &mut Connection, vault: &Path, object_id: &str) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
     let paths: Vec<String> = {
         let mut stmt = tx
             .prepare("SELECT file_path FROM attachments WHERE object_id = ?1")
@@ -212,15 +213,17 @@ fn purge_one(tx: &Transaction, vault: &Path, object_id: &str) -> Result<(), Stri
     tx.execute("DELETE FROM objects WHERE id = ?1", [object_id])
         .map_err(|e| e.to_string())?;
 
-    for p in &paths {
-        let _ = std::fs::remove_file(vault.join(p)); // best-effort — D5 sweep is the backstop
-    }
-
     tx.execute(
         "INSERT OR REPLACE INTO object_tombstones (object_id, purged_at) VALUES (?1, ?2)",
         params![object_id, now_ms()],
     )
     .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+
+    // Only now: if the change above had failed, the Object would still be there and need them.
+    for p in &paths {
+        let _ = std::fs::remove_file(vault.join(p)); // best-effort — D5 sweep is the backstop
+    }
     Ok(())
 }
 
@@ -231,10 +234,7 @@ pub fn purge_object_now(state: State<AppState>, id: String) -> Result<(), String
     let mut guard = state.db.lock().unwrap();
     let conn = guard.as_mut().ok_or("vault not initialized")?;
     let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
-    purge_one(&tx, &vault, &id)?;
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(())
+    purge_one(conn, &vault, &id)
 }
 
 /// v0.33: how old a `.part` must be before the orphan sweep removes it. A `.part` never
@@ -290,9 +290,7 @@ fn run_purge_pass(conn: &mut Connection, vault: &Path) -> Result<PurgeSummary, S
 
     let mut purged = 0usize;
     for id in &candidates {
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        purge_one(&tx, vault, id)?;
-        tx.commit().map_err(|e| e.to_string())?;
+        purge_one(conn, vault, id)?;
         purged += 1;
     }
 
@@ -550,6 +548,49 @@ mod tests {
 
         let tombstones = list_tombstones_core(&v.conn, 0).unwrap();
         assert!(tombstones.iter().any(|t| t.object_id == id));
+    }
+
+    /// A purge the database refuses leaves the Object as it was, files included.
+    #[test]
+    fn a_failed_purge_keeps_the_objects_files() {
+        let mut v = TestVault::new();
+        let id = make_object(&v.conn, "image", "old");
+        let file = v.vault_path().join("attachments").join("a1.png");
+        std::fs::write(&file, b"photo").unwrap();
+        crate::commands::attachments::insert_attachment(&v.conn, "a1", &id, "attachments/a1.png", "image/png", 1).unwrap();
+        v.conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse BEFORE INSERT ON object_tombstones \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .unwrap();
+
+        let vault = v.vault_path().to_path_buf();
+        assert!(purge_one(&mut v.conn, &vault, &id).is_err());
+        assert!(fetch_one(&v.conn, &id).is_ok(), "the Object is still there");
+        assert!(file.exists(), "and so is its file");
+
+        v.conn.execute_batch("DROP TRIGGER refuse").unwrap();
+        purge_one(&mut v.conn, &vault, &id).unwrap();
+        assert!(!file.exists());
+    }
+
+    /// The clean-up can run at any moment before the upload's row exists.
+    #[test]
+    fn a_purge_pass_during_a_phone_upload_keeps_the_upload() {
+        let mut v = TestVault::new();
+        let id = make_object(&v.conn, "image", "from the phone");
+        let vault = v.vault_path().to_path_buf();
+        let (rel, abs) = crate::commands::attachments::attachment_dest(&vault, "a1", "image/png").unwrap();
+        let temp = abs.with_extension("0199.part");
+        std::fs::write(&temp, b"photo").unwrap();
+
+        run_purge_pass(&mut v.conn, &vault).unwrap();
+        crate::commands::attachments::place_upload(&v.conn, &temp, "a1", &id, &rel, &abs, "image/png").unwrap();
+        run_purge_pass(&mut v.conn, &vault).unwrap();
+
+        assert_eq!(std::fs::read(&abs).unwrap(), b"photo");
+        assert!(!temp.exists());
     }
 
     #[test]

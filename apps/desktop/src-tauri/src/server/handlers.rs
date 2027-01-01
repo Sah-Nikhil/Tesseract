@@ -961,19 +961,16 @@ pub(crate) async fn put_attachment(
         let _ = tokio::fs::remove_file(&temp).await;
         return Err(e);
     }
-    if let Err(e) = tokio::fs::rename(&temp, &abs).await {
-        let _ = tokio::fs::remove_file(&temp).await;
-        return Err(ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
-    }
 
-    // The guard must not be held across an await, so the row is written after every
-    // await above has finished. v0.36: announced, so an open memo or note shows the file.
+    // The guard must not be held across an await, so the file is placed and its row written
+    // after every await above has finished. v0.36: announced, so an open memo or note shows
+    // the file.
     let ids = [object_id.clone()];
     let attachment = super::announce::write_announced(
         &state.db,
         &ids,
         |conn| {
-            crate::commands::attachments::record_attachment(conn, &id, &object_id, &rel, &abs, &mime)
+            crate::commands::attachments::place_upload(conn, &temp, &id, &object_id, &rel, &abs, &mime)
                 .map_err(ApiError::from)
         },
         super::announce::to_app(&app),
