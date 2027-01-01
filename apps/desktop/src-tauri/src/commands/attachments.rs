@@ -316,10 +316,7 @@ pub(crate) fn place_upload(
     abs: &Path,
     mime: &str,
 ) -> Result<Attachment, String> {
-    if let Err(e) = fs::rename(temp, abs) {
-        let _ = fs::remove_file(temp);
-        return Err(e.to_string());
-    }
+    fs::rename(temp, abs).map_err(|e| e.to_string())?;
     record_attachment(conn, id, object_id, rel, abs, mime)
 }
 
@@ -502,8 +499,7 @@ mod tests {
     }
 
     /// v0.31.21: what `handlers::put_attachment` does, minus the streaming — the path
-    /// check, the bytes on disk, the row. The handler itself needs a running app, so it
-    /// has no unit test (`scripts/api-smoke.ps1` covers the route).
+    /// check, the bytes on disk, the row. `server::router_test` sends a file through the route.
     fn write_attachment(
         conn: &Connection,
         vault: &Path,

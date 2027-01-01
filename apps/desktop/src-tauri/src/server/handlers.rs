@@ -974,8 +974,11 @@ pub(crate) async fn put_attachment(
                 .map_err(ApiError::from)
         },
         super::announce::to_app(&app),
-    )?;
-    Ok(Json(attachment))
+    );
+    if attachment.is_err() {
+        let _ = tokio::fs::remove_file(&temp).await; // gone already once it has its real name
+    }
+    Ok(Json(attachment?))
 }
 
 /// v0.31.21: the request body to `path`, a chunk at a time, refusing past `max`.
@@ -1136,8 +1139,7 @@ pub(crate) struct SyncReport {
     ///
     /// Every field here is remote text or a remote number on its way into the
     /// desktop's UI, and **none of it is sanitised in this file**:
-    /// `record_sync_report` owns that, because the axum layer is untested by policy
-    /// and a guard written here would be a guard with no test.
+    /// `record_sync_report` owns that, whoever calls it.
     status: String,
 }
 
@@ -1253,8 +1255,7 @@ mod tests {
     }
 
     /// v0.31.11 (ADR-0050): the `/health` body carries the mode under the name and
-    /// with the spellings the phone reads. The handler itself needs a running app;
-    /// this pins what it serialises.
+    /// with the spellings the phone reads.
     #[test]
     fn v0_31_11_health_carries_the_transcription_mode() {
         use crate::vault::TranscriptionMode;
