@@ -211,19 +211,28 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 
 ## Testing
 
-- **Run `bun run test`**, not bare `bun test`, `cargo test` or `jest` — only the full command
-  logs failures to `docs/records/Errors_Test.md`. It runs `cargo test --lib` (Rust),
-  `bun test` over `apps/desktop/src`, `packages/shared` and `scripts`, and `jest` in
-  `apps/mobile`. One suite alone: `bun run test:rust`, `test:ts` or `test:mobile`.
-- Point `bun test` at `apps/desktop/src`, not `apps/desktop`: `apps/desktop/tests/` holds
-  Playwright tests that fail under `bun test`.
-- The list of test folders appears in three places — `test:ts` in `package.json`,
-  `scripts/run-tests.ts`, and the `bun test` step in `ci.yml`. Keep them identical, or a
-  folder silently drops out of the suite.
-- Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
-  (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- The suite's size is the newest ROADMAP section's **Suite:** line; don't copy it here. One
-  known flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`.
+- **Run `bun run test`**, not bare `bun test`, `cargo test` or `jest`: only the full command
+  logs failures to `docs/records/Errors_Test.md`. It runs the three suites side by side:
+  `cargo test --lib` (Rust), `bun test` over `apps/desktop/src`, `packages/shared` and `scripts`,
+  and `jest` in `apps/mobile`. One suite alone: `bun run test:rust`, `test:ts` or `test:mobile`.
+  While working, `bun run test:changed` runs only what this branch can affect.
+- The folders `bun test` covers are listed once, in `test:ts` in `package.json`; CI and
+  `run-tests.ts` call that script. `apps/desktop/src`, not `apps/desktop`: `apps/desktop/tests/`
+  holds Playwright tests, which fail under `bun test`.
+- CI on a pull request skips the suites its files can't affect (`scripts/lib/changed-areas.ts`);
+  `main` always runs everything.
+- **Keep or add a test only if both are true:** it catches a realistic mistake that types, lint
+  and the existing tests miss; and users would hit that mistake, or it protects their data,
+  pairing and tokens, migrations, sync or the sync protocol. A fix can ship with no new test:
+  prove it once, and keep the test only if it passes this rule.
+- **Put it at the lowest level that can fail**, and extend an existing test or table before adding
+  a file. One caller is enough for a shared rule. A browser test needs a reason a `bun test` can't
+  do it: focus, layout, the editor, mount order.
+- **Never wait by sleeping.** Wait for the event itself, or move a fake clock. A longer timeout is
+  not a fix for a flaky test.
+- Name a test after the rule it protects. The phase prefixes on older tests (`v0_30_3_...`) are
+  history and not needed on new ones.
+- The suite's size is the newest ROADMAP section's **Suite:** line; don't copy it here.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests
   here passed no matter what the code did, until someone tried. When you put the file back
   from a backup, touch it (or edit it): `Copy-Item` keeps the backup's old timestamp, cargo

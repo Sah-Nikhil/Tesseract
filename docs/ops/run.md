@@ -124,12 +124,15 @@ Not needed just to open the app and use Notes/Inbox — only for Sync (v0.4+), A
 # From repo root — typechecks apps/desktop, apps/mobile, brand/ and scripts/
 bun run typecheck
 
-# ESLint over both apps + `cargo clippy -- -D warnings` over the Rust core
+# ESLint over both apps + `cargo clippy --all-targets -- -D warnings` over the Rust core and its tests
 bun run lint
 
-# Full automated suite: cargo test --lib (Rust) + bun test (apps/desktop,
+# Full automated suite, side by side: cargo test --lib (Rust) + bun test (apps/desktop,
 # packages/shared, scripts) + jest (mobile TS)
 bun run test
+
+# Only the suites this branch's changes can affect (uncommitted files count)
+bun run test:changed
 ```
 
 **Two generated-output gates that are easy to forget, and both fail a release if stale:**
@@ -150,10 +153,8 @@ bun run test:ts       # bun test, apps/desktop
 bun run test:mobile   # jest, apps/mobile
 ```
 
-`test:ts` covers **three** directories — `apps/desktop`, `packages/shared` and `scripts` —
-and the list is spelled out in three places (`test:ts`, `run-tests.ts`, `ci.yml`) that must
-stay equal. Leave one behind and a directory silently drops out of the suite with nothing
-failing; that is exactly how `scripts/` stayed untested until v0.27.1.
+`test:ts` covers `apps/desktop/src`, `packages/shared` and `scripts`. That list stands once, in
+`package.json`; `run-tests.ts` and `ci.yml` call the script.
 
 Filter to one version phase (every test name/title is prefixed `v0_1_` … `v0_8_5_` … `v0_26_`):
 
