@@ -9,6 +9,17 @@ use crate::models::NewObject;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 
+/// Tauri's mock app links a dialog function that only version 6 of Windows' common controls has,
+/// and Windows loads version 5 into a program whose manifest doesn't ask for 6. `tauri-build`
+/// gives the app that manifest; the test program gets it through this linker directive. Without
+/// it no test starts at all (`STATUS_ENTRYPOINT_NOT_FOUND`).
+#[cfg(all(windows, target_env = "msvc"))]
+#[used]
+#[link_section = ".drectve"]
+static COMMON_CONTROLS_6: [u8; COMMON_CONTROLS_6_DIRECTIVE.len()] = *COMMON_CONTROLS_6_DIRECTIVE;
+#[cfg(all(windows, target_env = "msvc"))]
+const COMMON_CONTROLS_6_DIRECTIVE: &[u8; 168] = b" /MANIFESTDEPENDENCY:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\" ";
+
 /// EmbeddingGemma dimension (`sync::config::EMBED_DIM`) — the vec0 tables are
 /// declared `FLOAT[768]`, so any vector written through `write_embedding` must match.
 pub(crate) const EMBED_DIM: usize = 768;

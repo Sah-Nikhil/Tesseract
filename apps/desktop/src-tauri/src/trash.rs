@@ -9,7 +9,8 @@ use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
-use tauri::{AppHandle, Manager, State};
+use crate::AppHandle;
+use tauri::{Manager, State};
 use uuid::Uuid;
 
 /// D1: fixed, not user-configurable this phase.

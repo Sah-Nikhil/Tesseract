@@ -37,7 +37,8 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use crate::AppHandle;
+use tauri::{Emitter, Manager};
 
 /// Mirrored as `CLOSE_REQUESTED_EVENT` in `apps/desktop/src/lib/api.ts`.
 pub(crate) const CLOSE_REQUESTED_EVENT: &str = "close-requested";

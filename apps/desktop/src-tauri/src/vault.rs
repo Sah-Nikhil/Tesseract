@@ -5,7 +5,8 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use crate::AppHandle;
+use tauri::{Manager, State};
 use uuid::Uuid;
 
 /// One user, one writer (ADR-0012): a single connection behind a Mutex (D4).
@@ -464,9 +465,8 @@ where
 
 /// v0.31.11: the body of `PUT /settings/transcription-mode`, `{ "mode": "…" }`.
 ///
-/// Pure, and over the raw bytes, because the axum layer has no unit tests: every
-/// way the body can be wrong (not JSON, no `mode`, a non-string, an unknown value)
-/// comes back as an `Err` the handler turns into one `400`, where axum's own `Json`
+/// Pure, and over the raw bytes: every way the body can be wrong (not JSON, no `mode`, a
+/// non-string, an unknown value) comes back as an `Err` the handler turns into one `400`, where axum's own `Json`
 /// extractor would answer 400, 415 or 422 depending on which.
 pub fn transcription_mode_from_body(body: &[u8]) -> Result<(TranscriptionMode, Option<u64>), String> {
     // v0.37.2: `"both"` is still accepted (an older phone sends it) and read as `"phone"`.
@@ -2087,18 +2087,8 @@ mod tests {
     /// behaviour a one-time prompt exists to avoid.
     #[test]
     fn v0_19_7_declining_the_prompt_still_marks_it_asked() {
-        let mut cfg: VaultConfig =
-            serde_json::from_str(r#"{"vaultPath":"C:/vault","serverEnabled":false}"#).unwrap();
-        let patch: SettingsPatch =
-            serde_json::from_str(r#"{"closeToTrayPromptShown":true}"#).unwrap();
-
-        // The shape `update_settings` applies, without needing an AppHandle.
-        if let Some(v) = patch.close_to_tray_prompt_shown {
-            cfg.close_to_tray_prompt_shown = v;
-        }
-        if let Some(v) = patch.close_to_tray {
-            cfg.close_to_tray = v;
-        }
+        let mut cfg = fresh_config(Path::new("C:/vault"), None);
+        apply_settings_patch(&mut cfg, serde_json::from_str(r#"{"closeToTrayPromptShown":true}"#).unwrap()).unwrap();
 
         assert!(cfg.close_to_tray_prompt_shown, "declining is still an answer");
         assert!(!cfg.close_to_tray, "declining must not turn the behaviour on");
@@ -2217,8 +2207,9 @@ mod tests {
     /// input is a free-text number. Same clamp `backup_retention` carries.
     #[test]
     fn v0_21_max_devices_clamps_to_at_least_one() {
-        let patch: SettingsPatch = serde_json::from_str(r#"{"maxDevices":0}"#).unwrap();
-        assert_eq!(patch.max_devices.map(|v| v.max(1)), Some(1));
+        let mut cfg = fresh_config(Path::new("C:/vault"), None);
+        apply_settings_patch(&mut cfg, serde_json::from_str(r#"{"maxDevices":0}"#).unwrap()).unwrap();
+        assert_eq!(cfg.max_devices, 1);
     }
 
     /// v0.14.5: `move_ai_tree` relocates both `models/` and `bin/`, leaving
@@ -2695,7 +2686,8 @@ mod tests {
     /// v0.31.19: the Settings screen and the phone's `PUT /settings/transcription-mode`
     /// both read the whole config, change one field and write the whole file. Unlocked,
     /// the second write serialises a copy read before the first one landed and silently
-    /// reverts it. The sleep makes that overlap certain rather than likely.
+    /// reverts it. So the lock has to be held from before the read until after the write: here
+    /// the Settings change stops half way, and the phone's starts while it does.
     #[test]
     fn v0_31_19_two_config_writers_do_not_revert_each_other() {
         let dir = std::env::temp_dir().join(format!("tsr_cfg_race_{}", Uuid::now_v7()));
@@ -2705,42 +2697,41 @@ mod tests {
             serde_json::from_str(r#"{"vaultPath":"C:/vault","serverEnabled":false}"#).unwrap();
         write_config_to(&path, &cfg).unwrap();
 
-        let settings_path = path.clone();
-        let settings = std::thread::spawn(move || {
-            mutate_config_at(
-                &settings_path,
-                |cfg| {
+        let (half_way, settings_is_half_way) = std::sync::mpsc::channel::<()>();
+        let (go_on, settings_may_go_on) = std::sync::mpsc::channel::<()>();
+        let (starting, phone_is_starting) = std::sync::mpsc::channel::<()>();
+        let config = &path;
+        // `move`: a failed assert below then drops `go_on`, which ends the waiting thread.
+        std::thread::scope(move |s| {
+            s.spawn(move || {
+                let change = |cfg: &mut VaultConfig| {
                     cfg.server_port = 7999;
-                    std::thread::sleep(std::time::Duration::from_millis(80));
+                    half_way.send(()).unwrap();
+                    settings_may_go_on.recv().unwrap();
                     Ok(Mutation::Write(()))
-                },
-                |_| {},
-            )
-            .unwrap();
-        });
-        // Long enough that the phone's read starts while the Settings write is still
-        // inside its mutation.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let phone_path = path.clone();
-        let phone = std::thread::spawn(move || {
-            mutate_config_at(
-                &phone_path,
-                |cfg| {
-                    cfg.transcription_mode = TranscriptionMode::Phone;
+                };
+                let still_locked = |_: &VaultConfig| assert!(CONFIG_MUTATION.try_lock().is_err(), "the write is done under the lock");
+                mutate_config_at(config, change, still_locked).unwrap();
+            });
+            settings_is_half_way.recv().unwrap();
+            assert!(CONFIG_MUTATION.try_lock().is_err(), "nobody else may read the config now");
+            s.spawn(move || {
+                let change = |cfg: &mut VaultConfig| {
+                    cfg.transcription_mode = TranscriptionMode::Desktop;
                     Ok(Mutation::Write(()))
-                },
-                |_| {},
-            )
-            .unwrap();
+                };
+                starting.send(()).unwrap();
+                mutate_config_at(config, change, |_| {}).unwrap();
+            });
+            phone_is_starting.recv().unwrap();
+            go_on.send(()).unwrap();
         });
-        settings.join().unwrap();
-        phone.join().unwrap();
 
         let back = read_config_at(&path).unwrap();
         assert_eq!(back.server_port, 7999, "the phone's write reverted the Settings change");
         assert_eq!(
             back.transcription_mode,
-            TranscriptionMode::Phone,
+            TranscriptionMode::Desktop,
             "the Settings write reverted the phone's change"
         );
         let _ = fs::remove_dir_all(&dir);

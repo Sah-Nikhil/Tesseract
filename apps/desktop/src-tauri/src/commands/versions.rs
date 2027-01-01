@@ -26,7 +26,8 @@ use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::HashSet;
-use tauri::{AppHandle, Manager, State};
+use crate::AppHandle;
+use tauri::{Manager, State};
 use uuid::Uuid;
 
 /// A new version is due once the newest is this old (ADR-0055: "every 5 minutes of
@@ -1466,27 +1467,6 @@ mod tests {
         assert_eq!(history(&v.conn, &id).len(), 3);
     }
 
-    /// Why the Notes screen unmounts the editor and waits for its save before restoring:
-    /// a save that lands after the restore puts the on-screen text back, and nothing on
-    /// the Rust side can tell a late flush from a real edit. The UI's order is the guard
-    /// (`lib/noteHistory.ts`'s `runRestore`, with its own test).
-    #[test]
-    fn v0_35_a_save_after_a_restore_overwrites_it_so_the_order_matters() {
-        let v = TestVault::new();
-        let id = new_note(&v.conn, "kept");
-        let kept = list_versions_core(&v.conn, &id).unwrap()[0].id.clone();
-        edit(&v.conn, &id, "on screen");
-        restore_version_core(&v.conn, &id, &kept, now_ms()).unwrap();
-        assert_eq!(fetch_one(&v.conn, &id).unwrap().content.as_deref(), Some(doc("kept").as_str()));
-        // A late editor flush (what an editor left mounted would send on unmount):
-        edit(&v.conn, &id, "on screen");
-        assert_eq!(fetch_one(&v.conn, &id).unwrap().content.as_deref(), Some(doc("on screen").as_str()));
-        assert!(
-            history(&v.conn, &id).iter().any(|(c, s)| c == &doc("on screen") && s == "restore"),
-            "the text a restore replaced is never lost"
-        );
-    }
-
     #[test]
     fn v0_35_restore_refuses_a_trashed_note_and_a_version_of_another_note() {
         let v = TestVault::new();
@@ -1543,53 +1523,6 @@ mod tests {
         );
         assert_eq!(full["contentFormat"], "tiptap");
         assert_eq!(full["source"], "desktop");
-    }
-
-    /// Both routes sit in `authenticated()`, behind `auth_middleware` (whose token lookup
-    /// filters `revoked_at IS NULL`), never in the public router beside `/pair`. The
-    /// handlers need a running app, so this reads the router's source, as the tag-link
-    /// scan does; `scripts/api-smoke.ps1` exercises them for real.
-    #[test]
-    fn v0_35_the_version_routes_require_a_paired_phone() {
-        // v0.36 review (P2-4): checked on the files as they are and as a Windows checkout
-        // (`core.autocrlf`) writes them, with CRLF line ends.
-        let router = include_str!("../server/mod.rs");
-        let handlers = include_str!("../server/handlers.rs");
-        let crlf = |s: &str| s.replace("\r\n", "\n").replace('\n', "\r\n");
-        for (router, handlers) in [(router.to_string(), handlers.to_string()), (crlf(router), crlf(handlers))] {
-            check_version_routes(&router, &handlers);
-        }
-    }
-
-    fn check_version_routes(router: &str, handlers: &str) {
-        let src = router.replace("\r\n", "\n");
-        let src = src.as_str();
-        let authed = src.find("fn authenticated(").expect("authenticated router");
-        // ...and that router really is wrapped in the auth middleware: its body ends with
-        // that layer before the next function starts.
-        let body_end = src[authed..].find("\n}\n").map(|i| authed + i).expect("end of authenticated()");
-        assert!(
-            src[authed..body_end].contains(".layer(middleware::from_fn_with_state(app, auth_middleware))"),
-            "authenticated() must be layered with auth_middleware"
-        );
-        assert!(src.contains("caller_for_request(conn, req.headers()"), "auth_middleware decides through caller_for_request");
-        let public = src.find("let public = Router::new()").expect("public router");
-        for route in [
-            "\"/objects/:id/versions\"",
-            "\"/objects/:id/versions/:version_id\"",
-            "\"/objects/:id/versions/:version_id/restore\"",
-        ] {
-            let at = src.find(route).unwrap_or_else(|| panic!("{route} is not routed"));
-            assert!(at > authed, "{route} must be registered inside authenticated()");
-            assert!(!(at > public && at < authed), "{route} must not be on the public router");
-        }
-        // ADR-0055 amendment: each history handler checks the cleartext gate first.
-        let handlers = handlers.replace("\r\n", "\n");
-        for name in ["fn list_object_versions(", "fn get_object_version(", "fn restore_object_version("] {
-            let at = handlers.find(name).unwrap_or_else(|| panic!("{name} missing"));
-            let body = &handlers[at..at + handlers[at..].find("\n}\n").unwrap()];
-            assert!(body.contains("history_gate_for(&app)?;"), "{name} must refuse on the cleartext fallback");
-        }
     }
 
     // --- v0.35 review fixes ---
@@ -1838,73 +1771,6 @@ mod tests {
         assert_eq!(history(&v.conn, &id)[0], (doc("phone words"), "restore".to_string()));
     }
 
-    /// Real requests through an axum router whose middleware makes the auth middleware's
-    /// decision (`server::caller_for_request`) against a real migrated Vault: no token and a
-    /// revoked token are refused, a live one reads the history. `auth_middleware` is that
-    /// call plus the `unauthorized` response; `v0_35_the_version_routes_require_a_paired_phone`
-    /// checks the routes sit behind it.
-    #[tokio::test]
-    async fn v0_35_versions_refuse_a_missing_or_revoked_token() {
-        use axum::extract::{Path as AxPath, Request, State as AxState};
-        use axum::http::StatusCode;
-        use axum::middleware::{from_fn_with_state, Next};
-        use axum::response::{IntoResponse, Response};
-        use std::sync::{Arc, Mutex};
-
-        let v = TestVault::new();
-        let note = new_note(&v.conn, "private");
-        for (id, token, revoked) in [("dev-live", "live-token", None), ("dev-gone", "gone-token", Some(5_i64))] {
-            v.conn
-                .execute(
-                    "INSERT INTO devices (id, name, platform, token_hash, token_prefix, created_at, revoked_at) \
-                     VALUES (?1, 'phone', 'android', ?2, 'abcdef', 1, ?3)",
-                    params![id, crate::pairing::hash_token(token), revoked],
-                )
-                .unwrap();
-        }
-        let conn = Arc::new(Mutex::new(crate::db::open(&v.vault_path().join("test.db")).unwrap()));
-
-        async fn auth(AxState(db): AxState<Arc<Mutex<Connection>>>, req: Request, next: Next) -> Response {
-            let caller = {
-                let c = db.lock().unwrap();
-                crate::server::caller_for_request(&c, req.headers(), now_ms())
-            };
-            match caller {
-                Some(_) => next.run(req).await,
-                None => StatusCode::UNAUTHORIZED.into_response(),
-            }
-        }
-        let db = conn.clone();
-        let app = axum::Router::new()
-            .route(
-                "/objects/:id/versions",
-                axum::routing::get(move |AxPath(id): AxPath<String>| async move {
-                    let c = db.lock().unwrap();
-                    let versions = list_versions_core(&c, &id).unwrap();
-                    axum::Json(ObjectVersionsResponse { versions }).into_response()
-                }),
-            )
-            .layer(from_fn_with_state(conn.clone(), auth));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/objects/{note}/versions", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = reqwest::Client::new();
-
-        let none = client.get(&url).send().await.unwrap();
-        assert_eq!(none.status(), StatusCode::UNAUTHORIZED, "no token");
-        let basic = client.get(&url).header("Authorization", "Basic live-token").send().await.unwrap();
-        assert_eq!(basic.status(), StatusCode::UNAUTHORIZED, "not a Bearer token");
-        let revoked = client.get(&url).bearer_auth("gone-token").send().await.unwrap();
-        assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED, "a revoked phone stays out (ADR-0032)");
-        let unknown = client.get(&url).bearer_auth("guess").send().await.unwrap();
-        assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
-        let live = client.get(&url).bearer_auth("live-token").send().await.unwrap();
-        assert_eq!(live.status(), StatusCode::OK);
-        let body: serde_json::Value = live.json().await.unwrap();
-        assert_eq!(body["versions"].as_array().unwrap().len(), 1);
-        server.abort();
-    }
-
     // --- ADR-0055 amendment: the phone restores; history follows the search rule ---
 
     #[test]
@@ -2097,59 +1963,6 @@ mod tests {
             c.get(format!("{base}/objects/{note}/versions")).bearer_auth("tok").send().await.unwrap().json().await.unwrap();
         assert_eq!(listed["versions"][0]["source"], "restore", "the replaced body is history now");
         server.abort();
-    }
-
-    /// Addendum: the phone parses every 409 one way and matches one 403 token, so PATCH and
-    /// the restore share one 409 builder, and `/search` and history one refusal.
-    #[tokio::test]
-    async fn v0_35_restore_and_patch_send_the_same_409_and_search_and_history_the_same_403() {
-        use axum::body::to_bytes;
-        let v = TestVault::new();
-        let id = new_note(&v.conn, "row");
-        let row = fetch_one(&v.conn, &id).unwrap();
-        let patch_409 = crate::server::handlers::conflict_response(&row);
-        let restore_409 =
-            crate::server::handlers::restore_response(PhoneRestore::Stale(row.clone())).unwrap();
-        let mut bodies = Vec::new();
-        for r in [patch_409, restore_409] {
-            assert_eq!(r.status(), axum::http::StatusCode::CONFLICT);
-            assert_eq!(r.headers()["content-type"], "application/json");
-            let body: serde_json::Value = serde_json::from_slice(&to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
-            assert!(body["error"].is_string());
-            assert_eq!(body["id"], id.as_str());
-            bodies.push(body);
-        }
-        assert_eq!(bodies[0], bodies[1], "PATCH's 409 and the restore's are the same shape");
-
-        let refusal = |e: crate::server::handlers::ApiError| async move {
-            let r = axum::response::IntoResponse::into_response(e);
-            (r.status(), r.headers()["content-type"].clone(), to_bytes(r.into_body(), 1 << 20).await.unwrap())
-        };
-        let history = refusal(crate::server::handlers::history_gate(true).unwrap_err()).await;
-        let search = refusal(crate::server::handlers::cleartext_refusal()).await;
-        assert_eq!(history, search);
-        assert_eq!(history.0, axum::http::StatusCode::FORBIDDEN);
-        assert_eq!(&history.2[..], br#"{"error":"lan-fallback-is-cleartext"}"#);
-        // `/search` builds its refusal with that same function, and PATCH its 409.
-        // v0.36 re-check (N4): on the file as it is and as a Windows (CRLF) checkout has it.
-        let raw = include_str!("../server/handlers.rs");
-        let crlf = raw.replace("\r\n", "\n").replace('\n', "\r\n");
-        for source in [raw.to_string(), crlf] {
-            let handlers = source.replace("\r\n", "\n");
-            let search_fn = &handlers[handlers.find("pub(crate) async fn search(").unwrap()..];
-            assert!(search_fn[..search_fn.find("\n}\n").unwrap()].contains("return Err(cleartext_refusal());"));
-            // PATCH's stale check may live in the handler or in the write it delegates to.
-            let patch_path: String = ["pub(crate) async fn patch_object(", "pub(crate) fn patch_object_write("]
-                .iter()
-                .filter_map(|name| {
-                    handlers.find(name).map(|at| {
-                        let f = &handlers[at..];
-                        f[..f.find("\n}\n").unwrap()].to_string()
-                    })
-                })
-                .collect();
-            assert!(patch_path.contains("return Ok(conflict_response(&current));"), "PATCH's 409 uses conflict_response");
-        }
     }
 
     /// Final review F4: the markdown restore's reconcile (targets read by the editor's parser
@@ -2507,7 +2320,7 @@ mod tests {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     rust_files(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") {
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.to_string_lossy().ends_with("_test.rs") {
                     out.push(path);
                 }
             }

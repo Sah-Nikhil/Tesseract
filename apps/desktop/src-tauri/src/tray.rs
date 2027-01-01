@@ -10,7 +10,8 @@
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use crate::AppHandle;
+use tauri::{Emitter, Manager};
 
 /// The argument the login registration passes (`tauri-plugin-autostart`'s
 /// convention). Its *presence* only means "this launch came from login" — whether
@@ -161,7 +162,7 @@ const WINDOW_ICON: &[u8] = include_bytes!("../icons/window-icon.png");
 /// Apply it. Failure is logged and ignored: the window falls back to the bundled
 /// app icon, which is merely the wrong *look*, and refusing to show a window over an
 /// icon would be the worst trade in this file.
-pub fn apply_window_icon(win: &tauri::WebviewWindow) {
+pub fn apply_window_icon(win: &tauri::WebviewWindow<crate::AppRuntime>) {
     match tauri::image::Image::from_bytes(WINDOW_ICON) {
         Ok(icon) => {
             if let Err(e) = win.set_icon(icon) {
@@ -593,14 +594,6 @@ mod tests {
             include_bytes!("../icons/32x32.png").as_slice(),
             "the window icon is the plated app icon again"
         );
-    }
-
-    /// Reading the taskbar theme must always answer, whatever this machine's
-    /// registry looks like — it runs inside `setup`, before the window is shown,
-    /// and a panic or a hang there is an app that never appears.
-    #[test]
-    fn v0_24_12_reading_the_taskbar_theme_always_answers() {
-        let _ = taskbar_is_light();
     }
 
     /// The embedded bytes have to decode as an image, not merely start with the

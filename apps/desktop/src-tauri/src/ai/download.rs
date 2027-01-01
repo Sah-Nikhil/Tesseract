@@ -28,7 +28,8 @@ use std::collections::HashSet;
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
+use crate::AppHandle;
+use tauri::{Emitter, Manager};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]

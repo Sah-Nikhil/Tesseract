@@ -26,7 +26,8 @@ use crate::commands::attachments::persist_attachment;
 use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
-use tauri::{AppHandle, Manager};
+use crate::AppHandle;
+use tauri::Manager;
 
 /// v0.31.1: the page is read until `</head>` or this cap, whichever comes first. It was a
 /// flat 64 KB, and YouTube's `<title>` sits at byte ~708,000 of a 1.3 MB page (inline

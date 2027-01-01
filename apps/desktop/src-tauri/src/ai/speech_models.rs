@@ -9,7 +9,8 @@
 //! memo may be in stay the ones it was captured with (`objects.speech_languages`).
 
 use rusqlite::Connection;
-use tauri::{AppHandle, Manager};
+use crate::AppHandle;
+use tauri::Manager;
 
 use crate::ai::slots::Slot;
 use crate::ai::transcribe::known_languages;

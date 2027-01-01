@@ -10,7 +10,8 @@ pub mod scan;
 use crate::commands::objects::now_ms;
 use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
-use tauri::{AppHandle, Manager};
+use crate::AppHandle;
+use tauri::Manager;
 use uuid::Uuid;
 
 /// D1: re-scan if the last completed one is older than this.

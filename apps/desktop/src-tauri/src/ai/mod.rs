@@ -21,7 +21,7 @@ use crate::models_host::llama_server_path;
 use chat::LlamaChat;
 use slots::{ModelSpec, Slot};
 use std::path::PathBuf;
-use tauri::AppHandle;
+use crate::AppHandle;
 
 pub const GENERATIVE_PORT: u16 = 51738;
 pub const CAPTIONING_PORT: u16 = 51739;

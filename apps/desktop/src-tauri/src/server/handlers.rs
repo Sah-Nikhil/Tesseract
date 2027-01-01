@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use tauri::{AppHandle, Emitter, Manager};
+use crate::AppHandle;
+use tauri::{Emitter, Manager};
 use tokio::io::AsyncWriteExt;
 
 /// Uniform error → HTTP mapping. Handlers construct `ApiError` directly for the

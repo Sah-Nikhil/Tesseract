@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use rusqlite::{params, Connection, OptionalExtension};
-use tauri::{AppHandle, Emitter, Manager};
+use crate::AppHandle;
+use tauri::{Emitter, Manager};
 
 use crate::ai::cleanup::{accept, model_input, next_piece, phone_memos_keep_every_word, Clean, Memo};
 use crate::ai::romanize::{current_script, rederive_one, TranscriptOriginal};

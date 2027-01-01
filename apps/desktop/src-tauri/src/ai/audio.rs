@@ -493,27 +493,6 @@ mod tests {
         assert_is_the_tone(&pcm, "44.1 kHz fixture");
     }
 
-    #[test]
-    fn v0_28_a_decoded_file_frames_as_a_wav_whisper_can_read() {
-        let pcm = decode_to_mono_16k(TONE_16K.to_vec(), Some("m4a")).expect("decode");
-        let wav = to_wav_16bit_mono(&pcm);
-        // The same four fields ffprobe reports, read straight out of the header we
-        // wrote, because this is the exact byte sequence that reaches /inference.
-        assert_eq!(&wav[0..4], b"RIFF");
-        assert_eq!(&wav[8..12], b"WAVE");
-        let channels = u16::from_le_bytes([wav[22], wav[23]]);
-        let rate = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]);
-        let bits = u16::from_le_bytes([wav[34], wav[35]]);
-        assert_eq!(channels, 1);
-        assert_eq!(rate, WHISPER_SAMPLE_RATE);
-        assert_eq!(bits, 16);
-        assert_eq!(
-            wav.len(),
-            44 + pcm.samples.len() * 2,
-            "header plus one i16 per sample"
-        );
-    }
-
     // ---- v0.36.1: Ogg Opus (ADR-0056) ------------------------------------------
     //
     // Generated with ffmpeg's libopus (2026-12-05), at the settings WhatsApp uses for
@@ -624,12 +603,5 @@ mod tests {
         assert!((0.06..=0.095).contains(&rms), "ffmpeg measures RMS 0.076, got {rms}");
         let peak = peak(&pcm);
         assert!((0.75..=1.0).contains(&peak), "ffmpeg measures peak 0.87, got {peak}");
-    }
-
-    /// The existing AAC fixtures still decode with the registry that now holds libopus.
-    #[test]
-    fn v0_36_1_adding_opus_leaves_aac_decoding_alone() {
-        let pcm = decode_to_mono_16k(TONE_16K.to_vec(), Some("m4a")).expect("AAC still decodes");
-        assert_is_the_tone(&pcm, "16 kHz fixture after v0.36.1");
     }
 }

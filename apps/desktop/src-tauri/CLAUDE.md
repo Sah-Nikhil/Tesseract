@@ -397,10 +397,13 @@ success while doing nothing. The rules below are the ones that have already caus
 - Tests sit inline in `#[cfg(test)] mod tests`, using `test_support::TestVault` (a real
   migrated temp database). Seed embeddings with `test_support::seed_embedding`; never run the
   real model.
-- The HTTP handlers have no unit tests (they need a running app). Use
-  `scripts/api-smoke.ps1`, and **add a step there for every new route**. Its long-poll step
-  checks the request blocks for at least 20 s, and since v0.31.21 it covers attachment
-  PUT/GET with a real file.
+- **The real HTTP router runs in the tests** (`server/router_test.rs`): auth, the protocol
+  gate and the handlers, over a `TestVault` and Tauri's mock runtime. Its table of routes is
+  read from the router, so a new route is checked for auth and the protocol gate by itself;
+  add a test there for what the route does. For that to work, name `crate::AppHandle`, never
+  `tauri::AppHandle`: in tests it is the mock's.
+- `scripts/api-smoke.ps1` checks the same routes against a running app; **add a step there for
+  every new route**. Its long-poll step checks the request blocks for at least 20 s.
 
 ## Uploads and the attachment route (v0.31.21)
 

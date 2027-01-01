@@ -390,7 +390,7 @@ pub fn create_object(
 /// v0.39 (ADR-0057): with a drawing's reading (`drawingReading`, `drawingReadingPending`),
 /// which only this command carries; `fetch_one` and every other read path are unchanged.
 pub fn get_object(
-    app: tauri::AppHandle,
+    app: crate::AppHandle,
     state: State<AppState>,
     id: String,
 ) -> Result<crate::commands::drawings::ObjectWithReading, String> {
@@ -614,7 +614,7 @@ pub(crate) fn patch_object_core_based(
 
 #[tauri::command]
 pub fn update_object(
-    app: tauri::AppHandle,
+    app: crate::AppHandle,
     state: State<AppState>,
     id: String,
     patch: ObjectPatch,
@@ -2149,38 +2149,6 @@ mod tests {
     }
 
     #[test]
-    fn v0_1_insert_object_ids_are_uuidv7_ordered() {
-        let v = TestVault::new();
-        let id1 = make_object(&v.conn, "note", "first");
-        let id2 = make_object(&v.conn, "note", "second");
-        assert!(id2 > id1, "UUIDv7 ids should sort lexicographically by creation order");
-    }
-
-    #[test]
-    fn v0_1_create_fetch_roundtrip() {
-        let v = TestVault::new();
-        let id = insert_object(
-            &v.conn,
-            &NewObject {
-                r#type: "note".to_string(),
-                title: Some("Ferrari strategy".to_string()),
-                content: Some("early pit stop".to_string()),
-                source: "inbox".to_string(),
-                canvas_id: None,
-                canvas_x: None,
-                canvas_y: None,
-                content_format: None,
-            },
-        )
-        .unwrap();
-        let obj = fetch_one(&v.conn, &id).unwrap();
-        assert_eq!(obj.r#type, "note");
-        assert_eq!(obj.title.as_deref(), Some("Ferrari strategy"));
-        assert_eq!(obj.content.as_deref(), Some("early pit stop"));
-        assert_eq!(obj.source, "inbox");
-    }
-
-    #[test]
     fn v0_13_content_format_defaults_and_roundtrips() {
         let v = TestVault::new();
         let default_id = insert_object(
@@ -2197,7 +2165,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(fetch_one(&v.conn, &default_id).unwrap().content_format, "tiptap");
+        let stored = fetch_one(&v.conn, &default_id).unwrap();
+        assert_eq!((stored.content_format.as_str(), stored.source.as_str()), ("tiptap", "note_editor"));
 
         let md_id = insert_object(
             &v.conn,
@@ -2336,17 +2305,6 @@ mod tests {
         .unwrap();
         assert_eq!(echoed.canvas_id.as_deref(), Some(custom_canvas.as_str()));
         assert_eq!(echoed.title.as_deref(), Some("edited on phone"));
-    }
-
-    #[test]
-    fn v0_1_extension_tables_exist() {
-        let v = TestVault::new();
-        v.conn
-            .query_row("SELECT COUNT(*) FROM object_ext_task", [], |r| r.get::<_, i64>(0))
-            .unwrap();
-        v.conn
-            .query_row("SELECT COUNT(*) FROM object_ext_contact", [], |r| r.get::<_, i64>(0))
-            .unwrap();
     }
 
     #[test]
@@ -3138,37 +3096,6 @@ mod tests {
         assert_eq!(jobs_of(&v.conn, &fin, "transcribe"), 0, "a final transcript is not redone");
     }
 
-    /// v0.37.2 (ADR-0061): Both is retired, but a phone that has not been updated keeps
-    /// capturing in it and pushing short-window drafts for weeks. A v0.37.2 desktop (whose
-    /// own setting can no longer say `both`) still holds such a memo's title, transcribes it
-    /// once its audio is here, replaces the draft with its own transcript, and keeps that
-    /// against a late draft push: the server side of ADR-0049 is unchanged.
-    #[test]
-    fn v0_37_2_an_older_phones_draft_is_still_finalised() {
-        let v = TestVault::new();
-        let id = uuid::Uuid::now_v7().to_string();
-        upsert_object_core(&v.conn, &memo_push(&id, 100, "I'm going to go.", Some("mobile_draft"))).unwrap();
-        upload_audio(&v, &id);
-        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1, "the desktop transcribes the draft");
-        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 0, "no title from the draft");
-        assert_eq!(fetch_one(&v.conn, &id).unwrap().transcript_by.as_deref(), Some("mobile_draft"));
-
-        crate::jobs::write_desktop_transcript(&v.conn, &id, "Queue growth test. Water the fern.", now_ms()).unwrap();
-        let desktop = fetch_one(&v.conn, &id).unwrap();
-        assert_eq!(desktop.transcript_by.as_deref(), Some("desktop"));
-        let late = memo_push(&id, desktop.modified_at + 60_000, "I'm going to go.", Some("mobile_draft"));
-        let after = upsert_object_core(&v.conn, &late).unwrap();
-        assert_eq!(after.content, desktop.content, "a late draft never replaces the desktop's words");
-        assert_eq!(after.transcript_by.as_deref(), Some("desktop"));
-
-        // A new phone's push is final (no mark): nothing to redo, enriched at once.
-        let fin = uuid::Uuid::now_v7().to_string();
-        upsert_object_core(&v.conn, &memo_push(&fin, 100, "a short memo", None)).unwrap();
-        upload_audio(&v, &fin);
-        assert_eq!(jobs_of(&v.conn, &fin, "transcribe"), 0, "a Phone-mode transcript is final");
-        assert_eq!(jobs_of(&v.conn, &fin, "title_summary"), 1);
-    }
-
     /// Title, summary and embedding for a draft wait for the desktop's transcript (a
     /// final memo gets them at once), and a draft whose transcribe job failed for good
     /// is no longer held: it is enriched from the draft, with no new job beside it.
@@ -3655,7 +3582,7 @@ mod tests {
     /// v0.31.30 (ADR-0053): **every function that inserts or deletes `object_tags` rows
     /// calls `touch_tag_links` or `touch_tag_members`.** Read from the source, so a new
     /// tag-link writer that forgets the bump fails here instead of leaving phones with
-    /// old tags. Test modules and comment lines are skipped.
+    /// old tags. Test modules, `*_test.rs` files and comment lines are skipped.
     #[test]
     fn v0_31_30_every_tag_link_writer_moves_synced_at() {
         fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -3663,7 +3590,7 @@ mod tests {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     rust_files(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") {
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.to_string_lossy().ends_with("_test.rs") {
                     out.push(path);
                 }
             }

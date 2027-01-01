@@ -9,7 +9,8 @@ use crate::sync::config;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use supervisor::LlamaServer;
-use tauri::{AppHandle, Manager};
+use crate::AppHandle;
+use tauri::Manager;
 
 /// The legacy flat download directory, `{ai_root}/bin`.
 ///

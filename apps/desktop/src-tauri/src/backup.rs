@@ -8,7 +8,8 @@ use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, TryLockError};
-use tauri::{AppHandle, Emitter, Manager, State};
+use crate::AppHandle;
+use tauri::{Emitter, Manager, State};
 
 const FOLDER: &str = "TesseractBackups";
 const PARTIAL: &str = ".partial";

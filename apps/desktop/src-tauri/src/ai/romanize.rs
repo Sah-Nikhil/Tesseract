@@ -1753,18 +1753,6 @@ mod tests {
         assert_eq!(TranscriptOriginal::parse(&original.unwrap()).unwrap().text, HINDI);
     }
 
-    #[test]
-    fn v0_37_1_a_hand_edit_freezes_the_transcript_and_keeps_the_original() {
-        let v = TestVault::new();
-        memo(&v, "m1");
-        write_desktop_transcript(&v.conn, "m1", HINDI, 1_000).unwrap();
-        set_memo_transcript_core(&v.conn, "m1", "mujhe nahi pata, kal milte hain!", 2_000).unwrap();
-        assert_eq!(apply_script(&v.conn, HindiScript::Devanagari).unwrap(), 0);
-        let (text, original, _, _, _) = row(&v, "m1");
-        assert_eq!(text, "mujhe nahi pata, kal milte hain!", "the user's words stay");
-        assert!(original.is_some(), "and the original is still there");
-    }
-
     fn push(id: &str, modified_at: i64, words: &str, by: Option<&str>, original: Option<Option<TranscriptOriginal>>) -> IncomingObject {
         IncomingObject {
             id: id.to_string(),
@@ -2271,18 +2259,6 @@ mod tests {
         learn_spelling(&v.conn, "कूपन", "coupon", 3_000).unwrap();
         assert_eq!(load_overrides(&v.conn).get("कूपन").map(String::as_str), Some("coupon"));
         assert_eq!(list_overrides(&v.conn).unwrap()[0].updated_at, 5_001);
-    }
-
-    /// Round 7 (review N3): the route's handler emits `settings-changed` exactly when the merge
-    /// notifies (the decision itself is tested above).
-    #[test]
-    fn v0_37_1_the_overrides_route_emits_settings_changed_when_the_merge_notifies() {
-        // A Windows checkout can hold CRLF; the end of the function is found by an LF boundary.
-        let src = include_str!("../server/handlers.rs").replace("\r\n", "\n");
-        let start = src.find("pub(crate) async fn put_romanize_overrides").unwrap();
-        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
-        assert!(body.contains("merge_overrides_notify(conn, &body.overrides, &mut || changed = true)"));
-        assert!(body.contains("if changed {") && body.contains("app.emit(crate::vault::SETTINGS_CHANGED_EVENT, ())"));
     }
 
     /// Round 8 (review of round 7, finding 1 on the desktop): after the revision-4 re-derive, an

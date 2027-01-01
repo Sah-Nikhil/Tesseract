@@ -20,7 +20,8 @@ use crate::vault::AppState;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
-use tauri::{AppHandle, Manager};
+use crate::AppHandle;
+use tauri::Manager;
 use uuid::Uuid;
 
 /// The job type a re-tag runs as.

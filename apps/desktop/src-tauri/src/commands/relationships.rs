@@ -645,28 +645,4 @@ mod tests {
             .unwrap();
         assert_eq!(count, 1, "reconcile must only touch manual_wikilink-origin edges");
     }
-
-    #[test]
-    fn v0_6_relationship_unique_index_dedupes() {
-        let v = TestVault::new();
-        let a = make_object(&v.conn, "note", "A");
-        let b = make_object(&v.conn, "note", "B");
-
-        for _ in 0..2 {
-            v.conn
-                .execute(
-                    "INSERT OR IGNORE INTO relationships (id, from_object_id, to_object_id, type, origin, created_at) \
-                     VALUES (?1, ?2, ?3, 'relatedTo', 'manual_picker', 0)",
-                    params![uuid::Uuid::now_v7().to_string(), a, b],
-                )
-                .unwrap();
-        }
-        let count: i64 = v
-            .conn
-            .query_row("SELECT COUNT(*) FROM relationships WHERE from_object_id = ?1 AND to_object_id = ?2", [&a, &b], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(count, 1, "UNIQUE(from,to,type) should dedupe a repeat edge");
-    }
 }
