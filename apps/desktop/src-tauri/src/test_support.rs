@@ -19,11 +19,27 @@ pub(crate) struct TestVault {
 }
 
 impl TestVault {
+    /// A Vault at the newest schema version.
+    ///
+    /// The migrations run once per test run, and every test gets a copy of the file they made:
+    /// replaying all of them for each test took most of the suite's time (60 s, now 10 s). A test
+    /// of the migrations themselves starts from `at_version`, which never uses the copy.
     pub fn new() -> Self {
+        static MIGRATED: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::create_dir_all(dir.join("attachments")).unwrap();
-        let conn = crate::db::open(&dir.join("test.db")).unwrap();
+        let db = dir.join("test.db");
+        let migrated = MIGRATED.get_or_init(|| {
+            let conn = crate::db::open(&db).unwrap();
+            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+            conn.close().unwrap();
+            std::fs::read(&db).unwrap()
+        });
+        std::fs::write(&db, migrated).unwrap();
+        let conn = crate::db::open(&db).unwrap();
+        // No test survives a power cut, so none needs to wait for the disk.
+        conn.pragma_update(None, "synchronous", "OFF").unwrap();
         Self { dir, conn }
     }
 

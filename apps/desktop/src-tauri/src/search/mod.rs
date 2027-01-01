@@ -935,7 +935,7 @@ pub(crate) fn add_search_history_core(conn: &Connection, query: &str) -> Result<
     // Cap (CONTEXT.md "capped small") — trim anything beyond HISTORY_LIMIT.
     conn.execute(
         "DELETE FROM search_history WHERE id NOT IN ( \
-            SELECT id FROM search_history ORDER BY created_at DESC LIMIT ?1)",
+            SELECT id FROM search_history ORDER BY created_at DESC, id DESC LIMIT ?1)",
         params![HISTORY_LIMIT],
     )
     .map_err(|e| e.to_string())?;
@@ -963,7 +963,7 @@ pub(crate) fn list_search_history_core(conn: &Connection) -> Result<Vec<String>,
         .prepare(
             "SELECT query FROM search_history h WHERE created_at = \
                (SELECT MAX(created_at) FROM search_history d WHERE lower(d.query) = lower(h.query)) \
-             GROUP BY lower(query) ORDER BY created_at DESC LIMIT ?1",
+             GROUP BY lower(query) ORDER BY created_at DESC, MAX(id) DESC LIMIT ?1",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
