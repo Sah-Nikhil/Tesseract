@@ -61,8 +61,8 @@ export type { CapturedMemo } from '@/lib/recorder-session'
  *
  * v0.37 (ADR-0058, 2026-12-12): every recording is written down before its native start
  * (`lib/recorder-session.ts`), under a file name of ours (`partStem`). A recording the app was
- * killed in waits on the Stream as interrupted (Resume / Finish / Discard), unless the user
- * ended the app themself, which discards it (`lib/recording-interrupt.ts`).
+ * killed in waits as interrupted (Resume / Finish / Discard), however the app ended (v0.45.3,
+ * `lib/recording-interrupt.ts`).
  */
 
 /** Soft target length for a quick memo (~2 minutes). */

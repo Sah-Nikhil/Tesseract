@@ -158,7 +158,7 @@ export interface RecordingPart {
   startedAt: number;
   /** A finished part's length, from its header. */
   durationMs?: number;
-  /** An earlier build's leftover (no pid, never discarded automatically). */
+  /** An earlier build's leftover (no pid). */
   legacy?: boolean;
 }
 
@@ -187,9 +187,8 @@ export interface RecorderSession {
   live: RecordingPart | null;
   /** When the launch that found it cut off ran. */
   interruptedAt?: number;
-  /** The highest part number ever given out: a part's stem is its token, so a number is never
-   *  reused, even after that part was discarded (an old exit record or swipe marker must not
-   *  match a newer part). */
+  /** The highest part number ever given out: a part's stem names its files, so a number is never
+   *  reused, even after that part was discarded (a delete still waiting must not hit a newer part). */
   lastPart?: number;
   finishing?: FinishingPlan;
 }
