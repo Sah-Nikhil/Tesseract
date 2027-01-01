@@ -1,7 +1,23 @@
 import { defineConfig, devices } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+
+// Each checkout gets a port of its own, so a run never photographs another worktree's app. Below
+// the ranges Windows hands out to Hyper-V and WSL.
+const checkout = fileURLToPath(new URL(".", import.meta.url)).toLowerCase();
+const port = 20_000 + [...checkout].reduce((hash, c) => (hash * 31 + c.charCodeAt(0)) % 4_000, 0);
+const baseURL = `http://localhost:${port}`;
+
+// One bundle, built once, instead of the dev server: every test opens a fresh page, and the dev
+// server answers each one with hundreds of separate modules. It is a *development* bundle, so
+// React still mounts twice under StrictMode, which has caught real bugs here.
+// `PW_DEV=1` uses the dev server instead, to edit the app and re-run without building.
+const outDir = "node_modules/.visual-build";
+const command = process.env.PW_DEV
+  ? `bunx vite --port ${port} --strictPort`
+  : `bunx vite build --mode development --minify false --emptyOutDir --outDir ${outDir} && bunx vite preview --outDir ${outDir} --port ${port} --strictPort`;
 
 /**
- * The desktop visual layer: the React UI in the ordinary Vite dev server with the
+ * The desktop visual layer: the React UI in a browser with the
  * Tauri bridge mocked (`src/mock/`), photographed surface by surface.
  *
  * It cannot catch a bug where the UI is right and the Rust behind it is wrong —
@@ -27,7 +43,7 @@ export default defineConfig({
   retries: 0,
   reporter: process.env.CI ? "github" : "list",
   use: {
-    baseURL: "http://localhost:1420",
+    baseURL,
     // Screenshot diffs are only useful if the renderer is deterministic. The app's
     // own theme is read from localStorage before React boots (index.html's no-flash
     // script), so `tests/visual/fixtures.ts` writes that key rather than relying on
@@ -40,6 +56,8 @@ export default defineConfig({
     timezoneId: "UTC",
   },
   expect: {
+    // A longer wait costs nothing when a check passes, and GitHub's machines are slow.
+    timeout: 10_000,
     toHaveScreenshot: {
       animations: "disabled",
       caret: "hide",
@@ -64,11 +82,11 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "bun run dev",
-    url: "http://localhost:1420",
-    reuseExistingServer: !process.env.CI,
+    command,
+    env: { NODE_ENV: "development" },
+    url: baseURL,
+    reuseExistingServer: false,
     stdout: "ignore",
-    // Cold Vite start pulls Excalidraw and TipTap through the optimiser.
-    timeout: 180_000,
+    timeout: 300_000,
   },
 });
