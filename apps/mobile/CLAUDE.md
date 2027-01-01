@@ -357,21 +357,16 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **One interrupted recording at a time** (v0.40, user 2026-12-24): `beginRecording` refuses a new recording
   while one waits (`INTERRUPTED_FIRST_TOAST`), the mic dims and says why, and one card shows over Home and the Vault,
   oldest first. Resume, Finish or Discard opens the way again.
-- **A recording cut off by the app's end waits on a card (`capture-host.tsx`); in doubt, keep the audio**
-  (v0.37, ADR-0058 2026-12-12 + fix round 1; replaces the 2026-12-08 auto-rescue, which looked
+- **A recording cut off by the app's end waits on a card (`capture-host.tsx`), however the app ended**, a swipe out of
+  Recents and a force-stop included (v0.45.3, ADR-0058 2027-01-01; v0.37 first; replaces the 2026-12-08 auto-rescue, which looked
   for `recording_<ms>_<uuid>.wav` and never found anything: audio-studio names each file
   `<filename>.wav` / `.m4a` in the files dir, a fresh UUID per file when no `filename` is
   given). Every start passes `filename: partStem(…)` and `beginRecording` writes
   `recorder-state.json` (pid, token = stem, `lastPart`) **before** the native start, then sets
-  the token as the process-state summary and starts `RecorderTaskWatchService` (pipeline-service,
-  never transcribe-cpp: its sources are a build hash). **A failed state write throws and nothing
+  the token as the process-state summary (pipeline-service, never transcribe-cpp: its sources are a build hash),
+  which only the log reads. **A failed state write throws and nothing
   starts.** The record is kept twice (`recorder-state.spare.json`, written first, v0.45.1), so a write cut
-  short leaves one whole, and after a read that failed nothing is written. Discard happens only on unambiguous evidence for that part (`killVerdict`): its own
-  process's exit record (pid + main process + `summary === token` + after its start) with
-  `REASON_USER_REQUESTED` and a "remove task" / "from pid N" description, or the swipe marker
-  (`files/recorder-task-removed`: token, pid, near the WAV's last write). Everything else keeps
-  it: package/component/user changes, `USER_STOPPED`, unknown wording, no record, API < 30, and
-  any file without a pid/token (earlier builds, a lost state file). Nothing is settled while
+  short leaves one whole, and after a read that failed nothing is written. Nothing is settled while
   `AudioStudioModule.status()` is unreadable (`nativeKnownClosed`: unknown = open). Finish is a
   `FinishingPlan` with the memo's object/attachment ids written before any move:
   `placeFinishing` (moves / joins through a temp file checked for its exact length, repairs a
@@ -385,8 +380,8 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `lib/recorder-session.ts`, run for real against an in-memory files dir with fault injection in
   `scripts/lib/recorder-session-faults.test.ts`; header and join on the real fixture in
   `scripts/lib/crashed-recording.test.ts`. Every decision logs `recorder:` lines
-  (`adb logcat -s TesseractShare`). On a phone: `adb shell am force-stop` should log a
-  "from pid" description (discarded); see `mobile_test.md` § v0.37.
+  (`adb logcat -s TesseractShare`). To cut one off on a phone: `adb shell am crash`
+  or `am force-stop`; see `mobile_test.md` § v0.45.3.
 - **A crash ends the recording at once** (v0.37.2, ADR-0058 2026-12-22). Android's own
   uncaught-exception handler waits for the crash dialog before it kills the process (five minutes
   at most; the dialog shows on a second crash within about two minutes), and audio-studio's

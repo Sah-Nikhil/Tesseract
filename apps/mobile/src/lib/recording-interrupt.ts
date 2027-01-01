@@ -8,21 +8,10 @@
 // unless the start options give a filename. Every recording now gives one (`partStem`), and is
 // written down (`RecorderState`) before the native start, so a later launch knows what it was.
 //
-// **In doubt, keep the audio and show the card** (fix round 1, 2026-12-13). A part is
-// discarded automatically only on unambiguous evidence that the user closed the app while
-// THIS part was recording:
-//  - Android's exit record (`ApplicationExitInfo`, API 30+) of the part's own process — same
-//    pid, the app's main process, died after the part started, and carrying the part's token
-//    in its process-state summary (set at the start, so a later process that reused the pid
-//    never matches) — with `REASON_USER_REQUESTED` and a user-close description (a swipe's
-//    "remove task", a force-stop's "… from pid N"). A package update, a component change, a
-//    user switch (`REASON_USER_STOPPED`) or any other wording keeps it; or
-//  - the task-removal marker our watch service writes when the user swipes the app away
-//    (`RecorderTaskWatchService`), naming this part's token and pid, close to the file's last
-//    write (audio-studio stops recording on task removal; the process may survive).
-// Everything else — a crash, the low-memory killer, no record, Android 10 or older, a leftover
-// from an earlier build (no pid, no token) — waits on the Stream as interrupted, with
-// Resume / Finish / Discard.
+// **However the app ended, the audio is kept and the card shown** (v0.45.3, the user's decision of
+// 2027-01-01): a crash, the low-memory killer, an update, and also the user swiping the app away or
+// force-stopping it. It waits with Resume / Finish / Discard. Until then a close by the user threw the
+// recording away. Only a part with less than a second in it is dropped.
 //
 // These are the pure decisions; `lib/recorder-session.ts` does the file and native work.
 
@@ -59,105 +48,6 @@ export function exitReasonName(reason: number): string {
   return `REASON_${reason}`;
 }
 
-/** One `ApplicationExitInfo` record, as `DeviceProbe.recentExits` hands it over. */
-export interface ExitRecord {
-  pid: number;
-  reason: number;
-  /** Epoch ms when the process died. */
-  timestamp: number;
-  description: string | null;
-  processName: string | null;
-  /** `getProcessStateSummary()` as UTF-8: the token of the part that process was recording. */
-  summary: string | null;
-}
-
-/** The task-removal marker (`files/recorder-task-removed`): written when the user swiped the
- *  app away while a part was recording. */
-export interface TaskRemovedMarker {
-  token: string;
-  pid: number;
-  /** Epoch ms of the swipe. */
-  at: number;
-}
-
-/** Parse the marker file's three lines (token, pid, epoch ms); null for anything else. */
-export function parseTaskRemovedMarker(text: string | null): TaskRemovedMarker | null {
-  if (!text) return null;
-  const [token, pid, at] = text.trim().split('\n').map((l) => l.trim());
-  if (!token || !isPartToken(token) || !/^\d+$/.test(pid ?? '') || !/^\d+$/.test(at ?? '')) return null;
-  return { token, pid: Number(pid), at: Number(at) };
-}
-
-/** Descriptions that name something other than the user closing this app. */
-const NOT_A_USER_CLOSE = /\b(stop user|user \d+|pkg|package|install|update|uninstall|component|deps|appop|permission)\b/i;
-
-/**
- * The record says the user closed the app: `REASON_USER_REQUESTED` with a swipe's
- * "remove task" or a force-stop's "from pid N" in its description, and nothing naming a
- * package, component or user change. `REASON_USER_STOPPED` is an Android user being stopped,
- * not the app being closed. Android does not promise the description's format, so anything
- * unrecognised is not a user close (the audio is kept).
- */
-export function isUserCloseRecord(record: ExitRecord): boolean {
-  if (record.reason !== EXIT_REASON.USER_REQUESTED) return false;
-  const d = record.description ?? '';
-  if (NOT_A_USER_CLOSE.test(d)) return false;
-  return /\bremove task\b/i.test(d) || /\bfrom pid \d+\b/i.test(d);
-}
-
-/** What became of the part that was being recorded when recording ended without our stop. */
-export interface KillVerdict {
-  action: 'discard' | 'interrupt';
-  /** For the log: the evidence, or why there was none. */
-  why: string;
-}
-
-export interface KillProbe {
-  /** `recentExits` returned null: Android below 11, or a build without the probe. */
-  exits: ExitRecord[] | null;
-  /** This process's pid now. */
-  currentPid: number | null;
-  marker: TaskRemovedMarker | null;
-}
-
-/** How close the file's last write must be to the swipe for the marker to count (audio-studio
- *  stops on task removal; a recording that went on writing was not swiped away). */
-export const MARKER_TO_LAST_WRITE_MS = { before: 5_000, after: 10_000 } as const;
-
-/**
- * Discard only on unambiguous evidence that the user closed the app while this part recorded
- * (see the file comment); anything else interrupts (keeps). `lastWriteAt` is the WAV's last
- * modification time.
- */
-export function killVerdict(
-  part: { pid: number | null; token: string | null; startedAt: number },
-  lastWriteAt: number | null,
-  probe: KillProbe,
-  packageName: string | null,
-): KillVerdict {
-  if (part.pid === null || part.token === null) return { action: 'interrupt', why: 'no pid/token (earlier build or lost record)' };
-  const m = probe.marker;
-  if (m && m.token === part.token && m.pid === part.pid && lastWriteAt !== null) {
-    if (lastWriteAt >= m.at - MARKER_TO_LAST_WRITE_MS.before && lastWriteAt <= m.at + MARKER_TO_LAST_WRITE_MS.after) {
-      return { action: 'discard', why: `task removed (swipe) at ${new Date(m.at).toISOString()} while recording` };
-    }
-  }
-  if (probe.exits === null) return { action: 'interrupt', why: 'no exit records (Android < 11 or no probe)' };
-  if (part.pid === probe.currentPid) return { action: 'interrupt', why: 'recorded by this process, no swipe marker' };
-  const own = probe.exits.filter(
-    (e) =>
-      e.pid === part.pid &&
-      e.timestamp >= part.startedAt &&
-      e.summary === part.token &&
-      packageName !== null &&
-      e.processName === packageName,
-  );
-  if (own.length === 0) return { action: 'interrupt', why: `no exit record bound to this part (pid ${part.pid}, token)` };
-  const record = own.sort((a, b) => b.timestamp - a.timestamp)[0]!;
-  const named = `${exitReasonName(record.reason)} pid ${record.pid}${record.description ? ` "${record.description}"` : ''}`;
-  return isUserCloseRecord(record) ? { action: 'discard', why: `user close: ${named}` } : { action: 'interrupt', why: named };
-}
-
 // ---------------------------------------------------------------------------------------------
 // File names
 
@@ -173,10 +63,6 @@ export function isSessionId(id: string): boolean {
 /** Every part's file stem, also its token: `tesseract-rec-<memo id>-p<n>`. */
 export function partStem(sessionId: string, index: number): string {
   return `tesseract-rec-${sessionId}-p${index}`;
-}
-
-function isPartToken(token: string): boolean {
-  return OWN_PART.test(token);
 }
 
 /** The session and part of one of our working files, or null for anything else. */

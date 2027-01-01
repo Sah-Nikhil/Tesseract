@@ -8,8 +8,8 @@
 // The 2026-12-08 rescue looked for `recording_<ms>_<uuid>.wav` and found nothing on the phone
 // (2026-12-12 run): audio-studio's recorder names its files `<filename>.wav` / `.m4a`, a UUID
 // unless the start options give a filename. Now every recording gives one and is written down
-// before its start; who ended the process decides between discarding it (the user) and a
-// paused card with Resume / Finish / Discard (anything else). The decisions are the pure
+// before its start; however the process ended, a paused card offers Resume / Finish / Discard
+// (v0.45.3; before that, a close by the user discarded it). The decisions are the pure
 // `apps/mobile/src/lib/recording-interrupt.ts`; the file work (`lib/recorder-session.ts`)
 // and the native exit-reason probe (pipeline-service `DeviceProbe.kt`) are checked for their
 // wiring here, because neither can load outside the phone.
@@ -27,18 +27,13 @@ import {
   interruptedLabel,
   isLegacyAacName,
   isLegacyRecordingName,
-  isUserCloseRecord,
-  killVerdict,
-  MARKER_TO_LAST_WRITE_MS,
   nextPartIndex,
   parsePartName,
   parseRecorderState,
-  parseTaskRemovedMarker,
   partStem,
   planWavJoin,
   sessionDurationMs,
   unclaimedFiles,
-  type ExitRecord,
   type RecorderState,
 } from "../../apps/mobile/src/lib/recording-interrupt";
 import {
@@ -57,23 +52,6 @@ const ROOT = join(import.meta.dir, "..", "..");
 const MOBILE = join(ROOT, "apps", "mobile");
 const SRC = join(MOBILE, "src");
 const read = (path: string) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
-
-const PKG = "com.v3sper.tesseract.test";
-const TOKEN = "tesseract-rec-1796600000000-abc12345-p1";
-const exit = (
-  pid: number,
-  reason: number,
-  timestamp: number,
-  description: string | null = null,
-  summary: string | null = TOKEN,
-): ExitRecord => ({
-  pid,
-  reason,
-  timestamp,
-  description,
-  processName: PKG,
-  summary,
-});
 
 describe("v0_37 the cut-off WAV's header", () => {
   test("v0_37 the fixture is what audio-studio leaves: sizes 0, samples on disk", () => {
@@ -221,90 +199,9 @@ describe("v0_37 finding the recording: audio-studio names it after our filename"
   });
 });
 
-describe("v0_37 who ended the recording decides (fix round 1: only unambiguous evidence discards)", () => {
-  const started = 1_000_000;
-  const part = { pid: 4242, token: TOKEN, startedAt: started };
-  const lastWrite = started + 59_000;
-  const probe = (exits: ExitRecord[] | null, currentPid = 5000, marker: { token: string; pid: number; at: number } | null = null) => ({
-    exits,
-    currentPid,
-    marker,
-  });
-
-  test("v0_37 a force-stop or swipe of this part's own process discards", () => {
-    for (const d of ["remove task", "stop com.v3sper.tesseract.test due to from pid 1234"]) {
-      expect(killVerdict(part, lastWrite, probe([exit(4242, EXIT_REASON.USER_REQUESTED, started + 60_000, d)]), PKG).action).toBe("discard");
-    }
-  });
-
-  test("v0_37 B1: USER_REQUESTED alone, a package update, a user stop or another wording keeps it", () => {
-    const keep: [number, string | null][] = [
-      [EXIT_REASON.USER_REQUESTED, null],
-      [EXIT_REASON.USER_REQUESTED, "stop com.v3sper.tesseract.test due to pkg changed"],
-      [EXIT_REASON.USER_REQUESTED, "stop com.v3sper.tesseract.test due to installPackageLI"],
-      [EXIT_REASON.USER_REQUESTED, "component state changed from pid 99"],
-      [EXIT_REASON.USER_REQUESTED, "stop user 10 due to from pid 1"],
-      [EXIT_REASON.USER_STOPPED, "remove task"],
-      [EXIT_REASON.OTHER, "remove task"],
-    ];
-    for (const [reason, d] of keep) {
-      expect([d, killVerdict(part, lastWrite, probe([exit(4242, reason, started + 60_000, d)]), PKG).action]).toEqual([d, "interrupt"]);
-    }
-    for (const reason of [
-      EXIT_REASON.UNKNOWN,
-      EXIT_REASON.EXIT_SELF,
-      EXIT_REASON.SIGNALED,
-      EXIT_REASON.LOW_MEMORY,
-      EXIT_REASON.CRASH,
-      EXIT_REASON.CRASH_NATIVE,
-      EXIT_REASON.ANR,
-      EXIT_REASON.PERMISSION_CHANGE,
-      EXIT_REASON.EXCESSIVE_RESOURCE_USAGE,
-      EXIT_REASON.FREEZER,
-      EXIT_REASON.PACKAGE_STATE_CHANGE,
-      EXIT_REASON.PACKAGE_UPDATED,
-      99,
-    ]) {
-      const v = killVerdict(part, lastWrite, probe([exit(4242, reason, started + 60_000, "remove task")]), PKG);
-      expect([exitReasonName(reason), v.action]).toEqual([exitReasonName(reason), "interrupt"]);
-    }
-    expect(isUserCloseRecord(exit(1, EXIT_REASON.USER_REQUESTED, 0, "remove task"))).toBe(true);
-    expect(isUserCloseRecord(exit(1, EXIT_REASON.USER_REQUESTED, 0, "pkg changed remove task"))).toBe(false);
-    // No records (Android < 11, no probe), or none for that pid: the audio is kept.
-    expect(killVerdict(part, lastWrite, probe(null), PKG).action).toBe("interrupt");
-    expect(killVerdict(part, lastWrite, probe([]), PKG).action).toBe("interrupt");
-  });
-
-  test("v0_37 B2: the record must be this part's process — token, pid, name, after its start", () => {
-    const user = (over: Partial<ExitRecord>) => ({ ...exit(4242, EXIT_REASON.USER_REQUESTED, started + 60_000, "remove task"), ...over });
-    // The reviewer's scenario: pid 41 crashed, a later process reusing pid 41 was swiped.
-    const crashThenReuse = [user({ timestamp: started + 90_000, summary: "idle" }), exit(4242, EXIT_REASON.CRASH, started + 60_000)];
-    expect(killVerdict(part, lastWrite, probe(crashThenReuse), PKG).action).toBe("interrupt");
-    expect(killVerdict(part, lastWrite, probe([user({ summary: null })]), PKG).action).toBe("interrupt");
-    expect(killVerdict(part, lastWrite, probe([user({ summary: "tesseract-rec-1796600000000-abc12345-p2" })]), PKG).action).toBe("interrupt");
-    expect(killVerdict(part, lastWrite, probe([user({ processName: `${PKG}:remote` })]), PKG).action).toBe("interrupt");
-    expect(killVerdict(part, lastWrite, probe([user({ timestamp: started - 1 })]), PKG).action).toBe("interrupt");
-    expect(killVerdict(part, lastWrite, probe([user({})]), null).action).toBe("interrupt");
-    // Recorded by this very process with no swipe marker: never killed.
-    expect(killVerdict(part, lastWrite, probe([user({})], 4242), PKG).action).toBe("interrupt");
-  });
-
-  test("v0_37 B3: no pid or token (an earlier build's file, a lost record) is always kept", () => {
-    const legacy = { pid: null, token: null, startedAt: 0 };
-    expect(killVerdict(legacy, lastWrite, probe([exit(1, EXIT_REASON.USER_REQUESTED, lastWrite + 10, "remove task")]), PKG).action).toBe("interrupt");
-  });
-
-  test("v0_37 SF1: the swipe marker for this part, near its last write, discards; any other marker does not", () => {
-    const at = lastWrite + 300;
-    const own = { token: TOKEN, pid: 4242, at };
-    expect(killVerdict(part, lastWrite, probe([], 4242, own), PKG).action).toBe("discard");
-    expect(killVerdict(part, lastWrite, probe(null, 4242, own), PKG).action).toBe("discard");
-    expect(killVerdict(part, lastWrite, probe([], 4242, { ...own, token: "tesseract-rec-1796600000000-abc12345-p2" }), PKG).action).toBe("interrupt");
-    expect(killVerdict(part, lastWrite, probe([], 4242, { ...own, pid: 1 }), PKG).action).toBe("interrupt");
-    expect(killVerdict(part, at + MARKER_TO_LAST_WRITE_MS.after + 1, probe([], 4242, own), PKG).action).toBe("interrupt");
-    expect(killVerdict(part, null, probe([], 4242, own), PKG).action).toBe("interrupt");
-    expect(parseTaskRemovedMarker(`${TOKEN}\n4242\n${at}\n`)).toEqual(own);
-    expect(parseTaskRemovedMarker("../x\n1\n2")).toBeNull();
+describe("v0_37 how the app ended is written to the log", () => {
+  test("v0_45_3 an exit reason has a name", () => {
+    expect([exitReasonName(EXIT_REASON.USER_REQUESTED), exitReasonName(EXIT_REASON.CRASH), exitReasonName(99)]).toEqual(["USER_REQUESTED", "CRASH", "REASON_99"]);
   });
 
   test("v0_37 the native probe is in pipeline-service, wired through, and not in transcribe-cpp", () => {
@@ -318,32 +215,21 @@ describe("v0_37 who ended the recording decides (fix round 1: only unambiguous e
     expect(probeKt.includes("fun processId(): Int = android.os.Process.myPid()")).toBe(true);
     expect(probeKt.includes('"summary" to info.processStateSummary?.toString(Charsets.UTF_8)')).toBe(true);
     expect(probeKt.includes("am.setProcessStateSummary(bytes)")).toBe(true);
-    const watch = read(join(kt, "RecorderTaskWatchService.kt"));
-    expect(watch.includes("override fun onTaskRemoved(rootIntent: Intent?)")).toBe(true);
-    expect(watch.includes('File(filesDir, MARKER_FILE).writeText("$t\\n${Process.myPid()}\\n${System.currentTimeMillis()}\\n")')).toBe(true);
-    expect(watch.includes('const val MARKER_FILE = "recorder-task-removed"')).toBe(true);
-    // Declared in the shipped manifest and in the prebuild plugin, with stopWithTask false
-    // (or Android stops it instead of calling onTaskRemoved).
-    const manifest = read(join(MOBILE, "android/app/src/main/AndroidManifest.xml"));
-    expect(manifest.includes('<service android:name="expo.modules.pipelineservice.RecorderTaskWatchService" android:enabled="true" android:exported="false" android:stopWithTask="false"/>')).toBe(true);
-    const plugin = read(join(MOBILE, "plugins/withPipelineService.ts"));
-    expect(plugin.includes("const WATCH_SERVICE_NAME = 'expo.modules.pipelineservice.RecorderTaskWatchService';")).toBe(true);
-    expect(plugin.slice(plugin.indexOf("'android:name': WATCH_SERVICE_NAME")).includes("'android:stopWithTask': 'false'")).toBe(true);
+    // v0.45.3: the service that reported a swipe is gone, with the rule it served.
+    expect(readdirSync(kt).includes("RecorderTaskWatchService.kt")).toBe(false);
+    for (const f of ["android/app/src/main/AndroidManifest.xml", "plugins/withPipelineService.ts"]) expect(read(join(MOBILE, f)).includes("RecorderTaskWatchService")).toBe(false);
     const mod = read(join(kt, "PipelineServiceModule.kt"));
     expect(mod.includes('Function("processId") { DeviceProbe.processId() }')).toBe(true);
     expect(mod.includes('Function("recentExits") { max: Int ->')).toBe(true);
     expect(mod.includes("DeviceProbe.recentExits(context, max)")).toBe(true);
     expect(mod.includes('Function("setRecordingToken") { token: String ->')).toBe(true);
-    expect(mod.includes("RecorderTaskWatchService.start(context, token)")).toBe(true);
-    expect(mod.includes("RecorderTaskWatchService.stop(context)")).toBe(true);
     const index = read(join(MOBILE, "modules/pipeline-service/index.ts"));
     expect(index.includes("typeof native?.recentExits === 'function' ? native.recentExits(max) : null")).toBe(true);
     expect(index.includes("typeof native?.processId === 'function' ? native.processId() : null")).toBe(true);
     const session = read(join(SRC, "lib/recorder-session.ts"));
-    expect(session.includes("const raw = readRecentExits(16);")).toBe(true);
+    expect(session.includes("const exits = readRecentExits(4);")).toBe(true);
     expect(session.includes("const pid = currentProcessId();")).toBe(true);
     expect(session.includes("const tokenSet = setRecordingToken(stem);")).toBe(true);
-    expect(session.includes("const watching = startTaskWatch(stem);")).toBe(true);
     expect(session.includes("shareLog(`recorder: ${message}`)")).toBe(true);
     // transcribe-cpp's sources feed its build hash; nothing of this may live there.
     const tc = join(MOBILE, "modules/transcribe-cpp/android/src/main/java");

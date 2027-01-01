@@ -302,9 +302,8 @@ export function useMemoRecorder({ onMemo }: MemoRecorderOptions) {
     mountCheckedRef.current = true
     if (!hasOrphan(readNativeStatus(), studio.isRecording || studio.isPaused)) {
       // v0.37 (ADR-0058, 2026-12-12): no recording open, so one still marked active, or a
-      // working file no recording names, was cut off. Kept as a card unless the evidence says
-      // the user closed the app while it recorded. `settleRecorder` re-checks that the
-      // recorder is known closed (an unreadable status defers it).
+      // working file no recording names, was cut off. Kept as a card. `settleRecorder`
+      // re-checks that the recorder is known closed (an unreadable status defers it).
       settledRef.current = settleAndReplay()
       return
     }

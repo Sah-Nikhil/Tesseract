@@ -44,9 +44,6 @@ declare class PipelineServiceNativeModule extends NativeModule<PipelineServiceEv
   recentExits(max: number): NativeExitRecord[] | null;
   /** v0.37 fix round 1: this process's state summary (API 30+). */
   setRecordingToken(token: string): boolean;
-  /** v0.37 fix round 1: the swipe watch (`RecorderTaskWatchService`). */
-  startTaskWatch(token: string): boolean;
-  stopTaskWatch(): boolean;
 }
 
 /** `DeviceProbe.recentExits`: one `ApplicationExitInfo`. `reason` is its `REASON_*` code. */
@@ -176,27 +173,10 @@ export function readRecentExits(max = 16): NativeExitRecord[] | null {
 }
 
 /** v0.37 fix round 1: the recording part's token in this process's future exit record. False
- *  when it could not be set (the part is then never discarded automatically). */
+ *  when it could not be set. */
 export function setRecordingToken(token: string): boolean {
   try {
     return typeof native?.setRecordingToken === 'function' ? native.setRecordingToken(token) : false;
-  } catch {
-    return false;
-  }
-}
-
-/** v0.37 fix round 1: watch for the user swiping the app away while this part records. */
-export function startTaskWatch(token: string): boolean {
-  try {
-    return typeof native?.startTaskWatch === 'function' ? native.startTaskWatch(token) : false;
-  } catch {
-    return false;
-  }
-}
-
-export function stopTaskWatch(): boolean {
-  try {
-    return typeof native?.stopTaskWatch === 'function' ? native.stopTaskWatch() : false;
   } catch {
     return false;
   }

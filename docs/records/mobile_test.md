@@ -3936,6 +3936,7 @@ very long memo, or one that loops). Design: docs/plans/one-tap-ai-setup.md step 
 
 ### v0.37 — A recording cut off by the app's end (ADR-0058, 2026-12-12; fix round 1)
 
+**Since v0.45.3 closing the app yourself keeps the recording too: the "no card" rows below no longer hold.**
 Replaces the 2026-12-08 "becomes a memo" items: that rescue never found the recorder's files
 (2026-12-12 run). **Rule since fix round 1: in doubt, the audio is kept and the card shown**; a
 part is discarded only when the evidence names that part. Watch `adb logcat -s TesseractShare`
@@ -4494,9 +4495,8 @@ type-checked, bundled and unit-tested only.
 - [ ] Pause, resume, stop: one memo of the full length. Discard: none.
 - [x] Lock the phone while recording, unlock, stop: nothing is missing.
       *2027-01-01 (test phone, ADB): locked for most of 217 s; the memo is 216.9 s long.*
-- [x] Crash the app while recording (`adb shell am crash`), open it: Home offers the recording, and Finish keeps all of it. Closing the app
-      yourself (a swipe from Recents, a force-stop) discards the recording instead: that is ADR-0058's rule.
-      *2027-01-01 (test phone, ADB): offered at 0:17; the finished memo is byte for byte what was recorded. A force-stop discarded it, as the rule says.
+- [x] Crash the app while recording (`adb shell am crash`), open it: Home offers the recording, and Finish keeps all of it. (Closing it yourself: § v0.45.3.)
+      *2027-01-01 (test phone, ADB): offered at 0:17; the finished memo is byte for byte what was recorded. A force-stop discarded it, as the rule was then.
       Resume and Discard not tried here.*
 - [ ] Send three thoughts in a row without the box closing. Each is in the Timeline.
 - [ ] Record for ten seconds, go to the gallery, share a photo to Tesseract Test and choose "Open in Tesseract": the
@@ -4575,3 +4575,10 @@ connected took 5 s. A Note purged on the desktop while it was being typed in on 
 - [ ] An incomplete one offers "Transcribe again" and "Keep this text", and keeps what you choose.
 - [ ] Without the model it needs, it offers the setup.
 - [ ] Start editing a transcript while the memo is still being worked on: what you type stays.
+
+## v0.45.3 — Closing the app keeps the recording
+
+- [ ] Record, swipe the app away from Recents, open it: the card offers the recording at its full length. Finish makes the memo.
+- [ ] The same with a force-stop.
+- [ ] Resume the card, swipe the app away again: the card comes back with both parts' length.
+- [ ] Discard on the card still removes it for good.
