@@ -2096,7 +2096,6 @@ mod tests {
             let mut v = common.clone();
             v[topic] = 0.9;
             v[jitter] = 0.3;
-            let mut v = v;
             normalize(&mut v);
             v
         };
@@ -2668,9 +2667,9 @@ mod tests {
         let a = make_object(&v.conn, "note", "A");
         let b = make_object(&v.conn, "note", "B");
         let c = make_object(&v.conn, "note", "C");
-        insert_import_placement(&v.conn, "ins-pending-1", "pending", &[a.clone()]);
-        insert_import_placement(&v.conn, "ins-pending-2", "pending", &[b.clone()]);
-        insert_import_placement(&v.conn, "ins-dismissed", "dismissed", &[c.clone()]);
+        insert_import_placement(&v.conn, "ins-pending-1", "pending", std::slice::from_ref(&a));
+        insert_import_placement(&v.conn, "ins-pending-2", "pending", std::slice::from_ref(&b));
+        insert_import_placement(&v.conn, "ins-dismissed", "dismissed", std::slice::from_ref(&c));
         // A non-import_placement pending insight must not be counted.
         v.conn
             .execute(
@@ -2801,7 +2800,7 @@ mod tests {
         add_tag_with_source(&v.conn, &b, "shared-tag", "ai"); // second membership, same tag id
 
         v.conn.execute("DELETE FROM object_tags WHERE object_id = ?1", [&a]).unwrap();
-        let removed = sweep_orphaned_tags(&v.conn, &[tag_id.clone()]).unwrap();
+        let removed = sweep_orphaned_tags(&v.conn, std::slice::from_ref(&tag_id)).unwrap();
 
         assert_eq!(removed, 0, "the tag still has a membership via b, must survive");
         let tag_still_exists: i64 =
@@ -2822,7 +2821,7 @@ mod tests {
             .unwrap();
 
         v.conn.execute("DELETE FROM object_tags WHERE object_id = ?1", [&obj]).unwrap();
-        sweep_orphaned_tags(&v.conn, &[tag_id.clone()]).unwrap();
+        sweep_orphaned_tags(&v.conn, std::slice::from_ref(&tag_id)).unwrap();
 
         let emb_gone: i64 =
             v.conn.query_row("SELECT COUNT(*) FROM tag_embeddings WHERE tag_id = ?1", [&tag_id], |r| r.get(0)).unwrap();

@@ -2348,7 +2348,7 @@ mod tests {
                 assert_eq!(wikilink_targets(&body, format), Some(vec![b.clone()]));
             }
             assert!(pending(&v.conn).contains(&id));
-            assert_eq!(reconcile_pending_links_core(&v.conn, &id, &[a.clone()], Some("before"), format).unwrap(), Reconciled::Stale);
+            assert_eq!(reconcile_pending_links_core(&v.conn, &id, std::slice::from_ref(&a), Some("before"), format).unwrap(), Reconciled::Stale);
             assert!(pending(&v.conn).contains(&id), "stale work must remain queued");
             assert_eq!(reconcile_pending_links_core(&v.conn, &id, std::slice::from_ref(&b), Some(&body), format).unwrap(), Reconciled::Applied);
             assert_eq!(wikilink_edges(&v.conn, &id), vec![b.clone()]);
