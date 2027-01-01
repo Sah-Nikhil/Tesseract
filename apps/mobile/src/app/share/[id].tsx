@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 
 import { View } from '@/tw';
 import { showTodayOnHome } from '@/lib/home-day';
+import { isOnboardingOpen } from '@/lib/onboarding-store';
 import { drainShareInbox } from '@/lib/share-drain';
 
 /**
@@ -18,6 +19,9 @@ import { drainShareInbox } from '@/lib/share-drain';
  *
  * v0.45.1: `dismissTo`, not `replace`: with the app already open it goes back to the sections that are
  * there, where `replace` built a second set over them.
+ *
+ * v0.46: in the middle of the first run it goes back to the page it came over. The share is saved, and is on
+ * Home when the first run ends.
  */
 export default function ShareLanding() {
   const router = useRouter();
@@ -29,7 +33,8 @@ export default function ShareLanding() {
       .finally(() => {
         if (!live) return;
         showTodayOnHome();
-        router.dismissTo('/');
+        if (isOnboardingOpen()) router.back();
+        else router.dismissTo('/');
       });
     return () => {
       live = false;
