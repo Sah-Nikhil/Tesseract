@@ -4589,8 +4589,8 @@ Run on 2027-01-01 over ADB on a real phone. The swipe was `am stack remove <task
 
 ## v0.46 — Phone onboarding
 
-Use the test app (`docs/ops/paired-test-runs.md`), installed fresh or with its storage cleared. Until then this has only
-run in a desktop browser, with the camera, database and pairing replaced by stand-ins.
+Use the test app (`docs/ops/paired-test-runs.md`), installed fresh or with its storage cleared. An earlier build has been on a
+phone; the finished one has only run in a desktop browser, with the camera, database and pairing replaced by stand-ins.
 
 **A new phone**
 

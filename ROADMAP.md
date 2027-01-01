@@ -6967,6 +6967,7 @@ three-section layout (v0.45.1), which its tour shows.
       which stay in Settings (the user wants close to no text here).
 - [x] Joined with the finished layout (v0.45.1 to v0.45.3, PR #76 at `f0850d2e`). Its own PR follows that one (user, 2026-12-31).
 - [x] Three checks of migrations 0022 and 0035 compare times from SQLite's own clock; one failed by chance on PR #76's CI.
-- [ ] `mobile_test.md` § v0.46: seen in a browser only, never on a phone.
+- [ ] Work `mobile_test.md` § v0.46. The user paired with an earlier build on 2026-12-31 and reached "How do you talk?"; the finished one has
+      only been seen in a browser.
 
 **Suite (2027-01-01, with v0.45.3):** cargo 1067, bun 1530, jest 1461.
