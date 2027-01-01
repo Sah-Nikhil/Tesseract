@@ -310,7 +310,7 @@ export function MiniApp({ app, onTouch }: { app: Mini; onTouch: () => void }) {
                 </View>
                 <View className="items-center justify-center px-10" style={{ width }}>
                   <Text variant="body" className="text-center text-muted-foreground">
-                    Ask about anything you’ve kept.
+                    Soon
                   </Text>
                 </View>
               </Animated.View>
