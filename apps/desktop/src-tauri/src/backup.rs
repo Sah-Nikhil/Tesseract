@@ -4,7 +4,7 @@
 
 use crate::vault::AppState;
 use rusqlite::backup::Backup;
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -318,7 +318,10 @@ it was taken.
 /// D9: `TesseractBackups/<YYYY-MM-DDTHH-MM-SS>/` — DB via `rusqlite::backup` (online-
 /// consistent), then `attachments/`, then a redacted `config.json`, then `RESTORE.md`.
 /// Prunes beyond `backup_retention` (oldest-first) at the end.
-#[tauri::command]
+///
+/// `async`: off the main thread, or the window freezes for as long as the copy takes. The
+/// database lock is never taken, so the phone and the rest of the app carry on meanwhile.
+#[tauri::command(async)]
 pub fn backup_now(app: AppHandle, state: State<AppState>, target_drive: String) -> Result<BackupSummary, String> {
     let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
     let cfg = crate::vault::read_config(&app).ok_or("vault not initialized")?;
@@ -334,13 +337,9 @@ pub fn backup_now(app: AppHandle, state: State<AppState>, target_drive: String) 
     std::fs::create_dir_all(&snapshot_dir).map_err(|e| e.to_string())?;
 
     // 1. Online-consistent DB copy.
-    {
-        let guard = state.db.lock().unwrap();
-        let src = guard.as_ref().ok_or("vault not initialized")?;
-        backup_db(src, &snapshot_dir.join("tesseract.db"))?;
-    }
+    backup_db(&vault.join("tesseract.db"), &snapshot_dir.join("tesseract.db"))?;
 
-    // 2. Attachments (DB lock already released — this only touches the filesystem).
+    // 2. Attachments.
     let attachments_copied = copy_vault_files(&vault, &snapshot_dir)?;
 
     // 3. config.json. This used to blank `api_token` first (D9 revision: a stale
@@ -366,11 +365,16 @@ pub fn backup_now(app: AppHandle, state: State<AppState>, target_drive: String) 
     })
 }
 
-fn backup_db(src: &Connection, dst_path: &Path) -> Result<(), String> {
+/// Copies the database through a connection of its own. All pages go in one step, which reads
+/// one moment of the database: in WAL mode that neither waits for a writer nor holds one up,
+/// and a change made meanwhile can't restart the copy.
+fn backup_db(src_path: &Path, dst_path: &Path) -> Result<(), String> {
+    // Without `CREATE`: a missing database is an error, never an empty backup.
+    let src = Connection::open_with_flags(src_path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e| e.to_string())?;
     let mut dst = Connection::open(dst_path).map_err(|e| e.to_string())?;
-    let backup = Backup::new(src, &mut dst).map_err(|e| e.to_string())?;
+    let backup = Backup::new(&src, &mut dst).map_err(|e| e.to_string())?;
     backup
-        .run_to_completion(5, Duration::from_millis(250), None)
+        .run_to_completion(i32::MAX, Duration::from_millis(250), None)
         .map_err(|e| e.to_string())
 }
 
@@ -477,6 +481,36 @@ mod tests {
         assert!(names.contains(&"2026-01-04-0000".to_string()));
         assert!(names.contains(&"2026-01-03-0000".to_string()));
         assert!(!names.contains(&"2026-01-01-0000".to_string()), "the two oldest should be pruned");
+    }
+
+    /// The old copy took the app's database lock for minutes. This one runs while another
+    /// connection is in the middle of a write, and holds what was committed before it.
+    #[test]
+    fn a_backup_copies_the_committed_rows_while_something_else_is_writing() {
+        let v = TestVault::new();
+        for i in 0..300 {
+            let id = crate::test_support::make_object(&v.conn, "note", &format!("Note {i}"));
+            v.conn.execute("UPDATE objects SET content = ?1 WHERE id = ?2", rusqlite::params!["x".repeat(9_000), id]).unwrap();
+        }
+        v.conn.execute_batch("BEGIN IMMEDIATE; DELETE FROM objects;").unwrap();
+
+        let copy = v.vault_path().join("copy.db");
+        backup_db(&v.vault_path().join("test.db"), &copy).unwrap();
+        v.conn.execute_batch("ROLLBACK").unwrap();
+
+        let copied = crate::db::open(&copy).unwrap();
+        let (rows, check): (i64, String) = copied
+            .query_row("SELECT (SELECT COUNT(*) FROM objects), (SELECT integrity_check FROM pragma_integrity_check)", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((rows, check.as_str()), (300, "ok"));
+    }
+
+    #[test]
+    fn a_backup_of_a_missing_database_fails() {
+        let v = TestVault::new();
+        assert!(backup_db(&v.vault_path().join("gone.db"), &v.vault_path().join("copy.db")).is_err());
     }
 
     #[test]
