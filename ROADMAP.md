@@ -6945,6 +6945,6 @@ Vault, Home and Chat side by side instead of five tabs. Plan: `docs/plans/v0.45.
 
 - [x] **A swipe out of Recents or a force-stop no longer discards what was being recorded** (ADR-0058, amended). The card offers it, as after
       a crash. The evidence rules, the swipe's watch service and its marker file are removed.
-- [ ] Work `mobile_test.md` § v0.45.3.
+- [x] Work `mobile_test.md` § v0.45.3 (2027-01-01, a real phone).
 
 **Next (user, 2027-01-01):** onboarding (v0.46), then Thoughts, then tasks and reminders, then the basic chat (`docs/plans/v0.47-basic-chat.md`).

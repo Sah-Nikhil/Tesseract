@@ -4578,7 +4578,11 @@ connected took 5 s. A Note purged on the desktop while it was being typed in on 
 
 ## v0.45.3 — Closing the app keeps the recording
 
-- [ ] Record, swipe the app away from Recents, open it: the card offers the recording at its full length. Finish makes the memo.
-- [ ] The same with a force-stop.
-- [ ] Resume the card, swipe the app away again: the card comes back with both parts' length.
-- [ ] Discard on the card still removes it for good.
+Run on 2027-01-01 over ADB on a real phone. The swipe was `am stack remove <task>`, which ends the app the same way ("remove task").
+
+- [x] Record, swipe the app away from Recents, open it: the card offers the recording at its full length. Finish makes the memo.
+      *Offered at 0:14, every byte kept. Finished later with two more parts: 31.5 s, the same sound as the three parts in a row.*
+- [x] The same with a force-stop. *As a third part: 0:32.*
+- [x] Resume the card, swipe the app away again: the card comes back with both parts' length.
+      *Reopened at once, in the process that was still alive: 0:25, both parts.*
+- [x] Discard on the card still removes it for good. *Gone after a restart too.*
