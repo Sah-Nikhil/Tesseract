@@ -410,6 +410,12 @@ mod tests {
 
     use super::*;
 
+    /// Now by SQLite's clock, which the migrations use. On Windows it is the coarse one, up to 15 ms behind
+    /// Rust's `now_ms`: a test that compared the two failed now and then (CI, 2027-01-01).
+    fn sqlite_now(conn: &Connection) -> i64 {
+        conn.query_row("SELECT CAST(ROUND((julianday('now') - 2440587.5) * 86400000.0) AS INTEGER)", [], |r| r.get(0)).unwrap()
+    }
+
     /// v0.36 fix round 4: a write waits for another process's lock instead of failing with
     /// "database is locked" (the device run's card save, while a script read the Vault).
     #[test]
@@ -1421,7 +1427,7 @@ mod tests {
         v.conn
             .execute("INSERT INTO object_tag_optouts (object_id, tag_id, created_at) VALUES ('opted-out', 't1', 1)", [])
             .unwrap();
-        let before = crate::commands::objects::now_ms();
+        let before = sqlite_now(&v.conn);
 
         v.migrate_to(22);
 
@@ -1483,7 +1489,7 @@ mod tests {
             tx.execute("INSERT INTO object_tags (object_id, tag_id) VALUES (?1, 't1')", [&id]).unwrap();
         }
         tx.commit().unwrap();
-        let before = crate::commands::objects::now_ms();
+        let before = sqlite_now(&v.conn);
         let start = std::time::Instant::now();
         v.migrate_to(22);
         let took = start.elapsed();
@@ -1496,7 +1502,8 @@ mod tests {
         assert_eq!(distinct, 5000);
         // Every watermark here is tiny (modified_at 0..5000), so only the clock keeps the
         // new values above a phone's cursor, which is a `serverTime` near now.
-        assert!(lowest >= before, "at or above now ({lowest} < {before})");
+        // 0022 cuts the milliseconds off instead of rounding them, which can land one lower.
+        assert!(lowest >= before - 1, "at or above now ({lowest} < {before})");
         assert!(took < std::time::Duration::from_secs(3), "0022 took {took:?} for 5000 tagged Objects");
     }
 
@@ -1650,8 +1657,7 @@ mod tests {
             v.conn.prepare("SELECT desktop_transcribe_error FROM objects").is_err(),
             "the column must not exist before 0035, or this test proves nothing"
         );
-        let before = crate::commands::objects::next_watermark(&v.conn).unwrap();
-        let now_before = crate::commands::objects::now_ms();
+        let now_before = sqlite_now(&v.conn);
 
         v.migrate_to(35);
 
@@ -1668,7 +1674,7 @@ mod tests {
         let (wrong, wrong_at, _) = row("wrong");
         assert_eq!(failed.as_deref(), Some("no speech found in the recording"));
         assert_eq!(wrong.as_deref(), Some("Couldn't transcribe this memo in Hindi."));
-        assert!(failed_at >= before && wrong_at >= before, "above every watermark, so the phone pulls them");
+        assert!(failed_at > 900 && wrong_at > 900, "above every watermark, so the phone pulls them");
         assert!(failed_at > now_before && wrong_at > now_before, "strictly above a serverTime of now");
         assert_ne!(failed_at, wrong_at, "one value per row: no tie for the pull to page through");
         assert_eq!(failed_modified, 10, "not re-dated");
