@@ -20,9 +20,9 @@ name: CI
 #     there is no emulator here and never has been, so every mobile claim is still a
 #     human saying so in docs/records/mobile_test.md.
 #
-# Every job runs on every event and none sits behind an `if:`. release.yml waits
-# for all checks on the tagged commit to succeed, and a skipped job is not a
-# success.
+# Every job runs on `main`. On a pull request, a job whose result the changed files cannot
+# affect is skipped (`changes` below). release.yml waits for all checks on the tagged commit
+# to succeed, and a skipped job is not a success, so that skip must never reach `main`.
 
 on:
   # Plan and reference Markdown cannot affect these executable checks. Agent
@@ -61,6 +61,27 @@ permissions:
   contents: read
 
 jobs:
+  # Which jobs a pull request needs. The rule is scripts/lib/changed-areas.ts: a file it does
+  # not know runs everything, and so does a failure here, because the jobs below ask whether
+  # the output is 'false' rather than whether it is 'true'.
+  changes:
+    name: Changed areas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.areas.outputs.rust }}
+      screens: ${{ steps.areas.outputs.screens }}
+      phone: ${{ steps.areas.outputs.phone }}
+    steps:
+      # Two commits: the pull request's merge commit, and `main`'s, which it is compared with.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@v2
+      - id: areas
+        if: github.event_name == 'pull_request'
+        run: bun scripts/ci-changes.ts
+
   # v0.15.2: was one sequential `ts` job (desktop typecheck then mobile typecheck
   # ~4m52s of the 5m27s total). Split so desktop/mobile typecheck+lint+test run as
   # parallel jobs instead of one after another.
@@ -109,17 +130,15 @@ jobs:
         run: bun run typecheck:scripts
       - if: success() || failure()
         run: bun run --filter=@tesseract/shared lint
-      # Raw test command, not `bun run test` — that wrapper appends failures to
-      # docs/records/Errors_Test.md for local triage, which isn't the right shape for CI logs.
-      # Matches the root `test:ts` script's scope (desktop src + packages/shared +
-      # scripts, the last for the release-argument parser). `apps/desktop/src` and
-      # not `apps/desktop`: `apps/desktop/tests/` holds Playwright specs, which the
-      # `visual` job below runs and which bare `bun test` would try to import.
+      # `test:ts` and not `bun run test`: that one runs every suite and writes failures to
+      # docs/records/Errors_Test.md, which is for local triage.
       - if: success() || failure()
-        run: bun test apps/desktop/src packages/shared scripts
+        run: bun run test:ts
 
   ts-mobile:
     name: Mobile typecheck + lint + tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.phone != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -168,47 +187,33 @@ jobs:
         run: bun run brand:check
 
   # The desktop UI, rendered in a browser against the fixture Vault in
-  # `apps/desktop/src/mock/` and photographed surface by surface.
+  # `apps/desktop/src/mock/`.
   #
-  # Windows because the app is Windows and the glyphs are: the same Chromium on Linux
-  # rasterises text into slightly different pixels, and the 200px budget is tight
-  # enough to notice. It is also where a person would regenerate the shots.
-  #
-  # **The baselines are gitignored**, so this job writes every one of them on a cold
-  # checkout and compares nothing. That makes it a smoke test — every surface mounts,
-  # every command the app issues has a handler — not a regression gate. Committing
-  # `screenshots/` is the one change that would turn it into one; see
-  # docs/ops/visual-tests.md.
+  # Linux, which costs 40% less a minute than Windows. It was Windows for its text rendering,
+  # but the screenshots are gitignored and compared with nothing, so no pixel has to match.
   visual:
-    name: Playwright screenshots (Windows)
-    runs-on: windows-latest
-    # The full suite takes about 40 minutes with setup: a private repository gets a smaller
-    # Windows runner, so the tests run one at a time instead of two.
-    timeout-minutes: 60
+    name: Playwright (desktop screens)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.screens != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - uses: actions/cache@v6
         with:
-          path: ~\.bun\install\cache
+          path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
       - uses: actions/cache@v6
         with:
-          path: ~\AppData\Local\ms-playwright
+          path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       # Chromium alone: playwright.config.ts declares one project.
-      - run: bunx playwright install chromium
+      - run: bunx playwright install --with-deps --only-shell chromium
         working-directory: apps/desktop
-      # `--update-snapshots=all`, and only here: the baselines are gitignored
-      # (.gitignore § Screenshots), so a CI runner is always a fresh working copy with
-      # none of them. Playwright's default mode (`missing`) writes the absent snapshot
-      # and then FAILS the test to announce it, which made this job red the first time
-      # it ever ran (PR #18) and would have on every branch after. `all` writes and
-      # passes. Nothing is being suppressed: with no baseline to compare against there
-      # is no comparison to lose, and what CI still checks is that all 33 surfaces mount
-      # and photograph. Local runs keep the default, where a second run does compare
-      # against the first.
+      # `--update-snapshots=all`: a runner never has the gitignored screenshots, and the default
+      # mode writes a missing one and then fails the test to say so.
       - run: bunx playwright test --update-snapshots=all
         working-directory: apps/desktop
       # Every shot, and the actual/diff pair for anything that did fail — which is the
@@ -225,6 +230,8 @@ jobs:
 
   rust-test:
     name: cargo test (Windows)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     # Windows because `ort`'s `directml` feature does not build on Linux.
     runs-on: windows-latest
     timeout-minutes: 45
@@ -249,6 +256,8 @@ jobs:
   # one never runs, which is how clippy stayed effectively off for a release.
   rust-clippy:
     name: cargo clippy (Windows)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -260,7 +269,8 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
           shared-key: rust-desktop-clippy
-      - run: cargo clippy --lib --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
+      # `--all-targets`: the test code too, which `--lib` never looks at.
+      - run: cargo clippy --all-targets --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
 
   # v0.40: the desktop's Hindi speech engine, a C++ program release.yml compiles for the
   # installer. Without this job a broken build would first show after the tag is pushed.
