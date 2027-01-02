@@ -45,8 +45,9 @@ in the local build before the tag step (`powershell` 5.1 vs `pwsh`); and `0.13.0
 pushed and replaced four minutes later by 0.13.1. Checked against `git tag -l`,
 `git ls-remote --tags origin` and `gh release list` on 2026-09-26.
 
-**0.14.0 is the newest published Release** (2026-09-25), so the desktop auto-updater stops
-there. 0.14.1 exists only in `releases/v0.14.1/`: **GitHub has refused every Actions job since
+**0.20.0 is the newest published Release** (2026-12-26), built locally like 0.16.1 and 0.17.0. The
+table in `docs/ops/releases-master.md` says what each one holds. The rest of this section is as
+of 2026-09-26, when 0.14.0 was the newest. 0.14.1 exists only in `releases/v0.14.1/`: **GitHub has refused every Actions job since
 2026-09-25 12:15 UTC over billing**, so its tag push built nothing, and CI hasn't checked
 anything merged since then either. 0.12.2–0.12.4 were cut locally and reach an installed copy
 only by hand. The phone's
