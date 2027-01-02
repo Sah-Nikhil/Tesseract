@@ -151,5 +151,11 @@ The four audits with every test named are in `tmp/test-audit/` of this branch's 
   `bun run test:changed`.
 - **App bugs** found and fixed or left open: `KNOWN_ISSUES.md` § "2027-01-02".
 
-Left: stage 4, the migration tests in `db/mod.rs` that could become one table, and the restart between
+- **Linux:** all 198 browser tests pass there too: 11 min with two at a time, 14 with one, on two cores.
+- **Still thin: the phone's data code.** Twenty fresh random breaks in its database, sync and pairing code:
+  the old tests caught 9, the new ones 11, both new ones in `api/sync.ts`. What was missed includes the
+  consent check of a Vault switch when nothing was confirmed (`vaultSwitchSql.ts:192`), releasing a memo's
+  WAV (`wavRelease.ts`) and the connection checks in `api/client.ts`.
+
+Left: those, stage 4, the migration tests in `db/mod.rs` that could become one table, and the restart between
 the two stores of a re-pairing on the phone.
