@@ -4586,3 +4586,62 @@ Run on 2027-01-01 over ADB on a real phone. The swipe was `am stack remove <task
 - [x] Resume the card, swipe the app away again: the card comes back with both parts' length.
       *Reopened at once, in the process that was still alive: 0:25, both parts.*
 - [x] Discard on the card still removes it for good. *Gone after a restart too.*
+
+## v0.46 — Phone onboarding
+
+Use the test app (`docs/ops/paired-test-runs.md`), installed fresh or with its storage cleared. An earlier build has been on a
+phone; the finished one has only run in a desktop browser, with the camera, database and pairing replaced by stand-ins.
+
+**A new phone**
+
+- [ ] A first launch opens on Welcome. (2026-12-29, first build: failed, the bare scanner came up. The gate sent the phone there
+      before it knew whether the phone was new. The browser runs had skipped the gate; they go through it now.)
+- [ ] First launch: the splash's logo doesn't jump. It folds into the small cube, rises, builds itself, and the name appears.
+- [ ] Continue works before the animation ends.
+- [ ] "Save from any app" plays once. Tapping Share, Tesseract or Save takes it over; "Play again" (top right) restarts it.
+- [ ] "Keep a thought", "Hold to talk" and "Find what you said" each play once, smoothly, and the ring lands on what it presses.
+- [ ] Tapping anywhere in a demo stops its script there. Then try it: type a thought (the field stays over the keyboard),
+      hold + to record, pause, stop, open the memo, swipe between the sections, search for "rice".
+- [ ] Holding + in the demo records nothing real: no microphone question and no memo in the app afterwards.
+- [ ] While the demo records, the small app behind is dimmed and blurred like the real one.
+- [ ] TalkBack: pressing Pause while the demo plays stops the script there.
+- [ ] Share something from another app on "How do you talk?" and press "Open in Tesseract": the same page is back, and the
+      share is on Home at the end.
+- [ ] The app's own + button is not over any page of the first run or of the replayed tour.
+- [ ] Connect: the picture plays, and "Not on your computer yet?" opens a sheet whose "Send the link" opens Android's share sheet
+      with the releases page. (The sheet could not be opened in the browser.)
+- [ ] "Scan the code" asks for the camera. Refuse once: the next page says why and asks again. Refuse twice: its button
+      says "Open settings", and coming back with the camera allowed shows the scanner at once.
+- [ ] The ✕ over the camera, and Android's Back, return to Connect.
+- [ ] Scan: "Approve on your desktop" with a turning arc, then a check, "Connected" and the desktop's name. Deny on the desktop:
+      the reason shows and "Try again" works.
+- [ ] Close the scanner while the desktop is still asking, then approve there: the phone moves on to "How do you talk?".
+- [ ] Close the scanner while desktop A is asking, scan desktop B's code, approve A late, then B: the phone is paired with B,
+      and A's Settings doesn't list it.
+- [ ] Tap "Scan the code" twice quickly: one scanner, and Continue after pairing goes straight on.
+- [ ] On "Connected", disconnect this phone from the desktop before pressing Continue: the scanner comes back with the reason.
+- [ ] "How do you talk?": the slider follows the finger smoothly, a tap on the line and on a name both move it, and the page
+      still scrolls up and down when dragged from the slider.
+- [ ] The threads behind the slider keep moving, without a jump, as it reaches Fast, Balanced or Accurate. (2026-12-31, first
+      build: failed, they started again at each level. Fixed; measured in the browser, not yet on the phone.)
+- [ ] Follow the three connect steps on a desktop whose Phone sync is off: nothing is missing.
+- [ ] Continue starts the download on Wi-Fi (Settings shows it). "Not now" starts nothing, and is gone when you come back after Continue.
+- [ ] The Notifications switch shows Android's question. On a phone that already allows them the row isn't there.
+- [ ] Open Tesseract: the logo starts from where the page drew it (no jump), folds, flies past, and the app is there. A tap and
+      Android's Back both skip it.
+- [ ] Android's Back goes one page back on every page, and leaves the app on Welcome and on "How do you talk?".
+
+**A phone that was paired before**
+
+- [ ] Disconnect in Settings: the scanner with its banner, not Welcome. Restart the app: still the scanner.
+- [ ] Disconnect it from the desktop instead: the same, with the "no longer paired" banner.
+- [ ] Pair again: straight into the app, or through "How do you talk?" if AI setup was never answered.
+- [ ] Update over a paired older version: nothing changes, no Welcome.
+
+**Everywhere**
+
+- [ ] Kill the app on each page and reopen it: Welcome while unpaired, the app once paired. Never a blank or endless page.
+- [ ] Settings → About → Take the tour again: the demo, then back to Settings. Nothing is saved.
+- [ ] Settings → Offline transcription looks and works as before.
+- [ ] Android's "Remove animations" on: no moving parts, and Open Tesseract opens the app at once.
+- [ ] Light and dark; the largest font size; TalkBack reads each page and changes the slider with its up and down.

@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
-import type { CanvasObject, MemoCleanup, ObjectType } from "@tesseract/shared";
+import type { CanvasObject, ObjectType } from "@tesseract/shared";
+import { MEMO_AT, MEMO_CLEAN, MEMO_HEARD, MEMO_SUMMARY, MEMO_TITLE, NEW_NOTE } from "@tesseract/shared";
 import type GraphCanvas from "../../../graph/GraphCanvas";
 
 /**
@@ -33,22 +34,8 @@ export function sampleObject(id: string, type: ObjectType, title: string, extra:
   } as CanvasObject;
 }
 
-export const MEMO_TITLE = "Goa trip: night train and beach house";
-export const MEMO_SUMMARY = "Night train to Goa on Thursday. Check the beach house with Meera.";
-export const MEMO_CLEAN = "For the Goa trip we should take the night train on Thursday, and ask Meera about the beach house.";
-export const MEMO_HEARD =
-  "umm so for the goa trip we should take the night train on friday no sorry thursday and and ask meera about the beach house";
-export const NEW_NOTE = "Ask Meera for the beach house keys";
+export { MEMO_AT, MEMO_CLEAN, MEMO_HEARD, MEMO_SUMMARY, MEMO_TITLE, NEW_NOTE };
 export const SHELF = "Shelf for the hallway";
-
-/** The same memo at each AI level: `+word` was changed by it, `-word` is left out. */
-export const MEMO_AT: Record<MemoCleanup, string> = {
-  fast: MEMO_HEARD,
-  balanced:
-    "+Umm, so for the +Goa trip we should take the night train on +Friday, no +sorry, +Thursday, and and ask +Meera about the beach +house.",
-  accurate:
-    "-umm -so +For the +Goa trip we should take the night train on -friday -no -sorry +Thursday, and -and ask +Meera about the beach +house.",
-};
 
 export interface SampleCard {
   object: CanvasObject;

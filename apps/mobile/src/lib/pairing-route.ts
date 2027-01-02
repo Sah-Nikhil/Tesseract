@@ -63,10 +63,29 @@ export function nextPairingSnapshot(
  * and redirecting on a guess is the bug this module exists to remove. The target is a
  * string so it can sit in an effect's dependency list and compare by value.
  */
-export function pairingRedirect(snapshot: PairingSnapshot, pathname: string): string | null {
+export function pairingRedirect(snapshot: PairingSnapshot, pathname: string, newPhone: boolean | null = false): string | null {
   if (snapshot.paired !== false) return null;
   if (pathname === '/pairing') return null;
-  return snapshot.reason ? `/pairing?reason=${snapshot.reason}` : '/pairing';
+  if (snapshot.reason) return `/pairing?reason=${snapshot.reason}`;
+  // v0.46: a phone that has never held a Vault starts with the first run, which opens the pairing
+  // screen itself. The pairing alone can't say which phone that is: Disconnect and a revoke forget it,
+  // and a phone someone reconnects must not be welcomed again. The Vault its notes came from stays
+  // recorded (ADR-0051), so the gate asks for that. Un-paired in the middle of it, the reason above wins.
+  // Not known yet: nowhere, or the scanner is reached first and then left alone when the answer comes. The
+  // navigator counts as ready before it is on screen, so this really happens (seen on a phone, 2026-12-29).
+  if (newPhone === null) return null;
+  if (!newPhone) return '/pairing';
+  return pathname === '/welcome' ? null : '/welcome';
+}
+
+/**
+ * v0.46: whether the gate knows enough to show the navigator. Before the first pairing read it doesn't;
+ * after it, a phone with no pairing also has to know which screen it starts on. Once true it stays
+ * true (`wasPaired` and a known answer are both sticky), because the navigator must never unmount.
+ */
+export function gateKnows(snapshot: PairingSnapshot, newPhone: boolean | null): boolean {
+  if (snapshot.paired === null) return false;
+  return snapshot.paired || snapshot.wasPaired || newPhone !== null;
 }
 
 // --- v0.30.3: the phone's own Disconnect -----------------------------------------

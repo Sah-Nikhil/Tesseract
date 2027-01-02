@@ -16,6 +16,8 @@ import Constants from 'expo-constants';
 import { isNewerVersion } from './semver';
 
 const GITHUB_REPO = 'Sah-Nikhil/tesseract';
+/** Where a computer gets Tesseract: the newest release, whatever it is by then (v0.46, first run). */
+export const DOWNLOAD_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
 const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 
 function installedVersion(): string {

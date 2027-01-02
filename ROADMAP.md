@@ -6948,3 +6948,26 @@ Vault, Home and Chat side by side instead of five tabs. Plan: `docs/plans/v0.45.
 - [x] Work `mobile_test.md` § v0.45.3 (2027-01-01, a real phone).
 
 **Next (user, 2027-01-01):** onboarding (v0.46), then Thoughts, then tasks and reminders, then the basic chat (`docs/plans/v0.47-basic-chat.md`).
+
+## v0.46 — Phone onboarding (2026-12-27, phone; in progress)
+
+A new phone gets the desktop's kind of first run (v0.43). Plan: `docs/plans/v0.46-mobile-onboarding.md`. Built on the
+three-section layout (v0.45.1), which its tour shows.
+
+- [x] **Welcome, Connect, How do you talk?, You're all set**, and the way into the app: the logo unravels and the small cube
+      flies past. One route, `/welcome`; the scanner is still `/pairing`, opened from it.
+- [x] **Only a new phone sees it**: one with no Vault ever recorded. Reconnecting goes straight to the scanner.
+- [x] **The tour's four demos**: Keep a thought, Save from any app, Hold to talk, Find what you said. Three of them run a small
+      copy of the app made of its real parts, with an invented Vault, and can be tried. Again from Settings → About.
+- [x] **The logo's table of lines and the sample memo are shared** with the desktop (`packages/shared`).
+- [x] Refusing the camera twice no longer leaves a button that does nothing: it opens Android's settings.
+- [x] Independent review (GPT-6.2 Sol): seven findings, six fixed, a second look at the fixes found three more, and a third, of the demos and the join
+      with the new layout, three (all fixed). A late approval no longer replaces a newer pairing, and a phone
+      revoked on "Connected" goes back to the scanner with the reason. Left out on purpose: AI setup's notes on mixing languages,
+      which stay in Settings (the user wants close to no text here).
+- [x] Joined with the finished layout (v0.45.1 to v0.45.3, PR #76 at `f0850d2e`). Its own PR follows that one (user, 2026-12-31).
+- [x] Three checks of migrations 0022 and 0035 compare times from SQLite's own clock; one failed by chance on PR #76's CI.
+- [ ] Work `mobile_test.md` § v0.46. The user paired with an earlier build on 2026-12-31 and reached "How do you talk?"; the finished one has
+      only been seen in a browser.
+
+**Suite (2027-01-01, with v0.45.3):** cargo 1067, bun 1530, jest 1461.
