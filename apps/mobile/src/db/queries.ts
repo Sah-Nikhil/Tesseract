@@ -2157,8 +2157,11 @@ export async function replaceTags(db: DB, tags: Tag[]): Promise<void> {
       );
     }
 
-    // 3. Carry membership across the id change, then drop the old row.
+    // 3. Carry membership across the id change, then drop the old row. Not for a tag the desktop
+    //    still has: it was renamed, its old name went to another tag, and step 2 has stored its new one.
+    const served = new Set(tags.map((t) => t.id));
     for (const { oldId, newId } of superseded) {
+      if (served.has(oldId)) continue;
       await tx.execute(
         'INSERT OR IGNORE INTO object_tags (object_id, tag_id) SELECT object_id, ? FROM object_tags WHERE tag_id = ?',
         [newId, oldId],

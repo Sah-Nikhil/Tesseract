@@ -100,6 +100,19 @@ describe("the tag and Collection lists the pull needs first", () => {
     expect(db.query("SELECT id, name FROM tags").all()).toEqual([{ id: "new", name: "garden" }]);
   });
 
+  test.each([
+    ["its old name goes to a new tag", [{ id: "a", name: "renamed" }, { id: "b", name: "tools" }, { id: "c", name: "garden" }]],
+    ["it swaps names with another tag", [{ id: "a", name: "tools" }, { id: "b", name: "garden" }]],
+  ])("a renamed tag keeps its members when %s", async (_case, served) => {
+    const db = phone();
+    const a = adapter(db);
+    await q.replaceTags(a, [{ id: "a", name: "garden" }, { id: "b", name: "tools" }] as never);
+    await q.upsertFromServer(a, memo({ ...filed("a"), primaryCollectionId: null }) as never, undefined, true);
+    await q.replaceTags(a, served as never);
+    expect(links(db)).toEqual([{ object_id: "m", tag_id: "a" }]);
+    expect(db.query("SELECT id, name FROM tags ORDER BY id").all()).toEqual(served);
+  });
+
   test("a Collection the desktop dropped leaves its members on the phone, unfiled", async () => {
     const db = phone();
     const a = adapter(db);
