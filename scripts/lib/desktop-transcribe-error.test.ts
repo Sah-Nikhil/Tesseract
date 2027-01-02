@@ -24,8 +24,8 @@ const { answerDesktopError } = await import("../../apps/mobile/src/db/pushSql");
 
 const adapter = (db: Database) => connect(db) as never;
 
-function migrate(db: Database, from: number) {
-  for (const [n, statements] of MIGRATIONS) if (n > from) for (const sql of statements) db.run(sql);
+function migrate(db: Database, to: number) {
+  for (const [n, statements] of MIGRATIONS) if (n === to) for (const sql of statements) db.run(sql);
 }
 
 function memoRow(
@@ -88,7 +88,7 @@ describe("v0_37_2 phone migration 24", () => {
     memoRow(db, "empty-doc", 6000, { content: '{"type":"doc","content":[]}', text: "" });
     db.run("INSERT INTO sync_meta (key, value) VALUES ('tesseract.syncCursor', '9000')");
 
-    migrate(db, 23);
+    migrate(db, 24);
 
     const cols = (db.query("PRAGMA table_info(objects)").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toContain("desktop_transcribe_error");
