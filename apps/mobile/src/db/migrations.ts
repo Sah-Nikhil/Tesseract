@@ -603,6 +603,17 @@ const MIGRATION_27: string[] = [
   )`,
 ];
 
+// One full re-pull, to put notes back under their own tags. Until 2027-01-03 a tag the desktop had
+// renamed lost its notes here when its old name went to another tag (`replaceTags`, `db/queries.ts`),
+// and the desktop doesn't send a note again just because its tag was renamed. Every pulled row brings
+// its tags, so the next sync repairs them all. Through the repair point and not the cursor, as
+// MIGRATION_11 did: the cursor is also where the Deletion Markers are read from, and old ones need no
+// second look. A phone that never synced has nothing to repair.
+const MIGRATION_28: string[] = [
+  `INSERT OR REPLACE INTO sync_meta (key, value)
+   SELECT 'tesseract.repullFrom', '0' FROM sync_meta WHERE key = 'tesseract.syncCursor'`,
+];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -631,4 +642,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [25, MIGRATION_25],
   [26, MIGRATION_26],
   [27, MIGRATION_27],
+  [28, MIGRATION_28],
 ];

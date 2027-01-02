@@ -4660,5 +4660,6 @@ On a Nothing Phone (3a) Pro, paired with a test desktop, each step followed by a
 - [x] The fixed version: rename a tag, give its old name to a new tag. Both tags hold the right note, in the database and on the
       Tags pages.
 - [x] The fixed version: two tags swap names. The sync is ok and each keeps its note.
-- [x] Updating the app over the broken state: the tag names come right at the first sync. The misplaced note doesn't, until it is
-      changed on the desktop (known, `KNOWN_ISSUES.md` § "2027-01-02").
+- [x] Updating the app over the broken state: the tag names come right at the first sync. The misplaced note doesn't.
+- [ ] With phone migration 28 as well: update over the broken state, sync once, and the misplaced note is back under its own tag.
+      The sync after that fetches only what changed.

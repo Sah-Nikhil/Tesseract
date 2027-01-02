@@ -1468,3 +1468,24 @@ script overwrites — it always reflects the most recent run, pass or fail.
     ```
   - Triage: Same as the run before.
 
+## Run 2027-01-02T19:53:54.524Z — 1 failed / 2985 passed (cargo 0/0, bun 1/1582, jest 0/1404)
+
+- [ ] **[v0.37]** `v0_37_2 adds the column, fills nothing, and leaves the pull where it was (no rewind) [12.84ms]` (bun)
+  - Error:
+    ```text
+    bun test v1.5.0 (9749a871a)
+    $ bun test --timeout 20000 apps/desktop/src packages/shared scripts
+    scripts\lib\desktop-transcribe-error.test.ts:
+    92 | 
+    93 |     const cols = (db.query("PRAGMA table_info(objects)").all() as { name: string }[]).map((c) => c.name);
+    94 |     expect(cols).toContain("desktop_transcribe_error");
+    95 |     expect((db.query("SELECT COUNT(*) AS n FROM objects WHERE desktop_transcribe_error IS NOT NULL").get() as { n: number }).n).toBe(0);
+    96 |     // The repair is the desktop's launch re-stamp (Q2 → c): no repair point, the cursor untouched.
+    97 |     expect(repullFrom(db)).toBeNull();
+                                    ^
+    error: expect(received).toBeNull()
+    Received: "0"
+          at <anonymous> (C:\Users\sahni\.t3\worktrees\tesseract\leaner-test-suite-266cabd6e2eacc66\scripts\lib\desktop-transcribe-error.test.ts:97:28)
+    ```
+  - Triage: **Fixed 2027-01-03.** The test was about migration 24 and ran every newer one too; migration 28 asks for a re-pull on purpose. It now runs only its own.
+

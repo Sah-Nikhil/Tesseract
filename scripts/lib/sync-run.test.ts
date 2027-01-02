@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, te
 import { join } from "node:path";
 import type { IncomingObject, TesseractObject } from "@tesseract/shared";
 
+import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
+import { runMigrations } from "../../apps/mobile/src/db/migrationRunner";
 import { files, MOBILE, openPhone, stubNativeModules, type Phone } from "./phone-db.testkit";
 
 let phone: Phone;
@@ -225,6 +227,31 @@ describe("a sync run end to end", () => {
     expect(asked).toEqual([500, 500, 500]);
     expect(links()).toEqual({ box: "box", tags: 1 });
     expect([meta(CURSOR), meta(REPAIR)]).toEqual(["900", null]);
+  });
+
+  test("the first sync after the update puts notes back under the tags an older version had mixed up", async () => {
+    const asked: string[] = [];
+    phone = await openPhone(27);
+    await pairing.savePairing(paired("a"));
+    phone.sqlite.run("INSERT INTO sync_meta (key, value) VALUES (?, '500')", [CURSOR]);
+    // What was left of a rename: the note is under the tag that took the old name.
+    phone.sqlite.run("INSERT INTO tags VALUES ('new', 'garden')");
+    await q.upsertFromServer(phone.db, served("n", { tags: [{ id: "new", name: "garden" }] } as never) as never);
+    await q.upsertFromServer(phone.db, served("edited", { tags: [{ id: "new", name: "garden" }] } as never) as never);
+    await q.patchLocalObject(phone.db, "edited", { title: "Typed here" });
+    await runMigrations(phone.db as never, MIGRATIONS);
+
+    const tags = [{ id: "old", name: "renamed" }, { id: "new", name: "garden" }];
+    desktop.listTags = async () => tags;
+    desktop.pushObject = async () => Promise.reject(new ApiError(500));
+    desktop.listObjectsSince = async (since) => (asked.push(`page ${since}`), page(["n", "edited"].map((id) => served(id, { tags: [tags[0]] } as never))));
+    desktop.listTombstonesSince = async (since) => (asked.push(`deletes ${since}`), []);
+    await runSync();
+    expect(phone.all("SELECT object_id, tag_id FROM object_tags WHERE object_id = 'n'")).toEqual([{ object_id: "n", tag_id: "old" }]);
+    expect(note("edited")).toEqual({ title: "Typed here", needs_push: 1 });
+
+    await runSync();
+    expect(asked).toEqual(["page 0", "deletes 500", "page 900", "deletes 900"]);
   });
 
   test("a delete made here goes once its row is settled and its file is up, and before the page", async () => {
