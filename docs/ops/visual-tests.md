@@ -7,137 +7,101 @@ Two ways to get a picture of this app, and they are not the same kind of evidenc
 | Command | `bun run test:visual` | `bun run screens:mobile` |
 | What it drives | the React UI in a browser, Tauri mocked | the installed APK on a real phone, over ADB |
 | Data | the invented fixture Vault in `apps/desktop/src/mock/` | whatever is actually in your Vault |
-| Determinism | total — pinned clock, pinned locale, drawn images | none |
-| Runs in CI | yes (`visual` job, Windows) | no, and there is no emulator to add |
-| Proves | every surface mounts and every command has a handler | that a human looked at the build |
-
-Adapted from `takyon/apps/desktop/tests/visual`, which is where the shape came from:
-one Playwright project, a mocked Tauri seam, one screenshot per surface. What is
-different here is the seam and the mobile half, both explained below.
+| Determinism | pinned clock, pinned locale, drawn images | none |
+| Runs in CI | yes (`visual` job, Linux) | no, and there is no emulator to add |
+| Proves | every screen draws, and what only a real browser can show works | that a human looked at the build |
 
 ## Desktop
 
 ```
-bun run test:visual                       # every surface, from the repo root
-cd apps/desktop && bunx playwright test   # the same thing, with Playwright's own flags
-cd apps/desktop && bun run tour           # record a walkthrough video instead
+bun run test:visual                              # everything, from the repo root
+cd apps/desktop && bunx playwright test timeline # one spec; all of Playwright's own flags work
+cd apps/desktop && bun run tour                  # record a walkthrough video instead
 ```
 
-The first run of any working copy writes the baselines and reports each one as a
-failure (`A snapshot doesn't exist … writing actual`). That is normal. Run it again
-and it passes.
+In PowerShell, set `$env:PW_DEV = "1"` first to run against the Vite dev server instead of a built app,
+for editing the app and running again without a build.
 
-Output lands in `screenshots/desktop/` at the repo root — 48 PNGs plus, after a
-`tour`, `desktop-tour.webm`. Output is 1x: `toHaveScreenshot` defaults to `scale: "css"`, which
-ignores `deviceScaleFactor`, so a sharper capture must set `scale: "device"` as well.
+### How it runs
 
-### How it runs without Tauri
+- `playwright.config.ts` builds the app once per run, as a **development** bundle, and serves that. React
+  mounts everything twice in it, which has caught real bugs; the app in the installer doesn't. One thing
+  that hides: an editor's first mount also runs its cleanup.
+- **Every checkout has a port of its own**, worked out from its path, and a server already on it is never
+  reused. Two checkouts can run at once. Two runs in one checkout can't.
+- `src/mock/tauri.ts` stands in for `window.__TAURI_INTERNALS__`, from `main.tsx`, when that global isn't
+  there. Everything the UI can do (`invoke`, `listen`, file URLs, every plugin) goes through it, so nothing
+  in the app knows. It is a check at run time and not a build flag, so the tested code is the shipped code.
+- `src/mock/vault.ts` is the fixture Vault. All of it is invented, and every time in it is fixed, as is the
+  page's clock, so "40 minutes ago" is true on any day.
 
-`src/mock/tauri.ts` installs a stand-in for `window.__TAURI_INTERNALS__`, from
-`main.tsx`, guarded by `if (!("__TAURI_INTERNALS__" in window))`. Everything the
-frontend can do — `invoke`, `listen`, `convertFileSrc`, the dialog, opener, autostart,
-clipboard and updater plugins — goes through that one global, so shimming it covers
-all of them without touching `lib/api.ts`.
+**It can't catch a bug where the screen is right and the Rust behind it is wrong.** That is `cargo test`,
+and then `docs/records/user_test.md` on the real app. Where the mock copies a Rust rule (a refused save, the
+queue of closes) a test proves what the screen does with the answer, never the rule.
 
-takyon mocks its `api.ts` instead, and that works there because that repo has exactly
-one file allowed to talk to Tauri. Here thirteen files import `@tauri-apps/api`
-directly. A mock that required reshaping the seam first would be a mock of code that
-does not ship.
+### When a browser test is justified
 
-It is a **runtime** check, not a build flag, for the reason takyon's `api.ts` states:
-a flag would make the browser build and the Tauri build different bundles, and a
-visual test could then pass against code nobody runs.
+Write a bun test unless the thing needs a real browser: **focus, layout, CSS, TipTap's or Excalidraw's own
+behaviour, real pointer and key events, or the order in which React mounts and cleans up.** A rule that can
+be called as a function is tested as one, and it usually already is; the specs name the bun tests they lean on.
 
-`src/mock/vault.ts` is the fixture Vault: a loose card and a filed one, a locked box
-and an unlocked one, every Object Type that has its own card body, a Custom Canvas
-with children, a Trash with a canvas in it, one Insight of every kind, a phone that is
-connected and a phone that is revoked. Every timestamp is an absolute constant and
-`tests/visual/fixtures.ts` pins the page clock to the same value, so a row that should
-read "40 minutes ago" does, on any day.
+- Merge into a case that already has the page open. A page load is the main cost, so a second small check is
+  a `test.step` or a line, not a test.
+- One theme. Only run both where what is right differs between them.
+- Name the rule, not the version or the review round.
+- **Prove it can fail**: break the line it guards, see it go red, put the line back.
+- **A picture proves nothing.** `shot(page, name)` writes one to look at, and it is compared with nothing.
+  Anything that must be true needs an `expect`. `board-inbox-light.png` was a picture of the dark app for
+  weeks, and a screen that crashed once passed every test here.
 
-### What this does and does not catch
+### What every test gets (`tests/visual/fixtures.ts`)
 
-**It cannot catch a bug where the UI is right and the Rust behind it is wrong.**
-Fixture data always renders beautifully. `cargo test --lib` covers that side, and
-`docs/records/user_test.md` is where a claim about the real app gets settled.
+- **After each test the `page` fixture checks that nothing crashed and that the app asked for no command the
+  mock doesn't know.** An unknown command answers `null`, and a screen that got `null` draws an empty state
+  that looks deliberate. A test that breaks the app on purpose says so: `test.use({ appErrors: "expected" })`.
+- `smoke.spec.ts` walks through every screen, in dark, in light and with an empty Vault. **A new screen or a
+  new page of Settings goes in its list**, with something only that screen draws. The rail's caption isn't
+  that: it is there when the screen has crashed.
+- `beforeBoot(page, (mock, arg) => …)` changes the mock before the app sends its first command: first run, an
+  empty Vault, a command that fails from the start. Never wait for the mock from an init script with a
+  timer; the app can be faster.
+- `withMock(page, (mock, arg) => …)` does the same on a page that is open. Both functions run in the page, so
+  they see nothing from the spec but `arg`.
+- `sent(page, command)` is what the app has sent, in order. `hold(page, command)` keeps a command waiting
+  until `release()`, and `fail(page, command)` refuses it until `heal()`. Errors arrive as plain strings, as
+  Tauri's do.
+- `emit(page, "pairing-request", …)` is an event from Rust.
 
-**The baselines are gitignored**, by the same rule that ignores the mobile shots. That
-has a cost worth stating plainly: `toHaveScreenshot` compares against a committed
-baseline, and with none committed it writes one instead and compares nothing across
-machines. So today this is a **generator plus a smoke test** — every surface mounts,
-and every command the app issued has a handler — not a cross-machine regression gate.
+### Waiting
 
-Committing `screenshots/` is the one change that would turn it into one. Nothing else
-would have to move: the config, the CI job and the diff budget are already written for
-that. The fixture Vault is invented,
-so there is nothing personal in those files; the reason they are ignored is a blanket
-decision about screenshots, not about their content.
+**There is no `waitForTimeout` here.** It is too short on a busy computer and wasted on a fast one.
 
-**Until that happens, a wrong screenshot is a pass — every run, forever — and v0.30 found
-the first proven case.** `board-inbox-light.png` was a picture of the *dark* UI from the day
-it was added: the `theme` fixture writes the `tesseract-theme` localStorage key, which is only
-index.html's no-flash mirror, while `App.tsx:124` re-applies `config.json` as soon as
-`get_settings` resolves — and the mock's config was hardcoded dark. The shot was regenerated
-on every run and never once compared, so the suite reported green while covering none of the
-light palette. (Fixed: `mock/tauri.ts` seeds its settings from that same key, which is what a
-real Vault does.)
+| You wait for | Use |
+|---|---|
+| something to happen | `await expect(…)`, or `expect.poll(…)` for what isn't on the page |
+| a debounce, an autosave, a timeout to run out | `pass(page, 1000)`, which runs the page's timers at once |
+| "and then nothing more happens" | `pass(page, 1000)`, then a plain check |
+| a late answer, or an order of events | `hold(…)`, then `reached()` and `release()` |
+| a CSS animation to be over, before measuring | `settled(locator)` |
 
-**The rule that follows: anything in this suite that must be *true* needs an `expect`, not a
-picture.** `board.spec.ts`'s light test asserts there is no `.dark` class on `<html>`, that
-`--background`'s lightness is above 0.5, and that the rail's computed background equals
-`body`'s — and only then photographs. Add the same shape to any new spec whose value depends
-on state you cannot see in a thumbnail. (One trap if you write such a check: Chromium does
-not serialise a computed colour from an `oklch()` token as `rgb(...)`, so compare two
-computed values rather than parsing one.)
+`pass` doesn't move CSS transitions, and `Date.now()` stays pinned, so a deadline counted with `Date.now()`
+never runs out in here. Those are bun's (`lib/quitFlow.test.ts`).
 
-Two things the suite asserts besides pixels:
+An `expect` already retries for 10 s. Write a shorter time only where the time is what you are testing.
 
-- `unhandledCommands(page)` is empty. An unrouted command resolves `null`, and a
-  screen that got `null` renders an empty state that looks deliberate — so a missing
-  handler is otherwise invisible in a screenshot. This is the only thing keeping
-  `src/mock/tauri.ts` in step with `lib/api.ts` as commands are added.
-- The rail reaches every surface. A screen that throws on mount leaves the rail up and
-  the pane blank, which photographs as a deliberate empty state on every later shot.
+### Other traps
 
-### Adding a shot
-
-A state earns a screenshot when a person can get into it and it looks different. A
-Collection with four members and one with five are the same picture.
-
-For a state the fixture data cannot express — First run, an empty Vault, a failing
-command — override the command from the spec rather than bending the fixtures:
-
-```ts
-await page.addInitScript(() => {
-  /* … wait for window.__tesseract_mock, then … */
-  mock.setCommand("vault_status", () => false);
-});
-```
-
-For a surface only an event can reach — the pairing dialog, the failed-jobs toast, a
-tray Sync — use `emit(page, "pairing-request", …)` from `tests/visual/fixtures.ts`.
-
-### Traps met while building this
-
-- `bun test apps/desktop` sweeps `tests/visual`, whose specs import
-  `@playwright/test`. The scope is `apps/desktop/src` in all three places that declare
-  it (`test:ts`, `scripts/run-tests.ts`, `ci.yml`), and the root `CLAUDE.md` rule that
-  those three stay equal still holds.
-- `tsconfig.json`'s `include` is `["src"]`, so `tsconfig.test.json` covers the specs
-  and the desktop `typecheck` script runs it. ESLint needs the same thing said again,
-  because `projectService` resolves a file to its *nearest* tsconfig and would
-  otherwise report a parse error for every file under `tests/`.
-- A rail button's accessible name includes its badge — "Insights 5" — and since v0.30
-  that one badge also carries failures, so its `title` becomes "Insights — 1 background
-  job failed" whenever a job has. `railButton()` filters on text instead, which survives
-  both. (Before v0.30 the *gear* carried the second badge and this note named it; that
-  badge is gone, and so is the Job queue pane it compensated for — the Settings spec
-  photographs seven panes now, not eight.)
-- `test.use({ video })` is file-level and cannot sit in a `describe`; a config-level
-  `grepInvert` and a CLI `--grep` are ANDed rather than overridden, which is why the
-  tour is gated on a `TOUR` environment variable instead.
-- Playwright wipes `test-results/` at the start of every run, so a recorded video has
-  to be copied out before the next one.
+- `bun test apps/desktop` sweeps `tests/visual`, whose specs import `@playwright/test`. Bun's own list
+  is `test:ts` in the root `package.json`, and names `apps/desktop/src`.
+- `tsconfig.json` includes only `src`; `tsconfig.test.json` covers the specs, and ESLint needs it named again.
+- A rail button's accessible name includes its badge ("Insights 5"). `railButton()` goes by the caption.
+- `locator.hover()` and `click()` scroll the page to the element first, by a few pixels if need be. Read a
+  scroll position after them, not before.
+- A key pressed straight after Home or End acts on the old caret, because an editor hears of a new one a
+  moment later. `typeAtEnd` in `notes.ts` and `press` in `editor.spec.ts` wait for it.
+- `test.use({ video })` is for a whole file, and a config's `grepInvert` and a `--grep` are both applied, so
+  the tour is switched on by the `TOUR` variable.
+- Playwright empties `test-results/` at the start of every run. Copy a video out first.
 
 ## Mobile
 
@@ -229,8 +193,8 @@ could sensibly live under:
 
 ```
 screenshots/
-  desktop/   41 PNGs + desktop-tour.webm      (bun run test:visual, cd apps/desktop && bun run tour)
-  mobile/    15 PNGs + tesseract-mobile-tour.mp4  (bun run screens:mobile [-- --video])
+  desktop/   PNGs + desktop-tour.webm             (bun run test:visual, cd apps/desktop && bun run tour)
+  mobile/    PNGs + tesseract-mobile-tour.mp4     (bun run screens:mobile [-- --video])
 ```
 
 The whole directory is gitignored (`.gitignore` § Screenshots). The specs, the fixture
@@ -238,6 +202,6 @@ Vault, the ADB script and this page are committed; what they produce is not. The
 desktop CI job uploads its output as a build artifact instead, so a run on GitHub still
 hands you the pictures.
 
-The desktop path is `snapshotPathTemplate` in `apps/desktop/playwright.config.ts`; the
+The desktop path is in `shot()` (`apps/desktop/tests/visual/fixtures.ts`); the
 mobile one is `OUT_DIR` in `scripts/mobile-screens.ts`, overridable per run with
 `--out`.

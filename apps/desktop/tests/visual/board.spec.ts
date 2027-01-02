@@ -1,218 +1,34 @@
-import { emit, expect, open, rail, test, unhandledCommands, type Page } from "./fixtures";
+import { expect, openBoard, searchFor, test, type Page } from "./fixtures";
 
-/**
- * The Inbox — the landing surface, and the one screen with a Canvas under it.
- *
- * `CanvasSurface` frames its own content on arrival (v0.19.8) after a ~120ms settle,
- * because cards and boxes are two independent queries. Every shot here waits for a
- * card to be on screen and then for that fit to have happened, or the baseline is a
- * picture of a canvas mid-zoom.
- */
+/** What only a real layout can say about cards and boxes: heights, what covers what, and contrast. */
 
-async function settled(page: Page) {
-  await page.locator(".board-card").first().waitFor();
-  // The fit runs on a timer the surface owns; there is no event for it.
-  await page.waitForTimeout(600);
-}
-
-test("the Inbox board", async ({ page }) => {
-  await open(page);
-  await settled(page);
-
-  // Every Object Type with its own card body is on this board, so this one shot is
-  // also the card gallery: note, bookmark with a thumbnail, voice memo, task,
-  // Custom Canvas, image, drawing, plus two Collection boxes.
-  await expect(page).toHaveScreenshot("board-inbox.png");
-
-  // A command with no handler resolves `null`, and a screen that got `null` renders
-  // an empty state that looks deliberate. Nothing else would catch that.
-  expect(await unhandledCommands(page)).toEqual([]);
-});
-
-/**
- * v0.30: the Background work pill with nothing broken — the state a healthy Vault is
- * in most of the time, and the only one of the pill's four that no other shot covers.
- * `board-inbox.png` has both counts (the fixture carries a failed caption), and
- * `board-empty.png` has the idle case where it renders nothing at all (D7).
- */
-test("the Inbox with work in flight and nothing failed", async ({ page }) => {
-  await page.addInitScript(() => {
-    const install = window.setInterval(() => {
-      const mock = (window as unknown as {
-        __tesseract_mock?: { setCommand: (c: string, h: () => unknown) => void };
-      }).__tesseract_mock;
-      if (!mock) return;
-      window.clearInterval(install);
-      mock.setCommand("failed_jobs", () => []);
-      mock.setCommand("queue_summary", () => [
-        { jobType: "embed_text", status: "running", count: 1 },
-        { jobType: "embed_text", status: "pending", count: 4 },
-      ]);
-    }, 0);
-  });
-  await open(page);
-  await settled(page);
-  await expect(page).toHaveScreenshot("board-work-in-flight.png");
-});
-
-test("a card's Inspector", async ({ page }) => {
-  await open(page);
-  await settled(page);
-  await page.locator(".board-card").first().click();
-  await page.waitForTimeout(400); // the panel slides in from the right
-  await expect(page).toHaveScreenshot("board-inspector.png");
-});
-
-test("a card's right-click menu", async ({ page }) => {
-  await open(page);
-  await settled(page);
-  await page.locator(".board-card").first().click({ button: "right" });
-  await expect(page).toHaveScreenshot("board-card-menu.png");
-});
-
-test("a box's right-click menu", async ({ page }) => {
-  await open(page);
-  await settled(page);
-  await page.locator(".board-box").first().click({ button: "right" });
-  await expect(page).toHaveScreenshot("board-box-menu.png");
-});
-
-test("v0_34 a box's name stays above other boxes and below cards", async ({ page }) => {
-  await open(page);
-  await settled(page);
-
+test("a box's name stays above other boxes and below cards", async ({ page }) => {
+  await openBoard(page);
   const hits = await page.evaluate(() => {
     const [box, other] = document.querySelectorAll<HTMLElement>(".board-box");
     const label = box.querySelector<HTMLElement>(".box-label")!;
     const left = parseFloat(box.style.left);
     const top = parseFloat(box.style.top);
-
     // A second box dragged across the first one's name, with its own name well clear.
-    Object.assign(other.style, {
-      left: `${left - 200}px`,
-      top: `${top - 100}px`,
-      width: "600px",
-      height: "400px",
-    });
+    Object.assign(other.style, { left: `${left - 200}px`, top: `${top - 100}px`, width: "600px", height: "400px" });
     const r = label.getBoundingClientRect();
     const hit = () => document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     const overBox = label.contains(hit());
-
     // A card dragged over that name still covers it.
     const card = document.querySelector<HTMLElement>(".board-card")!;
     Object.assign(card.style, { left: `${left}px`, top: `${top}px` });
-    const overCard = card.contains(hit());
-
-    return { overBox, overCard };
+    return { overBox, overCard: card.contains(hit()) };
   });
-
   expect(hits).toEqual({ overBox: true, overCard: true });
 });
 
-test("a phone asks to pair", async ({ page }) => {
-  await open(page);
-  await settled(page);
-  // ADR-0032: `POST /pair` blocks on this dialog, on whichever screen is open — the
-  // Rust side shows the window and emits. There is no other way to reach it.
-  await emit(page, "pairing-request", {
-    requestId: "req-1",
-    deviceName: "Pixel 8",
-    platform: "android",
-    remoteAddr: "100.92.14.9",
-  });
-  await page.getByText("Pixel 8").first().waitFor();
-  await expect(page).toHaveScreenshot("board-pairing-request.png");
-});
-
-// `test.use` is a file/describe-level declaration, never a statement inside a test —
-// Playwright throws rather than applying it, which is easy to miss because the error
-// arrives as a failing screenshot.
-test.describe("light theme", () => {
-  test.use({ theme: "light" });
-
-  /**
-   * v0.30: this asserts before it photographs, and that is the point.
-   *
-   * `board-inbox-light.png` was a picture of the **dark** UI from the day it was
-   * added until 2026-09-22, and nothing caught it: the baselines are gitignored, so
-   * `toHaveScreenshot` writes rather than compares and a wrong-theme shot is a pass
-   * forever. The cause was that the `theme` fixture writes `tesseract-theme`, which
-   * is only the no-flash *mirror*, while `App.tsx` re-applies `config.json` the
-   * moment `get_settings` resolves — so the mocked config's `theme: "dark"` won a
-   * frame after boot. `mock/tauri.ts` now seeds its settings from the same key.
-   *
-   * The lesson generalises past this file: **in a suite whose baselines are
-   * gitignored, anything that must be true needs an assertion, not a screenshot.**
-   * A screenshot here is a thing to look at; only an `expect` can fail.
-   */
-  test("the Inbox in light", async ({ page }) => {
-    await open(page);
-    await settled(page);
-
-    // The class the whole palette hangs off (`lib/theme.ts` toggles it on <html>).
-    await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
-
-    // And the resolved token, because the class is necessary and not sufficient —
-    // a stylesheet that hardcoded a colour would still pass the check above.
-    // `--background` is oklch(0.9821 0 0) light / oklch(0.1776 0 0) dark, so
-    // lightness alone separates them with no parsing of the serialised form.
-    const bgLightness = await page.evaluate(() => {
-      const raw = getComputedStyle(document.documentElement)
-        .getPropertyValue("--background")
-        .trim();
-      const m = /oklch\(\s*([0-9.]+)/.exec(raw);
-      return m ? Number(m[1]) : NaN;
-    });
-    expect(bgLightness).toBeGreaterThan(0.5);
-
-    // And what the rail is actually painted, which is the one thing the two checks
-    // above still cannot see: they read a token, this reads the pixel value the
-    // browser resolved for the element. `bg-background` on a nav that ended up dark
-    // would mean a stylesheet was winning over the token, which is exactly the class
-    // of bug `docs/records/KNOWN_ISSUES.md` warns about for the hand-rolled CSS files.
-    // Deliberately a comparison and not a parse: Chromium serialises a computed
-    // colour from an oklch token in a form that is not `rgb(...)`, so the first
-    // version of this check matched nothing and asserted on an empty array. Equality
-    // against `body` needs no parser and states the real invariant — the rail is
-    // painted `--background`, the same as the page behind it.
-    const [railBg, bodyBg] = await page.evaluate(() => {
-      const nav = document.querySelector("nav");
-      return [
-        nav ? getComputedStyle(nav).backgroundColor : "NO NAV",
-        getComputedStyle(document.body).backgroundColor,
-      ];
-    });
-    expect(railBg).toBe(bodyBg);
-
-    await expect(page).toHaveScreenshot("board-inbox-light.png");
-  });
-
-  /**
-   * v0.30's own surfaces in light, because they are where this phase put new colour:
-   * `--warn` on the failed zone and the pill's border, `--primary` on the badge, and
-   * `--card` on a panel that now sits against `--background` rather than inside a
-   * Settings page. A token that reads badly on a light ground would have shipped
-   * unseen — before today nothing in this suite rendered light at all.
-   */
-  test("Insights and its Background work panel in light", async ({ page }) => {
-    await open(page);
-    await rail(page, "Insights");
-    await page.getByTitle("Background work").click();
-    await page.getByRole("heading", { name: "Background work" }).waitFor();
-    await page.waitForTimeout(400);
-    await expect(page).toHaveScreenshot("insights-light.png");
-  });
-});
-
 /**
- * v0.40: Rust packs boxes with `nominal_card_h` (`commands/canvas.rs`) and cannot see the
- * CSS, so a bigger font or line height that makes a full card taller than that constant
- * clips the last row of a box with every Rust test still green. This fills each card's
- * text to its clamp and measures it. The numbers are Rust's; change both together.
+ * Rust packs boxes with `nominal_card_h` (`commands/canvas.rs`) and can't see the CSS, so a bigger font
+ * or line height clips the last row of a box with every Rust test green. Each card's text is filled to
+ * its clamp and measured. The numbers are Rust's; change both together.
  */
-test("v0_40 a full Inbox card fits the height Rust reserves for it", async ({ page }) => {
-  await open(page);
-  await settled(page);
+test("a full Inbox card fits the height Rust reserves for it", async ({ page }) => {
+  await openBoard(page);
   const heights = await page.evaluate(() => {
     const long = "Words long enough to wrap onto every line the clamp allows and then some ".repeat(5);
     const card = (text: string) =>
@@ -224,12 +40,7 @@ test("v0_40 a full Inbox card fits the height Rust reserves for it", async ({ pa
     for (const c of [note, bookmark, plain])
       for (const el of c.querySelectorAll(".card-title, .card-snippet, .line-clamp-2, .line-clamp-3")) el.textContent = long;
     canvas.querySelector<HTMLElement>(".canvas-card-cover")!.style.height = "160px";
-    return {
-      note: note.offsetHeight,
-      bookmark: bookmark.offsetHeight,
-      canvas: canvas.offsetHeight,
-      plain: plain.offsetHeight,
-    };
+    return { note: note.offsetHeight, bookmark: bookmark.offsetHeight, canvas: canvas.offsetHeight, plain: plain.offsetHeight };
   });
   expect(heights.note).toBeLessThanOrEqual(137);
   expect(heights.bookmark).toBeLessThanOrEqual(285);
@@ -240,14 +51,40 @@ test("v0_40 a full Inbox card fits the height Rust reserves for it", async ({ pa
   expect(heights.bookmark).toBeGreaterThan(270);
 });
 
-test("the rail reaches every surface", async ({ page }) => {
-  await open(page);
-  // Not a screenshot: a smoke test that each rail entry mounts something. A screen
-  // that throws on mount leaves the rail up and the pane blank, which photographs as
-  // a deliberate empty state on every one of the shots below.
-  for (const caption of ["Notes", "Folders", "Timeline", "Insights", "Settings", "Trash"]) {
-    await rail(page, caption);
-    await expect(page.getByText(caption, { exact: false }).first()).toBeVisible();
-  }
-  expect(await unhandledCommands(page)).toEqual([]);
+test("a Search card fits a two-line title and a two-line snippet", async ({ page }) => {
+  await openBoard(page);
+  await searchFor(page, "the");
+  const heights = await page.locator("p.line-clamp-2").first().evaluate((snippet) => {
+    const title = snippet.previousElementSibling as HTMLElement;
+    title.textContent = "A title long enough to wrap onto a second line and then some ".repeat(3);
+    snippet.textContent = "A snippet long enough to wrap onto a second line and then some ".repeat(3);
+    // Layout heights, not `clientHeight`, which would round a clipped pixel away.
+    return [title, snippet].map((el) => parseFloat(getComputedStyle(el).height));
+  });
+  expect(heights).toEqual([40, 36]); // two whole lines each
 });
+
+/** Perceived lightness (OKLab L, 0 to 1) of an element's background, read back from a canvas. */
+const lightness = (page: Page, selector: string) =>
+  page.locator(selector).first().evaluate((el) => {
+    const c = document.createElement("canvas").getContext("2d")!;
+    c.fillStyle = getComputedStyle(el).backgroundColor;
+    c.fillRect(0, 0, 1, 1);
+    const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].map((v) => (v / 255) ** 2.2);
+    return Math.cbrt(0.2126 * r + 0.7152 * g + 0.0722 * b);
+  });
+
+// Both themes: what is right differs between them.
+for (const theme of ["dark", "light"] as const) {
+  test.describe(theme, () => {
+    test.use({ theme });
+    test(`cards stand clear of their box, and black strokes are flipped only on a dark card (${theme})`, async ({ page }) => {
+      await openBoard(page);
+      const [card, box, canvas] = [await lightness(page, ".board-card"), await lightness(page, ".board-box"), await lightness(page, "body")];
+      expect(card - box).toBeGreaterThan(theme === "dark" ? 0.06 : 0.03);
+      expect(canvas - box).toBeGreaterThan(0.015);
+      const drawing = page.locator(".board-card .card-drawing img").first();
+      expect(decodeURIComponent((await drawing.getAttribute("src"))!).includes("invert(93%)")).toBe(theme === "dark");
+    });
+  });
+}

@@ -249,11 +249,11 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 - **Screenshots** (`docs/ops/visual-tests.md`): `bun run test:visual` renders the desktop's
   screens in a browser with fake data (`apps/desktop/src/mock/`, which fakes
   `window.__TAURI_INTERNALS__`); `bun run screens:mobile` captures the phone's screens
-  over ADB. Both write to the gitignored `screenshots/`. The desktop mock can't see a bug
-  where the screen is right and the Rust behind it is wrong, and because the reference images
-  aren't committed it compares nothing — it only proves each screen renders.
-- Per-app test details (migrations, `TestVault`, the untested HTTP handlers, mobile's jest
-  setup) are in the per-app files.
+  over ADB. Both write pictures to the gitignored `screenshots/`, which nothing compares: what
+  must be true needs an `expect`. The desktop mock can't see a bug where the screen is right and
+  the Rust behind it is wrong.
+- Per-app test details (migrations, `TestVault`, the HTTP router tests, mobile's jest setup) are
+  in the per-app files.
 
 
 ## Orchestration

@@ -1,109 +1,142 @@
-import { expect, open, rail, test, type Page } from "./fixtures";
+import { boardCard, expect, open, openBoard, pass, rail, test, type Page } from "./fixtures";
 
 /**
- * v0.30.9 (ADR-0047): `components/TooltipLayer.tsx` draws every `title=` in the app's
- * style. Headless Chromium never draws a system tooltip, so "Windows' box doesn't
- * appear" is checked the only way it can be: the `title` attribute is off the element
- * while the mouse rests on it, which is what the system tooltip needs to exist.
+ * `components/TooltipLayer.tsx` draws every `title=`, and a folder's tip says what is in it. Headless
+ * Chromium never draws the system's tooltip, so "it doesn't show" is checked by its cause: the `title`
+ * is off the element while the mouse rests on it.
  */
 
 const tooltip = (page: Page) => page.getByRole("tooltip");
+/** Long enough for any tooltip to have opened. */
+const waited = (page: Page) => pass(page, 1000);
 
-async function box(page: Page, selector: string) {
-  const b = await page.locator(selector).first().boundingBox();
-  if (!b) throw new Error(`no box for ${selector}`);
-  return b;
-}
-
-test("v0_30_9 a title shows as the app's tooltip after 500 ms, and the element is left as it was", async ({ page }) => {
+test("a title shows after half a second below its button, at once on the next, and both are left as they were", async ({ page }) => {
   await open(page);
   await rail(page, "Trash");
-  const restore = await page.getByTitle("Restore").first().elementHandle();
-  const purge = await page.getByTitle("Delete permanently now").first().elementHandle();
-
+  // By element: a lifted title can't be found by its title.
+  const restore = (await page.getByTitle("Restore").first().elementHandle());
+  const purge = (await page.getByTitle("Delete permanently now").first().elementHandle());
   await restore.hover();
-  // Lifted at once, so the system tooltip never gets its turn; ours waits.
   expect(await restore.getAttribute("title")).toBeNull();
-  // An icon button keeps its accessible name while its title is off.
-  expect(await restore.getAttribute("aria-label")).toBe("Restore");
-  await page.waitForTimeout(250);
+  expect(await restore.getAttribute("aria-label")).toBe("Restore"); // an icon button keeps its name
   await expect(tooltip(page)).toBeHidden();
-
+  await pass(page, 500);
   await expect(tooltip(page)).toHaveText("Restore");
-  const button = (await restore.boundingBox())!;
-  const tip = (await tooltip(page).boundingBox())!;
-  expect(tip.y).toBeGreaterThanOrEqual(button.y + button.height); // below
-  await page.waitForTimeout(200); // the zoom-in finishes
-  await expect(page).toHaveScreenshot("tooltip-dark.png");
+  const [button, tip] = [(await restore.boundingBox())!, (await tooltip(page).boundingBox())!];
+  expect(tip.y).toBeGreaterThanOrEqual(button.y + button.height);
 
-  // A neighbour opens at once, with no second wait.
+  // The neighbour's is shown before its half second could be over.
+  const shown = page.evaluate(
+    () =>
+      new Promise<number>((done) => {
+        const tip = document.querySelector<HTMLElement>("[role=tooltip]")!;
+        let from = 0;
+        document.addEventListener("pointerover", () => (from ||= performance.now()), true);
+        const look = () => {
+          if (from && !tip.hidden && tip.textContent === "Delete permanently now") done(performance.now() - from);
+          else requestAnimationFrame(look);
+        };
+        look();
+      }),
+  );
   await purge.hover();
-  await expect(tooltip(page)).toHaveText("Delete permanently now", { timeout: 150 });
+  expect(await shown).toBeLessThan(400);
 
-  // Leaving puts everything back.
-  const empty = await box(page, "text=Select an item to preview.");
-  await page.mouse.move(empty.x + 10, empty.y + 60);
+  await page.mouse.move(700, 600);
   await expect(tooltip(page)).toBeHidden();
   expect(await restore.getAttribute("title")).toBe("Restore");
   expect(await restore.getAttribute("aria-label")).toBeNull();
   expect(await purge.getAttribute("title")).toBe("Delete permanently now");
-});
 
-test("v0_30_9 a button with its own text gets no aria-label from its title", async ({ page }) => {
-  await open(page);
-  await rail(page, "Trash");
-  const empty = await page.getByTitle("Permanently delete everything in Trash").elementHandle();
+  // A button with words of its own keeps them as its name.
+  const empty = (await page.getByTitle("Permanently delete everything in Trash").elementHandle());
   await empty.hover();
   await expect(tooltip(page)).toHaveText("Permanently delete everything in Trash");
-  // Its name stays "Empty Trash", its visible text.
   expect(await empty.getAttribute("aria-label")).toBeNull();
 });
 
-test("v0_30_9 near the bottom edge it opens above, and a click hides it until the mouse leaves", async ({ page }) => {
-  await open(page);
-  await page.locator(".board-card").first().waitFor();
-  const pill = await page.locator(".board-pill-dock [title]").filter({ hasText: "Pixel 8" }).first().elementHandle();
-  await pill.hover();
-  await expect(tooltip(page)).toBeVisible();
-  const pillBox = (await pill.boundingBox())!;
-  const tip = (await tooltip(page).boundingBox())!;
-  expect(tip.y + tip.height).toBeLessThanOrEqual(pillBox.y);
+test("a tooltip opens beside the rail and above the bottom edge, goes on a click, and is there in the Drawing editor", async ({ page }) => {
+  await openBoard(page);
+  const notes = page.locator("nav").first().getByRole("button").filter({ hasText: "Notes" });
+  await notes.hover();
+  await expect(tooltip(page)).toHaveText("Notes");
+  const [entry, beside] = [(await notes.boundingBox())!, (await tooltip(page).boundingBox())!];
+  expect(beside.x).toBeGreaterThanOrEqual(entry.x + entry.width);
+  // Centred on the entry, so it points at it and not at the one below.
+  expect(Math.abs(beside.y + beside.height / 2 - (entry.y + entry.height / 2))).toBeLessThanOrEqual(1);
 
+  const pill = page.locator(".board-pill-dock").getByText("Pixel 8").first();
+  await pill.hover();
+  await expect(tooltip(page)).toContainText("Pixel 8");
+  expect((await tooltip(page).boundingBox())!.y + (await tooltip(page).boundingBox())!.height).toBeLessThanOrEqual((await pill.boundingBox())!.y);
   await page.mouse.down();
   await page.mouse.up();
   await expect(tooltip(page)).toBeHidden();
-  await page.waitForTimeout(700);
+  await waited(page);
   await expect(tooltip(page)).toBeHidden();
-});
+  await page.keyboard.press("Escape");
 
-test("v0_30_9 the drawing editor gets the app's tooltips too, including Excalidraw's toolbar", async ({ page }) => {
-  // `App.tsx` returns early for the drawing editor, so a layer mounted inside App never
-  // existed here; it lives in `main.tsx` for that reason. Excalidraw's tool buttons use
-  // `title`, so they get the app's tooltip like everything else.
-  await open(page);
-  await page.locator(".board-card").filter({ hasText: "Drawing" }).first().dblclick();
-  const hand = page.locator(".excalidraw [title^='Hand']").first();
-  await hand.waitFor();
-  await hand.hover();
+  // Drawn outside App, which returns early for this editor.
+  await boardCard(page, "Drawing").dblclick();
+  await page.locator(".excalidraw [title^='Hand']").first().hover();
   await expect(tooltip(page)).toHaveText(/^Hand/);
 });
 
-test.describe("light theme", () => {
-  test.use({ theme: "light" });
-
-  test("v0_30_9 the rail's tooltips open to the right", async ({ page }) => {
-    await open(page);
-    await page.locator(".board-card").first().waitFor();
-    await page.waitForTimeout(600);
-    const notes = page.locator("nav").first().getByRole("button").filter({ hasText: "Notes" }).first();
-    await notes.hover();
-    await expect(tooltip(page)).toHaveText("Notes");
-    const button = (await notes.boundingBox())!;
-    const tip = (await tooltip(page).boundingBox())!;
-    expect(tip.x).toBeGreaterThanOrEqual(button.x + button.width);
-    // Centred on the button, so it points at "Notes" and not at the entry below it.
-    expect(Math.abs(tip.y + tip.height / 2 - (button.y + button.height / 2))).toBeLessThanOrEqual(1);
-    await page.waitForTimeout(200);
-    await expect(page).toHaveScreenshot("tooltip-rail-light.png");
+test("a title inside a titled element shows one tooltip, and both titles come back", async ({ page }) => {
+  await open(page);
+  await rail(page, "Trash");
+  // A pair of its own, so the test does not depend on which screen nests titles today.
+  await page.evaluate(() => {
+    const outer = document.createElement("div");
+    outer.id = "outer";
+    outer.title = "Outer";
+    outer.style.cssText = "position:fixed;left:300px;top:300px;width:200px;height:100px;z-index:90";
+    outer.innerHTML = '<div id="inner" title="Inner" style="width:60px;height:40px">x</div>';
+    document.body.append(outer);
   });
+  const titles = () => page.evaluate(() => ["outer", "inner"].map((id) => document.getElementById(id)!.getAttribute("title")));
+  await page.mouse.move(320, 310);
+  await expect(tooltip(page)).toHaveText("Inner");
+  expect(await titles()).toEqual([null, null]); // nothing left for Windows to show beside it
+  await page.mouse.move(450, 380);
+  await expect(tooltip(page)).toHaveText("Outer");
+  expect(await titles()).toEqual([null, "Inner"]);
+  await page.mouse.move(700, 600);
+  await expect(tooltip(page)).toBeHidden();
+  expect(await titles()).toEqual(["Outer", "Inner"]);
+});
+
+test("a folder's tip says what is in it, a card's only what the card left out, and the focus opens neither", async ({ page }) => {
+  await open(page);
+  await rail(page, "Folders");
+  const tip = page.locator("[data-slot=tooltip-content]");
+  const card = (name: string) => page.locator(".collection-card").filter({ hasText: name }).first();
+  const away = async () => {
+    await page.mouse.move(5, 700);
+    await expect(tip).toHaveCount(0);
+  };
+  await page.locator(".folder-row").filter({ hasText: "Research" }).first().hover();
+  for (const says of ["Research", "2 Notes", "Created by Sync"]) await expect(tip).toContainText(says);
+  await expect(tooltip(page).filter({ visible: true })).toHaveCount(1); // one, and Radix's own for screen readers
+  await away();
+  await card("Research").hover(); // "2 more", so it says which
+  await expect(tip).toContainText("1 Website");
+  await away();
+  await card("Writing").locator(".collection-card-name").hover(); // names everything already, and its name fits
+  await waited(page);
+  await expect(tip).toHaveCount(0);
+  await expect(page.locator(".app-tooltip")).toBeHidden();
+
+  // A closing menu gives the focus back to the card.
+  await card("Research").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await page.mouse.move(700, 650);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toHaveCount(0);
+  await waited(page);
+  await expect(tip).toHaveCount(0);
+  await page.locator(".folder-chevron").first().focus();
+  await page.keyboard.press("Tab");
+  await waited(page);
+  await expect(tip).toHaveCount(0);
 });

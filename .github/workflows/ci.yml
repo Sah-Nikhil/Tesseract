@@ -212,13 +212,9 @@ jobs:
       # Chromium alone: playwright.config.ts declares one project.
       - run: bunx playwright install --with-deps --only-shell chromium
         working-directory: apps/desktop
-      # `--update-snapshots=all`: a runner never has the gitignored screenshots, and the default
-      # mode writes a missing one and then fails the test to say so.
-      - run: bunx playwright test --update-snapshots=all
+      - run: bunx playwright test
         working-directory: apps/desktop
-      # Every shot, and the actual/diff pair for anything that did fail — which is the
-      # only way to tell a real regression from a rasterisation drift without a local
-      # repro. Uploaded on success too, because generating these IS the job.
+      # Pictures of each screen to look at, and what Playwright kept of a failed test.
       - uses: actions/upload-artifact@v7
         if: success() || failure()
         with:
