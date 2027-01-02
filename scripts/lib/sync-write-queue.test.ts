@@ -3,22 +3,15 @@
 //
 // The phone has one SQLite connection. op-sqlite queues `transaction(...)` calls, but a plain
 // `execute(...)` runs at once, on that connection — inside whatever sync transaction is open.
-// The emulator below behaves the same way (one bun:sqlite connection, op-sqlite's transaction
-// queue), so these tests run the real phone SQL in the real interleavings.
+// The testkit's connection behaves the same way, so these tests run the real phone SQL in the real
+// interleavings.
 
-import { Database } from "bun:sqlite";
-import { describe, expect, mock, test } from "bun:test";
-import { join } from "node:path";
+import type { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { connect, phoneDb, stubNativeModules, type DB } from "./phone-db.testkit";
 
-const MOBILE = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
-mock.module("expo-file-system", () => ({ File: class {}, Paths: {}, Directory: class {} }));
-mock.module("expo-crypto", () => ({
-  getRandomBytes: (n: number) => crypto.getRandomValues(new Uint8Array(n)),
-}));
-mock.module(join(MOBILE, "db", "index.ts"), () => ({ nowMs: () => Date.now(), getDb: () => null }));
-mock.module(join(MOBILE, "ai", "timingLog.ts"), () => ({ recordTiming: () => {} }));
+stubNativeModules();
 
-const { MIGRATIONS } = await import("../../apps/mobile/src/db/migrations");
 const q = await import("../../apps/mobile/src/db/queries");
 const { awaitTransactionCommit, queueTopLevelWrites, runsDirect } = await import("../../apps/mobile/src/db/queuedWrites");
 const { wrapPlainText } = await import("../../apps/mobile/src/lib/tiptap");
@@ -26,70 +19,20 @@ const { bindToPairing } = await import("../../apps/mobile/src/db/pairingBound");
 const { applyVaultSwitch, DATA_VAULT_KEY, SET_DATA_VAULT_SQL } = await import("../../apps/mobile/src/db/vaultSwitchSql");
 const { PairingChangedError } = await import("../../apps/mobile/src/lib/reachability");
 
-type Exec = { rows: Record<string, unknown>[]; rowsAffected: number };
-type Tx = { execute: (sql: string, params?: unknown[]) => Promise<Exec> };
-type CommitTx = Tx & { commit: () => Promise<Exec>; rollback: () => Exec };
-type Conn = Tx & { transaction: (fn: (tx: CommitTx) => Promise<void>) => Promise<void> };
-
-/**
- * op-sqlite over bun:sqlite: `execute` runs at once on the one connection; `transaction` waits
- * its turn in a queue (`BEGIN`, the callback, `COMMIT` or `ROLLBACK`), as op-sqlite's own
- * `lock.queue` does. `afterWrite` runs once, right after the first statement matching it.
- */
-function opSqlite(db: Database, afterWrite?: { match: RegExp; run: () => void }): Conn {
+/** `run` happens once, right after the first statement matching `match`. */
+function connectWith(db: Database, match: RegExp, run: () => void): DB {
   let fired = false;
-  const execute = async (sql: string, params: unknown[] = []): Promise<Exec> => {
-    await Promise.resolve();
-    const st = db.prepare(sql);
-    let out: Exec;
-    if (/^\s*(SELECT|WITH|PRAGMA)/i.test(sql) || /\bRETURNING\b/i.test(sql)) {
-      out = { rows: st.all(...(params as never[])) as Record<string, unknown>[], rowsAffected: 0 };
-    } else {
-      out = { rows: [], rowsAffected: st.run(...(params as never[])).changes };
-    }
-    if (afterWrite && !fired && afterWrite.match.test(sql)) {
+  return connect(db, {
+    after: (sql) => {
+      if (fired || !match.test(sql)) return;
       fired = true;
-      afterWrite.run();
-    }
-    return out;
-  };
-  const queue: (() => Promise<void>)[] = [];
-  let busy = false;
-  const pump = () => {
-    if (busy) return;
-    const next = queue.shift();
-    if (!next) return;
-    busy = true;
-    void next().finally(() => {
-      busy = false;
-      pump();
-    });
-  };
-  const transaction = (fn: (tx: CommitTx) => Promise<void>) =>
-    new Promise<void>((resolve, reject) => {
-      queue.push(async () => {
-        db.run("BEGIN");
-        const finish = (sql: string): Exec => {
-          db.run(sql);
-          return { rows: [], rowsAffected: 0 };
-        };
-        try {
-          await fn({ execute, commit: async () => finish("COMMIT"), rollback: () => finish("ROLLBACK") });
-          if (db.inTransaction) db.run("COMMIT");
-          resolve();
-        } catch (e) {
-          if (db.inTransaction) db.run("ROLLBACK");
-          reject(e);
-        }
-      });
-      pump();
-    });
-  return { execute, transaction };
+      run();
+    },
+  });
 }
 
 function phone(): Database {
-  const db = new Database(":memory:");
-  for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
+  const db = phoneDb();
   db.run(
     "INSERT INTO objects (id, type, title, content, content_text, source, created_at, modified_at, needs_push) " +
       "VALUES ('n', 'note', 'Old title', ?, 'Old body', 'capture_stream', 100, 1000, 0)",
@@ -126,7 +69,7 @@ const desktopNote = (over: Record<string, unknown> = {}) => ({
 });
 
 /** A sync transaction that writes a pulled row, waits, then fails. */
-function failingSync(conn: Conn) {
+function failingSync(conn: DB) {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   const done = conn
@@ -146,7 +89,7 @@ function failingSync(conn: Conn) {
 describe("v0_37_1 round 12: local writes queue behind a sync transaction (review finding 1)", () => {
   test("v0_37_1 the emulator reproduces the loss: a bare execute joins the sync and rolls back", async () => {
     const db = phone();
-    const conn = opSqlite(db);
+    const conn = connect(db);
     const sync = failingSync(conn);
     await tick();
     await q.learnSpelling(conn as never, "अभी", "abhi");
@@ -159,7 +102,7 @@ describe("v0_37_1 round 12: local writes queue behind a sync transaction (review
 
   test("v0_37_1 a rename, a note body and a learned spelling saved during a failing sync all stay", async () => {
     const db = phone();
-    const conn = opSqlite(db);
+    const conn = connect(db);
     const queued = queueTopLevelWrites(conn as never) as never;
     const sync = failingSync(conn);
     await tick();
@@ -177,7 +120,7 @@ describe("v0_37_1 round 12: local writes queue behind a sync transaction (review
 
   test("v0_37_1 a bookmark comment saved during a failing sync stays, with its push flag", async () => {
     const db = phone();
-    const conn = opSqlite(db);
+    const conn = connect(db);
     const queued = queueTopLevelWrites(conn as never) as never;
     const sync = failingSync(conn);
     await tick();
@@ -195,11 +138,8 @@ describe("v0_37_1 round 12: local writes queue behind a sync transaction (review
     let pull: Promise<boolean> | undefined;
     let queued: never;
     // The pull starts right after the save's body statement, before its push flag is set.
-    const conn = opSqlite(db, {
-      match: /SET content = \?/,
-      run: () => {
-        pull = q.upsertFromServer(queued, desktopNote() as never);
-      },
+    const conn = connectWith(db, /SET content = \?/, () => {
+      pull = q.upsertFromServer(queued, desktopNote() as never);
     });
     queued = queueTopLevelWrites(conn as never) as never;
     await q.patchLocalObject(queued, "n", { content: wrapPlainText("My body") });
@@ -234,22 +174,20 @@ describe("v0_37_1 round 12: a kept-transcript answer needs its pending row (revi
     });
 
   test("v0_37_1 the answer for a row Start fresh removed inserts nothing", async () => {
-    const db = new Database(":memory:");
-    for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-    const conn = opSqlite(db);
+    const db = phoneDb();
+    const conn = connect(db);
     expect(await q.applyKeptTranscript(conn as never, memo() as never, 500, true)).toBe(false);
     expect(db.query("SELECT COUNT(*) AS n FROM objects").get()).toEqual({ n: 0 });
   });
 
   test("v0_37_1 the answer for a row already acknowledged changes nothing", async () => {
-    const db = new Database(":memory:");
-    for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
+    const db = phoneDb();
     db.run(
       "INSERT INTO objects (id, type, content, content_text, source, created_at, modified_at, needs_push, transcript_by) " +
         "VALUES ('m', 'voice_memo', ?, 'Phone draft', 'capture_stream', 100, 500, 0, 'mobile_draft')",
       [wrapPlainText("Phone draft")],
     );
-    expect(await q.applyKeptTranscript(opSqlite(db) as never, memo() as never, 500, true)).toBe(false);
+    expect(await q.applyKeptTranscript(connect(db), memo() as never, 500, true)).toBe(false);
     expect(db.query("SELECT content_text, modified_at FROM objects WHERE id = 'm'").get()).toEqual({
       content_text: "Phone draft",
       modified_at: 500,
@@ -257,9 +195,8 @@ describe("v0_37_1 round 12: a kept-transcript answer needs its pending row (revi
   });
 
   test("v0_37_1 a refused row the phone no longer has is not taken back", async () => {
-    const db = new Database(":memory:");
-    for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-    expect(await q.takeRefusedRow(opSqlite(db) as never, memo() as never, 500, true)).toBe(false);
+    const db = phoneDb();
+    expect(await q.takeRefusedRow(connect(db), memo() as never, 500, true)).toBe(false);
     expect(db.query("SELECT COUNT(*) AS n FROM objects").get()).toEqual({ n: 0 });
   });
 });
@@ -273,7 +210,7 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
     return db;
   }
 
-  const switchTo = (conn: Conn, vault: string, keepUnsent: boolean) =>
+  const switchTo = (conn: DB, vault: string, keepUnsent: boolean) =>
     conn.transaction(async (tx) => {
       await applyVaultSwitch((sql, params) => tx.execute(sql, params) as never, vault, keepUnsent, {
         now: 5000,
@@ -283,14 +220,14 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
 
   test("v0_37_1 after Start fresh with B, run A's pulled row, cursor and acknowledgement are all refused", async () => {
     const db = vaultA();
-    const conn = opSqlite(db);
+    const conn = connect(db);
     let current = true;
-    const runA = bindToPairing(queueTopLevelWrites(conn as never) as never, { vaultId: "vault-a", isCurrent: () => current });
+    const runA = bindToPairing(queueTopLevelWrites(conn) as DB, { vaultId: "vault-a", isCurrent: () => current });
     await switchTo(conn, "vault-b", false);
     // The new credential is not saved yet: only the database says the phone moved on.
     await expect(q.upsertFromServer(runA, desktopNote({ id: "from-a" }) as never)).rejects.toBeInstanceOf(PairingChangedError);
     await expect(
-      (runA as unknown as Conn).execute("INSERT INTO sync_meta (key, value) VALUES ('tesseract.syncCursor', '9876')"),
+      runA.execute("INSERT INTO sync_meta (key, value) VALUES ('tesseract.syncCursor', '9876')"),
     ).rejects.toBeInstanceOf(PairingChangedError);
     expect(db.query("SELECT COUNT(*) AS n FROM objects").get()).toEqual({ n: 0 });
     expect(db.query("SELECT value FROM sync_meta WHERE key = 'tesseract.syncCursor'").get()).toBeNull();
@@ -299,7 +236,7 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
 
   test("v0_37_1 a note kept for B is not marked sent by run A's late acknowledgement", async () => {
     const db = vaultA();
-    const conn = opSqlite(db);
+    const conn = connect(db);
     const runA = bindToPairing(queueTopLevelWrites(conn as never) as never, { vaultId: "vault-a", isCurrent: () => true });
     await switchTo(conn, "vault-b", true);
     await expect(q.clearNeedsPush(runA, "n", 1000)).rejects.toBeInstanceOf(PairingChangedError);
@@ -308,7 +245,7 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
 
   test("v0_37_1 a run whose credential changed writes nothing, even into the same Vault", async () => {
     const db = vaultA();
-    const runA = bindToPairing(queueTopLevelWrites(opSqlite(db) as never) as never, { vaultId: "vault-a", isCurrent: () => false });
+    const runA = bindToPairing(queueTopLevelWrites(connect(db)) as never, { vaultId: "vault-a", isCurrent: () => false });
     await expect(q.upsertFromServer(runA, desktopNote({ id: "late" }) as never)).rejects.toBeInstanceOf(PairingChangedError);
     expect(db.query("SELECT COUNT(*) AS n FROM objects WHERE id = 'late'").get()).toEqual({ n: 0 });
   });
@@ -316,7 +253,7 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
   test("history replies from an old credential cannot restore or take a note after a same-Vault remint", async () => {
     const db = vaultA();
     let current = true;
-    const run = bindToPairing(queueTopLevelWrites(opSqlite(db) as never) as never, { vaultId: "vault-a", isCurrent: () => current });
+    const run = bindToPairing(queueTopLevelWrites(connect(db)) as never, { vaultId: "vault-a", isCurrent: () => current });
     current = false;
     await expect(q.applyRestoredNote(run, desktopNote() as never)).rejects.toBeInstanceOf(PairingChangedError);
     await expect(q.applyDesktopRowOverPending(run, desktopNote() as never)).rejects.toBeInstanceOf(PairingChangedError);
@@ -326,7 +263,7 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
 
   test("local edits advance revisions despite a clock rollback, so an old acknowledgement cannot clear them", async () => {
     const db = vaultA();
-    const conn = queueTopLevelWrites(opSqlite(db) as never) as never;
+    const conn = queueTopLevelWrites(connect(db)) as never;
     const future = Date.now() + 1000000;
     db.run("UPDATE objects SET modified_at = ?, needs_push = 1 WHERE id = 'n'", [future]);
     await q.patchLocalObject(conn, 'n', { title: 'new title' });
@@ -339,7 +276,7 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
 
   test("decoded audio and phone drafts advance revisions before an old push acknowledgement", async () => {
     const db = vaultA();
-    const conn = queueTopLevelWrites(opSqlite(db) as never) as never;
+    const conn = queueTopLevelWrites(connect(db)) as never;
     const future = Date.now() + 1000000;
     db.run("UPDATE objects SET modified_at = ?, needs_push = 1 WHERE id = 'n'", [future]);
     await q.applyDecodedAudio(conn, 'n', 'file:///audio.wav', 1234);
@@ -356,14 +293,14 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
   test("v0_37_1 a run of the Vault the phone holds writes as before", async () => {
     const db = vaultA();
     db.run("UPDATE objects SET needs_push = 0");
-    const runA = bindToPairing(queueTopLevelWrites(opSqlite(db) as never) as never, { vaultId: "vault-a", isCurrent: () => true });
+    const runA = bindToPairing(queueTopLevelWrites(connect(db)) as never, { vaultId: "vault-a", isCurrent: () => true });
     await q.upsertFromServer(runA, desktopNote() as never);
     expect(row(db)).toEqual({ title: "Desktop title", content_text: "Desktop body", needs_push: 0 });
   });
 
   test("v0_37_1 an old tombstone cannot release the file kept for the new Vault", async () => {
     const db = vaultA();
-    const conn = opSqlite(db);
+    const conn = connect(db);
     db.run("INSERT INTO attachments (id, object_id, file_path, local_path, created_at, needs_push) VALUES ('f', 'n', 'a/f', 'file:///memo', 1, 1)");
     const runA = bindToPairing(conn, { vaultId: "vault-a", isCurrent: () => true });
     const switching = switchTo(conn, "vault-b", true);
@@ -378,9 +315,8 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
 
   test("v0_37_1 tombstone releases a cache path after deleting its Object and recording the marker", async () => {
     const db = vaultA();
-    db.run("PRAGMA foreign_keys = ON");
     db.run("INSERT INTO attachments (id, object_id, file_path, local_path, created_at) VALUES ('f', 'n', 'a/f', 'file:///memo', 1)");
-    const run = bindToPairing(opSqlite(db), { vaultId: "vault-a", isCurrent: () => true });
+    const run = bindToPairing(connect(db), { vaultId: "vault-a", isCurrent: () => true });
 
     // Everything of it had reached the desktop. (Otherwise it stays, below.)
     db.run("UPDATE objects SET needs_push = 0 WHERE id = 'n'");
@@ -391,8 +327,7 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
 
   test("v0_45_1 a tombstone erases neither the text nor the file the desktop never got", async () => {
     const db = vaultA();
-    db.run("PRAGMA foreign_keys = ON");
-    const run = bindToPairing(awaitTransactionCommit(opSqlite(db) as never), { vaultId: "vault-a", isCurrent: () => true });
+    const run = bindToPairing(awaitTransactionCommit(connect(db)), { vaultId: "vault-a", isCurrent: () => true });
     const kept = () =>
       db.query("SELECT o.id, o.content, o.deleted_at, o.needs_push, a.local_path FROM objects o LEFT JOIN attachments a ON a.object_id = o.id").all();
 
@@ -422,7 +357,7 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
 
   test("v0_45_1 saving to what a purge removed fails, so the editor keeps the words", async () => {
     const db = vaultA();
-    const conn = queueTopLevelWrites(awaitTransactionCommit(opSqlite(db) as never) as never) as never;
+    const conn = queueTopLevelWrites(awaitTransactionCommit(connect(db)) as never) as never;
     db.run("DELETE FROM objects WHERE id = 'n'");
     const { createNoteDrafts } = await import("../../apps/mobile/src/lib/note-drafts");
     const { createNoteAutosave } = await import("../../apps/mobile/src/lib/note-autosave");
@@ -446,9 +381,8 @@ describe("v0_37_1 round 12: a sync run writes only into its own Vault (review fi
 
   test("v0_37_1 a bound write reports deferred SQLite constraint failures at commit", async () => {
     const db = vaultA();
-    db.run("PRAGMA foreign_keys = ON");
     db.run("CREATE TABLE deferred_child (id TEXT REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED)");
-    const committed = awaitTransactionCommit(opSqlite(db) as never);
+    const committed = awaitTransactionCommit(connect(db));
     const run = bindToPairing(committed, { vaultId: "vault-a", isCurrent: () => true });
 
     await expect(run.execute("INSERT INTO deferred_child VALUES ('gone')")).rejects.toThrow("FOREIGN KEY constraint failed");

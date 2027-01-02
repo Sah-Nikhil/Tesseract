@@ -17,7 +17,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager};
+use crate::AppHandle;
+use tauri::Manager;
 
 use crate::ai::slots::Slot;
 use crate::models_host::supervisor::{LlamaServer, ReadyProbe};
@@ -361,9 +362,9 @@ mod tests {
 
     #[test]
     fn v0_40_a_memo_of_thirty_seconds_is_one_piece() {
-        assert_eq!(pieces(&sound(30, &[]), RATE), [0..30_000]);
-        assert_eq!(pieces(&[], RATE), [0..0]);
-        assert_eq!(pieces(&[0.5; 9], 0), [0..9], "no sample rate: never loops");
+        assert_eq!(pieces(&sound(30, &[]), RATE), std::slice::from_ref(&(0..30_000)));
+        assert_eq!(pieces(&[], RATE), std::slice::from_ref(&(0..0)));
+        assert_eq!(pieces(&[0.5; 9], 0), std::slice::from_ref(&(0..9)), "no sample rate: never loops");
     }
 
     #[test]

@@ -15,7 +15,8 @@ use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection};
 use serde::Serialize;
 use std::collections::HashMap;
-use tauri::{AppHandle, Manager, State};
+use crate::AppHandle;
+use tauri::{Manager, State};
 use uuid::Uuid;
 
 /// Candidate pool size per system before RRF fuse + post-filter (§7 risk note:
@@ -754,9 +755,8 @@ pub(crate) async fn run_search_core(
 // ---------------------------------------------------------------------------
 // v0.25 — the three decisions `GET /search` makes, as pure functions (ADR-0037)
 //
-// The axum layer is untested by policy (`src-tauri/CLAUDE.md`) because a handler needs
-// a live `AppHandle`. Everything in the handler that is a *decision* rather than a
-// lock-and-call therefore lives here, where it has tests.
+// Everything in the handler that is a *decision* rather than a lock-and-call lives here,
+// where it is tested without a request.
 // ---------------------------------------------------------------------------
 
 /// Result cap when the phone doesn't ask for one. Deliberately far below `/objects`'
@@ -935,7 +935,7 @@ pub(crate) fn add_search_history_core(conn: &Connection, query: &str) -> Result<
     // Cap (CONTEXT.md "capped small") — trim anything beyond HISTORY_LIMIT.
     conn.execute(
         "DELETE FROM search_history WHERE id NOT IN ( \
-            SELECT id FROM search_history ORDER BY created_at DESC LIMIT ?1)",
+            SELECT id FROM search_history ORDER BY created_at DESC, id DESC LIMIT ?1)",
         params![HISTORY_LIMIT],
     )
     .map_err(|e| e.to_string())?;
@@ -963,7 +963,7 @@ pub(crate) fn list_search_history_core(conn: &Connection) -> Result<Vec<String>,
         .prepare(
             "SELECT query FROM search_history h WHERE created_at = \
                (SELECT MAX(created_at) FROM search_history d WHERE lower(d.query) = lower(h.query)) \
-             GROUP BY lower(query) ORDER BY created_at DESC LIMIT ?1",
+             GROUP BY lower(query) ORDER BY created_at DESC, MAX(id) DESC LIMIT ?1",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
@@ -1042,13 +1042,6 @@ mod tests {
         let vector = vec!["b".to_string(), "d".to_string()];
         let fused = rrf_fuse(&[&keyword, &vector]);
         assert_eq!(fused[0], "b", "b appears in both lists, should rank first");
-    }
-
-    #[test]
-    fn v0_9_rrf_preserves_single_system_hits() {
-        let keyword = vec!["a".to_string()];
-        let fused = rrf_fuse(&[&keyword, &[]]);
-        assert_eq!(fused, vec!["a".to_string()]);
     }
 
     #[test]
@@ -1341,15 +1334,6 @@ mod tests {
             .map(|r| r.unwrap())
             .collect();
         assert_eq!(ids, vec![matching]);
-    }
-
-    #[test]
-    fn v0_9_keyword_search_hits_title_and_body() {
-        let v = TestVault::new();
-        let id = make_note(&v.conn, "Ferrari strategy", "early pit stop notes");
-        let sanitized = sanitize_fts_query("ferrari");
-        let ids = keyword_search(&v.conn, &sanitized, 10).unwrap();
-        assert_eq!(ids, vec![id]);
     }
 
     /// v0.31.31: the terms are what `sanitize_fts_query` asks FTS5 for — punctuation

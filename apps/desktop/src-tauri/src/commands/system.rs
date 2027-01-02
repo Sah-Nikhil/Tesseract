@@ -2,7 +2,8 @@ use crate::ai::slots::{self, Slot};
 use crate::models_host::{llama_server_path, text_model_path};
 use crate::vault::AppState;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use crate::AppHandle;
+use tauri::{Manager, State};
 
 /// Theme "System": the page's `prefers-color-scheme` follows the OS again.
 ///
@@ -11,7 +12,7 @@ use tauri::{AppHandle, Manager, State};
 /// Light, "System" asked a page pinned to light what the system uses, and stayed light until a
 /// restart. `src/lib/theme.ts` calls this after each window theme it sets while on System.
 #[tauri::command]
-pub fn follow_system_colors(webview: tauri::WebviewWindow) -> Result<(), String> {
+pub fn follow_system_colors(webview: tauri::WebviewWindow<crate::AppRuntime>) -> Result<(), String> {
     #[cfg(windows)]
     {
         use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -309,7 +310,7 @@ pub fn failed_jobs_for_object(
 /// until the job actually succeeds, so the Job queue can still say what it is
 /// retrying, and a retry that fails the same way doesn't look like a fresh mystery.
 #[tauri::command]
-pub fn retry_failed_jobs(app: tauri::AppHandle, state: State<AppState>) -> Result<usize, String> {
+pub fn retry_failed_jobs(app: crate::AppHandle, state: State<AppState>) -> Result<usize, String> {
     // v0.39 fix round 3 (contract A): an open drawing showing "Couldn't read" hears that its
     // caption is pending again.
     let (n, drawings) = {

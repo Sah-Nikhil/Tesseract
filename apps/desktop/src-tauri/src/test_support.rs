@@ -9,6 +9,17 @@ use crate::models::NewObject;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 
+/// Tauri's mock app links a dialog function that only version 6 of Windows' common controls has,
+/// and Windows loads version 5 into a program whose manifest doesn't ask for 6. `tauri-build`
+/// gives the app that manifest; the test program gets it through this linker directive. Without
+/// it no test starts at all (`STATUS_ENTRYPOINT_NOT_FOUND`).
+#[cfg(all(windows, target_env = "msvc"))]
+#[used]
+#[link_section = ".drectve"]
+static COMMON_CONTROLS_6: [u8; COMMON_CONTROLS_6_DIRECTIVE.len()] = *COMMON_CONTROLS_6_DIRECTIVE;
+#[cfg(all(windows, target_env = "msvc"))]
+const COMMON_CONTROLS_6_DIRECTIVE: &[u8; 168] = b" /MANIFESTDEPENDENCY:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\" ";
+
 /// EmbeddingGemma dimension (`sync::config::EMBED_DIM`) — the vec0 tables are
 /// declared `FLOAT[768]`, so any vector written through `write_embedding` must match.
 pub(crate) const EMBED_DIM: usize = 768;
@@ -19,11 +30,27 @@ pub(crate) struct TestVault {
 }
 
 impl TestVault {
+    /// A Vault at the newest schema version.
+    ///
+    /// The migrations run once per test run, and every test gets a copy of the file they made:
+    /// replaying all of them for each test took most of the suite's time (60 s, now 10 s). A test
+    /// of the migrations themselves starts from `at_version`, which never uses the copy.
     pub fn new() -> Self {
+        static MIGRATED: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::create_dir_all(dir.join("attachments")).unwrap();
-        let conn = crate::db::open(&dir.join("test.db")).unwrap();
+        let db = dir.join("test.db");
+        let migrated = MIGRATED.get_or_init(|| {
+            let conn = crate::db::open(&db).unwrap();
+            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+            conn.close().unwrap();
+            std::fs::read(&db).unwrap()
+        });
+        std::fs::write(&db, migrated).unwrap();
+        let conn = crate::db::open(&db).unwrap();
+        // No test survives a power cut, so none needs to wait for the disk.
+        conn.pragma_update(None, "synchronous", "OFF").unwrap();
         Self { dir, conn }
     }
 

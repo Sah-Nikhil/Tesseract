@@ -4,16 +4,12 @@
  * desktop's half of the same memo is `memo_cleanup.rs`, on the same file (`phone-memo-refined.json`).
  */
 import { Database } from "bun:sqlite";
-import { describe, expect, mock, test } from "bun:test";
-import { join } from "node:path";
+import { describe, expect, test } from "bun:test";
 
 import cases from "../../packages/shared/romanize/phone-memo-refined.json";
+import { connect, stubNativeModules } from "./phone-db.testkit";
 
-const MOBILE = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
-mock.module("expo-file-system", () => ({ File: class {}, Paths: {}, Directory: class {} }));
-mock.module("expo-crypto", () => ({ getRandomBytes: (n: number) => crypto.getRandomValues(new Uint8Array(n)) }));
-mock.module(join(MOBILE, "db", "index.ts"), () => ({ nowMs: () => Date.now(), getDb: () => null }));
-mock.module(join(MOBILE, "ai", "timingLog.ts"), () => ({ recordTiming: () => {} }));
+stubNativeModules();
 
 const { MIGRATIONS } = await import("../../apps/mobile/src/db/migrations");
 const q = await import("../../apps/mobile/src/db/queries");
@@ -21,31 +17,7 @@ const { heardTranscript, parseOriginalColumn, phoneCleanVersion, recognizerTrans
 const { wrapPlainText } = await import("../../apps/mobile/src/lib/tiptap");
 const { pushedTranscriptOriginal } = await import("../../apps/mobile/src/lib/hindi-transcript");
 
-/** bun:sqlite behind op-sqlite's `execute` / `transaction`. */
-function adapter(db: Database) {
-  const execute = async (sql: string, params: unknown[] = []) => {
-    const st = db.prepare(sql);
-    if (/^\s*(SELECT|WITH|PRAGMA)/i.test(sql) || /\bRETURNING\b/i.test(sql)) {
-      return { rows: st.all(...(params as never[])) as Record<string, unknown>[], rowsAffected: 0 };
-    }
-    return { rows: [], rowsAffected: st.run(...(params as never[])).changes };
-  };
-  type Adapter = { execute: typeof execute; transaction: (fn: (tx: Adapter) => Promise<void>) => Promise<void> };
-  const a: Adapter = {
-    execute,
-    transaction: async (fn) => {
-      db.run("BEGIN");
-      try {
-        await fn(a);
-        db.run("COMMIT");
-      } catch (e) {
-        db.run("ROLLBACK");
-        throw e;
-      }
-    },
-  };
-  return a as never;
-}
+const adapter = (db: Database) => connect(db) as never;
 
 type Case = (typeof cases)["hindi"];
 type Row = { content_text: string; transcript_segments: string; transcript_original: string; transcript_by: string | null; needs_push: number; modified_at: number };

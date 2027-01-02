@@ -416,12 +416,6 @@ mod tests {
     }
 
     #[test]
-    fn v0_13_split_frontmatter_body_excludes_delimiters() {
-        let md = "---\ntags: [a]\n---\nHello";
-        assert_eq!(split_frontmatter(md).1, "Hello");
-    }
-
-    #[test]
     fn v0_13_frontmatter_tags_bracket_shape() {
         let tags = frontmatter_tags("title: Foo\ntags: [alpha, \"Beta\", 'gamma']\n");
         assert_eq!(tags, vec!["alpha", "Beta", "gamma"]);
@@ -661,17 +655,5 @@ mod tests {
         let fm = "group: Work\nproject: work\n";
         let values = frontmatter_mapped_values(fm, &keys);
         assert_eq!(values.len(), 1, "same value under two keys should dedupe case-insensitively");
-    }
-
-    #[test]
-    fn v0_14_frontmatter_tags_unchanged_by_refactor() {
-        // Existing v0.13 shapes must still round-trip through the new shared fn.
-        assert_eq!(
-            frontmatter_tags("title: Foo\ntags: [alpha, \"Beta\", 'gamma']\n"),
-            vec!["alpha", "Beta", "gamma"]
-        );
-        assert_eq!(frontmatter_tags("tags:\n  - alpha\n  - beta\ntitle: Foo\n"), vec!["alpha", "beta"]);
-        assert_eq!(frontmatter_tags("tags: alpha, beta\n"), vec!["alpha", "beta"]);
-        assert!(frontmatter_tags("title: Foo\n").is_empty());
     }
 }

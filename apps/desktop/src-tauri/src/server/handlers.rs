@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use tauri::{AppHandle, Emitter, Manager};
+use crate::AppHandle;
+use tauri::{Emitter, Manager};
 use tokio::io::AsyncWriteExt;
 
 /// Uniform error → HTTP mapping. Handlers construct `ApiError` directly for the
@@ -961,24 +962,24 @@ pub(crate) async fn put_attachment(
         let _ = tokio::fs::remove_file(&temp).await;
         return Err(e);
     }
-    if let Err(e) = tokio::fs::rename(&temp, &abs).await {
-        let _ = tokio::fs::remove_file(&temp).await;
-        return Err(ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
-    }
 
-    // The guard must not be held across an await, so the row is written after every
-    // await above has finished. v0.36: announced, so an open memo or note shows the file.
+    // The guard must not be held across an await, so the file is placed and its row written
+    // after every await above has finished. v0.36: announced, so an open memo or note shows
+    // the file.
     let ids = [object_id.clone()];
     let attachment = super::announce::write_announced(
         &state.db,
         &ids,
         |conn| {
-            crate::commands::attachments::record_attachment(conn, &id, &object_id, &rel, &abs, &mime)
+            crate::commands::attachments::place_upload(conn, &temp, &id, &object_id, &rel, &abs, &mime)
                 .map_err(ApiError::from)
         },
         super::announce::to_app(&app),
-    )?;
-    Ok(Json(attachment))
+    );
+    if attachment.is_err() {
+        let _ = tokio::fs::remove_file(&temp).await; // gone already once it has its real name
+    }
+    Ok(Json(attachment?))
 }
 
 /// v0.31.21: the request body to `path`, a chunk at a time, refusing past `max`.
@@ -1139,8 +1140,7 @@ pub(crate) struct SyncReport {
     ///
     /// Every field here is remote text or a remote number on its way into the
     /// desktop's UI, and **none of it is sanitised in this file**:
-    /// `record_sync_report` owns that, because the axum layer is untested by policy
-    /// and a guard written here would be a guard with no test.
+    /// `record_sync_report` owns that, whoever calls it.
     status: String,
 }
 
@@ -1256,8 +1256,7 @@ mod tests {
     }
 
     /// v0.31.11 (ADR-0050): the `/health` body carries the mode under the name and
-    /// with the spellings the phone reads. The handler itself needs a running app;
-    /// this pins what it serialises.
+    /// with the spellings the phone reads.
     #[test]
     fn v0_31_11_health_carries_the_transcription_mode() {
         use crate::vault::TranscriptionMode;

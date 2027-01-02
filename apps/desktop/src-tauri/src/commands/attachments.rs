@@ -4,7 +4,8 @@ use crate::vault::AppState;
 use rusqlite::{params, Connection};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, State};
+use crate::AppHandle;
+use tauri::State;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
@@ -303,6 +304,23 @@ pub(crate) fn record_attachment(
     })
 }
 
+/// A finished phone upload: `temp` gets its final name and its row, under the one database lock
+/// the caller holds. Renamed before taking that lock, the file had no row for a moment, and a
+/// Trash clean-up running just then deleted it (`trash::sweep_orphans`) while the phone was told
+/// the upload had worked.
+pub(crate) fn place_upload(
+    conn: &Connection,
+    temp: &Path,
+    id: &str,
+    object_id: &str,
+    rel: &str,
+    abs: &Path,
+    mime: &str,
+) -> Result<Attachment, String> {
+    fs::rename(temp, abs).map_err(|e| e.to_string())?;
+    record_attachment(conn, id, object_id, rel, abs, mime)
+}
+
 /// Persist a pasted image as a Vault attachment inside a Note (ADR-0001): a file +
 /// `attachments` row, never an Object. Paste has no source path, so it ships bytes.
 #[tauri::command]
@@ -482,8 +500,7 @@ mod tests {
     }
 
     /// v0.31.21: what `handlers::put_attachment` does, minus the streaming — the path
-    /// check, the bytes on disk, the row. The handler itself needs a running app, so it
-    /// has no unit test (`scripts/api-smoke.ps1` covers the route).
+    /// check, the bytes on disk, the row. `server::router_test` sends a file through the route.
     fn write_attachment(
         conn: &Connection,
         vault: &Path,

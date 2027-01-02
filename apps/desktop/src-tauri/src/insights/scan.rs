@@ -497,7 +497,7 @@ mod tests {
             .unwrap();
         let id = make_object(&v.conn, "note", "A");
         v.conn.execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id = ?1", [&id]).unwrap();
-        let key = format!("collection_tag:c1:{}", digest(&[id.clone()]));
+        let key = format!("collection_tag:c1:{}", digest(std::slice::from_ref(&id)));
         v.conn
             .execute(
                 "INSERT INTO insights (id, kind, payload, dedupe_key, status, created_at) VALUES \

@@ -4,16 +4,11 @@
 // as in `upsert-from-server.test.ts`.
 
 import { Database } from "bun:sqlite";
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { connect, MOBILE, phoneDb as phone, stubNativeModules } from "./phone-db.testkit";
 
-const MOBILE = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
-mock.module("expo-file-system", () => ({ File: class {}, Paths: {}, Directory: class {} }));
-mock.module("expo-crypto", () => ({
-  getRandomBytes: (n: number) => crypto.getRandomValues(new Uint8Array(n)),
-}));
-mock.module(join(MOBILE, "db", "index.ts"), () => ({ nowMs: () => Date.now(), getDb: () => null }));
-mock.module(join(MOBILE, "ai", "timingLog.ts"), () => ({ recordTiming: () => {} }));
+stubNativeModules();
 
 const { MIGRATIONS } = await import("../../apps/mobile/src/db/migrations");
 const q = await import("../../apps/mobile/src/db/queries");
@@ -24,38 +19,7 @@ const { transcriptLines } = await import("../../packages/shared/src/transcript")
 
 type Exec = { rows: Record<string, unknown>[]; rowsAffected: number };
 
-/** bun:sqlite behind op-sqlite's `execute` / `transaction` (an UPDATE … RETURNING returns rows). */
-function adapter(db: Database) {
-  const execute = async (sql: string, params: unknown[] = []): Promise<Exec> => {
-    const st = db.prepare(sql);
-    if (/^\s*(SELECT|WITH|PRAGMA)/i.test(sql) || /\bRETURNING\b/i.test(sql)) {
-      return { rows: st.all(...(params as never[])) as Record<string, unknown>[], rowsAffected: 0 };
-    }
-    const r = st.run(...(params as never[]));
-    return { rows: [], rowsAffected: r.changes };
-  };
-  type Adapter = { execute: typeof execute; transaction: (fn: (tx: Adapter) => Promise<void>) => Promise<void> };
-  const a: Adapter = {
-    execute,
-    transaction: async (fn) => {
-      db.run("BEGIN");
-      try {
-        await fn(a);
-        db.run("COMMIT");
-      } catch (e) {
-        db.run("ROLLBACK");
-        throw e;
-      }
-    },
-  };
-  return a as never;
-}
-
-function phone(): Database {
-  const db = new Database(":memory:");
-  for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-  return db;
-}
+const adapter = (db: Database) => connect(db) as never;
 
 const HINDI = "मुझे नहीं पता कल मिलते हैं";
 const LATIN = "Mujhe nahi pata kal milte hain";
@@ -459,7 +423,6 @@ describe("v0_37_1 round 6 on the phone: old memos and the original's lines", () 
     expect(read(db, "transcript_segments").transcript_segments).toBeNull();
   });
 });
-
 
 // v0.37.1 round 7: the review of rounds 4–6 (tmp/review-v0.37.1-rounds4-6.md), its scenarios on
 // the phone's production statements.

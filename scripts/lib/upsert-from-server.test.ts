@@ -7,57 +7,18 @@
 // ON CONFLICT with its 25 bound parameters, the push read — is the shipping code, so a swapped
 // parameter or a dropped column fails here instead of on a phone.
 
-import { Database } from "bun:sqlite";
-import { describe, expect, mock, test } from "bun:test";
-import { join } from "node:path";
+import type { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { connect, phoneDb as phone, stubNativeModules } from "./phone-db.testkit";
 
-const MOBILE = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
-mock.module("expo-file-system", () => ({ File: class {}, Paths: {}, Directory: class {} }));
-// Since the 2026-12-10 merge of `main`: `queries.ts` makes phone-copy rescue ids with
-// `lib/uuid.ts`, which reads expo-crypto's random bytes.
-mock.module("expo-crypto", () => ({
-  getRandomBytes: (n: number) => crypto.getRandomValues(new Uint8Array(n)),
-}));
-mock.module(join(MOBILE, "db", "index.ts"), () => ({ nowMs: () => Date.now(), getDb: () => null }));
-mock.module(join(MOBILE, "ai", "timingLog.ts"), () => ({ recordTiming: () => {} }));
+stubNativeModules();
 
 const { MIGRATIONS } = await import("../../apps/mobile/src/db/migrations");
 const q = await import("../../apps/mobile/src/db/queries");
 const { pushedTranscriptVersion } = await import("../../apps/mobile/src/lib/transcription-mode");
 const { refusedBy } = await import("../../apps/mobile/src/lib/push-one");
 
-type Exec = { rows: Record<string, unknown>[]; rowsAffected: number };
-
-/** bun:sqlite behind op-sqlite's `execute` / `transaction`. */
-function adapter(db: Database) {
-  const execute = async (sql: string, params: unknown[] = []): Promise<Exec> => {
-    const st = db.prepare(sql);
-    if (/^\s*(SELECT|WITH|PRAGMA)/i.test(sql)) return { rows: st.all(...(params as never[])) as Record<string, unknown>[], rowsAffected: 0 };
-    const r = st.run(...(params as never[]));
-    return { rows: [], rowsAffected: r.changes };
-  };
-  type Adapter = { execute: typeof execute; transaction: (fn: (tx: Adapter) => Promise<void>) => Promise<void> };
-  const a: Adapter = {
-    execute,
-    transaction: async (fn) => {
-      db.run("BEGIN");
-      try {
-        await fn(a);
-        db.run("COMMIT");
-      } catch (e) {
-        db.run("ROLLBACK");
-        throw e;
-      }
-    },
-  };
-  return a as never;
-}
-
-function phone(upTo = Number.MAX_SAFE_INTEGER): Database {
-  const db = new Database(":memory:");
-  for (const [n, statements] of MIGRATIONS) if (n <= upTo) for (const sql of statements) db.run(sql);
-  return db;
-}
+const adapter = (db: Database) => connect(db) as never;
 
 const SEGMENTS = [{ startMs: 0, endMs: 900, text: "D" }];
 const memo = (over: Record<string, unknown>) => ({
@@ -118,6 +79,36 @@ describe("v0_37 the phone's real pull and push read (review N2)", () => {
       await q.upsertFromServer(adapter(db), memo({ transcriptBy: null, modifiedAt: 20 }) as never, undefined, knows);
       expect(read(db, "transcript_by").transcript_by).toBe(expected);
     }
+  });
+});
+
+describe("the tag and Collection lists the pull needs first", () => {
+  const filed = (id: string) => ({ primaryCollectionId: "box", tags: [{ id, name: "garden" }], transcriptBy: null });
+  const box = { id: "box", name: "Box", createdBy: "user", createdAt: 1, canvasBox: null };
+  const links = (db: Database) => db.query("SELECT object_id, tag_id FROM object_tags ORDER BY tag_id").all();
+
+  // v0.20: the desktop deletes and re-creates a tag under a new id. The Object isn't served again, so its
+  // link has to move with the name.
+  test("a tag that comes back under a new id keeps its members; one the desktop dropped goes with its links", async () => {
+    const db = phone();
+    const a = adapter(db);
+    await q.replaceTags(a, [{ id: "old", name: "garden" }, { id: "gone", name: "tools" }] as never);
+    await q.upsertFromServer(a, memo({ ...filed("old"), primaryCollectionId: null }) as never, undefined, true);
+    db.run("INSERT INTO object_tags VALUES ('m', 'gone')");
+    await q.replaceTags(a, [{ id: "new", name: "garden" }] as never);
+    expect(links(db)).toEqual([{ object_id: "m", tag_id: "new" }]);
+    expect(db.query("SELECT id, name FROM tags").all()).toEqual([{ id: "new", name: "garden" }]);
+  });
+
+  test("a Collection the desktop dropped leaves its members on the phone, unfiled", async () => {
+    const db = phone();
+    const a = adapter(db);
+    await q.replaceCollections(a, [box, { ...box, id: "other" }] as never);
+    await q.upsertFromServer(a, memo(filed("t")) as never, new Set<string>(), true);
+    expect(read(db, "primary_collection_id")).toEqual({ primary_collection_id: "box" });
+    await q.replaceCollections(a, [{ ...box, id: "other", name: "Renamed" }] as never);
+    expect(read(db, "primary_collection_id")).toEqual({ primary_collection_id: null });
+    expect(db.query("SELECT id, name FROM collections").all()).toEqual([{ id: "other", name: "Renamed" }]);
   });
 });
 

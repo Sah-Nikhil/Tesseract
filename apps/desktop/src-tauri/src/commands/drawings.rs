@@ -27,7 +27,8 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{ipc::Response, AppHandle, Emitter, Manager, State};
+use crate::AppHandle;
+use tauri::{ipc::Response, Emitter, Manager, State};
 use uuid::Uuid;
 
 /// Fix round 3 (reviews F8, F16; contract A): the event a mounted drawing editor listens for.

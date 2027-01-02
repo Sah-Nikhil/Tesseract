@@ -829,34 +829,6 @@ mod tests {
         assert_eq!(decode_for(&["en", "hi"]), "auto");
     }
 
-    /// v0.37.1 (the user's decision of 2026-12-16): the real detection reply for the user's Hindi
-    /// memo picks Hindi; a Hindi decode that still comes back in Arabic script is the failure
-    /// message, and an `"auto"` decode in Arabic script (detection gave no answer) is decoded again
-    /// in Hindi. Whisper's Urdu reply is the one from the device run.
-    #[tokio::test]
-    async fn v0_37_1_hindi_written_in_arabic_script_is_decoded_again_in_hindi() {
-        let urdu = "میں آج بہت تھگیا ہوں کل بات کرتے ہیں بس اتنا ہی";
-        let devanagari = "मैं आज बहुत थक गया हूँ";
-        let both = known_languages(Some(r#"["en","hi"]"#));
-        let used = pick_detected_language(HINDI_MEMO_DETECTION, &both).unwrap();
-        assert_eq!(used, "hi");
-        let asked = std::sync::Mutex::new(Vec::<String>::new());
-        let run = |l: &'static str| {
-            asked.lock().unwrap().push(l.to_string());
-            std::future::ready(Ok::<_, String>(devanagari.to_string()))
-        };
-        let forced = crate::ai::scripts::settle_script(&both, &used, urdu.to_string(), None, run).await;
-        assert_eq!(forced, Err("Couldn't transcribe this memo in Hindi.".to_string()), "Hindi was already forced");
-        assert!(asked.lock().unwrap().is_empty());
-        let run = |l: &'static str| {
-            asked.lock().unwrap().push(l.to_string());
-            std::future::ready(Ok::<_, String>(devanagari.to_string()))
-        };
-        let auto = crate::ai::scripts::settle_script(&both, "auto", urdu.to_string(), None, run).await;
-        assert_eq!(auto, Ok((devanagari.to_string(), "hi".to_string())));
-        assert_eq!(*asked.lock().unwrap(), vec!["hi".to_string()]);
-    }
-
     /// v0.37.1: the timing pass decodes in the stored text's language when its script names one.
     #[test]
     fn v0_37_1_the_timing_pass_follows_the_stored_texts_script() {

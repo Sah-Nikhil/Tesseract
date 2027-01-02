@@ -148,17 +148,23 @@ describe('v0.45.2 chat lab run', () => {
 
   it('v0.45.2 a stop by hand ends the reply, records nothing for it and releases', async () => {
     const abort = createStepAbort();
+    let stopped = Promise.withResolvers<void>();
     const { ctx, calls } = fake(async (_, onToken, n) => {
       if (n === 1) {
         abort.abort();
         // The stop sent now is lost if the native call has not begun; the token sends it again.
-        await new Promise((r) => setTimeout(r, 5));
+        await stopped.promise;
+        stopped = Promise.withResolvers<void>();
         calls.length = 0;
         onToken({ token: 'x' });
-        await new Promise((r) => setTimeout(r, 5));
+        await stopped.promise;
       }
       return result('x');
     });
+    ctx.stopCompletion = () => {
+      calls.push('stop');
+      stopped.resolve();
+    };
     const rows: LabChatMeasurement[] = [];
     await expect(
       runChatModel({ load: () => Promise.resolve(ctx), items: [ITEM, ITEM, ITEM], abort, onRow: (r) => rows.push(r) }),

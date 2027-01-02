@@ -117,6 +117,21 @@ describe("v0_36 a restore can't hang the app (fix rounds 8-10, reviews r7 P2-1, 
     expect(log).toEqual([`unmount ${id}`, `remount ${id}`]);
   });
 
+  test("a save the Note sent as it was left lands before the restore writes, so the restore keeps its text", async () => {
+    const id = "n-left";
+    db.body = "KEPT";
+    void trackNoteWrite(id, tick(20).then(() => void (db.body = "TYPED WHILE LEAVING")), { command: true });
+    host();
+    let replaced = "";
+    restoreImpl = (opId) => {
+      replaced = db.body;
+      return runOp(opId, restoreWrite);
+    };
+    expect((await restoreNoteVersionAnywhere(new QueryClient(), id, "v", T)).replacedKept).toBe(true);
+    expect(replaced).toBe("TYPED WHILE LEAVING");
+    expect(db.body).toBe("OLD");
+  });
+
   // Fix round 10 (review r9, in scope: a disk error or conflict refusal): a save of the note that
   // fails while the restore waits refuses the restore; its editor keeps the text.
   test("v0_36 a save that fails while the restore waits refuses the restore", async () => {

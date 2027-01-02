@@ -397,10 +397,13 @@ success while doing nothing. The rules below are the ones that have already caus
 - Tests sit inline in `#[cfg(test)] mod tests`, using `test_support::TestVault` (a real
   migrated temp database). Seed embeddings with `test_support::seed_embedding`; never run the
   real model.
-- The HTTP handlers have no unit tests (they need a running app). Use
-  `scripts/api-smoke.ps1`, and **add a step there for every new route**. Its long-poll step
-  checks the request blocks for at least 20 s, and since v0.31.21 it covers attachment
-  PUT/GET with a real file.
+- **The real HTTP router runs in the tests** (`server/router_test.rs`): auth, the protocol
+  gate and the handlers, over a `TestVault` and Tauri's mock runtime. Its table of routes is
+  read from the router, so a new route is checked for auth and the protocol gate by itself;
+  add a test there for what the route does. For that to work, name `crate::AppHandle`, never
+  `tauri::AppHandle`: in tests it is the mock's.
+- `scripts/api-smoke.ps1` checks the same routes against a running app; **add a step there for
+  every new route**. Its long-poll step checks the request blocks for at least 20 s.
 
 ## Uploads and the attachment route (v0.31.21)
 
@@ -412,9 +415,9 @@ success while doing nothing. The rules below are the ones that have already caus
   total; a per-chunk check lets a 200 MB body through in 64 KB pieces, and a test fails on that.
 - **The temp file is `<id>.<uuid>.part`, never `<id>.part`.** Two uploads of the same attachment
   can overlap and would interleave their bytes into one file, which then renames into place.
-- **`attachment_dest` holds v0.18's path check and runs before anything is read**;
-  `record_attachment` writes the row and queues the desktop transcript. Those two, in that order,
-  are the whole write — there is no buffered `put_with_id_core` any more.
+- **`attachment_dest` holds v0.18's path check and runs before anything is read**; `place_upload`
+  then gives the finished file its real name and its row under one database lock. Named before
+  the lock, a file had no row for a moment, and a Trash clean-up running just then deleted it.
 - **Never copy a file while holding `AppState.db`** (v0.33). A canvas import copies to
   `<id>.<uuid>.part` with no lock (`stage_imports`), then takes the lock for one short
   transaction that inserts the rows and renames each `.part` into place before the commit

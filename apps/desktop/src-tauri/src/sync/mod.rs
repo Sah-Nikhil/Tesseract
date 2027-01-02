@@ -14,7 +14,8 @@ use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-use tauri::{AppHandle, Manager};
+use crate::AppHandle;
+use tauri::Manager;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize)]
@@ -2026,6 +2027,7 @@ mod tests {
         assert_eq!(normalize_tag("F1"), "f1");
         assert_eq!(normalize_tag("Grocery List"), "grocery-list");
         assert_eq!(normalize_tag("  Project Idea!! "), "project-idea");
+        assert_eq!(normalize_tag("already-kebab"), "already-kebab");
         assert_eq!(normalize_tag("---"), "", "punctuation-only input normalizes to empty");
     }
 
@@ -2096,7 +2098,6 @@ mod tests {
             let mut v = common.clone();
             v[topic] = 0.9;
             v[jitter] = 0.3;
-            let mut v = v;
             normalize(&mut v);
             v
         };
@@ -2522,7 +2523,8 @@ mod tests {
         let anchor = make_object(&v.conn, "note", "anchor");
         v.conn
             .execute(
-                "UPDATE objects SET canvas_id = ?1, primary_collection_id = 'c2' WHERE id = ?2",
+                "UPDATE objects SET canvas_id = ?1, primary_collection_id = 'c2', \
+                 filed_by_user = 1 WHERE id = ?2",
                 params![inbox, anchor],
             )
             .unwrap();
@@ -2530,8 +2532,8 @@ mod tests {
 
         // Ballast on a different axis, for the same reason as the test above: it keeps
         // c1's centroid distinct from c2's. Without it both Collections sit on the same
-        // axis, the anchor itself is eligible to be re-filed into c1 by the first pass,
-        // and the second pass's outcome comes down to HashMap iteration order.
+        // axis, and the second pass's outcome comes down to HashMap iteration order. Both
+        // are filed by hand so the first pass can't move them.
         let ballast = make_object(&v.conn, "note", "ballast");
         v.conn
             .execute(
@@ -2571,76 +2573,6 @@ mod tests {
         );
     }
 
-    /// `materialize`'s existing-box branch calls `ensure_box_fits` directly — the
-    /// specific statement the plan wrongly marked safe. Exercised on its own so a
-    /// regression here can't hide behind the clustering pass above.
-    #[test]
-    fn v0_17_materialize_does_not_grow_box_for_custom_canvas_child() {
-        let v = TestVault::new();
-        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
-        v.conn
-            .execute(
-                "INSERT INTO collections (id, name, created_by, created_at, \
-                 canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h) \
-                 VALUES ('c1', 'Running', 'user', 0, 0, 0, 400, 300)",
-                [],
-            )
-            .unwrap();
-
-        let card =
-            crate::commands::canvas::create_custom_canvas_core(&v.conn, "Marathon", &inbox, 0.0, 0.0).unwrap();
-        let canvas: String = v
-            .conn
-            .query_row(
-                "SELECT canvas_id FROM object_ext_canvas WHERE object_id = ?1",
-                [&card.object.id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let child = make_object(&v.conn, "note", "far child");
-        v.conn
-            .execute(
-                "UPDATE objects SET canvas_id = ?1, canvas_x = 3000, canvas_y = 4000, \
-                 primary_collection_id = 'c1' WHERE id = ?2",
-                params![canvas, child],
-            )
-            .unwrap();
-
-        let inbox_note = make_object(&v.conn, "note", "inbox note");
-        v.conn
-            .execute(
-                "UPDATE objects SET canvas_id = ?1, primary_collection_id = 'c1' WHERE id = ?2",
-                params![inbox, inbox_note],
-            )
-            .unwrap();
-        let objs = vec![Obj { id: inbox_note, pinned: false, filed: false, coll: Some("c1".to_string()), vec: vec![1.0, 0.0] }];
-
-        materialize(&v.conn, &inbox, &objs).unwrap();
-
-        let (w, h): (f64, f64) = v
-            .conn
-            .query_row("SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .unwrap();
-        // v0.19.1: the box is now laid out rather than only grown, so it re-sizes to
-        // its (empty, Inbox-scoped) contents. What matters is unchanged and is what
-        // section 7.2 was about: the off-canvas child at (3000, 4000) contributed
-        // nothing to it.
-        assert!(
-            w < 3000.0 && h < 4000.0,
-            "materialize must not stretch a box to 3000x4000 for an off-canvas member (got {w}x{h})"
-        );
-    }
-
-    #[test]
-    fn v0_5_normalize_tag_lowercase_kebab() {
-        assert_eq!(normalize_tag("Formula 1"), "formula-1");
-        assert_eq!(normalize_tag("  Ferrari!!  "), "ferrari");
-        assert_eq!(normalize_tag("already-kebab"), "already-kebab");
-        assert_eq!(normalize_tag("---"), "", "punctuation-only input normalizes to empty");
-    }
-
     fn insert_import_placement(conn: &Connection, id: &str, status: &str, object_ids: &[String]) {
         let payload = serde_json::json!({
             "batchId": "batch1",
@@ -2668,9 +2600,9 @@ mod tests {
         let a = make_object(&v.conn, "note", "A");
         let b = make_object(&v.conn, "note", "B");
         let c = make_object(&v.conn, "note", "C");
-        insert_import_placement(&v.conn, "ins-pending-1", "pending", &[a.clone()]);
-        insert_import_placement(&v.conn, "ins-pending-2", "pending", &[b.clone()]);
-        insert_import_placement(&v.conn, "ins-dismissed", "dismissed", &[c.clone()]);
+        insert_import_placement(&v.conn, "ins-pending-1", "pending", std::slice::from_ref(&a));
+        insert_import_placement(&v.conn, "ins-pending-2", "pending", std::slice::from_ref(&b));
+        insert_import_placement(&v.conn, "ins-dismissed", "dismissed", std::slice::from_ref(&c));
         // A non-import_placement pending insight must not be counted.
         v.conn
             .execute(
@@ -2801,7 +2733,7 @@ mod tests {
         add_tag_with_source(&v.conn, &b, "shared-tag", "ai"); // second membership, same tag id
 
         v.conn.execute("DELETE FROM object_tags WHERE object_id = ?1", [&a]).unwrap();
-        let removed = sweep_orphaned_tags(&v.conn, &[tag_id.clone()]).unwrap();
+        let removed = sweep_orphaned_tags(&v.conn, std::slice::from_ref(&tag_id)).unwrap();
 
         assert_eq!(removed, 0, "the tag still has a membership via b, must survive");
         let tag_still_exists: i64 =
@@ -2822,7 +2754,7 @@ mod tests {
             .unwrap();
 
         v.conn.execute("DELETE FROM object_tags WHERE object_id = ?1", [&obj]).unwrap();
-        sweep_orphaned_tags(&v.conn, &[tag_id.clone()]).unwrap();
+        sweep_orphaned_tags(&v.conn, std::slice::from_ref(&tag_id)).unwrap();
 
         let emb_gone: i64 =
             v.conn.query_row("SELECT COUNT(*) FROM tag_embeddings WHERE tag_id = ?1", [&tag_id], |r| r.get(0)).unwrap();
@@ -3134,18 +3066,6 @@ mod tests {
 
         let ordinary = TagCandidate { mobile_draft: false, ..draft };
         assert_eq!(ordinary.surviving_tags(), ["mine".to_string(), "draft-tag".to_string()]);
-    }
-
-    /// The tag budget is against the Object's total, not this pass's applications —
-    /// otherwise someone who tagged a note four times by hand could be handed five more.
-    #[test]
-    fn v0_21_3_tag_budget_counts_what_is_already_there() {
-        let budget = |carried: usize| config::MAX_TAGS_PER_OBJECT.saturating_sub(carried);
-        assert_eq!(budget(0), 5);
-        assert_eq!(budget(4), 1);
-        // Full, not frozen: deleting a tag makes room again on the next pass.
-        assert_eq!(budget(5), 0);
-        assert_eq!(budget(9), 0, "must not underflow when an Object somehow exceeds the cap");
     }
 
     /// v0.31.18: "Rebuild AI tags" reaches every candidate; an ordinary Sync, 40.

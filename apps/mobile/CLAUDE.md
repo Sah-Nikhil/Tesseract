@@ -984,8 +984,12 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 
 ## Testing (mobile)
 
-- **Only pure logic is tested with jest.** The database (`op-sqlite`), network, sync engine and
-  anything importing a native model are checked by hand with `docs/records/mobile_test.md`.
+- **Pure logic is tested with jest. Queries, migrations and the sync run are tested with bun on a
+  real SQLite**, in `scripts/lib/`, through `phone-db.testkit.ts`: one stand-in for op-sqlite, with
+  a hook that can fail or hold any statement. `sync-run.test.ts` runs the real `runSync` against a
+  scripted desktop. Use the testkit for anything that touches the database; a hand-written fake
+  accepts wrong SQL. Screens, the recorder, the network and the models are checked by hand with
+  `docs/records/mobile_test.md`.
   When pure logic is stuck inside a file with native imports, move it into its own file
   (as `moldParse.ts` was split from `molding.ts`).
 - A test that reads files from disk goes in `scripts/lib/`, not `apps/mobile/src/` — this

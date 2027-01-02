@@ -961,6 +961,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
+ "tower",
  "uuid",
  "walkdir",
  "webview2-com",

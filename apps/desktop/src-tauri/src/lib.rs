@@ -37,9 +37,18 @@ use std::time::Duration;
 use tauri::Manager;
 use vault::AppState;
 
+/// The Tauri runtime the whole crate is written for. Tests get Tauri's mock one, which needs no
+/// window and no event loop, so they can run the real HTTP router and its handlers
+/// (`server::router_test`). Name `crate::AppHandle`, never `tauri::AppHandle`.
+#[cfg(not(test))]
+pub(crate) type AppRuntime = tauri::Wry;
+#[cfg(test)]
+pub(crate) type AppRuntime = tauri::test::MockRuntime;
+pub(crate) type AppHandle = tauri::AppHandle<AppRuntime>;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::<AppRuntime>::new();
     // v0.19.7 D13: single-instance must be the FIRST plugin registered — its whole
     // job is to hand the argv to the running instance and exit before this process
     // touches anything else. Two Tesseracts on one SQLite file is a pre-existing
@@ -445,7 +454,7 @@ pub fn run() {
 /// found as an embedding `llama-server` still running after "Quit Tesseract", and the
 /// same path would leave Qwen3-8B holding the GPU. Capped at 5 s so a slot held by a
 /// running job can't stall the exit; anything left is still swept at the next launch.
-fn shutdown_model_servers(app: &tauri::AppHandle) {
+fn shutdown_model_servers(app: &AppHandle) {
     tauri::async_runtime::block_on(stop_model_servers(app));
 }
 
@@ -456,7 +465,7 @@ fn shutdown_model_servers(app: &tauri::AppHandle) {
 /// `install()` returns and the restart goes through `RunEvent::Exit`, so this does nothing. If the
 /// install then fails, the servers start again on demand (`jobs::ensure_*`).
 #[tauri::command]
-async fn prepare_update_install(app: tauri::AppHandle) {
+async fn prepare_update_install(app: AppHandle) {
     #[cfg(target_os = "windows")]
     stop_model_servers(&app).await;
     #[cfg(not(target_os = "windows"))]
@@ -464,7 +473,7 @@ async fn prepare_update_install(app: tauri::AppHandle) {
 }
 
 /// The servers' shutdown, shared by the exit handler and `prepare_update_install`.
-async fn stop_model_servers(app: &tauri::AppHandle) {
+async fn stop_model_servers(app: &AppHandle) {
     let state = app.state::<AppState>();
     {
         let _ = tokio::time::timeout(Duration::from_secs(5), async {

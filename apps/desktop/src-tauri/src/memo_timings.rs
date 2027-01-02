@@ -26,7 +26,8 @@ use crate::sync::config;
 use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use crate::AppHandle;
+use tauri::Manager;
 use uuid::Uuid;
 
 /// The job type a timing run is made of (migration 0023 adds it to the CHECK).

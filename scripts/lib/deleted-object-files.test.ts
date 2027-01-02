@@ -3,23 +3,16 @@
 // audio of a memo whose transcription had failed for good stayed in `files/memos`. Runs the
 // phone's real schema and statement on bun's SQLite.
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import { DELETED_OBJECT_FILES_SQL } from "../../apps/mobile/src/db/wavRelease";
+import { phoneDb } from "./phone-db.testkit";
 
 const WAV = "file:///data/files/memos/m.wav";
 const M4A = "file:///data/files/memos/m.m4a";
-
-function phoneDb(): Database {
-  const db = new Database(":memory:");
-  db.run("PRAGMA foreign_keys = OFF");
-  for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-  return db;
-}
 
 function memo(db: Database, id: string, wav: string | null, audio: string | null) {
   db.run(

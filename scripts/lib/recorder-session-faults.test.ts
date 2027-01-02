@@ -7,13 +7,16 @@
 // (a failed open, write, delete or state write) and a fake exit-record probe, then drives the
 // real functions through each reviewer scenario: kills between steps ("restart" = forgetting
 // what the process held in memory, then `settleRecorder` again), failed writes, failed
-// deletes, and every exit-record shape. The WAVs are the real fixture
+// deletes, and every exit-record shape. A finished recording is written by the app's real `saveMemo`
+// into the phone's database (SQLite, every migration). The WAVs are the real fixture
 // `fixtures/crashed-recording.wav` (audio-studio's layout, sizes 0, 1.5 s of 16 kHz PCM16).
 
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { webcrypto } from "node:crypto";
 import { join } from "node:path";
+
+
+import { MOBILE, openPhone, stubNativeModules, type Phone } from "./phone-db.testkit";
 
 const FIXTURE = new Uint8Array(readFileSync(join(import.meta.dir, "fixtures", "crashed-recording.wav")));
 const PKG = "com.v3sper.tesseract.test";
@@ -158,9 +161,10 @@ const native = {
 };
 const logs: string[] = [];
 
+let phone: Phone;
+stubNativeModules(() => phone.db);
 mock.module("expo-file-system", () => ({ File: MemFile, Directory: MemDirectory, Paths: { document: new MemDirectory(FILES) } }));
-mock.module("expo-crypto", () => ({ getRandomBytes: (n: number) => webcrypto.getRandomValues(new Uint8Array(n)) }));
-mock.module("@modules/share-intent", () => ({ shareLog: (m: string) => logs.push(m) }));
+mock.module("@modules/share-intent", () => ({ shareLog: (m: string) => logs.push(m), pickFilesIntoSpool: async () => null }));
 mock.module("@modules/pipeline-service", () => ({
   currentProcessId: () => native.pid,
   readHardwareProfile: () => ({ packageName: PKG }),
@@ -171,12 +175,32 @@ mock.module("@modules/pipeline-service", () => ({
   },
 }));
 
+// What `useCapture` needs besides the database: React, the screens it refreshes and the work it starts.
+let transcribes: "phone" | "desktop" = "phone";
+mock.module("@react-native-async-storage/async-storage", () => ({
+  default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} },
+}));
+mock.module("react", () => ({ useCallback: (fn: unknown) => fn, useEffect: () => {}, useSyncExternalStore: () => undefined }));
+mock.module("@tanstack/react-query", () => ({ useQueryClient: () => ({ invalidateQueries: async () => {} }) }));
+for (const [file, stub] of Object.entries({
+  "ai/pipeline": { runPipelineQueue: async () => {} },
+  "api/sync": { runSync: async () => {} },
+  "hooks/use-sync-status": { SYNC_STATUS_QUERY_KEY: [] },
+  "hooks/use-refresh-local-lists": { refreshLocalLists: () => {} },
+  "lib/home-day": { showTodayOnHome: () => {} },
+  "lib/share-drain": { drainNewShareEntries: async () => {} },
+  "lib/toast": { showToast: () => {} },
+  "lib/transcription-mode-store": { currentTranscriptionMode: async () => transcribes },
+})) {
+  mock.module(join(MOBILE, `${file}.ts`), () => stub);
+}
+
 // By a computed path: the scripts typecheck (tsconfig.scripts.json) has no `@/` aliases, and
 // following this import would type-check the app's module graph from here. Bun resolves the
 // aliases at run time from the app's tsconfig.
-const SESSION_MODULE = join(import.meta.dir, "..", "..", "apps", "mobile", "src", "lib", "recorder-session.ts");
+const SESSION_MODULE = join(MOBILE, "lib", "recorder-session.ts");
 type Card = { id: string; durationMs: number; canResume: boolean };
-type Memo = { objectId: string; attachmentId: string; localAudioPath: string; durationMs: number };
+type Memo = { objectId: string; attachmentId: string; localAudioPath: string; wavPath: string; durationMs: number; recordedAt: number };
 /** The part of `recorder-session.ts` these tests drive (typed here, see above). */
 interface RecorderSessionModule {
   settleRecorder(nativeClosed: () => boolean): Promise<{ cards: Card[]; replay: string[] }>;
@@ -193,6 +217,10 @@ interface RecorderSessionModule {
   recordingsLeft(): "none" | "some" | "unknown";
 }
 const S = (await import(SESSION_MODULE)) as RecorderSessionModule;
+const { useCapture } = (await import(join(MOBILE, "hooks", "use-capture.ts"))) as {
+  useCapture: () => { saveMemo: (audio: string, wav: string, ms: number, at: number, ids: Pick<Memo, "objectId" | "attachmentId">) => Promise<void> };
+};
+const { saveMemo } = useCapture();
 const { partStem, EXIT_REASON } = await import("../../apps/mobile/src/lib/recording-interrupt");
 
 // ---------------------------------------------------------------------------------------------
@@ -248,16 +276,18 @@ async function recordAndDie(ms = 1500, resumeId: string | null = null) {
   return begun;
 }
 
-/** A finished delivery, as the hook does it: place, write rows (recorded), ack. */
-const rows: { objectId: string; attachmentId: string; path: string; durationMs: number }[] = [];
+/** What `capture-host.tsx` gives the recorder as `onMemo`. */
+const writeRows = (memo: Memo) => saveMemo(memo.localAudioPath, memo.wavPath, memo.durationMs, memo.recordedAt, memo);
+
+/** A finished delivery, as the hook does it: place, write the memo's rows, ack. */
 async function deliver(id: string) {
   const memo = await S.placeFinishing(id);
-  rows.push({ objectId: memo.objectId, attachmentId: memo.attachmentId, path: memo.localAudioPath, durationMs: memo.durationMs });
+  await writeRows(memo);
   await S.ackFinishing(id);
   return memo;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   store.clear();
   mtimes.clear();
   sizes.clear();
@@ -268,7 +298,8 @@ beforeEach(() => {
   native.exits = [];
   native.tokens = [];
   logs.length = 0;
-  rows.length = 0;
+  transcribes = "phone";
+  phone = await openPhone();
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -418,6 +449,89 @@ describe("v0_37 fix round 1: Finish survives a kill at every step (B4)", () => {
     expect(after.cards).toEqual([]); // never adopted again
     expect(store.has(`${FILES}/${partStem(id, 2)}.wav`)).toBe(false);
     expect(dataSizeOf(`${MEMOS}/${id}.wav`)).toBe(96_000);
+  });
+});
+
+describe("a finished recording becomes one memo in the database", () => {
+  const memos = () =>
+    phone.all(
+      "SELECT o.id, o.type, o.created_at, o.duration_ms, o.needs_push, o.pending_pipeline, o.transcript_by, o.wav_path, " +
+        "a.id AS file, a.local_path, a.needs_push AS file_waits FROM objects o LEFT JOIN attachments a ON a.object_id = o.id",
+    );
+  const failFileRow = () => {
+    phone.hooks.before = (sql) => {
+      if (sql.startsWith("INSERT INTO attachments")) throw new Error("disk full");
+    };
+  };
+
+  test("when its file can't be recorded, the next launch completes the same memo", async () => {
+    const begun = await recordAndDie();
+    await S.settleRecorder(closed);
+    const id = begun.session.id;
+    await S.startFinishInterrupted(id);
+    const ids = state().interrupted[0].finishing;
+    failFileRow();
+    await expect(deliver(id)).rejects.toThrow("disk full");
+    const audio = `file://${MEMOS}/${id}.wav`;
+    expect(memos()).toMatchObject([{ id: ids.objectId, file: null }]);
+    expect(store.has(`${MEMOS}/${id}.wav`)).toBe(true);
+
+    phone.hooks.before = undefined;
+    S.releaseInFlight(id);
+    expect((await S.settleRecorder(closed)).replay).toEqual([id]);
+    const memo = await deliver(id);
+    expect(memos()).toEqual([
+      {
+        id: ids.objectId,
+        type: "voice_memo",
+        created_at: memo.recordedAt,
+        duration_ms: 1500,
+        needs_push: 1,
+        pending_pipeline: "transcribe",
+        transcript_by: null,
+        wav_path: audio,
+        file: ids.attachmentId,
+        local_path: audio,
+        file_waits: 1,
+      },
+    ]);
+    expect(dataSizeOf(`${MEMOS}/${id}.wav`)).toBe(48_000);
+    expect(state()).toBeNull();
+  });
+
+  test("killed after its rows were written, the replay adds nothing", async () => {
+    const begun = await recordAndDie();
+    await S.settleRecorder(closed);
+    const id = begun.session.id;
+    await S.startFinishInterrupted(id);
+    await writeRows(await S.placeFinishing(id));
+    const before = memos();
+    S.releaseInFlight(id);
+    expect((await S.settleRecorder(closed)).replay).toEqual([id]);
+    await deliver(id);
+    expect(before).toHaveLength(1);
+    expect(memos()).toEqual(before);
+  });
+
+  test("when the desktop transcribes, the raw WAV goes only once the kept copy is recorded", async () => {
+    transcribes = "desktop";
+    const id = freshId();
+    const begun = (await S.beginRecording(null, id, true))!;
+    put(`${FILES}/${begun.stem}.wav`, repaired(wav()));
+    put(`${FILES}/${begun.stem}.m4a`, new Uint8Array([1, 2, 3, 4]));
+    await S.startFinishStopped({ fileUri: `file://${FILES}/${begun.stem}.wav`, compressedUri: `file://${FILES}/${begun.stem}.m4a` }, id);
+    const kept = () => [store.has(`${MEMOS}/${id}.wav`), store.has(`${MEMOS}/${id}.m4a`)];
+
+    failFileRow();
+    await expect(deliver(id)).rejects.toThrow("disk full");
+    expect(kept()).toEqual([true, true]);
+
+    phone.hooks.before = undefined;
+    await deliver(id);
+    expect(kept()).toEqual([false, true]);
+    expect(memos()).toMatchObject([
+      { transcript_by: "desktop_pending", pending_pipeline: null, wav_path: null, local_path: `file://${MEMOS}/${id}.m4a`, needs_push: 1, file_waits: 1 },
+    ]);
   });
 });
 

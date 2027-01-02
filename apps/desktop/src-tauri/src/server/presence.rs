@@ -23,7 +23,8 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager};
+use crate::AppHandle;
+use tauri::{Emitter, Manager};
 
 /// What the desktop can ask a phone to do. One variant today; an enum because the
 /// wire format should not have to change to gain a second.

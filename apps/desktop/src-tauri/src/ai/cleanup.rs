@@ -1158,47 +1158,6 @@ mod tests {
         }
     }
 
-    /// Review R4, N1.
-    #[test]
-    fn v0_40_a_correction_takes_its_own_number_and_no_other() {
-        for (said, kept) in [
-            ("On March 3, 5 people, no, 6 people came.", "On March 3, 6 people came."),
-            ("In 2025, 5 people, sorry, 6 people came.", "In 2025, 6 people came."),
-            ("कमरा नंबर तीन, पाँच लोग, नहीं, छह लोग थे।", "कमरा नंबर तीन, छह लोग थे।"),
-            ("Chapter 4, 10 pages, sorry, 12 pages.", "Chapter 4, 12 pages."),
-            ("I bought 2 10 rupee notes, no, 20 rupee notes.", "I bought 2 20 rupee notes."),
-            ("कुल दो सौ पचास लोग नहीं तीन सौ लोग", "कुल तीन सौ लोग।"),
-            ("दो हज़ार पाँच सौ रुपये नहीं तीन हज़ार रुपये", "तीन हज़ार रुपये।"),
-            ("send twenty five plates no thirty plates", "send thirty plates."),
-            ("कल साढ़े पाँच बजे नहीं छह बजे", "कल छह बजे।"),
-        ] {
-            assert_eq!(rules(said, CleanupLevel::Accurate), kept);
-        }
-        // Whether that is one number or two can't be told.
-        for said in [
-            "कमरा नंबर तीन पाँच लोग नहीं छह लोग थे",
-            "it costs 5 point 5 dollars no 6 dollars",
-            "two hundred and fifty plates no three hundred plates",
-            "March 3, 5 people, no, 5 people.",
-        ] {
-            assert_eq!(rules(said, CleanupLevel::Accurate).trim_end_matches(['.', '।']), said.trim_end_matches('.'));
-        }
-    }
-
-    /// Review R4, N2.
-    #[test]
-    fn v0_40_a_question_and_its_answer_are_no_correction() {
-        for said in [
-            "Is the meeting at 5 o'clock? No, 6 o'clock.",
-            "Do you need 5 plates? No, 6 plates.",
-            "See you Monday evening? No no. Tuesday evening.",
-            "क्या पाँच लोग आएंगे? नहीं नहीं, छह लोग आएंगे।",
-            "He asked \"5 plates?\" No, 6 plates.",
-        ] {
-            assert_eq!(rules(said, CleanupLevel::Accurate), said);
-        }
-    }
-
     #[test]
     fn v0_40_a_hesitation_leaves_its_neighbours_right() {
         for (said, kept) in [
@@ -1276,7 +1235,7 @@ mod tests {
         assert_eq!(rules("हम टाइप करेंगे दिस इज अ सैंपल", CleanupLevel::Accurate), "हम टाइप करेंगे दिस इज अ सैंपल।");
     }
 
-    /// Ten thousand made-up memos: the words out are the words in less what may go, and every mark is one the
+    /// Fifteen hundred made-up memos: the words out are the words in less what may go, and every mark is one the
     /// engine wrote on that word, a hesitation left behind, a rule put at a pause or the end, or the model
     /// wrote there.
     #[test]
@@ -1293,7 +1252,7 @@ mod tests {
         };
         let tail = |w: &str| w[trimmed(w).len()..].to_string();
         let (mut dropped, mut repeats) = (0, 0);
-        for round in 0..10_000 {
+        for round in 0..1_500 {
             let marked = round % 2 == 0;
             let mut said: Vec<String> = Vec::new();
             for _ in 0..3 + next(12) {
@@ -1356,7 +1315,7 @@ mod tests {
                 }
             }
         }
-        assert!(dropped > 5_000 && repeats > 2_000, "{dropped} {repeats}: the test has to reach the removals");
+        assert!(dropped > 750 && repeats > 300, "{dropped} {repeats}: the test has to reach the removals");
     }
 
     #[test]

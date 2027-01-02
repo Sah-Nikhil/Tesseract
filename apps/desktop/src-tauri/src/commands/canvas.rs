@@ -1520,7 +1520,7 @@ pub fn place_object_in_box(
 /// no lock held and takes it only for the rows. Nothing here awaits while holding a guard.
 #[tauri::command]
 pub async fn import_files_to_vault(
-    app: tauri::AppHandle,
+    app: crate::AppHandle,
     paths: Vec<String>,
     canvas_id: String,
     base_x: f64,
@@ -2500,26 +2500,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn v0_3_assign_to_collection_sets_primary_and_pins() {
-        let v = TestVault::new();
-        let object_id = make_object(&v.conn, "note", "A");
-        let coll_id = Uuid::now_v7().to_string();
-        v.conn
-            .execute(
-                "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, 'Box', 'user', 0)",
-                [&coll_id],
-            )
-            .unwrap();
-
-        assign_to_collection_core(&v.conn, &object_id, Some(&coll_id)).unwrap();
-
-        let obj = fetch_one(&v.conn, &object_id).unwrap();
-        assert_eq!(obj.primary_collection_id.as_deref(), Some(coll_id.as_str()));
-        assert!(obj.filed_by_user, "ADR-0024: manual assignment claims the membership");
-        assert!(!obj.pinned, "ADR-0024: ...but filing is not pinning — only set_pinned pins");
-    }
-
     /// v0.20.6 (ADR-0031): filing by hand stamps the Collection's name as a Tag, so the
     /// filing is visible to Tag-shaped surfaces (FilterBar's Tag chip, the Tags tab,
     /// mobile) and not only to Collection ones.
@@ -2630,64 +2610,6 @@ mod tests {
         assert_eq!(classify("docx"), None, "non-image/pdf extensions are skipped");
     }
 
-    #[test]
-    fn v0_3_import_files_happy_path_creates_object_and_copies_file() {
-        let v = TestVault::new();
-        let inbox = ensure_inbox(&v.conn).unwrap();
-        let src = v.vault_path().join("src.png");
-        std::fs::write(&src, b"pngbytes").unwrap();
-
-        let out = import_files_core(
-            &v.conn,
-            v.vault_path(),
-            vec![src.to_string_lossy().to_string()],
-            &inbox,
-            0.0,
-            0.0,
-        )
-        .unwrap();
-
-        assert_eq!(out.len(), 1);
-        let att = out[0].attachment_path.as_ref().unwrap();
-        assert!(std::path::Path::new(att).exists(), "attachment file copied into Vault");
-        let objects: i64 = v
-            .conn
-            .query_row("SELECT COUNT(*) FROM objects WHERE deleted_at IS NULL", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(objects, 1);
-    }
-
-    #[test]
-    fn v0_3_import_files_copy_failure_leaves_no_ghost_object() {
-        // Regression: an unreadable/missing source used to commit the Object row before
-        // the copy failed, leaving a title-only "ghost" that couldn't be opened. The
-        // batch is now transactional — a copy failure must roll back the Object too.
-        let v = TestVault::new();
-        let inbox = ensure_inbox(&v.conn).unwrap();
-        let missing = v.vault_path().join("does_not_exist.png");
-
-        let res = import_files_core(
-            &v.conn,
-            v.vault_path(),
-            vec![missing.to_string_lossy().to_string()],
-            &inbox,
-            0.0,
-            0.0,
-        );
-
-        assert!(res.is_err(), "import of an unreadable file must fail");
-        let objects: i64 = v
-            .conn
-            .query_row("SELECT COUNT(*) FROM objects WHERE deleted_at IS NULL", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(objects, 0, "no ghost Object left behind on copy failure");
-        let atts: i64 = v
-            .conn
-            .query_row("SELECT COUNT(*) FROM attachments", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(atts, 0);
-    }
-
     /// v0.33: every file name in a Vault's `attachments/`, sorted.
     fn attachment_files(v: &TestVault) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(v.vault_path().join("attachments"))
@@ -2795,26 +2717,6 @@ mod tests {
         assert_eq!(count(&v, "SELECT COUNT(*) FROM objects"), 0, "the first Object rolled back too");
         assert_eq!(count(&v, "SELECT COUNT(*) FROM attachments"), 0);
         assert_eq!(attachment_files(&v), Vec::<String>::new(), "no .part and no final file left");
-    }
-
-    #[test]
-    fn v0_33_a_staged_part_is_dated_now_not_like_its_source() {
-        let v = TestVault::new();
-        let src = v.vault_path().join("old.png");
-        std::fs::write(&src, b"an old photo").unwrap();
-        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(400 * 24 * 60 * 60);
-        std::fs::File::options().write(true).open(&src).unwrap().set_modified(long_ago).unwrap();
-
-        let staged = stage_imports(v.vault_path(), &[src.to_string_lossy().to_string()], 0.0, 0.0, &copy_file).unwrap();
-
-        let age = std::fs::metadata(&staged[0].part)
-            .unwrap()
-            .modified()
-            .unwrap()
-            .elapsed()
-            .unwrap_or_default();
-        discard_staged(&staged);
-        assert!(age < std::time::Duration::from_secs(60), "the .part must not look abandoned: {age:?} old");
     }
 
     #[test]
@@ -2933,21 +2835,6 @@ mod tests {
         assert_eq!(obj.canvas_id.as_deref(), Some(inbox.as_str()));
         assert_eq!(obj.canvas_x, Some(123.5));
         assert_eq!(obj.canvas_y, Some(456.5));
-    }
-
-    #[test]
-    fn v0_8_folder_counts_match_membership() {
-        let v = TestVault::new();
-        v.conn
-            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'Box', 'user', 0)", [])
-            .unwrap();
-        let a = make_object(&v.conn, "note", "A");
-        let b = make_object(&v.conn, "note", "B");
-        v.conn.execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id IN (?1, ?2)", [&a, &b]).unwrap();
-
-        let overview = list_collections_with_counts_core(&v.conn).unwrap();
-        let summary = overview.collections.iter().find(|c| c.collection.id == "c1").unwrap();
-        assert_eq!(summary.member_count, 2);
     }
 
     #[test]

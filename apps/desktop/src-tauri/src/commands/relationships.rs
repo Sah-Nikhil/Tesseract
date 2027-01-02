@@ -491,14 +491,14 @@ mod tests {
         let v = TestVault::new();
         let note = make_object(&v.conn, "note", "N");
         let peer = make_object(&v.conn, "note", "peer");
-        reconcile_wikilinks_core(&v.conn, &note, &[peer.clone()]).unwrap();
+        reconcile_wikilinks_core(&v.conn, &note, std::slice::from_ref(&peer)).unwrap();
         let id: String = v
             .conn
             .query_row("SELECT id FROM relationships WHERE from_object_id = ?1", [&note], |r| r.get(0))
             .unwrap();
 
         update_relationship_type_core(&v.conn, &id, "partOf").unwrap();
-        reconcile_wikilinks_core(&v.conn, &note, &[peer.clone()]).unwrap();
+        reconcile_wikilinks_core(&v.conn, &note, std::slice::from_ref(&peer)).unwrap();
         assert_eq!(edges(&v, &note), vec![("partOf".into(), "manual_picker".into())]);
 
         reconcile_wikilinks_core(&v.conn, &note, &[]).unwrap();
@@ -603,7 +603,7 @@ mod tests {
         let b = make_object(&v.conn, "note", "B");
 
         reconcile_wikilinks_core(&v.conn, &note, &[a.clone(), b.clone()]).unwrap();
-        reconcile_wikilinks_core(&v.conn, &note, &[a.clone()]).unwrap();
+        reconcile_wikilinks_core(&v.conn, &note, std::slice::from_ref(&a)).unwrap();
 
         assert_eq!(outgoing_wikilinks(&v.conn, &note), vec![a]);
     }
@@ -614,9 +614,9 @@ mod tests {
         let note = make_object(&v.conn, "note", "N");
         let a = make_object(&v.conn, "note", "A");
 
-        reconcile_wikilinks_core(&v.conn, &note, &[a.clone()]).unwrap();
-        reconcile_wikilinks_core(&v.conn, &note, &[a.clone()]).unwrap();
-        reconcile_wikilinks_core(&v.conn, &note, &[a.clone()]).unwrap();
+        reconcile_wikilinks_core(&v.conn, &note, std::slice::from_ref(&a)).unwrap();
+        reconcile_wikilinks_core(&v.conn, &note, std::slice::from_ref(&a)).unwrap();
+        reconcile_wikilinks_core(&v.conn, &note, std::slice::from_ref(&a)).unwrap();
 
         assert_eq!(outgoing_wikilinks(&v.conn, &note), vec![a]);
     }
@@ -644,29 +644,5 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM relationships WHERE id = 'rel1'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 1, "reconcile must only touch manual_wikilink-origin edges");
-    }
-
-    #[test]
-    fn v0_6_relationship_unique_index_dedupes() {
-        let v = TestVault::new();
-        let a = make_object(&v.conn, "note", "A");
-        let b = make_object(&v.conn, "note", "B");
-
-        for _ in 0..2 {
-            v.conn
-                .execute(
-                    "INSERT OR IGNORE INTO relationships (id, from_object_id, to_object_id, type, origin, created_at) \
-                     VALUES (?1, ?2, ?3, 'relatedTo', 'manual_picker', 0)",
-                    params![uuid::Uuid::now_v7().to_string(), a, b],
-                )
-                .unwrap();
-        }
-        let count: i64 = v
-            .conn
-            .query_row("SELECT COUNT(*) FROM relationships WHERE from_object_id = ?1 AND to_object_id = ?2", [&a, &b], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(count, 1, "UNIQUE(from,to,type) should dedupe a repeat edge");
     }
 }

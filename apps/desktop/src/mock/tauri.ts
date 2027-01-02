@@ -358,7 +358,7 @@ const COMMANDS: Record<string, Handler> = {
   // v0.39: a drawing's row carries its picture's reading.
   get_object: (a) => {
     const row = find(a.id as string);
-    if (!row) return null;
+    if (!row) throw new Error("not found");
     if (row.type !== "canvas_drawing") return row;
     // Fix round 2 contract (reviews R6/R15): a reading shows only while the stored picture was
     // drawn from the current scene; otherwise one is pending (a new picture is due), unless the
@@ -466,16 +466,8 @@ const COMMANDS: Record<string, Handler> = {
   // by the mock's copy of Rust's close queue (`closeQueue` below, mirroring `close.rs`).
   finish_close: (a) => closeQueue.finish(Number(a.seq)),
   // v0.36 fix round 11: a Close/Quit acknowledged (Rust won't force it) and "Don't quit".
-  close_ack: (a) => {
-    const w = window as unknown as { __closeAcks?: unknown[] };
-    (w.__closeAcks ??= []).push(a.seq);
-    return closeQueue.ack(Number(a.seq));
-  },
-  cancel_close: (a) => {
-    const w = window as unknown as { __closeCancels?: unknown[] };
-    (w.__closeCancels ??= []).push(a.seq);
-    return closeQueue.cancel(Number(a.seq));
-  },
+  close_ack: (a) => closeQueue.ack(Number(a.seq)),
+  cancel_close: (a) => closeQueue.cancel(Number(a.seq)),
   // Fix round 16: the running app-ending close brings a hidden window back (`window.__reveals`).
   reveal_for_close: (a) => closeQueue.reveal(Number(a.seq)),
   // Fix round 13: the updater's restart, queued like any close.
@@ -488,10 +480,7 @@ const COMMANDS: Record<string, Handler> = {
   // v0.36 (ADR-0055 Amendment 5a): `keep_typing_core` — checkpoint the stored text, then
   // write the typing over it, in one call.
   // v0.36 fix round 5: App.tsx says it listens for `close-requested`.
-  close_listener_ready: () => {
-    (window as unknown as { __listenerReady?: boolean }).__listenerReady = true;
-    return null;
-  },
+  close_listener_ready: () => null,
   keep_desktop_typing: (a) => {
     const row = find(a.id as string);
     if (!row || row.type !== "note") throw new Error("not found");
@@ -1320,15 +1309,26 @@ export interface MockControls {
   setDrawingReading: (id: string, r: { reading: string | null; pending: boolean; failed?: boolean }) => void;
   /** v0.39 fix round 2: replace a file's bytes as `convertFileSrc` serves them (a data URL). */
   writeFile: (path: string, dataURL: string) => void;
+  /** What the Vault holds for an Object now, whatever a spec has done to the commands that read it. */
+  stored: (id: string) => TesseractObject | undefined;
+  /** A Note's versions, newest first. */
+  versions: (id: string) => { source: string; content: string; isDraft?: boolean }[];
+  /** Every command the app sent, in order, so a spec needn't wrap one just to count it. */
+  sent: { cmd: string; args: Args }[];
 }
 
+/** What a spec puts on the page before the app loads, to run before the first command is sent. */
+export type BootOverrides = ((mock: MockControls) => void)[];
+
 const unhandled: string[] = [];
+const sent: MockControls["sent"] = [];
 
 export function installTauriMock() {
   const w = window as unknown as Record<string, unknown>;
 
   w.__TAURI_INTERNALS__ = {
     invoke: (cmd: string, args: Args = {}) => {
+      sent.push({ cmd, args });
       const handler = COMMANDS[cmd];
       if (!handler) {
         // Loud rather than silent: an unrouted command resolves `null` and every
@@ -1339,23 +1339,26 @@ export function installTauriMock() {
         console.warn(`[tauri-mock] no handler for "${cmd}"`);
         return Promise.resolve(null);
       }
+      // v0.36: a copy, as real IPC serialises. Handing the app the mock's own row let a
+      // later in-place change (a simulated phone edit) rewrite the query cache silently,
+      // with no refetch and no render — a stale screen the real app can't have.
+      // A spec's handler may answer with a promise (a delayed save) or something that
+      // won't clone; those pass through as they are.
+      const copy = (v: unknown) => {
+        try {
+          return structuredClone(v);
+        } catch {
+          return v;
+        }
+      };
+      // Rust's errors reach the app as plain strings, never as an `Error`.
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+      const refuse = (e: unknown) => Promise.reject(e instanceof Error ? e.message : String(e));
       try {
-        // v0.36: a copy, as real IPC serialises. Handing the app the mock's own row let a
-        // later in-place change (a simulated phone edit) rewrite the query cache silently,
-        // with no refetch and no render — a stale screen the real app can't have.
-        // A spec's handler may answer with a promise (a delayed save) or something that
-        // won't clone; those pass through as they are.
-        const copy = (v: unknown) => {
-          try {
-            return structuredClone(v);
-          } catch {
-            return v;
-          }
-        };
         const out = handler(args ?? {});
-        return out instanceof Promise ? out.then(copy) : Promise.resolve(copy(out));
+        return out instanceof Promise ? out.then(copy, refuse) : Promise.resolve(copy(out));
       } catch (e) {
-        return Promise.reject(e instanceof Error ? e : new Error(String(e)));
+        return refuse(e);
       }
     },
     transformCallback: (cb: (payload: unknown) => void, once: boolean) => {
@@ -1398,6 +1401,10 @@ export function installTauriMock() {
       emit("drawing-reading-changed", { id }); // a caption done, failed or queued again
     },
     writeFile: (path, dataURL) => void writtenFiles.set(path, dataURL),
+    stored: find,
+    versions: (id) => noteVersions.filter((v) => v.objectId === id).sort((x, y) => y.createdAt - x.createdAt),
+    sent,
   };
   w.__tesseract_mock = controls;
+  for (const override of (w.__tesseract_mock_boot as BootOverrides | undefined) ?? []) override(controls);
 }

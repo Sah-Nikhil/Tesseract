@@ -3,6 +3,9 @@
 // modules some of these touch (e.g. `expo-crypto`) without needing a device/simulator.
 module.exports = {
   preset: 'jest-expo',
+  // The first test of a file also pays for loading React Native, which took over the default 5 s
+  // on a busy computer.
+  testTimeout: 20_000,
   testMatch: ['**/src/**/*.test.ts'],
   // `@react-native/jest-preset`'s default transformIgnorePatterns assumes npm/
   // yarn's nested `node_modules/@scope/pkg/` layout. Bun hoists into a flattened

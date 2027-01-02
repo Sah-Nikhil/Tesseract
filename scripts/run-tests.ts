@@ -6,10 +6,15 @@
 // a clean run is visible without re-running); a run with failures also appends a
 // dated entry per failure for later triage. Entry point is `bun run test` (bare
 // `bun test`/`jest` bypass this and the error log).
+//
+// The three suites run side by side. `bun run test --changed` runs only the ones this branch's
+// changes can affect (`lib/changed-areas.ts`, the same rule CI uses on a pull request) and leaves
+// the "Last run" line alone, because it isn't a full run.
 
 import { existsSync, appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { changedAreas } from "./lib/changed-areas";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SCRIPT_DIR, "..");
@@ -31,8 +36,28 @@ interface SuiteResult {
   exitCode: number;
 }
 
-function toText(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("utf-8");
+const NOT_RUN: SuiteResult = { output: "not run", failures: [], passed: 0, failed: 0, exitCode: 0 };
+
+async function run(cmd: string[], cwd = ROOT): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { stdout, stderr, exitCode };
+}
+
+/** Everything this branch changed since it left main, uncommitted and untracked files included. */
+async function changedFiles(): Promise<string[]> {
+  const git = async (...args: string[]) => {
+    const r = await run(["git", ...args]);
+    if (r.exitCode !== 0) throw new Error(r.stderr);
+    return r.stdout.trim();
+  };
+  const base = await git("merge-base", "origin/main", "HEAD");
+  const files = `${await git("diff", "--name-only", base)}\n${await git("ls-files", "--others", "--exclude-standard")}`;
+  return files.split("\n").filter(Boolean);
 }
 
 /** `v<major>_<minor>_` (Rust fn names) or `v<major>_<minor> ` (TS test titles), plus
@@ -48,14 +73,10 @@ function truncate(lines: string[], max: number): string {
   return nonBlank.slice(0, max).join("\n");
 }
 
-function runCargo(): SuiteResult {
+async function runCargo(): Promise<SuiteResult> {
   const manifest = join(ROOT, "apps/desktop/src-tauri/Cargo.toml");
-  const proc = Bun.spawnSync(["cargo", "test", "--lib", "--manifest-path", manifest], {
-    cwd: ROOT,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const output = toText(proc.stdout) + toText(proc.stderr);
+  const proc = await run(["cargo", "test", "--lib", "--manifest-path", manifest]);
+  const output = proc.stdout + proc.stderr;
   const failures: Failure[] = [];
 
   const summary = output.match(/test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed;/);
@@ -74,27 +95,13 @@ function runCargo(): SuiteResult {
     failures.push({ suite: "cargo", name: "[build]", excerpt: tail });
   }
 
-  return { output, failures, passed, failed, exitCode: proc.exitCode ?? 1 };
+  return { output, failures, passed, failed, exitCode: proc.exitCode };
 }
 
-function runBunTests(): SuiteResult {
-  // Run from the repo root over all three dirs rather than `--cwd apps/desktop`:
-  // packages/shared has its own bun tests now (oklch.ts, the palette's oklch->hex
-  // converter) and `scripts` has the release-argument parser's, and both were
-  // silently outside the suite otherwise. apps/mobile is deliberately excluded —
-  // that's jest, run separately below. Keep this list equal to the root
-  // `test:ts` script and to ci.yml's `bun test` step.
-  //
-  // `apps/desktop/src`, not `apps/desktop`: the visual specs under
-  // `apps/desktop/tests/` import `@playwright/test` and are not bun tests. Bare
-  // `bun test apps/desktop` sweeps them up and fails on the import, which reads as
-  // the whole desktop suite being broken.
-  const proc = Bun.spawnSync(["bun", "test", "apps/desktop/src", "packages/shared", "scripts"], {
-    cwd: ROOT,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const output = toText(proc.stdout) + toText(proc.stderr);
+async function runBunTests(): Promise<SuiteResult> {
+  // The folders are listed once, in the root package.json's `test:ts`.
+  const proc = await run(["bun", "run", "test:ts"]);
+  const output = proc.stdout + proc.stderr;
   const failures: Failure[] = [];
 
   const passMatch = output.match(/(\d+) pass/);
@@ -124,7 +131,7 @@ function runBunTests(): SuiteResult {
     failures.push({ suite: "bun", name: "[build]", excerpt: tail });
   }
 
-  return { output, failures, passed, failed, exitCode: proc.exitCode ?? 1 };
+  return { output, failures, passed, failed, exitCode: proc.exitCode };
 }
 
 interface JestAssertionResult {
@@ -144,11 +151,9 @@ interface JestJsonOutput {
 
 /** v0.11: `apps/mobile`'s pure-logic-seam suite (no device/native runtime needed —
  * see docs/records/KNOWN_ISSUES.md §v0.11 for what mobile testing deliberately does NOT cover). */
-function runMobileJest(): SuiteResult {
+async function runMobileJest(): Promise<SuiteResult> {
   const cwd = join(ROOT, "apps/mobile");
-  const proc = Bun.spawnSync(["bunx", "jest", "--json", "--silent"], { cwd, stdout: "pipe", stderr: "pipe" });
-  const stdout = toText(proc.stdout);
-  const stderr = toText(proc.stderr);
+  const { stdout, stderr, exitCode } = await run(["bunx", "jest", "--json", "--silent"], cwd);
   const failures: Failure[] = [];
 
   let parsed: JestJsonOutput | null = null;
@@ -157,7 +162,7 @@ function runMobileJest(): SuiteResult {
   } catch {
     // Config/crash error — jest never got far enough to emit JSON.
     const tail = stderr.split("\n").slice(-BUILD_FAILURE_TAIL_LINES).join("\n");
-    return { output: stderr, failures: [{ suite: "jest", name: "[build]", excerpt: tail }], passed: 0, failed: 0, exitCode: proc.exitCode ?? 1 };
+    return { output: stderr, failures: [{ suite: "jest", name: "[build]", excerpt: tail }], passed: 0, failed: 0, exitCode };
   }
 
   for (const file of parsed.testResults) {
@@ -169,7 +174,7 @@ function runMobileJest(): SuiteResult {
   }
 
   const output = `${parsed.numPassedTests} passed, ${parsed.numFailedTests} failed (${parsed.numTotalTests} total)\n${stderr}`;
-  return { output, failures, passed: parsed.numPassedTests, failed: parsed.numFailedTests, exitCode: proc.exitCode ?? 1 };
+  return { output, failures, passed: parsed.numPassedTests, failed: parsed.numFailedTests, exitCode };
 }
 
 const LAST_RUN_RE = /^\*\*Last run:\*\* .*$/m;
@@ -233,19 +238,20 @@ function appendErrorsLog(cargo: SuiteResult, bunRes: SuiteResult, jestRes: Suite
   appendFileSync(ERRORS_FILE, entry);
 }
 
-console.log("Running cargo test --lib ...\n");
-const cargo = runCargo();
-console.log(cargo.output);
+const onlyChanged = process.argv.includes("--changed");
+const areas = onlyChanged ? changedAreas(await changedFiles()) : { rust: true, screens: false, phone: true };
+console.log(`Running bun test${areas.rust ? ", cargo test" : ""}${areas.phone ? ", jest" : ""} ...\n`);
 
-console.log("\nRunning bun test ...\n");
-const bunRes = runBunTests();
-console.log(bunRes.output);
+const [cargo, bunRes, jestRes] = await Promise.all([
+  areas.rust ? runCargo() : NOT_RUN,
+  runBunTests(),
+  areas.phone ? runMobileJest() : NOT_RUN,
+]);
+for (const [name, result] of [["cargo test", cargo], ["bun test", bunRes], ["jest", jestRes]] as const) {
+  console.log(`\n=== ${name} ===\n\n${result.output}`);
+}
 
-console.log("\nRunning apps/mobile jest ...\n");
-const jestRes = runMobileJest();
-console.log(jestRes.output);
-
-upsertStatusLine(cargo, bunRes, jestRes);
+if (!onlyChanged) upsertStatusLine(cargo, bunRes, jestRes);
 appendErrorsLog(cargo, bunRes, jestRes);
 
 const totalFailed = cargo.failures.length + bunRes.failures.length + jestRes.failures.length;
@@ -255,7 +261,9 @@ console.log(
 console.log(
   totalFailed > 0
     ? `${totalFailed} failure(s) appended to docs/records/Errors_Test.md`
-    : "docs/records/Errors_Test.md status line updated (no failures to log).",
+    : onlyChanged
+      ? "No failures. This ran only what the changes can affect; `bun run test` runs everything."
+      : "docs/records/Errors_Test.md status line updated (no failures to log).",
 );
 
 process.exit(cargo.exitCode !== 0 || bunRes.exitCode !== 0 || jestRes.exitCode !== 0 ? 1 : 0);

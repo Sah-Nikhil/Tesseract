@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-12-25T06:24:58.583Z — 3890/3890 passed, 0 failed
+**Last run:** 2027-01-02T06:52:41.454Z — 4033/4033 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -1443,4 +1443,28 @@ script overwrites — it always reflects the most recent run, pass or fail.
     (pass) v0_17 canvasView > v0_17 hitTestBox returns the first match, not the smallest [0.03ms]
     ```
   - Triage: Duplicate of the preceding failure. The Bun run had one failing test. The summary parser also matched the words in a passing v0_39 test title. The rerun reports 724 pass and 0 fail in Bun.
+
+## Run 2027-01-01T17:21:23.523Z — 1 failed / 4038 passed (cargo 1/1067, bun 0/1539, jest 0/1433)
+
+- [ ] **[v0.31]** `search::tests::v0_31_1_a_repeated_search_moves_to_the_top` (cargo)
+  - Error:
+    ```text
+    thread 'search::tests::v0_31_1_a_repeated_search_moves_to_the_top' (14732) panicked at src\search\mod.rs:1513:9:
+    assertion `left == right` failed
+      left: ["HackerHut", "app", "application"]
+     right: ["app", "HackerHut", "application"]
+    ```
+  - Triage: **Fixed 2027-01-01.** Searches saved in the same millisecond had no fixed order, which the faster test database exposed. The history now breaks the tie by id (`search/mod.rs`).
+
+## Run 2027-01-01T17:21:50.277Z — 1 failed / 4038 passed (cargo 1/1067, bun 0/1539, jest 0/1433)
+
+- [ ] **[v0.31]** `search::tests::v0_31_1_a_repeated_search_moves_to_the_top` (cargo)
+  - Error:
+    ```text
+    thread 'search::tests::v0_31_1_a_repeated_search_moves_to_the_top' (36244) panicked at src\search\mod.rs:1513:9:
+    assertion `left == right` failed
+      left: ["HackerHut", "app", "application"]
+     right: ["app", "HackerHut", "application"]
+    ```
+  - Triage: Same as the run before.
 

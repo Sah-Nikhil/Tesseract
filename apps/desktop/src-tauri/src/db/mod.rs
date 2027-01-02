@@ -336,6 +336,8 @@ fn apply_migration(conn: &mut Connection, n: i64, sql: &str) -> Result<()> {
 }
 
 #[cfg(test)]
+mod upgrade_test;
+#[cfg(test)]
 mod tests {
     /// Migration 0025 as its first version ran (v0.35, before the review rounds): the
     /// history table and its index, and nothing else.

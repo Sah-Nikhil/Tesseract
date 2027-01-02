@@ -6971,3 +6971,20 @@ three-section layout (v0.45.1), which its tour shows.
       only been seen in a browser.
 
 **Suite (2027-01-01, with v0.45.3):** cargo 1067, bun 1530, jest 1461.
+
+## Test suite rebuild (2027-01-02; no phase number)
+
+Faster, smaller where tests were copies, and no longer blind in the places that matter. Plan and numbers:
+`docs/plans/leaner-test-suite.md`.
+
+- [x] **Faster**: one migrated Vault copied per Rust test, one bundled app for the browser tests, the suites side by side.
+- [x] **Blind spots closed**: the server's login check on every route, crashed screens, where unsaved typing goes, the phone's
+      whole sync run, upgrades of old databases.
+- [x] **Copies removed**: 453 browser cases are 198; 36 Rust and 57 phone tests are gone.
+- [x] **Clippy covers the test code** too, here and on GitHub.
+- [x] **Three app bugs fixed**: "Back up now" froze the app, and two ways the Trash clean-up could lose files
+      (`KNOWN_ISSUES.md` § "2027-01-02").
+- [ ] A first run on GitHub: the browser tests on Linux, and the Rust tests' new linker setting.
+- [ ] Work `user_test.md` § "Backup and Trash".
+
+**Suite (2027-01-02):** cargo 1050, bun 1579, jest 1404, browser 198.

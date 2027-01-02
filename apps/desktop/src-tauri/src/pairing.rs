@@ -32,7 +32,8 @@ use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager};
+use crate::AppHandle;
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 const SERVICE_TYPE: &str = "_tesseract._tcp.local.";
@@ -275,9 +276,8 @@ pub fn active_device_count(conn: &Connection) -> rusqlite::Result<u32> {
 /// D11: may another device pair right now?
 ///
 /// Lives here rather than inline in `server::handlers::pair` for the same reason
-/// `PairingCode` does: the axum layer is deliberately untested (`src-tauri/CLAUDE.md`),
-/// so a policy decision written there is a policy decision with no test. The handler
-/// is left holding only the HTTP shape of the answer.
+/// `PairingCode` does: a policy decision is tested without a request. The handler is left
+/// holding only the HTTP shape of the answer.
 pub fn cap_reached(conn: &Connection, max_devices: u32) -> rusqlite::Result<bool> {
     Ok(active_device_count(conn)? >= max_devices.max(1))
 }
@@ -371,9 +371,7 @@ fn clamp_sync_status(status: &str) -> String {
 /// v0.27 (ADR-0042) D1: store what the phone said about its own sync run.
 ///
 /// **This function, not the handler, is where a report is made safe to store**, for
-/// the same reason `cap_reached` lives here: the axum layer is deliberately untested
-/// (`src-tauri/CLAUDE.md`), so a rule written there is a rule with no test. Every
-/// argument below arrives from the network.
+/// the same reason `cap_reached` lives here. Every argument below arrives from the network.
 pub fn record_sync_report(
     conn: &Connection,
     id: &str,

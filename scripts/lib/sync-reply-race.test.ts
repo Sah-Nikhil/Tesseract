@@ -10,19 +10,12 @@
 // transaction. Real phone SQL on bun's SQLite with every migration, native imports stubbed as in
 // `hindi-transcript-sync.test.ts`.
 
-import { Database } from "bun:sqlite";
-import { describe, expect, mock, test } from "bun:test";
-import { join } from "node:path";
+import type { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { phoneDb as phone, stubNativeModules } from "./phone-db.testkit";
 
-const MOBILE = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
-mock.module("expo-file-system", () => ({ File: class {}, Paths: {}, Directory: class {} }));
-mock.module("expo-crypto", () => ({
-  getRandomBytes: (n: number) => crypto.getRandomValues(new Uint8Array(n)),
-}));
-mock.module(join(MOBILE, "db", "index.ts"), () => ({ nowMs: () => Date.now(), getDb: () => null }));
-mock.module(join(MOBILE, "ai", "timingLog.ts"), () => ({ recordTiming: () => {} }));
+stubNativeModules();
 
-const { MIGRATIONS } = await import("../../apps/mobile/src/db/migrations");
 const q = await import("../../apps/mobile/src/db/queries");
 const { wrapPlainText } = await import("../../apps/mobile/src/lib/tiptap");
 
@@ -74,12 +67,6 @@ function adapter(db: Database, beforeWrite?: { match: RegExp; run: (raw: Adapter
     transaction: raw.transaction,
   };
   return watched;
-}
-
-function phone(): Database {
-  const db = new Database(":memory:");
-  for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-  return db;
 }
 
 const read = (db: Database, cols: string) => db.query(`SELECT ${cols} FROM objects WHERE id = 'm'`).get() as Record<string, unknown>;

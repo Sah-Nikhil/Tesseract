@@ -17,7 +17,8 @@ use axum::routing::{get, patch, post};
 use axum::Router;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Emitter, Manager};
+use crate::AppHandle;
+use tauri::{Emitter, Manager};
 
 /// D1: fixed default, Settings-editable.
 pub const DEFAULT_PORT: u16 = 7414;
@@ -169,10 +170,9 @@ async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: N
     }
 }
 
-/// v0.35 review: the middleware's decision, split out so it has a test that sends real
-/// requests through a router (`v0_35_versions_refuse_a_missing_or_revoked_token`): the
-/// device for a `Bearer` token that is live (`device_for_token` filters `revoked_at IS
-/// NULL`), or `None` for no header, another scheme, or an unknown or revoked token.
+/// The middleware's decision: the device for a `Bearer` token that is live
+/// (`device_for_token` filters `revoked_at IS NULL`), or `None` for no header, another
+/// scheme, or an unknown or revoked token. `router_test` sends each of those to every route.
 pub(crate) fn caller_for_request(
     conn: &rusqlite::Connection,
     headers: &axum::http::HeaderMap,
@@ -220,9 +220,8 @@ async fn compat_middleware(State(app): State<AppHandle>, mut req: Request, next:
     }
 }
 
-/// The gate's decision for one authenticated request, split out so a router test can run it
-/// (`v0_37_1_round10_an_older_phone_reaches_only_the_routes_about_itself`): `Ok` with the
-/// caller's compatibility when the request may go on, or the 426 to send (`GateRefusal`). A
+/// The gate's decision for one authenticated request (`router_test` runs it on every route):
+/// `Ok` with the caller's compatibility when it may go on, or the 426 to send (`GateRefusal`). A
 /// refusal records `compat::device_status` on the caller's row
 /// (`pairing::record_incompatible_peer`), the one place the desktop can show which device needs
 /// the update when the phone is too old to say so itself.
@@ -332,9 +331,8 @@ const PAIR_BUCKET_CAP: usize = 1024;
 /// Spend one request from a source's budget. **Pure** — takes the budget it finds and
 /// returns the budget to store plus whether the request may proceed.
 ///
-/// Split out because the axum surface here is deliberately untested (`CLAUDE.md`: the
-/// handlers need a live `AppHandle`), and a rate limiter whose arithmetic has no test
-/// is a rate limiter nobody can change safely. Same seam-extraction as `choose_bind`.
+/// Split out so a test can move the clock: a rate limiter whose arithmetic has no test is a
+/// rate limiter nobody can change safely. Same seam-extraction as `choose_bind`.
 ///
 /// A window is a fixed refill, not a sliding one: cheaper, and the difference only
 /// shows up in how an attacker's 20 requests bunch inside a minute they were always
@@ -794,136 +792,11 @@ pub async fn stop(app: &AppHandle) {
 }
 
 #[cfg(test)]
+mod router_test;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    /// v0.37.1 round 10 (ADR-0059): real requests through a router whose two middlewares make
-    /// the production decisions (`caller_for_request`, then `compat_gate`) against a real
-    /// migrated Vault. Auth still comes first; an older phone (no protocol header) reaches only
-    /// the routes about itself, gets 426 elsewhere, and its row names it as the device to update;
-    /// a newer phone names this desktop; the same protocol passes.
-    #[tokio::test]
-    async fn v0_37_1_round10_an_older_phone_reaches_only_the_routes_about_itself() {
-        use crate::test_support::TestVault;
-        use axum::routing::delete;
-        use rusqlite::params;
-        use std::sync::{Arc, Mutex};
-
-        let v = TestVault::new();
-        for (id, token, revoked) in [("dev-live", "live-token", None), ("dev-gone", "gone-token", Some(5_i64))] {
-            v.conn
-                .execute(
-                    "INSERT INTO devices (id, name, platform, token_hash, token_prefix, created_at, revoked_at) \
-                     VALUES (?1, 'phone', 'android', ?2, 'abcdef', 1, ?3)",
-                    params![id, crate::pairing::hash_token(token), revoked],
-                )
-                .unwrap();
-        }
-        type Db = Arc<Mutex<rusqlite::Connection>>;
-        let db: Db = Arc::new(Mutex::new(crate::db::open(&v.vault_path().join("test.db")).unwrap()));
-        async fn auth(State(db): State<Db>, mut req: Request, next: Next) -> Response {
-            let caller = caller_for_request(&db.lock().unwrap(), req.headers(), 1_000);
-            match caller {
-                Some(id) => {
-                    req.extensions_mut().insert(CallerDevice(id));
-                    next.run(req).await
-                }
-                None => StatusCode::UNAUTHORIZED.into_response(),
-            }
-        }
-        async fn gate(State(db): State<Db>, req: Request, next: Next) -> Response {
-            let caller = req.extensions().get::<CallerDevice>().map(|c| c.0.clone());
-            let decision = compat_gate(Some(&db.lock().unwrap()), caller.as_deref(), &req, 2_000);
-            match decision {
-                Ok(_) => next.run(req).await,
-                Err(refusal) => refusal.into_response(),
-            }
-        }
-        let app = Router::new()
-            .route("/health", get(|| async { "health" }))
-            .route("/objects", get(|| async { "pulled" }).post(|| async { "stored" }))
-            .route("/devices/me/sync-report", post(|| async { "reported" }))
-            .route("/devices/me", delete(|| async { "revoked" }))
-            .layer(middleware::from_fn_with_state(db.clone(), gate))
-            .layer(middleware::from_fn_with_state(db.clone(), auth));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = reqwest::Client::new();
-        let current = compat::SYNC_PROTOCOL.to_string();
-        let newer = (compat::SYNC_PROTOCOL + 1).to_string();
-        let send = |method: reqwest::Method, path: &str, token: Option<&str>, protocol: Option<&str>| {
-            let mut r = client.request(method, format!("{base}{path}"));
-            if let Some(t) = token {
-                r = r.bearer_auth(t);
-            }
-            if let Some(p) = protocol {
-                r = r.header(compat::SYNC_PROTOCOL_HEADER, p);
-            }
-            r.send()
-        };
-        let status_of = |db: &Db| -> Option<String> {
-            db.lock()
-                .unwrap()
-                .query_row("SELECT last_sync_status FROM devices WHERE id = 'dev-live'", [], |r| r.get(0))
-                .unwrap()
-        };
-        use reqwest::Method as M;
-
-        // Authentication first, whatever protocol is claimed.
-        assert_eq!(send(M::POST, "/objects", None, Some(&current)).await.unwrap().status(), 401);
-        assert_eq!(send(M::POST, "/objects", Some("gone-token"), Some(&current)).await.unwrap().status(), 401);
-        assert_eq!(send(M::GET, "/health", Some("gone-token"), None).await.unwrap().status(), 401);
-
-        // An older phone: the routes about itself answer, the Vault's routes refuse and change nothing.
-        for (m, p) in [(M::GET, "/health"), (M::POST, "/devices/me/sync-report")] {
-            assert_eq!(send(m.clone(), p, Some("live-token"), None).await.unwrap().status(), 200, "{m} {p}");
-        }
-        assert_eq!(status_of(&db), None, "an open route records nothing");
-        for (m, p) in [(M::POST, "/objects"), (M::GET, "/objects")] {
-            let res = send(m.clone(), p, Some("live-token"), None).await.unwrap();
-            assert_eq!(res.status(), 426, "{m} {p}");
-            let body: serde_json::Value = res.json().await.unwrap();
-            assert_eq!(body["error"], compat::SYNC_PROTOCOL_REFUSED);
-            assert_eq!(body["update"], "phone");
-        }
-        let older = status_of(&db).unwrap();
-        assert!(older.contains("update Tesseract on this phone"), "{older}");
-
-        // A newer phone names this desktop.
-        let res = send(M::POST, "/objects", Some("live-token"), Some(&newer)).await.unwrap();
-        assert_eq!(res.status(), 426);
-        assert_eq!(res.json::<serde_json::Value>().await.unwrap()["update"], "desktop");
-        assert!(status_of(&db).unwrap().contains("update Tesseract on this desktop"));
-
-        // The same protocol passes.
-        let res = send(M::POST, "/objects", Some("live-token"), Some(&current)).await.unwrap();
-        assert_eq!((res.status().as_u16(), res.text().await.unwrap()), (200, "stored".to_string()));
-
-        // Disconnect stays open to an older phone, so it can always free its slot.
-        assert_eq!(send(M::DELETE, "/devices/me", Some("live-token"), None).await.unwrap().status(), 200);
-        server.abort();
-    }
-
-    /// The production router wires the gate inside auth (the layer added last runs first), and
-    /// the report handler stores the desktop's sentence for an incompatible phone.
-    #[test]
-    fn v0_37_1_round10_the_gate_sits_inside_auth_and_names_the_device_to_update() {
-        // A Windows checkout can hold CRLF; the scans below look for an LF function end.
-        let src = include_str!("mod.rs").replace("\r\n", "\n");
-        let start = src.find("fn authenticated(app: AppHandle)").unwrap();
-        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
-        let gate = body.find("from_fn_with_state(app.clone(), compat_middleware)").expect("gate layered");
-        let auth = body.find("from_fn_with_state(app, auth_middleware)").expect("auth layered");
-        assert!(gate < auth, "auth must be the outer layer");
-        let handlers = include_str!("handlers.rs").replace("\r\n", "\n");
-        let report = &handlers[handlers.find("pub(crate) async fn sync_report").unwrap()..];
-        let report = &report[..report.find("\n}\n").unwrap()];
-        assert!(report.contains("super::compat::device_status(compat)"));
-        assert!(report.contains("&status,"));
-        let health = &handlers[handlers.find("pub(crate) async fn health").unwrap()..];
-        assert!(health[..health.find("\n}\n").unwrap()].contains("sync_protocol: super::compat::SYNC_PROTOCOL"));
-    }
 
     /// 2026-11-22: the user's PC lists the WSL switch (172.30.128.1) before Ethernet and
     /// Wi-Fi, and the old "first private address" put it in the pairing QR.

@@ -248,7 +248,7 @@ mod tests {
         let gen = chat_args(std::path::Path::new("qwen.gguf"), None);
         assert_eq!(flag(&gen, "-np"), Some(GENERATIVE_PARALLEL.to_string()));
         assert_eq!(flag(&gen, "-c"), Some((SLOT_CTX * GENERATIVE_PARALLEL).to_string()));
-        assert!(SLOT_CTX >= 4096, "a slot must hold a clipped title/summary input");
+        const { assert!(SLOT_CTX >= 4096, "a slot must hold a clipped title/summary input") };
         assert!(!gen.contains(&"--mmproj".to_string()));
 
         let cap = chat_args(std::path::Path::new("vlm.gguf"), Some(std::path::Path::new("mm.gguf")));

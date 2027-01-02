@@ -4,24 +4,16 @@
 // as `vault-switch-sql.test.ts`: whether a NULL row survives an upsert, and whether the push
 // query can tell it from no row, only shows in a real engine.
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
-import { MIGRATIONS } from "../../apps/mobile/src/db/migrations";
 import {
   CLEAR_COMMENT_SQL,
   COMMENT_CLEARED_COL,
   DROP_SENT_CLEAR_SQL,
   SET_COMMENT_SQL,
 } from "../../apps/mobile/src/db/bookmarkCommentSql";
-
-function phoneDb(): Database {
-  const db = new Database(":memory:");
-  db.run("PRAGMA foreign_keys = OFF");
-  for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-  db.run("PRAGMA foreign_keys = ON");
-  return db;
-}
+import { phoneDb } from "./phone-db.testkit";
 
 function bookmark(db: Database, id: string) {
   db.run(

@@ -3,14 +3,16 @@
 //! via `rusqlite`'s backup API — no "close the app to back up."
 
 use crate::vault::AppState;
-use rusqlite::backup::Backup;
-use rusqlite::Connection;
+use rusqlite::backup::{Backup, StepResult};
+use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, State};
+use std::sync::{Mutex, TryLockError};
+use crate::AppHandle;
+use tauri::{Emitter, Manager, State};
 
 const FOLDER: &str = "TesseractBackups";
+const PARTIAL: &str = ".partial";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -260,7 +262,7 @@ pub fn list_snapshots(target_drive: String) -> Result<Vec<SnapshotInfo>, String>
     let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(Vec::new()) };
     let mut out = Vec::new();
     for entry in entries.flatten() {
-        if !entry.path().is_dir() {
+        if !entry.path().is_dir() || entry.file_name().to_string_lossy().ends_with(PARTIAL) {
             continue;
         }
         let size = dir_size(&entry.path());
@@ -318,60 +320,115 @@ it was taken.
 /// D9: `TesseractBackups/<YYYY-MM-DDTHH-MM-SS>/` — DB via `rusqlite::backup` (online-
 /// consistent), then `attachments/`, then a redacted `config.json`, then `RESTORE.md`.
 /// Prunes beyond `backup_retention` (oldest-first) at the end.
+///
+/// On a thread of its own: on the main one the window froze for as long as the copy took.
 #[tauri::command]
-pub fn backup_now(app: AppHandle, state: State<AppState>, target_drive: String) -> Result<BackupSummary, String> {
+pub async fn backup_now(app: AppHandle, target_drive: String) -> Result<BackupSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || run_backup(&app, &target_drive))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn run_backup(app: &AppHandle, target_drive: &str) -> Result<BackupSummary, String> {
+    // One at a time: two would prune each other's work.
+    static RUNNING: Mutex<()> = Mutex::new(());
+    let _running = match RUNNING.try_lock() {
+        Err(TryLockError::WouldBlock) => return Err("a backup is already running".into()),
+        Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        Ok(guard) => guard,
+    };
+    let state = app.state::<AppState>();
     let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
-    let cfg = crate::vault::read_config(&app).ok_or("vault not initialized")?;
+    let cfg = crate::vault::read_config(app).ok_or("vault not initialized")?;
 
     // v0.30.11: Settings already hides this drive; this is the guard that holds
     // whatever calls the command.
-    if holds_vault(&vault, Path::new(&target_drive)) {
+    if holds_vault(&vault, Path::new(target_drive)) {
         return Err("that drive holds the Vault, and a backup on the same disk would be lost with it".into());
     }
 
-    let stamp = chrono_stamp();
-    let snapshot_dir = PathBuf::from(&target_drive).join(FOLDER).join(&stamp);
-    std::fs::create_dir_all(&snapshot_dir).map_err(|e| e.to_string())?;
+    let folder = PathBuf::from(target_drive).join(FOLDER);
+    let (path, attachments_copied) = write_snapshot(&folder, &chrono_stamp(), |dir| {
+        // 1. Online-consistent DB copy. The app's own lock is held only while the moment to copy
+        // is chosen, so that it never falls between two halves of one change.
+        let src = open_source(&vault.join("tesseract.db"))?;
+        {
+            let _between_changes = state.db.lock().unwrap();
+            pin_moment(&src)?;
+        }
+        backup_db(&src, &dir.join("tesseract.db"))?;
 
-    // 1. Online-consistent DB copy.
-    {
-        let guard = state.db.lock().unwrap();
-        let src = guard.as_ref().ok_or("vault not initialized")?;
-        backup_db(src, &snapshot_dir.join("tesseract.db"))?;
-    }
+        // 2. Attachments.
+        let copied = copy_vault_files(&vault, dir)?;
 
-    // 2. Attachments (DB lock already released — this only touches the filesystem).
-    let attachments_copied = copy_vault_files(&vault, &snapshot_dir)?;
+        // 3. config.json. This used to blank `api_token` first (D9 revision: a stale
+        // token sitting in an old backup folder shouldn't stay valid forever). v0.21
+        // deleted that field — a credential is a `devices` row now — so there is nothing
+        // left here to redact.
+        //
+        // The snapshot's `tesseract.db` does carry the `devices` table, and that is fine
+        // by construction: it stores `token_hash`, never a usable token (ADR-0032 D9).
+        // A future config field holding a secret would need the redaction back.
+        crate::vault::write_config_to(&dir.join("config.json"), &cfg)?;
 
-    // 3. config.json. This used to blank `api_token` first (D9 revision: a stale
-    // token sitting in an old backup folder shouldn't stay valid forever). v0.21
-    // deleted that field — a credential is a `devices` row now — so there is nothing
-    // left here to redact.
-    //
-    // The snapshot's `tesseract.db` does carry the `devices` table, and that is fine
-    // by construction: it stores `token_hash`, never a usable token (ADR-0032 D9).
-    // A future config field holding a secret would need the redaction back.
-    crate::vault::write_config_to(&snapshot_dir.join("config.json"), &cfg)?;
-
-    // 4. Restore instructions.
-    std::fs::write(snapshot_dir.join("RESTORE.md"), RESTORE_MD).map_err(|e| e.to_string())?;
+        // 4. Restore instructions.
+        std::fs::write(dir.join("RESTORE.md"), RESTORE_MD).map_err(|e| e.to_string())?;
+        Ok(copied)
+    })?;
 
     // 5. Prune beyond retention.
-    let pruned = prune_snapshots(&target_drive, cfg.backup_retention)?;
+    let pruned = prune_snapshots(target_drive, cfg.backup_retention)?;
 
-    Ok(BackupSummary {
-        path: snapshot_dir.to_string_lossy().to_string(),
-        attachments_copied,
-        pruned,
-    })
+    Ok(BackupSummary { path: path.to_string_lossy().to_string(), attachments_copied, pruned })
+}
+
+/// Fills a folder named `<stamp>.partial` and gives it its real name only once it is complete.
+/// `list_snapshots` doesn't see a partial one, so an unfinished backup is never offered for a
+/// restore and never counts towards the ones to keep.
+fn write_snapshot<T>(
+    folder: &Path,
+    stamp: &str,
+    fill: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<(PathBuf, T), String> {
+    // Left by a backup that the app was closed in the middle of.
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().ends_with(PARTIAL) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    let partial = folder.join(format!("{stamp}{PARTIAL}"));
+    std::fs::create_dir_all(&partial).map_err(|e| e.to_string())?;
+    let done = folder.join(stamp);
+    let filled = fill(&partial).and_then(|out| {
+        std::fs::rename(&partial, &done).map_err(|e| e.to_string())?;
+        Ok((done, out))
+    });
+    if filled.is_err() {
+        let _ = std::fs::remove_dir_all(&partial);
+    }
+    filled
+}
+
+/// A connection of its own to the Vault's database, so that a copy doesn't hold up the app.
+/// Without `CREATE`: a missing database is an error, never an empty backup.
+fn open_source(path: &Path) -> Result<Connection, String> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e| e.to_string())
+}
+
+/// From here on `src` reads the database as it is now, whatever is written meanwhile (WAL mode).
+/// `BEGIN` alone chooses nothing; the first read does.
+fn pin_moment(src: &Connection) -> Result<(), String> {
+    src.execute_batch("BEGIN").map_err(|e| e.to_string())?;
+    src.query_row("SELECT COUNT(*) FROM sqlite_master", [], |_| Ok(())).map_err(|e| e.to_string())
 }
 
 fn backup_db(src: &Connection, dst_path: &Path) -> Result<(), String> {
     let mut dst = Connection::open(dst_path).map_err(|e| e.to_string())?;
     let backup = Backup::new(src, &mut dst).map_err(|e| e.to_string())?;
-    backup
-        .run_to_completion(5, Duration::from_millis(250), None)
-        .map_err(|e| e.to_string())
+    match backup.step(-1).map_err(|e| e.to_string())? {
+        StepResult::Done => Ok(()),
+        other => Err(format!("the database copy stopped early ({other:?})")),
+    }
 }
 
 /// The files of a Vault that a backup holds: its attachments, by name. Never the whole folder: since
@@ -382,13 +439,24 @@ fn copy_vault_files(vault: &Path, snapshot: &Path) -> Result<usize, String> {
 
 fn copy_dir(src: &Path, dst: &Path) -> Result<usize, String> {
     std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-    let Ok(entries) = std::fs::read_dir(src) else { return Ok(0) };
+    let entries = match std::fs::read_dir(src) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.to_string()),
+    };
     let mut n = 0usize;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() {
-            std::fs::copy(&path, dst.join(entry.file_name())).map_err(|e| e.to_string())?;
-            n += 1;
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        // A `.part` is an upload or an import still arriving.
+        let Some(name) = path.file_name().filter(|n| !n.to_string_lossy().ends_with(".part")) else { continue };
+        if !path.is_file() {
+            continue;
+        }
+        match std::fs::copy(&path, dst.join(name)) {
+            Ok(_) => n += 1,
+            // Deleted for good from the Trash since the folder was listed.
+            Err(_) if !path.exists() => {}
+            Err(e) => return Err(e.to_string()),
         }
     }
     Ok(n)
@@ -477,6 +545,59 @@ mod tests {
         assert!(names.contains(&"2026-01-04-0000".to_string()));
         assert!(names.contains(&"2026-01-03-0000".to_string()));
         assert!(!names.contains(&"2026-01-01-0000".to_string()), "the two oldest should be pruned");
+    }
+
+    /// The old copy held the app's database lock for minutes. This one carries on while the app
+    /// writes, and holds the database as it was when the backup began.
+    #[test]
+    fn a_backup_holds_the_moment_it_began_and_lets_the_app_write() {
+        let v = TestVault::new();
+        for i in 0..300 {
+            let id = crate::test_support::make_object(&v.conn, "note", &format!("Note {i}"));
+            v.conn.execute("UPDATE objects SET content = ?1 WHERE id = ?2", rusqlite::params!["x".repeat(9_000), id]).unwrap();
+        }
+        let src = open_source(&v.vault_path().join("test.db")).unwrap();
+        pin_moment(&src).unwrap();
+        v.conn.execute("DELETE FROM objects", []).unwrap();
+
+        let copy = v.vault_path().join("copy.db");
+        backup_db(&src, &copy).unwrap();
+
+        let copied = crate::db::open(&copy).unwrap();
+        let (rows, check): (i64, String) = copied
+            .query_row("SELECT (SELECT COUNT(*) FROM objects), (SELECT integrity_check FROM pragma_integrity_check)", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((rows, check.as_str()), (300, "ok"));
+    }
+
+    #[test]
+    fn a_missing_database_is_an_error_and_not_an_empty_backup() {
+        let v = TestVault::new();
+        assert!(open_source(&v.vault_path().join("gone.db")).is_err());
+    }
+
+    /// Counted while unfinished, a backup that then failed could push the last good one out.
+    #[test]
+    fn an_unfinished_backup_is_never_listed_and_a_failed_one_leaves_nothing() {
+        let v = TestVault::new();
+        let drive = v.vault_path().to_string_lossy().to_string();
+        let folder = v.vault_path().join(FOLDER);
+        let names = || list_snapshots(drive.clone()).unwrap().into_iter().map(|s| s.name).collect::<Vec<_>>();
+        std::fs::create_dir_all(folder.join("2026-01-01T00-00-00")).unwrap();
+        std::fs::create_dir_all(folder.join("2026-01-02T00-00-00.partial")).unwrap();
+
+        let failed = write_snapshot(&folder, "2026-01-03T00-00-00", |dir| -> Result<(), String> {
+            std::fs::write(dir.join("tesseract.db"), b"half").unwrap();
+            assert_eq!(names(), ["2026-01-01T00-00-00"]);
+            Err("the drive was pulled out".into())
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "no partial folder is left behind");
+
+        write_snapshot(&folder, "2026-01-04T00-00-00", |_| Ok(())).unwrap();
+        assert_eq!(names(), ["2026-01-04T00-00-00", "2026-01-01T00-00-00"]);
     }
 
     #[test]

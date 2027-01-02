@@ -8,57 +8,21 @@
 // inside each serialized write. This runs the shipping pull write and push acknowledgement on
 // bun's SQLite with every phone migration, behind the real binding.
 
-import { Database } from "bun:sqlite";
-import { describe, expect, mock, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { connect, MOBILE, phoneDb as phone, stubNativeModules, type DB } from "./phone-db.testkit";
 
-const MOBILE = join(import.meta.dir, "..", "..", "apps", "mobile", "src");
-mock.module("expo-file-system", () => ({ File: class {}, Paths: {}, Directory: class {} }));
-mock.module("expo-crypto", () => ({
-  getRandomBytes: (n: number) => crypto.getRandomValues(new Uint8Array(n)),
-}));
-mock.module(join(MOBILE, "db", "index.ts"), () => ({ nowMs: () => Date.now(), getDb: () => null }));
-mock.module(join(MOBILE, "ai", "timingLog.ts"), () => ({ recordTiming: () => {} }));
+stubNativeModules();
 
-const { MIGRATIONS } = await import("../../apps/mobile/src/db/migrations");
 const q = await import("../../apps/mobile/src/db/queries");
 const { bindToPairing, SyncRunSupersededError } = await import("../../apps/mobile/src/db/pairingBound");
 const { PairingChangedError } = await import("../../apps/mobile/src/lib/reachability");
 const { awaitTransactionCommit, queueTopLevelWrites } = await import("../../apps/mobile/src/db/queuedWrites");
 const { recordSyncStatus } = await import("../../apps/mobile/src/db/syncStatusSql");
 
-type Exec = { rows: Record<string, unknown>[]; rowsAffected: number };
-
-function adapter(db: Database) {
-  const execute = async (sql: string, params: unknown[] = []): Promise<Exec> => {
-    const st = db.prepare(sql);
-    if (/^\s*(SELECT|WITH|PRAGMA)/i.test(sql)) return { rows: st.all(...(params as never[])) as Record<string, unknown>[], rowsAffected: 0 };
-    const r = st.run(...(params as never[]));
-    return { rows: [], rowsAffected: r.changes };
-  };
-  type Adapter = { execute: typeof execute; transaction: (fn: (tx: Adapter) => Promise<void>) => Promise<void> };
-  const a: Adapter = {
-    execute,
-    transaction: async (fn) => {
-      db.run("BEGIN");
-      try {
-        await fn(a);
-        db.run("COMMIT");
-      } catch (e) {
-        db.run("ROLLBACK");
-        throw e;
-      }
-    },
-  };
-  return a;
-}
-
-function phone(): Database {
-  const db = new Database(":memory:");
-  for (const [, statements] of MIGRATIONS) for (const sql of statements) db.run(sql);
-  return db;
-}
+const adapter = (db: Database) => connect(db) as never;
 
 /** The run numbering `api/sync.ts` keeps (`runGeneration`, `isCurrentRun`), and a run's bound db. */
 function runs(db: Database) {
@@ -187,62 +151,11 @@ describe("v0_37_2 an abandoned sync run never writes after a newer run (B3)", ()
   });
 });
 
-// Review round 2 (should-fix 3): the same guarantees under op-sqlite's transaction queue. The
-// emulator below is `sync-write-queue.test.ts`'s: one bun:sqlite connection, `execute` runs at
-// once, `transaction` waits its turn (BEGIN, the callback, COMMIT or ROLLBACK). Writes go through
-// the production wrappers (`queueTopLevelWrites`, `awaitTransactionCommit`, `bindToPairing`).
-type QExec = { rows: Record<string, unknown>[]; rowsAffected: number };
-type QTx = { execute: (sql: string, params?: unknown[]) => Promise<QExec> };
-type QCommitTx = QTx & { commit: () => Promise<QExec>; rollback: () => QExec };
-type QConn = QTx & { transaction: (fn: (tx: QCommitTx) => Promise<void>) => Promise<void> };
-
-function opSqlite(db: Database, onStatement?: (sql: string) => void): QConn {
-  const execute = async (sql: string, params: unknown[] = []): Promise<QExec> => {
-    await Promise.resolve();
-    onStatement?.(sql);
-    const st = db.prepare(sql);
-    if (/^\s*(SELECT|WITH|PRAGMA)/i.test(sql) || /\bRETURNING\b/i.test(sql)) {
-      return { rows: st.all(...(params as never[])) as Record<string, unknown>[], rowsAffected: 0 };
-    }
-    return { rows: [], rowsAffected: st.run(...(params as never[])).changes };
-  };
-  const queue: (() => Promise<void>)[] = [];
-  let busy = false;
-  const pump = () => {
-    if (busy) return;
-    const next = queue.shift();
-    if (!next) return;
-    busy = true;
-    void next().finally(() => {
-      busy = false;
-      pump();
-    });
-  };
-  const transaction = (fn: (tx: QCommitTx) => Promise<void>) =>
-    new Promise<void>((resolve, reject) => {
-      queue.push(async () => {
-        db.run("BEGIN");
-        const finish = (sql: string): QExec => {
-          db.run(sql);
-          return { rows: [], rowsAffected: 0 };
-        };
-        try {
-          await fn({ execute, commit: async () => finish("COMMIT"), rollback: () => finish("ROLLBACK") });
-          if (db.inTransaction) db.run("COMMIT");
-          resolve();
-        } catch (e) {
-          if (db.inTransaction) db.run("ROLLBACK");
-          reject(e);
-        }
-      });
-      pump();
-    });
-  return { execute, transaction };
-}
-
+// Review round 2 (should-fix 3): the same guarantees under op-sqlite's transaction queue. Writes
+// go through the production wrappers (`queueTopLevelWrites`, `awaitTransactionCommit`, `bindToPairing`).
 /** The phone's connection as the app wraps it, plus a run's bound view of it. */
 function queued(db: Database, onStatement?: (sql: string) => void) {
-  const conn = queueTopLevelWrites(awaitTransactionCommit(opSqlite(db, onStatement) as never) as never) as unknown as QConn;
+  const conn = queueTopLevelWrites(awaitTransactionCommit(connect(db, { before: onStatement })));
   let current = 0;
   return {
     conn,
@@ -250,12 +163,12 @@ function queued(db: Database, onStatement?: (sql: string) => void) {
     abandon: () => {
       current += 1;
     },
-    bound: (gen: number) => bindToPairing(conn as never, { vaultId: "vault", isCurrent: () => true, isRunCurrent: () => gen === current }) as never,
+    bound: (gen: number) => bindToPairing(conn, { vaultId: "vault", isCurrent: () => true, isRunCurrent: () => gen === current }) as never,
   };
 }
 
 /** A transaction that holds the queue until released. */
-function holdQueue(conn: QConn) {
+function holdQueue(conn: DB) {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   let entered!: () => void;

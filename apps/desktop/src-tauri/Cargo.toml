@@ -118,6 +118,11 @@ tauri-plugin-single-instance = "2"
 # rendered inside the app is invisible by construction.
 tauri-plugin-notification = "2"
 
+[dev-dependencies]
+# Tauri's mock runtime, for the tests that run the real HTTP router (`server::router_test`).
+tauri = { version = "2", features = ["test"] }
+# `ServiceExt::oneshot`: a request through a Router with no socket. Already in Cargo.lock.
+tower = { version = "0.5", default-features = false, features = ["util"] }
 
 [target.'cfg(windows)'.dependencies]
 # v0.24.12 (the brand pass): the tray glyph ships in two polarities and `tray.rs`

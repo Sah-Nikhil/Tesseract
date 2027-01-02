@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { isNotFound } from "./api";
 import { matchCollections, objectLabel, searchObjects } from "./search";
 import type { TesseractObject } from "@tesseract/shared";
 
@@ -66,4 +67,10 @@ describe("v0_42_1 Collections in the search popup", () => {
   test("v0_42_1 names that start with the query go first, and three at most are listed", () => {
     expect(hits("re", "Old recipes", "Research", "Reading", "More reviews")).toEqual(["Reading", "Research", "More reviews"]);
   });
+});
+
+test("only Rust's own \"not found\" drops a result; an error that mentions the words doesn't", () => {
+  expect(isNotFound("not found")).toBe(true); // what Tauri rejects with
+  expect(isNotFound(new Error("not found"))).toBe(true);
+  expect(isNotFound("command get_object not found")).toBe(false);
 });

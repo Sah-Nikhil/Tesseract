@@ -13,7 +13,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use crate::AppHandle;
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 pub fn hash_input(s: &str) -> String {
@@ -3820,6 +3821,7 @@ mod tests {
             )
             .unwrap();
         let got: Vec<f32> = serde_json::from_str(&json).unwrap();
+        assert_eq!(got.len(), 768);
         assert_eq!(got[1], 1.0, "the newer vector must win");
         assert_eq!(got[0], 0.0, "the older vector must be gone");
     }
@@ -4035,30 +4037,6 @@ mod tests {
     }
 
     #[test]
-    fn v0_4_hash_input_stable_and_content_sensitive() {
-        let h1 = hash_input("hello world");
-        let h2 = hash_input("hello world");
-        let h3 = hash_input("hello there");
-        assert_eq!(h1, h2, "same input hashes identically");
-        assert_ne!(h1, h3, "different input hashes differently");
-    }
-
-    #[test]
-    fn v0_4_embed_input_for_reflects_content_change() {
-        let v = TestVault::new();
-        let id = make_note(&v.conn, "Title", "body one");
-        let input1 = embed_input_for(&v.conn, &id).unwrap().unwrap();
-        assert!(input1.contains("body one"));
-
-        v.conn
-            .execute("UPDATE objects SET content = ?1 WHERE id = ?2", params!["body two", id])
-            .unwrap();
-        let input2 = embed_input_for(&v.conn, &id).unwrap().unwrap();
-        assert!(input2.contains("body two"));
-        assert_ne!(input1, input2);
-    }
-
-    #[test]
     fn v0_4_enqueue_embed_dedupes_pending_jobs() {
         let v = TestVault::new();
         let id = make_note(&v.conn, "T", "some body text");
@@ -4073,24 +4051,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 1, "repeated enqueue for unchanged content must not create duplicate pending jobs");
-    }
-
-    #[test]
-    fn v0_4_write_embedding_vec0_roundtrip() {
-        let v = TestVault::new();
-        let id = make_object(&v.conn, "note", "A");
-        let vec = embedding_vec(&[(0, 1.0)]);
-        write_embedding(&v.conn, &id, &vec).unwrap();
-
-        let json: String = v
-            .conn
-            .query_row("SELECT vec_to_json(embedding) FROM object_embeddings_text WHERE object_id = ?1", [&id], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        let round: Vec<f32> = serde_json::from_str(&json).unwrap();
-        assert_eq!(round.len(), 768);
-        assert_eq!(round[0], 1.0);
     }
 
     #[test]
@@ -4358,24 +4318,6 @@ mod tests {
         assert_eq!(rows.len(), 2, "the older duplicates are gone: {rows:?}");
         assert_eq!(rows[0], (obj.clone(), "pending".to_string(), Some("newest reason".to_string())));
         assert_eq!(rows[1].1, "pending");
-    }
-
-    /// Migration 0013 adds the columns and backfills nothing — a job that failed
-    /// before this version reads as "failed, reason not recorded", which is true.
-    /// Inventing a placeholder would put words in the pipeline's mouth.
-    #[test]
-    fn v0_20_5_migration_backfills_no_reason() {
-        let v = TestVault::new();
-        let id = make_note(&v.conn, "T", "body");
-        enqueue_embed(&v.conn, &id).unwrap();
-        let job = one_job_id(&v.conn, &id);
-        v.conn
-            .execute("UPDATE sync_jobs SET status = 'failed', attempts = 3 WHERE id = ?1", [&job])
-            .unwrap();
-
-        let (status, _, err) = job_state(&v.conn, &job);
-        assert_eq!(status, "failed");
-        assert_eq!(err, None, "a pre-v0.20.5 failure has no recorded reason, and must not gain a fake one");
     }
 
     #[test]

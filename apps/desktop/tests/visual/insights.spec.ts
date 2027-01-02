@@ -1,22 +1,9 @@
-import { emit, expect, open, rail, test, unhandledCommands, type Page } from "./fixtures";
+import { beforeBoot, emit, expect, fail, hold, inspect, open, openBoard, pass, rail, sent, settled, shot, test, withMock, type Page } from "./fixtures";
 
 /**
- * v0.40.4: Insights shows one suggestion at a time, and Background work only when asked for.
- *
- * Each test seeds its own suggestions and queue, so a kind can be looked at alone or with fifty
- * others. All names and texts here are invented.
+ * Insights shows one suggestion at a time, and Background work only when asked for. Each test seeds its
+ * own suggestions and queue. What an answer does to the Vault is `cargo test insights`.
  */
-
-const SHOTS = "../../screenshots/desktop";
-
-type Handler = (args: Record<string, unknown>) => unknown;
-type Mock = { setCommand: (cmd: string, handler: Handler) => void; getCommand: (cmd: string) => Handler | undefined };
-interface Answer {
-  cmd: string;
-  id: string;
-  options?: unknown;
-}
-type SeedWindow = Window & { __tesseract_mock?: Mock; __answers?: Answer[]; __failAnswers?: boolean };
 
 interface Counts {
   duplicate?: number;
@@ -27,15 +14,16 @@ interface Counts {
   imports?: number;
 }
 const MANY: Counts = { duplicate: 30, related: 14, folders: 5, tags: 1, imports: 1 };
+const ONE_OF_EACH: Counts = { duplicate: 1, related: 1, folders: 1, tags: 1, imports: 1 };
 
-/** Replace the fixture's suggestions and queue before the app boots, and go to Insights. */
-async function seed(page: Page, counts: Counts, opts: { failures?: number; waiting?: number } = {}) {
-  await page.addInitScript(
-    ({ counts: c, failures, waiting }) => {
-      const w = window as SeedWindow;
+/** Replace the fixture's suggestions and queue before the app starts, and go to Insights. */
+async function seed(page: Page, counts: Counts, { failures = 7, waiting = 0 } = {}) {
+  await beforeBoot(
+    page,
+    (mock, { c, failures, waiting }) => {
       const now = Date.parse("2026-09-15T12:00:00Z");
       const DAY = 86_400_000;
-      const TEXTS: [string, string][] = [
+      const TEXTS = [
         ["Shop layout ideas", "The counter should face the door so people see it when they walk in. Shelves along the left wall, plants near the window."],
         ["Layout for the shop", "Counter facing the door. Shelves on the left wall. Ask about the lights above the window."],
         ["Packing list", "Charger, notebook, two pens, the blue jacket."],
@@ -45,724 +33,426 @@ async function seed(page: Page, counts: Counts, opts: { failures?: number; waiti
         ["Bread schedule", "Mix at eight, fold at nine, shape before noon."],
         ["Weekend bread timings", "Start on Friday evening and bake on Saturday."],
       ];
-      const nameOf = (n: number) => {
-        const [title, text] = TEXTS[n % TEXTS.length];
-        const round = Math.floor(n / TEXTS.length);
-        return [round ? `${title} ${round + 1}` : title, text];
-      };
       let next = 0;
       const id = () => `seed-${next++}`;
-      const insight = (kind: string, n: number, payload: unknown) => ({
-        id: `${kind}-${n}`,
-        kind,
-        payload,
-        dedupeKey: `${kind}-${n}`,
-        status: "pending",
-        createdAt: now - n * 60_000,
-      });
       const range = (n = 0) => Array.from({ length: n }, (_, i) => i);
-      let insights = [
-        ...range(c.pictures).map((n) =>
-          insight("duplicate", 100 + n, {
-            objectIds: ["obj-image-sketch", "obj-image-desk"],
-            similarity: 0.99,
-            space: "image",
-          }),
-        ),
-        ...range(c.duplicate).map((n) =>
-          insight("duplicate", n, { objectIds: [id(), id()], similarity: 0.97 - n * 0.01, space: "text" }),
-        ),
-        ...range(c.related).map((n) =>
-          insight("relationship_suggestion", n, {
-            from: id(),
-            to: id(),
-            suggestedType: "relatedTo",
-            similarity: 0.8 - n * 0.01,
-            evidence: ["same Collection", "shares tags: paint, rooms"],
-          }),
-        ),
-        ...range(c.folders).map((n) =>
-          insight("collection_tag", n, {
-            collectionId: `col-${n}`,
-            collectionName: ["Garden", "Travel", "Kitchen", "House", "Bikes"][n % 5],
-            objectIds: range(6 - (n % 5)).map(id),
-          }),
-        ),
-        ...range(c.tags).map((n) =>
-          insight("tag_duplicate", n, {
-            tagIds: ["tg-ai", "tg-research"],
-            counts: { "tg-ai": 4, "tg-research": 1 },
-            defaultSurvivorId: "tg-ai",
-          }),
-        ),
-        ...range(c.imports).map((n) =>
-          insight("import_placement", n, {
-            batchId: "batch",
-            collectionId: "col-shop",
-            collectionName: "Shop",
-            objectIds: range(3).map(id),
-          }),
-        ),
-      ];
-
-      const UNREADABLE =
-        "unrecognised audio container: unsupported feature: core (probe): no suitable format reader found";
-      const failure = (n: number, jobType: string, objectTitle: string, lastError: string) => ({
-        id: `job-${n}`,
-        jobType,
-        objectId: `failed-${n}`,
-        objectTitle,
-        attempts: 5,
-        lastError,
-        lastFailedAt: now - n * 3_600_000,
-      });
-      const FAILED = [
-        failure(1, "transcribe", "Morning walk", UNREADABLE),
-        failure(2, "transcribe", "Shop measurements", UNREADABLE),
-        failure(3, "transcribe", "Voice memo 14", UNREADABLE),
-        failure(4, "transcribe", "Voice memo 15", UNREADABLE),
-        failure(5, "transcribe", "Pocket recording", 'no speech found in the recording (2.9s of audio decoded; Whisper heard only "-")'),
-        failure(6, "transcribe", "Bread timings", "could not read the recording: The system cannot find the file specified. (os error 2)"),
-        failure(7, "extract_text", "Scanned receipt", "no extractable text in the attachment"),
-      ].slice(0, failures);
-
-      const install = window.setInterval(() => {
-        const mock = w.__tesseract_mock;
-        if (!mock) return;
-        window.clearInterval(install);
-        const getObject = mock.getCommand("get_object")!;
-        mock.setCommand("get_object", (a) => {
-          const objectId = a.id as string;
-          if (!objectId.startsWith("seed-")) return getObject(a);
-          const n = Number(objectId.slice(5));
-          const [title, text] = nameOf(n);
-          const memo = n % 8 === 1;
-          const paragraphs = [memo ? "" : title, text].filter(Boolean);
-          return {
-            ...(getObject({ id: "obj-note-vec0" }) as object),
-            id: objectId,
-            type: memo ? "voice_memo" : "note",
-            title,
-            aiTitle: null,
-            aiSummary: null,
-            contentFormat: "tiptap",
-            content: JSON.stringify({
-              type: "doc",
-              content: paragraphs.map((p) => ({ type: "paragraph", content: [{ type: "text", text: p }] })),
-            }),
-            // Every second one is newer than the one before it.
-            createdAt: now - (n % 2 ? 1 : 3) * DAY,
-            modifiedAt: now - DAY,
-          };
+      const some = (n: number | undefined, kind: string, payload: (n: number) => object, from = 0) =>
+        range(n).map((i) => {
+          const key = `${kind}-${from + i}`;
+          return { id: key, kind, payload: payload(i), dedupeKey: key, status: "pending", createdAt: now - i * 60_000 };
         });
-        mock.setCommand("list_insights", () => insights);
-        mock.setCommand("pending_insights_count", () => insights.length);
-        w.__answers = [];
-        const answer =
-          (cmd: string): Handler =>
-          async (a) => {
-            // As long as Rust would take: the next one is on screen by the time this fails.
-            if (w.__failAnswers) {
-              await new Promise((done) => setTimeout(done, 200));
-              throw new Error("the Vault is busy");
-            }
-            w.__answers!.push({ cmd, id: a.id as string, options: a.options });
-            insights = insights.filter((i) => i.id !== a.id);
-            return null;
-          };
-        mock.setCommand("approve_insight", answer("approve"));
-        mock.setCommand("dismiss_insight", answer("dismiss"));
-        mock.setCommand("failed_jobs", () => FAILED);
-        mock.setCommand("queue_summary", () => [
-          { jobType: "embed_text", status: "done", count: 412 },
-          { jobType: "title_summary", status: "done", count: 388 },
-          { jobType: "transcribe", status: "done", count: 61 },
-          { jobType: "caption", status: "done", count: 40 },
-          { jobType: "fetch_link_preview", status: "done", count: 27 },
-          { jobType: "embed_text", status: "pending", count: waiting },
-          { jobType: "transcribe", status: "failed", count: FAILED.filter((f) => f.jobType === "transcribe").length },
-          { jobType: "extract_text", status: "failed", count: FAILED.filter((f) => f.jobType === "extract_text").length },
-        ]);
-      }, 0);
+      let insights = [
+        ...some(c.pictures, "duplicate", () => ({ objectIds: ["obj-image-sketch", "obj-image-desk"], similarity: 0.99, space: "image" }), 100),
+        ...some(c.duplicate, "duplicate", (n) => ({ objectIds: [id(), id()], similarity: 0.97 - n * 0.01, space: "text" })),
+        ...some(c.related, "relationship_suggestion", (n) => ({
+          from: id(),
+          to: id(),
+          suggestedType: "relatedTo",
+          similarity: 0.8 - n * 0.01,
+          evidence: ["same Collection", "shares tags: paint, rooms"],
+        })),
+        ...some(c.folders, "collection_tag", (n) => ({
+          collectionId: `col-${n}`,
+          collectionName: ["Garden", "Travel", "Kitchen", "House", "Bikes"][n % 5],
+          objectIds: range(6 - (n % 5)).map(id),
+        })),
+        ...some(c.tags, "tag_duplicate", () => ({ tagIds: ["tg-ai", "tg-research"], counts: { "tg-ai": 4, "tg-research": 1 }, defaultSurvivorId: "tg-ai" })),
+        ...some(c.imports, "import_placement", () => ({ batchId: "batch", collectionId: "col-shop", collectionName: "Shop", objectIds: range(3).map(id) })),
+      ];
+      mock.setCommand("list_insights", () => insights);
+      mock.setCommand("pending_insights_count", () => insights.length);
+      for (const command of ["approve_insight", "dismiss_insight"])
+        mock.setCommand(command, (a) => {
+          insights = insights.filter((i) => i.id !== a.id);
+          return null;
+        });
+      const getObject = mock.getCommand("get_object")!;
+      mock.setCommand("get_object", (a) => {
+        const n = Number(/^seed-(\d+)$/.exec(a.id as string)?.[1] ?? NaN);
+        if (Number.isNaN(n)) return getObject(a);
+        const [name, text] = TEXTS[n % TEXTS.length];
+        const round = Math.floor(n / TEXTS.length);
+        const title = round ? `${name} ${round + 1}` : name;
+        const memo = n % 8 === 1;
+        return {
+          ...(getObject({ id: "obj-note-vec0" }) as object),
+          id: a.id,
+          type: memo ? "voice_memo" : "note",
+          title,
+          content: JSON.stringify({
+            type: "doc",
+            content: [memo ? "" : title, text].filter(Boolean).map((t) => ({ type: "paragraph", content: [{ type: "text", text: t }] })),
+          }),
+          createdAt: now - (n % 2 ? 1 : 3) * DAY, // every second one is newer than the one before it
+          modifiedAt: now - DAY,
+        };
+      });
+
+      const UNREADABLE = "unrecognised audio container: unsupported feature: core (probe): no suitable format reader found";
+      const failed = [
+        ["transcribe", "Morning walk", UNREADABLE],
+        ["transcribe", "Shop measurements", UNREADABLE],
+        ["transcribe", "Voice memo 14", UNREADABLE],
+        ["transcribe", "Voice memo 15", UNREADABLE],
+        ["transcribe", "Pocket recording", 'no speech found in the recording (2.9s of audio decoded; Whisper heard only "-")'],
+        ["transcribe", "Bread timings", "could not read the recording: The system cannot find the file specified. (os error 2)"],
+        ["extract_text", "Scanned receipt", "no extractable text in the attachment"],
+      ]
+        .slice(0, failures)
+        .map(([jobType, objectTitle, lastError], n) => ({ id: `job-${n}`, jobType, objectId: `failed-${n}`, objectTitle, attempts: 5, lastError, lastFailedAt: now - n * 3_600_000 }));
+      mock.setCommand("failed_jobs", () => failed);
+      const finished = { embed_text: 412, title_summary: 388, transcribe: 61, caption: 40, fetch_link_preview: 27 };
+      mock.setCommand("queue_summary", () => [
+        ...Object.entries(finished).map(([jobType, count]) => ({ jobType, status: "done", count })),
+        { jobType: "embed_text", status: "pending", count: waiting },
+        ...["transcribe", "extract_text"].map((jobType) => ({ jobType, status: "failed", count: failed.filter((f) => f.jobType === jobType).length })),
+      ]);
     },
-    { counts, failures: opts.failures ?? 7, waiting: opts.waiting ?? 0 },
+    { c: counts, failures, waiting },
   );
   await open(page);
   await rail(page, "Insights");
-  await page.getByRole("heading", { name: "Insights", exact: true }).waitFor({ state: "attached" });
+  await expect(page.getByRole("heading", { name: "Insights", exact: true })).toBeAttached();
 }
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const current = (page: Page) => page.locator("[data-insight]").first();
 const on = (page: Page, id: string) => expect(current(page)).toHaveAttribute("data-insight", id);
-/** The Right key, from nowhere in particular: the way on that is there with and without the list. */
+const row = (page: Page, id: string) => page.locator(`[data-row=${id}]`);
+const list = (page: Page) => page.getByRole("navigation", { name: "Suggestions" });
+const work = (page: Page) => page.getByRole("complementary", { name: "Background work" });
+const inspector = (page: Page) => page.getByRole("complementary", { name: "Inspector" });
+const radio = (page: Page, name: RegExp) => page.getByRole("radio", { name });
+/** What was answered so far, oldest first. */
+const answers = (page: Page) =>
+  withMock(page, (mock) => mock.sent.filter((s) => /^(approve|dismiss)_insight$/.test(s.cmd)).map((s) => [s.cmd.split("_")[0], s.args.id, s.args.options]));
+/** Every name has loaded, and the next one has faded in. */
+const shown = async (page: Page) => {
+  await expect(page.getByText("…", { exact: true })).toHaveCount(0);
+  await settled(current(page));
+};
+/** The Right key with the focus nowhere in particular: the way on that is there with and without the list. */
 const goOn = async (page: Page) => {
-  await current(page).waitFor();
+  await expect(current(page)).toBeVisible();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("ArrowRight");
-};
-const answers = (page: Page) => page.evaluate(() => (window as SeedWindow).__answers!);
-const work = (page: Page) => page.getByRole("complementary", { name: "Background work" });
-/** The fade is over and every name has loaded. */
-const settled = async (page: Page) => {
-  await expect(page.getByText("…", { exact: true })).toHaveCount(0);
-  await page.waitForTimeout(350);
 };
 
 /** The two cards are side by side, equally wide, inside the window, and nothing in them spills. */
 async function pairFits(page: Page) {
   const cards = current(page).locator(".grid > :not([aria-hidden])");
   await expect(cards).toHaveCount(2);
-  const [a, b] = [(await cards.nth(0).boundingBox())!, (await cards.nth(1).boundingBox())!];
+  const [a, b, stage] = [(await cards.nth(0).boundingBox())!, (await cards.nth(1).boundingBox())!, (await current(page).boundingBox())!];
   expect(Math.abs(a.y - b.y)).toBeLessThan(1);
   expect(Math.abs(a.width - b.width)).toBeLessThan(1.5);
   expect(b.x).toBeGreaterThan(a.x + a.width);
-  const stage = (await current(page).boundingBox())!;
   expect(b.x + b.width).toBeLessThanOrEqual(stage.x + stage.width + 0.5);
-  for (const c of [cards.nth(0), cards.nth(1)]) {
-    expect(await c.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
-  }
-  return [a, b] as const;
+  expect(await cards.evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight))).toBe(true);
+  return a;
 }
 
-for (const theme of ["dark", "light"] as const) {
-  test.describe(theme, () => {
-    test.use({ theme });
+// --- Answering ------------------------------------------------------------------------------------
 
-    test(`v0_40_4 fifty suggestions and seven failures: one calm pair, in ${theme}`, async ({ page }) => {
-      await seed(page, MANY);
-      await on(page, "duplicate-0");
-      await expect(page.getByText("These two look alike")).toBeVisible();
-      await expect(page.locator("[data-insight]")).toHaveCount(1);
-      await expect(button(page, "7 didn't finish")).toBeVisible();
-      await expect(work(page)).toHaveCount(0);
-      await settled(page);
-      const [a] = await pairFits(page);
-      // A little above the middle of the window.
-      expect(a.y + a.height / 2).toBeLessThan(360);
-      expect(a.y + a.height / 2).toBeGreaterThan(220);
-      await page.screenshot({ path: `${SHOTS}/insights-pair-${theme}.png` });
+test("each kind has its answers, and sends exactly what was chosen", async ({ page }) => {
+  await seed(page, { ...ONE_OF_EACH, duplicate: 4, related: 2, folders: 2, tags: 2, imports: 2 }, { failures: 0 });
+  /** Answer the one on screen, and check what was sent for it. */
+  const answer = async (id: string, press: () => Promise<unknown>, sent: [string, unknown?]) => {
+    await row(page, id).click().catch(() => undefined); // the last one has no list
+    await on(page, id);
+    await shown(page);
+    await press();
+    await expect.poll(async () => (await answers(page)).at(-1)).toEqual([sent[0], id, sent[1]]);
+    await expect(page.locator(`[data-insight=${id}]`)).toHaveCount(0);
+  };
+  const says = (text: string) => expect(page.getByText(text)).toBeVisible();
 
-      await button(page, "Merge").click();
-      await settled(page);
-      await page.screenshot({ path: `${SHOTS}/insights-merge-${theme}.png` });
-      expect(await unhandledCommands(page)).toEqual([]);
-    });
-
-    test(`v0_40_4 every other kind has its own picture, in ${theme}`, async ({ page }) => {
-      await seed(page, { pictures: 1, related: 1, folders: 1, tags: 1, imports: 1 });
-      for (const shot of ["pictures", "connection", "folder-tag", "twin-tags", "import"]) {
-        await settled(page);
-        await page.screenshot({ path: `${SHOTS}/insights-${shot}-${theme}.png` });
-        await goOn(page);
-      }
-      await on(page, "duplicate-100");
-    });
+  await answer("duplicate-0", () => button(page, "Link them").click(), ["approve", { action: "link" }]);
+  await answer("duplicate-3", () => button(page, "Not the same").click(), ["dismiss"]);
+  await test.step("Merge keeps the newer one unless told otherwise, and says where the other goes", async () => {
+    await answer(
+      "duplicate-1",
+      async () => {
+        await button(page, "Merge").click();
+        await says("The other object moves to Trash (15 days to restore it if this was a mistake).");
+        await expect(radio(page, /Stays/)).toBeChecked();
+        await expect(radio(page, /^Trip packing.*Stays/)).toBeChecked(); // the newer
+        await button(page, "Confirm merge").click();
+      },
+      ["approve", { action: "merge", survivorId: "seed-3" }],
+    );
+    await answer(
+      "duplicate-2",
+      async () => {
+        await button(page, "Merge").click();
+        await radio(page, /^Paint colours/).click();
+        await expect(radio(page, /^Choosing a paint.*To Trash/)).not.toBeChecked();
+        await button(page, "Confirm merge").click();
+      },
+      ["approve", { action: "merge", survivorId: "seed-4" }],
+    );
   });
-}
-
-/** Each answer, and exactly what is sent for it. */
-const ANSWERS: { name: string; counts: Counts; press: (page: Page) => Promise<void>; sent: Answer }[] = [
-  {
-    name: "Link them",
-    counts: { duplicate: 1 },
-    press: (page) => button(page, "Link them").click(),
-    sent: { cmd: "approve", id: "duplicate-0", options: { action: "link" } },
-  },
-  {
-    name: "Merge keeps the newer one unless told otherwise",
-    counts: { duplicate: 1 },
-    press: async (page) => {
-      await settled(page);
-      await button(page, "Merge").click();
-      await expect(page.getByText("The other object moves to Trash (15 days to restore it if this was a mistake).")).toBeVisible();
-      await expect(page.getByRole("radio", { name: /^Layout for the shop.*Stays/ })).toBeChecked();
-      await button(page, "Confirm merge").click();
-    },
-    sent: { cmd: "approve", id: "duplicate-0", options: { action: "merge", survivorId: "seed-1" } },
-  },
-  {
-    name: "Merge keeps the card that was clicked",
-    counts: { duplicate: 1 },
-    press: async (page) => {
-      await settled(page);
-      await button(page, "Merge").click();
-      await page.getByRole("radio", { name: /^Shop layout ideas/ }).click();
-      await expect(page.getByRole("radio", { name: /^Layout for the shop.*To Trash/ })).not.toBeChecked();
-      await button(page, "Confirm merge").click();
-    },
-    sent: { cmd: "approve", id: "duplicate-0", options: { action: "merge", survivorId: "seed-0" } },
-  },
-  {
-    name: "Not the same",
-    counts: { duplicate: 1 },
-    press: (page) => button(page, "Not the same").click(),
-    sent: { cmd: "dismiss", id: "duplicate-0" },
-  },
-  {
-    name: "Connect them, with the type that was chosen",
-    counts: { related: 1 },
-    press: async (page) => {
-      await expect(page.getByText("These two are in the same folder and share the tags paint and rooms")).toBeVisible();
+  await answer(
+    "relationship_suggestion-0",
+    async () => {
+      await says("These two are in the same folder and share the tags paint and rooms");
       await page.getByRole("combobox", { name: "Relationship type" }).click();
       await page.getByRole("option", { name: "Part of" }).click();
       await button(page, "Connect them").click();
     },
-    sent: { cmd: "approve", id: "relationship_suggestion-0", options: { type: "partOf" } },
-  },
-  {
-    name: "Not connected",
-    counts: { related: 1 },
-    press: (page) => button(page, "Not connected").click(),
-    sent: { cmd: "dismiss", id: "relationship_suggestion-0" },
-  },
-  {
-    name: "Add tag",
-    counts: { folders: 1 },
-    press: async (page) => {
-      await expect(page.getByText("6 things in Garden could be tagged garden")).toBeVisible();
-      await expect(page.getByText("and 3 more")).toBeVisible();
+    ["approve", { type: "partOf" }],
+  );
+  await answer("relationship_suggestion-1", () => button(page, "Not connected").click(), ["dismiss"]);
+  await answer(
+    "collection_tag-0",
+    async () => {
+      await says("6 things in Garden could be tagged garden");
+      await says("and 3 more");
       await button(page, "Add tag").click();
     },
-    sent: { cmd: "approve", id: "collection_tag-0", options: {} },
-  },
-  {
-    name: "Never for these",
-    counts: { folders: 1 },
-    press: (page) => button(page, "Never for these").click(),
-    sent: { cmd: "dismiss", id: "collection_tag-0" },
-  },
-  {
-    name: "Merge tags keeps the name that was picked",
-    counts: { tags: 1 },
-    press: async (page) => {
-      await settled(page);
+    ["approve", {}],
+  );
+  await answer("collection_tag-1", () => button(page, "Never for these").click(), ["dismiss"]);
+  await answer(
+    "tag_duplicate-0",
+    async () => {
       const names = page.getByRole("radio");
       await expect(names.first()).toBeChecked();
       await names.nth(1).click();
       await expect(names.nth(1)).toContainText("1 use · Stays");
       await button(page, "Merge tags").click();
     },
-    sent: { cmd: "approve", id: "tag_duplicate-0", options: { survivorId: "tg-research" } },
-  },
-  {
-    name: "Keep both",
-    counts: { tags: 1 },
-    press: (page) => button(page, "Keep both").click(),
-    sent: { cmd: "dismiss", id: "tag_duplicate-0" },
-  },
-  {
-    name: "Keep placement",
-    counts: { imports: 1 },
-    press: async (page) => {
-      await expect(page.getByText("3 notes imported into Shop")).toBeVisible();
+    ["approve", { survivorId: "tg-research" }],
+  );
+  await answer("tag_duplicate-1", () => button(page, "Keep both").click(), ["dismiss"]);
+  await answer(
+    "import_placement-0",
+    async () => {
+      await says("3 notes imported into Shop");
       await button(page, "Keep placement (pin)").click();
     },
-    sent: { cmd: "approve", id: "import_placement-0", options: {} },
-  },
-  {
-    name: "Let Sync decide",
-    counts: { imports: 1 },
-    press: (page) => button(page, "Let Sync decide").click(),
-    sent: { cmd: "dismiss", id: "import_placement-0" },
-  },
-];
-for (const { name, counts, press, sent } of ANSWERS) {
-  test(`v0_40_4 answer: ${name}`, async ({ page }) => {
-    await seed(page, counts, { failures: 0 });
-    await press(page);
-    await expect(page.getByText("Nothing to suggest right now.", { exact: false })).toBeVisible();
-    expect(await answers(page)).toEqual([sent]);
-  });
-}
+    ["approve", {}],
+  );
+  await on(page, "import_placement-1"); // alone now: no list, and no arrows either
+  await expect(button(page, "Next suggestion")).toHaveCount(0);
+  await button(page, "Let Sync decide").click();
+  await expect.poll(async () => (await answers(page)).at(-1)).toEqual(["dismiss", "import_placement-1", undefined]);
+  await expect(page.getByText("Nothing to suggest right now.")).toBeVisible();
+});
 
-test("v0_40_4 the arrows go through them without answering, and come round at either end", async ({ page }) => {
-  await page.setViewportSize({ width: 860, height: 720 }); // no room for the list
-  await seed(page, { duplicate: 2, related: 1 });
+test("one press answers one suggestion: not a second Enter, a double click or a held key", async ({ page }) => {
+  await seed(page, { duplicate: 5 });
+  await button(page, "Not the same").press("Enter");
+  await on(page, "duplicate-1");
+  await expect(page.locator("[data-insight=duplicate-1]")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await pass(page, 500);
+  await on(page, "duplicate-1");
+  await page.keyboard.press("Tab"); // goes on from there, into the pair
+  await expect(page.locator("[data-insight=duplicate-1] button").first()).toBeFocused();
+  expect(await answers(page)).toHaveLength(1);
+
+  await shown(page);
+  await button(page, "Link them").dblclick();
+  await on(page, "duplicate-2");
+  await pass(page, 500);
+  expect(await answers(page)).toHaveLength(2);
+
+  await button(page, "Link them").focus();
+  await page.keyboard.down("Enter");
+  await on(page, "duplicate-3");
+  await page.keyboard.down("Enter"); // the same key, still held: a repeat
+  await page.keyboard.up("Enter");
+  await pass(page, 500);
+  await on(page, "duplicate-3");
+  expect(await answers(page)).toHaveLength(3);
+  await goOn(page); // the last gives way to the first
+  await on(page, "duplicate-4");
+  await button(page, "Link them").click();
+  await on(page, "duplicate-3");
+});
+
+test("an answer that fails brings that pair back and says so, and doesn't take away the one being read", async ({ page }) => {
+  await seed(page, { duplicate: 3 });
+  const busy = await fail(page, "approve_insight", "the Vault is busy");
+  await goOn(page);
+  await on(page, "duplicate-1");
+  await button(page, "Link them").click();
+  await expect(page.getByRole("alert")).toHaveText("Couldn't apply — try again.");
+  await on(page, "duplicate-1");
+  await goOn(page); // it belongs to that pair only
+  await on(page, "duplicate-2");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  const answer = await hold(page, "approve_insight");
+  await button(page, "Link them").click();
+  await answer.reached();
   await on(page, "duplicate-0");
-  await button(page, "Next suggestion").click();
+  await row(page, "duplicate-1").click(); // reading another by the time it fails
+  await answer.release();
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "An answer couldn't be applied." });
+  await expect(toast).toBeVisible();
+  await on(page, "duplicate-1");
+  await toast.getByRole("button", { name: "Show" }).click();
+  await on(page, "duplicate-2");
+  await expect(page.getByRole("alert")).toHaveText("Couldn't apply — try again.");
+
+  await busy.heal();
+  await button(page, "Link them").click();
+  await button(page, "Link them").click();
+  await on(page, "duplicate-1"); // the last one: nothing else to go to
+  await fail(page, "dismiss_insight", "the Vault is busy");
+  await button(page, "Not the same").click();
+  await expect(page.getByRole("alert")).toHaveText("Couldn't apply — try again.");
+  await on(page, "duplicate-1");
+});
+
+test("choosing which one to keep: arrow keys pick, Escape cancels, nothing moves, and leaving forgets it", async ({ page }) => {
+  await seed(page, { duplicate: 3 });
+  await shown(page);
+  const before = await pairFits(page);
+  const still = async () => expect(Math.abs((await pairFits(page)).y - before.y)).toBeLessThan(1);
+  await button(page, "Merge").press("Enter");
+  await expect(radio(page, /^Layout for the shop/)).toBeFocused();
+  await still();
+  await page.keyboard.press("ArrowLeft");
+  await expect(radio(page, /^Shop layout ideas/)).toBeFocused();
+  await expect(radio(page, /^Shop layout ideas/)).toBeChecked();
+  await on(page, "duplicate-0");
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Merge")).toBeFocused();
+  await expect(page.getByRole("radio")).toHaveCount(0);
+
+  await button(page, "Merge").click();
+  await row(page, "duplicate-1").click();
+  await row(page, "duplicate-0").click();
+  await expect(button(page, "Merge")).toBeVisible();
+  await shown(page);
+  await still();
+  await page.keyboard.press("ArrowRight");
+  await on(page, "duplicate-1");
+  await expect(row(page, "duplicate-1")).toBeFocused(); // on the name that is shown, not the one that was clicked
+  expect(await answers(page)).toEqual([]);
+});
+
+// --- Going through them -----------------------------------------------------------------------------
+
+test("fifty suggestions are one calm pair beside a list that starts every kind and picks what is shown", async ({ page }) => {
+  await seed(page, MANY);
+  await on(page, "duplicate-0");
+  await expect(page.locator("[data-insight]")).toHaveCount(1);
+  await expect(button(page, "7 didn't finish")).toBeVisible();
+  await expect(work(page)).toHaveCount(0);
+  await shown(page);
+  const card = await pairFits(page);
+  const middle = card.y + card.height / 2; // a little above the middle of the window
+  expect(middle).toBeGreaterThan(220);
+  expect(middle).toBeLessThan(360);
+  await shot(page, "insights-pair");
+
+  for (const kind of ["Look-alikes", "Connections", "Tags", "Imports"]) await expect(list(page).getByRole("heading", { name: kind })).toBeInViewport();
+  await expect(list(page).locator("[data-row]")).toHaveCount(4 + 4 + 4 + 1);
+  await expect(button(page, "Next suggestion")).toHaveCount(0);
+  await row(page, "collection_tag-1").click();
+  await on(page, "collection_tag-1");
+  await expect(list(page).locator("[aria-current=true]")).toHaveAttribute("data-row", "collection_tag-1");
+  await page.keyboard.press("ArrowUp");
+  await on(page, "collection_tag-0");
+  await expect(row(page, "collection_tag-0")).toBeFocused();
+  const alike = list(page).getByRole("region", { name: "Look-alikes" });
+  await alike.getByRole("button", { name: "Show more" }).click();
+  await expect(alike.locator("[data-row]")).toHaveCount(30);
+  expect(await answers(page)).toEqual([]);
+
+  await row(page, "duplicate-2").click(); // answering takes the row away and goes on to the next
+  await button(page, "Not the same").click();
+  await on(page, "duplicate-3");
+  await expect(row(page, "duplicate-2")).toHaveCount(0);
+});
+
+test("without room for the list the arrows go through them, and come round at either end", async ({ page }) => {
+  await seed(page, { duplicate: 2, related: 1 });
+  await expect(list(page)).toBeVisible();
+  await page.setViewportSize({ width: 860, height: 720 });
+  await expect(list(page)).toHaveCount(0);
+  const next = button(page, "Next suggestion");
+  await on(page, "duplicate-0");
+  await next.click();
   await on(page, "duplicate-1");
   await page.keyboard.press("ArrowRight");
   await on(page, "relationship_suggestion-0");
-  // An open list, or the field that opens it, keeps its own arrow keys.
-  await page.getByRole("combobox", { name: "Relationship type" }).focus();
-  await page.keyboard.press("ArrowRight");
+  // A list, or the field that opens it, keeps its own arrow keys.
+  await page.getByRole("combobox", { name: "Relationship type" }).press("ArrowRight");
   await on(page, "relationship_suggestion-0");
-  await button(page, "Next suggestion").click();
+  await next.click();
   await on(page, "duplicate-0");
   await page.keyboard.press("ArrowLeft");
   await on(page, "relationship_suggestion-0");
   await page.keyboard.press("Alt+ArrowLeft");
   await on(page, "relationship_suggestion-0");
   expect(await answers(page)).toEqual([]);
-});
 
-test("v0_40_4 one suggestion alone has no arrows", async ({ page }) => {
-  await seed(page, { duplicate: 1 });
-  await on(page, "duplicate-0");
-  await expect(button(page, "Next suggestion")).toHaveCount(0);
-});
-
-test("v0_40_4 choosing which one to keep: arrow keys pick, Escape cancels, nothing moves", async ({ page }) => {
-  await seed(page, { duplicate: 3 });
-  await settled(page);
-  const [before] = await pairFits(page);
-  await button(page, "Merge").focus();
-  await page.keyboard.press("Enter");
-  const newer = page.getByRole("radio", { name: /^Layout for the shop/ });
-  await expect(newer).toBeFocused();
-  const [during] = await pairFits(page);
-  expect(Math.abs(during.y - before.y)).toBeLessThan(1);
-  await page.keyboard.press("ArrowLeft");
-  await expect(page.getByRole("radio", { name: /^Shop layout ideas/ })).toBeFocused();
-  await expect(page.getByRole("radio", { name: /^Shop layout ideas/ })).toBeChecked();
-  await on(page, "duplicate-0");
-  await page.keyboard.press("Escape");
-  await expect(button(page, "Merge")).toBeFocused();
-  await expect(page.getByRole("radio")).toHaveCount(0);
-  expect(await answers(page)).toEqual([]);
-});
-
-test("v0_40_4 after an answer the next one is there, and a second Enter does not answer it", async ({ page }) => {
-  await seed(page, { duplicate: 3 });
-  await button(page, "Not the same").focus();
-  await page.keyboard.press("Enter");
-  await on(page, "duplicate-1");
-  await expect(page.locator("[data-insight=duplicate-1]")).toBeFocused();
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(300);
-  await on(page, "duplicate-1");
-  expect(await answers(page)).toHaveLength(1);
-  // Tab goes on from there, into the pair.
-  await page.keyboard.press("Tab");
-  await expect(page.locator("[data-insight=duplicate-1] button").first()).toBeFocused();
-  // The last in the list gives way to the first.
-  await goOn(page);
-  await on(page, "duplicate-2");
-  await button(page, "Link them").click();
-  await on(page, "duplicate-1");
-});
-
-test("v0_40_4 a double click or a held Enter answers one suggestion, not the next as well", async ({ page }) => {
-  await seed(page, { duplicate: 4 });
-  await settled(page);
-  await button(page, "Link them").dblclick();
-  await on(page, "duplicate-1");
-  await page.waitForTimeout(300);
-  expect(await answers(page)).toHaveLength(1);
-
-  await button(page, "Link them").focus();
-  await page.keyboard.down("Enter");
-  await on(page, "duplicate-2");
-  await page.keyboard.down("Enter"); // the same key, still held: a repeat
-  await page.keyboard.down("Enter");
-  await page.keyboard.up("Enter");
-  await page.waitForTimeout(300);
-  await on(page, "duplicate-2");
-  expect(await answers(page)).toHaveLength(2);
-});
-
-test("v0_40_4 an answer that fails brings that pair back and says so, even the last one", async ({ page }) => {
-  await seed(page, { duplicate: 2 });
-  await page.evaluate(() => {
-    (window as SeedWindow).__failAnswers = true;
-  });
-  await goOn(page);
-  await on(page, "duplicate-1");
-  await button(page, "Link them").click();
-  await expect(page.getByRole("alert")).toHaveText("Couldn't apply — try again.");
-  await on(page, "duplicate-1");
-  // It belongs to that pair only.
-  await goOn(page);
-  await on(page, "duplicate-0");
-  await expect(page.getByRole("alert")).toHaveCount(0);
-
-  await page.evaluate(() => {
-    (window as SeedWindow).__failAnswers = false;
-  });
-  await button(page, "Link them").click();
-  await on(page, "duplicate-1");
-  await page.evaluate(() => {
-    (window as SeedWindow).__failAnswers = true;
-  });
-  await button(page, "Not the same").click();
-  await expect(page.getByRole("alert")).toHaveText("Couldn't apply — try again.");
-  await on(page, "duplicate-1");
-  await settled(page);
-  await page.screenshot({ path: `${SHOTS}/insights-failed-answer.png` });
-});
-
-test("v0_40_4 the next one fades in, and simply appears for someone who asked for no motion", async ({ page }) => {
-  await seed(page, { duplicate: 2 });
-  const animation = () => current(page).evaluate((el) => getComputedStyle(el).animationName);
-  expect(await animation()).toBe("enter");
+  // The next one fades in, and simply appears for someone who asked for no motion.
+  await expect(current(page)).toHaveCSS("animation-name", "enter");
   await page.emulateMedia({ reducedMotion: "reduce" });
-  expect(await animation()).toBe("none");
+  await expect(current(page)).toHaveCSS("animation-name", "none");
 });
 
-test("v0_40_4 a title opens the Inspector, and the panels take turns", async ({ page }) => {
-  await seed(page, { duplicate: 1 });
-  await button(page, "7 didn't finish").click();
-  await expect(work(page)).toBeVisible();
-  await button(page, "Shop layout ideas").click();
-  await expect(page.getByRole("complementary", { name: "Inspector" })).toBeVisible();
-  await expect(work(page)).toHaveCount(0);
-  await button(page, "7 didn't finish").click();
-  await expect(work(page)).toBeVisible();
-  await expect(page.getByRole("complementary", { name: "Inspector" })).toHaveCount(0);
-});
-
-for (const [width, height] of [
-  [800, 500],
-  [668, 720], // the rail and a 600px pane
-] as const) {
-  test(`v0_40_4 at ${width}x${height} the cards shrink, and every answer is in reach`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await seed(page, { pictures: 1, duplicate: 3, related: 1, folders: 1, tags: 1, imports: 1 });
-    for (const [n, id] of ["duplicate-100", "duplicate-0", "duplicate-1", "duplicate-2", "relationship_suggestion-0"].entries()) {
+test("in the smallest windows the cards shrink and every answer is in reach, with the Inspector open too", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 500 });
+  await seed(page, { ...ONE_OF_EACH, pictures: 1, duplicate: 3 });
+  const pairs = ["duplicate-100", "duplicate-0", "duplicate-1", "duplicate-2", "relationship_suggestion-0"];
+  const next = button(page, "Next suggestion");
+  for (const [width, height] of [[800, 500], [668, 720]]) {
+    await page.setViewportSize({ width, height }); // the second is the rail and a 600px pane
+    for (const id of [...pairs, "collection_tag-0", "tag_duplicate-0", "import_placement-0"]) {
       await on(page, id);
-      await settled(page);
-      await pairFits(page);
-      const last = (await button(page, "Next suggestion").boundingBox())!;
+      await shown(page);
+      if (pairs.includes(id)) await pairFits(page);
+      const last = (await next.boundingBox())!;
       expect(last.y + last.height).toBeLessThanOrEqual(height);
-      if (n === 3) await page.screenshot({ path: `${SHOTS}/insights-pair-${width}.png` });
-      await button(page, "Next suggestion").click();
+      await next.click();
     }
-    // The kinds with one card.
-    for (const shot of ["folder-tag", "twin-tags", "import"]) {
-      await settled(page);
-      const last = (await button(page, "Next suggestion").boundingBox())!;
-      expect(last.y + last.height).toBeLessThanOrEqual(height);
-      await page.screenshot({ path: `${SHOTS}/insights-${shot}-${width}.png` });
-      await button(page, "Next suggestion").click();
-    }
-    // The panel lies over the pair here; it doesn't squeeze it.
-    await button(page, "7 didn't finish").click();
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: `${SHOTS}/insights-work-${width}.png` });
+    await button(page, "7 didn't finish").click(); // over the pair, which it doesn't squeeze
+    await pairFits(page);
     await page.keyboard.press("Escape");
     await expect(work(page)).toHaveCount(0);
-  });
-}
-
-test("v0_40_4 at 800x500 with the Inspector open the pair still fits", async ({ page }) => {
+  }
   await page.setViewportSize({ width: 800, height: 500 });
-  await seed(page, { related: 1, duplicate: 1 });
+  await next.click();
   await button(page, "Shop layout ideas").click();
-  await expect(page.getByRole("complementary", { name: "Inspector" })).toBeVisible();
-  await settled(page);
-  await pairFits(page);
-  await page.screenshot({ path: `${SHOTS}/insights-inspector-800.png` });
-  await button(page, "Next suggestion").click();
-  await settled(page);
+  await settled(inspector(page));
+  await shown(page);
   await pairFits(page);
 });
 
-test("v0_40_4 Background work opens when asked, takes the keyboard, and gives it back", async ({ page }) => {
-  await seed(page, { duplicate: 1 });
+// --- Background work ----------------------------------------------------------------------------------
+
+test("Background work opens when asked, takes the keyboard and gives it back, and takes turns with the Inspector", async ({ page }) => {
+  await seed(page, { duplicate: 2 });
+  const opener = button(page, "7 didn't finish");
   await expect(work(page)).toHaveCount(0);
-  await button(page, "7 didn't finish").click();
+  await opener.click();
   await expect(button(page, "Close Background work")).toBeFocused();
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: `${SHOTS}/insights-work-open.png` });
   await page.keyboard.press("Escape");
   await expect(work(page)).toHaveCount(0);
-  await expect(button(page, "7 didn't finish")).toBeFocused();
+  await expect(opener).toBeFocused();
   await page.keyboard.press("Enter");
   await button(page, "Close Background work").click();
   await expect(work(page)).toHaveCount(0);
-  // Left open, it is closed again on the way back.
-  await button(page, "7 didn't finish").click();
-  await rail(page, "Timeline");
-  await rail(page, "Insights");
-  await expect(button(page, "7 didn't finish")).toBeVisible();
+
+  await opener.click();
+  await button(page, "Shop layout ideas").click();
+  await expect(inspector(page)).toBeVisible();
   await expect(work(page)).toHaveCount(0);
-});
-
-test("v0_40_4 the corner names failures before waiting work, and nothing when there is neither", async ({ page }) => {
-  await seed(page, { duplicate: 1 }, { failures: 1, waiting: 3 });
-  await expect(button(page, "1 didn't finish")).toBeVisible();
-  await expect(page.getByText("3 in progress")).toHaveCount(0);
-});
-test("v0_40_4 the corner says what is in progress when nothing failed", async ({ page }) => {
-  await seed(page, { duplicate: 1 }, { failures: 0, waiting: 3 });
-  await button(page, "3 in progress").click();
-  await expect(work(page).getByText("Waiting")).toBeVisible();
-});
-test("v0_40_4 the corner is empty when everything is done", async ({ page }) => {
-  await seed(page, { duplicate: 1 }, { failures: 0 });
-  await on(page, "duplicate-0");
-  await page.waitForTimeout(300);
-  await expect(page.getByTitle("Background work")).toHaveCount(0);
-});
-
-test("v0_40_4 an empty feed: broken, then waiting, then really nothing", async ({ page }) => {
-  await seed(page, {}, { failures: 7, waiting: 3 });
-  await expect(page.getByText("Nothing to suggest, but 7 background jobs didn't finish, so part of this Vault was never read.")).toBeVisible();
-  // Scanning again can't help here.
-  await expect(button(page, "Look again")).toHaveCount(0);
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: `${SHOTS}/insights-empty-failed.png` });
-  await button(page, "See why").click();
+  await opener.click();
   await expect(work(page)).toBeVisible();
-});
-test("v0_40_4 an empty feed with work waiting says so", async ({ page }) => {
-  await seed(page, {}, { failures: 0, waiting: 1 });
-  await expect(page.getByText("Nothing to suggest yet: 1 item is still being processed.")).toBeVisible();
-  await expect(button(page, "Look again")).toHaveCount(0);
-});
-test("v0_40_4 an empty feed with nothing to do offers to look again", async ({ page }) => {
-  await seed(page, {}, { failures: 0 });
-  await expect(page.getByText("Nothing to suggest right now. Everything in this Vault has been read.")).toBeVisible();
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: `${SHOTS}/insights-empty.png` });
-  await button(page, "Look again").click();
-  await expect(page.getByText("No new suggestions.")).toBeVisible();
-});
-
-test("v0_40_4 suggestions that didn't load are not called empty", async ({ page }) => {
-  await page.addInitScript(() => {
-    const install = window.setInterval(() => {
-      const mock = (window as SeedWindow).__tesseract_mock;
-      if (!mock) return;
-      window.clearInterval(install);
-      mock.setCommand("list_insights", () => {
-        throw new Error("the Vault is busy");
-      });
-    }, 0);
-  });
-  await open(page);
+  await expect(inspector(page)).toHaveCount(0);
+  await rail(page, "Timeline"); // left open, it is closed again on the way back
   await rail(page, "Insights");
-  await expect(page.getByText("Loading…")).toBeVisible();
-  await expect(page.getByText(/^Couldn't load your suggestions/)).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText(/^Nothing to suggest/)).toHaveCount(0);
-});
+  await expect(opener).toBeVisible();
+  await expect(work(page)).toHaveCount(0);
 
-test("v0_40_4 failures: one line per reason, opening to the Objects and the original text", async ({ page }) => {
-  await seed(page, MANY);
-  await page.getByTitle("Background work").click();
-  const panel = work(page);
-  const unreadable = panel.getByRole("button", { name: /^The recording can't be read/ });
-  await expect(unreadable).toHaveAttribute("aria-expanded", "false");
-  await expect(unreadable).toContainText("4");
-  for (const reason of ["No speech in the recording", "The file is missing", "No text found in the file"]) {
-    await expect(panel.getByRole("button", { name: reason })).toBeVisible();
-  }
-  await expect(panel.getByText("Morning walk")).toHaveCount(0);
-
-  await unreadable.focus();
-  await page.keyboard.press("Enter");
-  await expect(panel.getByText("Morning walk")).toBeVisible();
-  await expect(panel.getByText("Voice memo 15")).toBeVisible();
-  // Four identical texts are printed once.
-  await expect(panel.getByText(/unrecognised audio container/)).toHaveCount(1);
-
-  // Five finished job types are one line until asked for.
-  const completed = panel.getByRole("button", { name: /^Completed/ });
-  await expect(completed).toContainText("928");
-  await expect(panel.getByText("Link previews")).toHaveCount(0);
-  await completed.click();
-  await expect(panel.getByText("Link previews")).toBeVisible();
-});
-
-test("v0_40_4 a single failure is shown in full, with nothing to open", async ({ page }) => {
-  await seed(page, MANY, { failures: 1 });
-  await page.getByTitle("Background work").click();
-  const panel = work(page);
-  await expect(panel.getByText("Morning walk")).toBeVisible();
-  await expect(panel.getByText("The recording can't be read")).toBeVisible();
-  await expect(panel.getByText(/unrecognised audio container/)).toBeVisible();
-  await page.waitForTimeout(200);
-  await panel.screenshot({ path: `${SHOTS}/background-work-one-failure.png` });
-});
-
-test("v0_40_4 from an Object's Inspector, only what is about that Object", async ({ page }) => {
-  await open(page);
-  await rail(page, "Inbox");
-  await page.waitForTimeout(600); // the canvas fits its content first
-  await page.locator(".board-card").filter({ hasText: "Cosine similarity over raw" }).first().click({ button: "right" });
-  await page.getByText("Inspector", { exact: true }).first().click();
-  await page.getByRole("button", { name: "Suggestions available" }).click();
-  // Two of the fixture's five: a pair, and the folder it was imported into.
-  await on(page, "ins-duplicate");
-  await goOn(page);
-  await on(page, "ins-import-placement");
-  await goOn(page);
-  await on(page, "ins-duplicate");
-  await button(page, "Not the same").click();
-  await button(page, "Let Sync decide").click();
-  await expect(page.getByText(/^Nothing/)).toBeVisible();
-  // The rest is still there for the whole feed.
-  await rail(page, "Insights");
-  await on(page, "ins-relationship");
-});
-
-test("v0_40_4 the Inbox's failed pill opens Insights with Background work already open", async ({ page }) => {
-  await open(page);
-  await page.locator(".board-pill-dock").getByText(/failed/).click();
-  await expect(page.getByRole("heading", { name: "Background work" })).toBeVisible();
-});
-
-test("v0_40_4 the list names everything, shows the start of every kind, and picks what is on the right", async ({ page }) => {
-  await seed(page, MANY);
-  await settled(page);
-  const list = page.getByRole("navigation", { name: "Suggestions" });
-  for (const kind of ["Look-alikes", "Connections", "Tags", "Imports"]) {
-    await expect(list.getByRole("heading", { name: kind })).toBeInViewport();
-  }
-  await expect(list.locator("[data-row]")).toHaveCount(4 + 4 + 4 + 1);
-  await expect(button(page, "Next suggestion")).toHaveCount(0);
-
-  await list.locator("[data-row=collection_tag-1]").click();
-  await on(page, "collection_tag-1");
-  await expect(list.locator("[aria-current=true]")).toHaveAttribute("data-row", "collection_tag-1");
-  await page.keyboard.press("ArrowUp");
-  await on(page, "collection_tag-0");
-  await expect(list.locator("[data-row=collection_tag-0]")).toBeFocused();
-
-  await list.getByRole("region", { name: "Look-alikes" }).getByRole("button", { name: "Show more" }).click();
-  await expect(list.getByRole("region", { name: "Look-alikes" }).locator("[data-row]")).toHaveCount(30);
-  expect(await answers(page)).toEqual([]);
-
-  // Answering takes the row away and goes on to the next.
-  await list.locator("[data-row=duplicate-2]").click();
-  await button(page, "Not the same").click();
-  await on(page, "duplicate-3");
-  await expect(list.locator("[data-row=duplicate-2]")).toHaveCount(0);
-});
-
-test("v0_40_4 the list steps aside for one suggestion, and in a narrow window", async ({ page }) => {
-  await seed(page, { duplicate: 2 });
-  const list = page.getByRole("navigation", { name: "Suggestions" });
-  await expect(list).toBeVisible();
-  await page.setViewportSize({ width: 860, height: 720 });
-  await expect(list).toHaveCount(0);
-  await expect(button(page, "Next suggestion")).toBeVisible();
-  await page.setViewportSize({ width: 1100, height: 720 });
-  await expect(list).toBeVisible();
-  await button(page, "Link them").click();
-  await on(page, "duplicate-1");
-  await expect(list).toHaveCount(0);
-});
-
-test("v0_40_4 leaving a merge half chosen forgets it, and the keys still go on", async ({ page }) => {
-  await seed(page, { duplicate: 3 });
-  await on(page, "duplicate-0");
-  const top = async () => (await page.getByText("These two look alike").boundingBox())!.y;
-  const before = await top();
-  await button(page, "Merge").click();
-  await page.locator("[data-row=duplicate-1]").click();
-  await page.locator("[data-row=duplicate-0]").click();
-  await expect(button(page, "Merge")).toBeVisible();
-  expect(Math.abs((await top()) - before)).toBeLessThan(1);
-  await page.keyboard.press("ArrowRight");
-  await on(page, "duplicate-1");
-  // The keyboard is on the name that is shown, not on the one that was clicked.
-  await expect(page.locator("[data-row=duplicate-1]")).toBeFocused();
-});
-
-test("v0_40_4 the failure toast opens Background work every time, also when it was closed here", async ({ page }) => {
-  await seed(page, { duplicate: 2 }, { failures: 7 });
+  // The failure notice opens it every time, also right after it was closed here.
   for (let i = 0; i < 2; i++) {
     await emit(page, "tesseract://jobs-failed", { count: 1, notified: false });
     await page.locator("[data-sonner-toast]").getByRole("button", { name: "Open" }).last().click();
@@ -773,44 +463,123 @@ test("v0_40_4 the failure toast opens Background work every time, also when it w
   }
 });
 
-test("v0_40_4 an answer that fails late does not take away the pair being read", async ({ page }) => {
-  await seed(page, { duplicate: 3 });
-  await on(page, "duplicate-0");
-  await page.evaluate(() => {
-    const m = (window as SeedWindow).__tesseract_mock!;
-    m.setCommand("approve_insight", () => new Promise((_, no) => setTimeout(() => no(new Error("late")), 900)));
+test("failures are one line per reason, opening to the Objects and the original text; a single one is shown in full", async ({ page }) => {
+  await seed(page, MANY);
+  await page.getByTitle("Background work").click();
+  const panel = work(page);
+  const unreadable = panel.getByRole("button", { name: /^The recording can't be read/ });
+  await expect(unreadable).toHaveAttribute("aria-expanded", "false");
+  await expect(unreadable).toContainText("4");
+  for (const reason of ["No speech in the recording", "The file is missing", "No text found in the file"])
+    await expect(panel.getByRole("button", { name: reason })).toBeVisible();
+  await expect(panel.getByText("Morning walk")).toHaveCount(0);
+  await unreadable.press("Enter");
+  await expect(panel.getByText("Morning walk")).toBeVisible();
+  await expect(panel.getByText("Voice memo 15")).toBeVisible();
+  await expect(panel.getByText(/unrecognised audio container/)).toHaveCount(1); // four identical texts, once
+  const completed = panel.getByRole("button", { name: /^Completed/ });
+  await expect(completed).toContainText("928");
+  await expect(panel.getByText("Link previews")).toHaveCount(0);
+  await completed.click();
+  await expect(panel.getByText("Link previews")).toBeVisible();
+
+  await withMock(page, (mock) => {
+    const failed = mock.getCommand("failed_jobs")!;
+    mock.setCommand("failed_jobs", (a) => (failed(a) as unknown[]).slice(0, 1));
   });
-  await button(page, "Link them").click();
-  await on(page, "duplicate-1");
-  await page.locator("[data-row=duplicate-2]").click();
-  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "An answer couldn't be applied." });
-  await expect(toast).toBeVisible();
-  await on(page, "duplicate-2");
-  await toast.getByRole("button", { name: "Show" }).click();
-  await on(page, "duplicate-0");
-  await expect(page.getByRole("alert")).toHaveText("Couldn't apply — try again.");
+  await rail(page, "Inbox");
+  // The Inbox's pill leads to Insights with the panel open already.
+  await page.locator(".board-pill-dock").getByText(/failed/).click();
+  await expect(panel.getByText("Morning walk")).toBeVisible();
+  await expect(panel.getByText("The recording can't be read")).toBeVisible();
+  await expect(panel.getByText(/unrecognised audio container/)).toBeVisible();
 });
 
-test("v0_40_4 'Review now' on the Sync warning goes to the import, with the failures closed", async ({ page }) => {
-  await seed(page, { duplicate: 3 }, { failures: 7 });
+test("the corner and an empty feed name failures first, then waiting work, and then nothing", async ({ page }) => {
+  await seed(page, {}, { failures: 7, waiting: 3 });
+  const corner = page.getByTitle("Background work");
+  const again = button(page, "Look again");
+  const queue = async (failures: number, waiting: number) => {
+    await withMock(
+      page,
+      (mock, [failures, waiting]) => {
+        const [failed, queue] = [mock.getCommand("failed_jobs")!, mock.getCommand("queue_summary")!];
+        mock.setCommand("failed_jobs", (a) => (failed(a) as unknown[]).slice(0, failures));
+        mock.setCommand("queue_summary", (a) =>
+          (queue(a) as { status: string; count: number }[]).map((q) => (q.status === "pending" ? { ...q, count: waiting } : q.status === "failed" ? { ...q, count: 0 } : q)),
+        );
+      },
+      [failures, waiting] as const,
+    );
+    await rail(page, "Inbox");
+    await rail(page, "Insights");
+  };
+  await expect(page.getByText("Nothing to suggest, but 7 background jobs didn't finish, so part of this Vault was never read.")).toBeVisible();
+  await expect(corner).toHaveText("7 didn't finish");
+  await expect(again).toHaveCount(0); // looking again can't help here
+  await button(page, "See why").click();
+  await expect(work(page)).toBeVisible();
+
+  await queue(0, 1);
+  await expect(page.getByText("Nothing to suggest yet: 1 item is still being processed.")).toBeVisible();
+  await expect(again).toHaveCount(0);
+  await corner.click();
+  await expect(work(page).getByText("Waiting")).toBeVisible();
+
+  await queue(0, 0);
+  await expect(page.getByText("Nothing to suggest right now. Everything in this Vault has been read.")).toBeVisible();
+  await expect(corner).toHaveCount(0);
+  await again.click();
+  await expect(page.getByText("No new suggestions.")).toBeVisible();
+});
+
+test("suggestions that didn't load are not called empty", async ({ page }) => {
+  await open(page);
+  await fail(page, "list_insights", "the Vault is busy");
+  await rail(page, "Insights");
+  await expect(page.getByText("Loading…")).toBeVisible();
+  await pass(page, 10_000); // the query's own retries
+  await expect(page.getByText(/^Couldn't load your suggestions/)).toBeVisible();
+  await expect(page.getByText(/^Nothing to suggest/)).toHaveCount(0);
+});
+
+// --- Arriving from elsewhere ----------------------------------------------------------------------------
+
+test("from an Object's Inspector, only what is about that Object", async ({ page }) => {
+  await openBoard(page);
+  await (await inspect(page, "Cosine similarity over raw")).getByRole("button", { name: "Suggestions available" }).click();
+  // Two of the fixture's five: a pair, and the folder it was imported into.
+  for (const id of ["ins-duplicate", "ins-import-placement", "ins-duplicate"]) {
+    await on(page, id);
+    await goOn(page);
+  }
+  await goOn(page);
+  await button(page, "Not the same").click();
+  await button(page, "Let Sync decide").click();
+  await expect(page.getByText(/^Nothing/)).toBeVisible();
+  await rail(page, "Insights"); // the rest is still there for the whole feed
+  await on(page, "ins-relationship");
+});
+
+test("Review now on the Sync warning goes to the import, also one the list hasn't heard of", async ({ page }) => {
+  await seed(page, { duplicate: 3 });
   await on(page, "duplicate-0");
   await rail(page, "Inbox");
-  await page.evaluate(() => {
-    const m = (window as SeedWindow).__tesseract_mock!;
-    // The import came in after Insights was looked at, so the list it kept is without it.
-    const list = m.getCommand("list_insights")!;
-    m.setCommand("list_insights", async (a) => {
-      await new Promise((done) => setTimeout(done, 150));
-      const payload = { batchId: "b", collectionId: "col-shop", collectionName: "Shop", objectIds: ["seed-0"] };
-      const late = { id: "import_placement-0", kind: "import_placement", payload, dedupeKey: "late", status: "pending", createdAt: 1 };
-      return [...((await list(a)) as unknown[]), late];
-    });
-    // Rust rejects with a plain string.
-    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-    m.setCommand("run_sync", () => Promise.reject("UNREVIEWED_IMPORTS:1"));
+  await withMock(page, (mock) => {
+    const list = mock.getCommand("list_insights")!;
+    const payload = { batchId: "b", collectionId: "col-shop", collectionName: "Shop", objectIds: ["seed-0"] };
+    mock.setCommand("list_insights", (a) => [
+      ...(list(a) as unknown[]),
+      { id: "import_placement-0", kind: "import_placement", payload, dedupeKey: "late", status: "pending", createdAt: 1 },
+    ]);
   });
+  await fail(page, "run_sync", "UNREVIEWED_IMPORTS:1");
+  const list = await hold(page, "list_insights");
   await page.getByRole("button", { name: "Sync", exact: true }).click();
   await page.getByRole("button", { name: "Review now" }).click();
+  await list.reached();
+  await list.release();
   await on(page, "import_placement-0");
   await expect(work(page)).toHaveCount(0);
+  expect(await sent(page, "approve_insight")).toEqual([]);
 });

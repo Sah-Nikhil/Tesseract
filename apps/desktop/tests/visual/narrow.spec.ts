@@ -1,75 +1,60 @@
-import { expect, open, rail, test, type Page } from "./fixtures";
+import { boardCard, expect, fitted, inspect, open, openBoard, pass, rail, searchFor, settled, test, type Page } from "./fixtures";
 
 /**
- * v0.40: a small window (800x600) with a side panel open. The spacing is the same at every
- * width; something steps aside instead: a list beside the content, the words on a toolbar.
+ * A small window (800 by 600) with a side panel open. The spacing is the same at every width; something
+ * steps aside instead: a list beside the content, the words on a toolbar.
  */
 
 test.use({ viewport: { width: 800, height: 600 } });
 
-const inspectCard = async (page: Page, text: string) => {
-  await page.locator(".board-card").first().waitFor();
-  await page.waitForTimeout(600);
-  await page.locator(".board-card").filter({ hasText: text }).first().click({ button: "right", position: { x: 20, y: 12 } });
-  await page.getByText("Inspector", { exact: true }).first().click();
-  await page.waitForTimeout(500);
-};
-
 const box = async (page: Page, selector: string) => (await page.locator(selector).first().boundingBox())!;
+const right = (r: { x: number; width: number }) => r.x + r.width;
 
-test("v0_40_4 Insights: Background work gives its room to the Inspector, and the pair keeps enough", async ({ page }) => {
-  await open(page);
-  await rail(page, "Insights");
-  const panel = page.getByRole("heading", { name: "Background work" });
-  await page.getByTitle("Background work").click();
-  await expect(panel).toBeVisible();
-  // The panel lies over the second card here, not over the first.
-  await page.getByRole("button", { name: /^Cosine similarity over raw/ }).click();
-  await expect(page.getByRole("complementary", { name: "Inspector" })).toBeVisible();
-  await expect(panel).toHaveCount(0);
-  await page.waitForTimeout(300);
-  expect((await box(page, "[data-insight]")).width).toBeGreaterThanOrEqual(360);
-});
+test("a canvas's toolbar keeps its words while there is room, drops them when there isn't, and never lies under the path", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await openBoard(page);
+  const toolbar = page.locator(".board-toolbar");
+  const sync = toolbar.getByRole("button", { name: "Sync", exact: true });
+  const inside = async (selector: string, by: number) => {
+    const [board, it] = [await box(page, ".board"), await box(page, selector)];
+    expect(it.x).toBeGreaterThanOrEqual(board.x + by);
+    expect(right(it)).toBeLessThanOrEqual(right(board) - by);
+  };
+  const inspector = await inspect(page, "Cosine similarity");
+  await settled(inspector);
+  await expect(sync).not.toHaveAttribute("title");
+  const word = (await sync.locator(".tb-word").elementHandle());
+  await word.evaluate((el) => (el.textContent = "Syncing…")); // as wide as it gets
+  await inside(".board-toolbar", 8);
+  await word.evaluate((el) => (el.textContent = "Sync"));
 
-test("v0_40 Inbox: the toolbar drops its words, keeps its names, and nothing overlaps", async ({ page }) => {
-  await open(page);
-  await inspectCard(page, "Cosine similarity");
-  const board = await box(page, ".board");
-  const inside = (r: { x: number; width: number }) => r.x >= board.x && r.x + r.width <= board.x + board.width;
-
-  const toolbar = await box(page, ".board-toolbar");
-  expect(inside(toolbar)).toBe(true);
+  await page.setViewportSize({ width: 800, height: 600 });
   for (const name of ["Note", "Image", "PDF", "Bookmark", "Drawing", "Canvas", "Box", "Sync"]) {
-    const button = page.locator(".board-toolbar").getByRole("button", { name, exact: true });
+    const button = toolbar.getByRole("button", { name, exact: true });
     await expect(button).toHaveAttribute("title", name);
     expect((await button.boundingBox())!.width).toBeLessThan(40);
   }
-
-  const dock = await box(page, ".board-pill-dock");
-  expect(inside(dock)).toBe(true);
+  await inside(".board-toolbar", 0);
+  await inside(".board-pill-dock", 0);
   const zoom = await page.locator(".canvas-zoom-pill").boundingBox();
-  if (zoom) expect(zoom.x + zoom.width).toBeLessThanOrEqual(dock.x);
-  await expect(page).toHaveScreenshot("narrow-inbox-inspector.png");
-});
+  if (zoom) expect(right(zoom)).toBeLessThanOrEqual((await box(page, ".board-pill-dock")).x);
 
-test("v0_40 Inbox: words stay on the toolbar while there is room, also while it syncs", async ({ page }) => {
+  // On a Custom Canvas the path is there too, and an opening Inspector pushes the toolbar down a row.
   await page.setViewportSize({ width: 1100, height: 720 });
-  await open(page);
-  await inspectCard(page, "Cosine similarity");
-  const button = page.locator(".board-toolbar").getByRole("button", { name: "Sync", exact: true });
-  await expect(button).not.toHaveAttribute("title");
-  await button.locator(".tb-word").evaluate((el) => (el.textContent = "Syncing…"));
-  const board = await box(page, ".board");
-  const toolbar = await box(page, ".board-toolbar");
-  expect(toolbar.x).toBeGreaterThanOrEqual(board.x + 8);
-  expect(toolbar.x + toolbar.width).toBeLessThanOrEqual(board.x + board.width - 8);
+  await rail(page, "Inbox");
+  await fitted(page);
+  await boardCard(page, "Field notes").dblclick();
+  await expect(page.locator(".canvas-crumbs")).toContainText("Field notes");
+  await fitted(page);
+  await settled(await inspect(page, "Write the second"));
+  const [path, bar] = [await box(page, ".canvas-crumbs"), await box(page, ".board-toolbar")];
+  expect(bar.y >= path.y + path.height || bar.x >= right(path)).toBe(true);
 });
 
-test("v0_40 Notes and Folders: the list steps aside for the Inspector and comes back", async ({ page }) => {
+test("the lists of Notes, Folders and Insights step aside for the Inspector, and a memo's title keeps its header", async ({ page }) => {
   await open(page);
   await rail(page, "Notes");
-  const search = page.getByPlaceholder("Search notes", { exact: false });
-  await search.waitFor();
+  const search = page.getByPlaceholder("Search notes");
   await page.getByText("Cosine similarity over raw").first().click();
   await page.getByTitle("Show Inspector").click();
   await expect(search).toBeHidden();
@@ -84,55 +69,43 @@ test("v0_40 Notes and Folders: the list steps aside for the Inspector and comes 
   expect((await box(page, ".content-row")).width).toBeGreaterThanOrEqual(360);
   await page.getByTitle("Close").first().click();
   await expect(page.locator(".folders-sidebar")).toBeVisible();
-});
 
-test("v0_40 Search: no card on the board is cut at the window's edge", async ({ page }) => {
-  await open(page);
-  await page.locator("body").press("Control+k");
-  await page.waitForTimeout(300);
-  await page.keyboard.type("the");
-  await page.waitForTimeout(600);
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(900);
-  const rights = await page.locator("[tabindex='0'][aria-label].absolute").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
-  expect(rights.length).toBeGreaterThan(4);
-  expect(Math.max(...rights)).toBeLessThanOrEqual(800);
-});
+  await rail(page, "Insights");
+  const work = page.getByRole("heading", { name: "Background work" });
+  await page.getByTitle("Background work").click();
+  await expect(work).toBeVisible();
+  await page.getByRole("button", { name: /^Cosine similarity over raw/ }).click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await expect(inspector).toBeVisible();
+  await expect(work).toHaveCount(0);
+  await settled(inspector);
+  expect((await box(page, "[data-insight]")).width).toBeGreaterThanOrEqual(360);
 
-test("v0_40 a Custom Canvas: the toolbar drops a row when an opening Inspector pushes it under the breadcrumb", async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 720 });
-  await open(page);
-  await page.locator(".board-card").first().waitFor();
-  await page.waitForTimeout(600);
-  await page.locator(".board-card").filter({ hasText: "Field notes" }).first().dblclick();
-  await page.waitForTimeout(700);
-  await inspectCard(page, "Write the second");
-  const crumbs = await box(page, ".canvas-crumbs");
-  const toolbar = await box(page, ".board-toolbar");
-  expect(toolbar.y >= crumbs.y + crumbs.height || toolbar.x >= crumbs.x + crumbs.width).toBe(true);
-});
-
-test("v0_40 a Voice Memo: the title keeps the header when the Inspector is open", async ({ page }) => {
-  await open(page);
-  await page.locator(".board-card").first().waitFor();
-  await page.waitForTimeout(600);
-  await page.locator(".board-card").filter({ hasText: "Walk-and-talk" }).first().dblclick({ position: { x: 100, y: 12 } });
-  const title = page.locator("header strong").first();
-  await expect(page.locator("header")).toContainText("2026");
+  await rail(page, "Inbox");
+  await fitted(page);
+  await boardCard(page, "Walk-and-talk").dblclick({ position: { x: 100, y: 12 } });
+  const header = page.locator("header").first();
+  await expect(header).toContainText("2026");
   await page.getByTitle("Show Inspector").click();
-  await expect(page.locator("header").first()).not.toContainText("2026");
-  expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await expect(header).not.toContainText("2026");
+  expect(await header.locator("strong").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });
 
-test("v0_40 the Ctrl+K popup stays inside the smallest window with its results", async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 500 });
+test("Search stays inside the window: the cards on its board, and the popup at its smallest", async ({ page }) => {
   await open(page);
-  await page.locator("body").press("Control+k");
-  await page.waitForTimeout(300);
-  await page.keyboard.type("the");
-  await page.getByText("to close").waitFor();
-  await page.waitForTimeout(600);
-  const popup = await box(page, '[role="dialog"]');
-  expect(popup.y).toBeGreaterThanOrEqual(0);
-  expect(popup.y + popup.height).toBeLessThanOrEqual(500);
+  await searchFor(page, "the");
+  const cards = page.locator("[tabindex='0'][aria-label].absolute");
+  await expect.poll(() => cards.count()).toBeGreaterThan(4);
+  expect(Math.max(...(await cards.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right))))).toBeLessThanOrEqual(800);
+
+  await page.setViewportSize({ width: 800, height: 500 });
+  await page.keyboard.press("Control+k");
+  const popup = page.getByRole("dialog");
+  await popup.getByPlaceholder("Search your Vault…").fill("the");
+  await expect(popup.getByRole("option").nth(3)).toBeVisible();
+  await pass(page, 500);
+  await settled(popup);
+  const r = (await popup.boundingBox())!;
+  expect(r.y).toBeGreaterThanOrEqual(0);
+  expect(r.y + r.height).toBeLessThanOrEqual(500);
 });

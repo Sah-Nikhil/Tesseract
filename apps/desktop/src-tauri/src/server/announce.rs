@@ -23,7 +23,8 @@ use rusqlite::types::Value;
 use rusqlite::Connection;
 use serde::Serialize;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter};
+use crate::AppHandle;
+use tauri::Emitter;
 
 /// Mirrored as `OBJECTS_CHANGED_EVENT` in `apps/desktop/src/lib/api.ts`.
 pub(crate) const OBJECTS_CHANGED_EVENT: &str = "objects-changed";
