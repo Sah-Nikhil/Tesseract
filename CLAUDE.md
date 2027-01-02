@@ -70,9 +70,11 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-12-24:** newest phase **v0.40** (Hindi memos by SraVaani 1.5, the languages choose
-  the speech models and one AI level sets the tidying on both apps, ADR-0062; local branch
-  `desktop-hindi-speech-engine`, not merged; device rows open). Before it v0.37–v0.39 (`ROADMAP.md`), and **v0.36.1** (WhatsApp voice notes upload and are
+- **Snapshot, 2027-01-02:** newest release **0.20.0** (2026-12-26, built and published locally; no Mac
+  build; the numbers 0.18 and 0.19 were skipped). It carries every phase through v0.43.1. Merged since and in no
+  release: **v0.45.1 and v0.45.3** (three sections on the phone; closing the app keeps the
+  recording, PR #76) and **v0.46** (phone onboarding, PR #77); most of their phone rows are open in
+  `mobile_test.md`. Before them v0.37–v0.43 (`ROADMAP.md`), and **v0.36.1** (WhatsApp voice notes upload and are
   transcribed by the desktop via libopus, ADR-0056, desktop builds need CMake; Settings → About →
   Third-party licences; test desktop and phone checks pending), after **v0.34–v0.36**
   (Obsidian-like note editor, note version history on the desktop and phone, the desktop hearing
@@ -89,10 +91,7 @@ of truth.
   lock; test desktop checks pending; merged ahead of the unmerged v0.32 iroh branch, whose docs
   will conflict, see `docs/plans/v0.33-import-without-db-lock.md`), and v0.32.1 (Android
   backup and device transfer off; APK and phone checks pending) and v0.32.2 (OTA removed; APK and phone checks pending;
-  v0.31.36–37 not yet checked on the test desktop); newest release **0.16.1** (published locally
-  2026-10-15; carries v0.21.5 and every
-  phase through v0.31.37; no Mac build). Checked before release on the
-  test desktop and a test APK; what is still unticked is in `user_test.md` / `mobile_test.md`
+  v0.31.36–37 not yet checked on the test desktop). What is still unticked is in `user_test.md` / `mobile_test.md`
   (v0.31.32's recording strip in dark, v0.31.33's short memo and mid-run Cancel, v0.31.34's
   paste box). Update this line when a phase lands or a release ships.
 
@@ -146,9 +145,10 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 59 written (0001–0062); one-line summaries and amendments in
+- ADRs: 61 written (0001–0066); one-line summaries and amendments in
   `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
-  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0063.**
+  v0.22, v0.23) — never reuse or renumber them. 0063 (PDFs and videos inside) and 0064
+  are taken on other branches. **Next free number: 0067.**
 
 ## Rules for working here
 

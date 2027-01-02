@@ -4590,17 +4590,22 @@ Run on 2027-01-01 over ADB on a real phone. The swipe was `am stack remove <task
 ## v0.46 — Phone onboarding
 
 Use the test app (`docs/ops/paired-test-runs.md`), installed fresh or with its storage cleared. An earlier build has been on a
-phone; the finished one has only run in a desktop browser, with the camera, database and pairing replaced by stand-ins.
+phone; the finished one ran in a desktop browser, with the camera, database and pairing replaced by stand-ins.
+
+**2027-01-01:** the user went through the main path of the finished build (PR #77) on a real phone, paired with a test
+desktop. The ticks below are that run. A row it covered only in part was split, and the rest is still open.
 
 **A new phone**
 
-- [ ] A first launch opens on Welcome. (2026-12-29, first build: failed, the bare scanner came up. The gate sent the phone there
+- [x] A first launch opens on Welcome. (2026-12-29, first build: failed, the bare scanner came up. The gate sent the phone there
       before it knew whether the phone was new. The browser runs had skipped the gate; they go through it now.)
-- [ ] First launch: the splash's logo doesn't jump. It folds into the small cube, rises, builds itself, and the name appears.
+- [x] First launch: the splash's logo doesn't jump. It folds into the small cube, rises, builds itself, and the name appears.
 - [ ] Continue works before the animation ends.
-- [ ] "Save from any app" plays once. Tapping Share, Tesseract or Save takes it over; "Play again" (top right) restarts it.
-- [ ] "Keep a thought", "Hold to talk" and "Find what you said" each play once, smoothly, and the ring lands on what it presses.
-- [ ] Tapping anywhere in a demo stops its script there. Then try it: type a thought (the field stays over the keyboard),
+- [x] "Save from any app" plays once. Tapping Share, Tesseract or Save takes it over.
+- [ ] "Play again" (top right) restarts it.
+- [x] "Keep a thought", "Hold to talk" and "Find what you said" each play once, smoothly, and the ring lands on what it presses.
+- [x] Tapping anywhere in a demo stops its script there.
+- [ ] After that, try it: type a thought (the field stays over the keyboard),
       hold + to record, pause, stop, open the memo, swipe between the sections, search for "rice".
 - [ ] Holding + in the demo records nothing real: no microphone question and no memo in the app afterwards.
 - [ ] While the demo records, the small app behind is dimmed and blurred like the real one.
@@ -4613,22 +4618,22 @@ phone; the finished one has only run in a desktop browser, with the camera, data
 - [ ] "Scan the code" asks for the camera. Refuse once: the next page says why and asks again. Refuse twice: its button
       says "Open settings", and coming back with the camera allowed shows the scanner at once.
 - [ ] The ✕ over the camera, and Android's Back, return to Connect.
-- [ ] Scan: "Approve on your desktop" with a turning arc, then a check, "Connected" and the desktop's name. Deny on the desktop:
-      the reason shows and "Try again" works.
+- [x] Scan: "Approve on your desktop" with a turning arc, then a check, "Connected" and the desktop's name.
+- [ ] Deny on the desktop: the reason shows and "Try again" works.
 - [ ] Close the scanner while the desktop is still asking, then approve there: the phone moves on to "How do you talk?".
 - [ ] Close the scanner while desktop A is asking, scan desktop B's code, approve A late, then B: the phone is paired with B,
       and A's Settings doesn't list it.
 - [ ] Tap "Scan the code" twice quickly: one scanner, and Continue after pairing goes straight on.
 - [ ] On "Connected", disconnect this phone from the desktop before pressing Continue: the scanner comes back with the reason.
-- [ ] "How do you talk?": the slider follows the finger smoothly, a tap on the line and on a name both move it, and the page
-      still scrolls up and down when dragged from the slider.
-- [ ] The threads behind the slider keep moving, without a jump, as it reaches Fast, Balanced or Accurate. (2026-12-31, first
-      build: failed, they started again at each level. Fixed; measured in the browser, not yet on the phone.)
+- [x] "How do you talk?": the slider follows the finger smoothly.
+- [ ] A tap on the line and on a name both move it, and the page still scrolls up and down when dragged from the slider.
+- [x] The threads behind the slider keep moving, without a jump, as it reaches Fast, Balanced or Accurate. (2026-12-31, first
+      build: failed, they started again at each level. Fixed; measured in the browser, then seen on the phone.)
 - [ ] Follow the three connect steps on a desktop whose Phone sync is off: nothing is missing.
 - [ ] Continue starts the download on Wi-Fi (Settings shows it). "Not now" starts nothing, and is gone when you come back after Continue.
 - [ ] The Notifications switch shows Android's question. On a phone that already allows them the row isn't there.
-- [ ] Open Tesseract: the logo starts from where the page drew it (no jump), folds, flies past, and the app is there. A tap and
-      Android's Back both skip it.
+- [x] Open Tesseract: the logo starts from where the page drew it (no jump), folds, flies past, and the app is there.
+- [ ] A tap and Android's Back both skip that ending.
 - [ ] Android's Back goes one page back on every page, and leaves the app on Welcome and on "How do you talk?".
 
 **A phone that was paired before**
