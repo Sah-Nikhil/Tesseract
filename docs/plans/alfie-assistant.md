@@ -5,8 +5,8 @@
 **Status (2026-12-28):** design draft. Nothing is built or approved to build. § Decisions needed lists what only
 the user can settle. Phase and ADR numbers are given when a slice starts, because several branches hold numbers
 that are not on `main`.
-**Comes after:** the phone's new layout, Thoughts, and a basic Chat (`v0.45-mobile-sections.md`, on the branch
-`t3/mobile-three-section-navigation`).
+**Comes after:** the phone's new layout, Thoughts, and a basic Chat (`v0.45-mobile-sections.md`).
+The layout is in `main` since 2027-01-01 (PR #76).
 **Evidence:** four reports in the gitignored `tmp/alfie/` (`platform-feasibility.md`, `speech-to-action.md`,
 `prior-art.md`, `repo-fit.md`) and an independent review of this plan (`plan-review.md`), whose 15 findings are worked in.
 They come from documentation and from reading the code. Nothing was run on a phone.
