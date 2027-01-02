@@ -6949,7 +6949,7 @@ Vault, Home and Chat side by side instead of five tabs. Plan: `docs/plans/v0.45.
 
 **Next (user, 2027-01-01):** onboarding (v0.46), then Thoughts, then tasks and reminders, then the basic chat (`docs/plans/v0.47-basic-chat.md`).
 
-## v0.46 — Phone onboarding (2026-12-27, phone; in progress)
+## v0.46 — Phone onboarding (2026-12-27, phone; merged 2027-01-01, phone checks open)
 
 A new phone gets the desktop's kind of first run (v0.43). Plan: `docs/plans/v0.46-mobile-onboarding.md`. Built on the
 three-section layout (v0.45.1), which its tour shows.
