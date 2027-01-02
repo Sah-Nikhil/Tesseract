@@ -5226,3 +5226,11 @@ the browser mock only.
 - [x] On a dark Windows: Light, then System, is dark. Dark, then System, is dark. (TesseractTest build, an empty Vault.)
 - [ ] On System, switch Windows to light and back with the app open: the app and its title bar follow both times.
 - [ ] Choose Light, then switch Windows' theme: the app stays light.
+
+## 2027-01-02 — Backup and Trash
+
+- [ ] **Back up now** to an external drive with a filled Vault: the window stays usable, and a phone sync goes through meanwhile.
+- [ ] Start a backup, leave Settings, come back and start another: it says one is already running.
+- [ ] Pull the drive out during a backup: it says so, and Settings still lists only the earlier, complete backups.
+- [ ] Open a backup's folder: `tesseract.db`, `attachments`, `config.json` and `RESTORE.md` are there.
+- [ ] Trash → Delete permanently on an item, restore it on the phone and sync, then confirm: it is not deleted, and the app says why.

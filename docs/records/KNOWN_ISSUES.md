@@ -3300,3 +3300,18 @@ fixed in general in v0.37.2, at the user's decision (rounds 3 and 4, below).
 | A recording cut off under one Vault was still offered after pairing with another | ✅ Fixed in code, phone check pending | Since v0.37. Its Finish would have saved it into the new Vault. Scanning a code for another Vault now turns a waiting recording into a memo first, so the question about the notes on the phone counts it (user, 2026-12-29, `lib/waiting-recordings.ts`). |
 | **A long memo never got its title on the phone** (since v0.12) | ✅ Fixed in code, phone check pending | The transcript was cut at 12,000 characters, but the title model's context holds 2,048 tokens, instructions and reply included. llama.rn fails a longer prompt with "Context is full", so all three tries failed: always above about 7,900 characters of English, or 1,800 of Devanagari. The prompt is now measured with the model's own tokenizer, and a long memo keeps its start and end (`ai/moldFit.ts`). Memos already marked as failed need Retry; one the desktop has titled needs nothing. |
 | Keys on a connected keyboard can still reach the app behind a recording | 🔍 Open | Touch, Back and TalkBack are blocked. The recording itself can't be harmed by it. |
+
+## 2027-01-02 — Found while rebuilding the test suite
+
+| Issue | Status | Notes |
+|---|---|---|
+| **"Back up now" froze the window and held the database** | ✅ Fixed in code, not tried in a build | It copied 5 pages, then waited 250 ms, on the main thread and under the database lock: about 2 min 20 s for an 11.6 MB database, longer as it grows. It now copies through a connection of its own, on another thread. Only one backup runs at a time, and it gets its final name only when it is complete, so an unfinished one is never offered or counted. |
+| **A phone upload could be deleted by the Trash clean-up** | ✅ Fixed in code | For a moment the stored file had no row, and the clean-up removes files without one. The phone was told the upload had worked. |
+| **The Trash clean-up deleted files before its change to the database was final** | ✅ Fixed in code | If that change failed, the Object came back without its files. |
+| "Delete now" erased an Object that the phone had restored while the question was open | ✅ Fixed in code | It is refused now. |
+| One unreadable attachment row made the clean-up treat files as orphans | ✅ Fixed in code | It now deletes nothing in that case. |
+| **The phone mixes up tags when a name is reused** | 🔴 Open | `replaceTags` (`apps/mobile/src/db/queries.ts`) with `supersededTags` (`syncDiff.ts`). Rename a tag on the desktop and give its old name to a new one: the phone deletes the renamed tag and moves its notes to the new one. If two tags swap names, the phone's tag step fails on every sync. Reproduced on SQLite. |
+| An upload whose attachment id already belongs to another Object replaces that Object's file | 🔍 Open | By reading. Ids are made on the phone and never reused, so it takes a bug to get there (`attachments::place_upload`). |
+| "Couldn't add …" has no close button and covers "Back to Graph" | 🔍 Open | `App.tsx`, the notice after a failed file drop. Only a swipe removes it. |
+| The handlers and the auth middleware had no tests (§ v0.10) | ✅ Closed | `server/router_test.rs` runs the real router. With the login check disabled, all 1,067 Rust tests had stayed green. |
+| `v0_19_4_dragging_a_card_out_of_a_box…` listed as flaky | ✅ Closed | Its one failure came from half-finished v0.21.4 code (inferred from the line numbers). |

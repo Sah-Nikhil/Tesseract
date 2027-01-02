@@ -415,9 +415,9 @@ success while doing nothing. The rules below are the ones that have already caus
   total; a per-chunk check lets a 200 MB body through in 64 KB pieces, and a test fails on that.
 - **The temp file is `<id>.<uuid>.part`, never `<id>.part`.** Two uploads of the same attachment
   can overlap and would interleave their bytes into one file, which then renames into place.
-- **`attachment_dest` holds v0.18's path check and runs before anything is read**;
-  `record_attachment` writes the row and queues the desktop transcript. Those two, in that order,
-  are the whole write — there is no buffered `put_with_id_core` any more.
+- **`attachment_dest` holds v0.18's path check and runs before anything is read**; `place_upload`
+  then gives the finished file its real name and its row under one database lock. Named before
+  the lock, a file had no row for a moment, and a Trash clean-up running just then deleted it.
 - **Never copy a file while holding `AppState.db`** (v0.33). A canvas import copies to
   `<id>.<uuid>.part` with no lock (`stage_imports`), then takes the lock for one short
   transaction that inserts the rows and renames each `.part` into place before the commit

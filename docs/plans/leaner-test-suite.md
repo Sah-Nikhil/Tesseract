@@ -1,7 +1,8 @@
 # A faster test suite that catches more
 
-**Status (2027-01-01):** audit done, stages waiting for the user's approval. Only the Clippy fixes
-(Part 1) are built. Branch `leaner-test-suite`.
+**Status (2027-01-02):** stages 1 to 3 are built on branch `leaner-test-suite`, with the Clippy rule
+and the three app bugs (user, 2027-01-01: "go for all"). GitHub has not run it yet. Stage 4 is not
+approved.
 
 **Goal.** The user asked for a 20x better suite. This plan says what that can mean in numbers, and
 what to do in which order. No test is removed before the user approves its stage.
@@ -127,3 +128,28 @@ Found by reading the code, not reproduced. None is fixed by this plan unless the
   runs passed afterwards). Both are fixed in stage 1.
 
 The four audits with every test named are in `tmp/test-audit/` of this branch's worktree (not in git).
+
+## What came out of it (2027-01-02)
+
+| | Before | After |
+|---|---|---|
+| Rust tests, run only, here | 60 s | 7 s |
+| Rust, bun and jest together, here | about 2 min | 27 s (before the later stages) |
+| Browser cases | 453 | 198 |
+| Browser suite, here | 6.6 min (4 at a time, built app) | 3.5 to 4.3 min (3 at a time, build included) |
+| Rust / jest tests | 1,067 / 1,461 | 1,050 / 1,404 |
+
+- **Rust** runs its real router in the tests: every route against a missing, unknown and revoked token.
+  One test upgrades a filled version 6 Vault. 36 tests removed.
+- **Browser:** every test fails if the app crashes or sends an unknown command, none sleeps, and each of
+  the 198 was seen to fail on a break.
+- **Phone:** the whole sync run, upgrades, attachments, the Trash and finished recordings on a real
+  SQLite. `db/migrations.test.ts` (51 tests that read SQL as text) gave way to real upgrades.
+- **Rules for tests** are in the root `CLAUDE.md` § Testing. They follow T3 Code's testing guide: keep a
+  test only for a realistic mistake that matters, test at the lowest level, never sleep. Also from
+  there: a port per checkout, jobs skipped when a pull request can't affect them, and
+  `bun run test:changed`.
+- **App bugs** found and fixed or left open: `KNOWN_ISSUES.md` § "2027-01-02".
+
+Left: stage 4, the migration tests in `db/mod.rs` that could become one table, and the restart between
+the two stores of a re-pairing on the phone.

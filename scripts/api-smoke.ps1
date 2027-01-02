@@ -283,9 +283,8 @@ Step "GET /tags, POST/DELETE /objects/:id/tags (v0.11 D11)" {
 }
 
 # --- v0.25 GET /search (ADR-0037) --------------------------------------------------
-# This is the only automated exercise the route gets: the Rust suite covers the three
-# decisions it makes as pure functions, but the axum layer itself needs a live
-# AppHandle and is untested by policy (apps/desktop/src-tauri/CLAUDE.md).
+# The Rust suite runs the same route through the real router (server/router_test.rs); this
+# checks it against a running app.
 #
 # The D6 gate is the reason this branches. `allowLanFallback` defaults to ON, so on a
 # stock setup the correct answer is 403 and a 200 would be the bug — the whole point of
@@ -359,10 +358,8 @@ Step "GET /objects/:id/relationships (v0.11 D11, read-only)" {
 }
 
 # --- v0.27 the device's own routes (ADR-0042) --------------------------------------
-# Same reason the /search block above exists: the Rust suite covers the decisions these
-# routes make as pure functions, but the axum layer needs a live AppHandle and is
-# untested by policy (apps/desktop/src-tauri/CLAUDE.md). These are the newest routes in
-# the app, and the only automated exercise either of them gets.
+# As with /search above: the Rust suite has these routes too, and this checks them against a
+# running app.
 
 Step "POST /devices/me/sync-report (no token) -> 401" {
   try {
