@@ -4650,3 +4650,15 @@ desktop. The ticks below are that run. A row it covered only in part was split, 
 - [ ] Settings → Offline transcription looks and works as before.
 - [ ] Android's "Remove animations" on: no moving parts, and Open Tesseract opens the app at once.
 - [ ] Light and dark; the largest font size; TalkBack reads each page and changes the slider with its up and down.
+
+## 2027-01-03 — A renamed tag keeps its notes
+
+On a Nothing Phone (3a) Pro, paired with a test desktop, each step followed by a sync.
+
+- [x] The old version shows the bug: after a rename and a new tag under the old name, the note was under the new tag. After two
+      tags swapped names, the sync reported `FOREIGN KEY constraint failed`.
+- [x] The fixed version: rename a tag, give its old name to a new tag. Both tags hold the right note, in the database and on the
+      Tags pages.
+- [x] The fixed version: two tags swap names. The sync is ok and each keeps its note.
+- [x] Updating the app over the broken state: the tag names come right at the first sync. The misplaced note doesn't, until it is
+      changed on the desktop (known, `KNOWN_ISSUES.md` § "2027-01-02").

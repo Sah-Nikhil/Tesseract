@@ -912,9 +912,8 @@ mod tests {
 
     #[test]
     fn v0_1_migrations_apply_and_vec_loads() {
-        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let conn = open(&dir.join("test.db")).unwrap();
+        let v = TestVault::new();
+        let conn = &v.conn;
 
         // sqlite-vec loaded
         let v: String = conn.query_row("SELECT vec_version()", [], |r| r.get(0)).unwrap();
@@ -978,9 +977,6 @@ mod tests {
         // v0.9: FTS5 index + search history are usable
         conn.query_row("SELECT count(*) FROM fts_objects", [], |r| r.get::<_, i64>(0)).unwrap();
         conn.query_row("SELECT count(*) FROM search_history", [], |r| r.get::<_, i64>(0)).unwrap();
-
-        drop(conn);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// v0.16.1: migration 5 must clear ONLY the machine-written "Voice memo (M:SS)"
@@ -990,9 +986,8 @@ mod tests {
     /// since a fresh Vault has no legacy rows to migrate.
     #[test]
     fn v0_16_1_migration_clears_only_placeholder_voice_memo_titles() {
-        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let conn = open(&dir.join("test.db")).unwrap();
+        let v = TestVault::new();
+        let conn = &v.conn;
 
         let insert = |id: &str, type_: &str, title: &str| {
             conn.execute(
@@ -1025,9 +1020,6 @@ mod tests {
             Some("Voice memo (0:12)"),
             "the migration is scoped to type = 'voice_memo'"
         );
-
-        drop(conn);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// v0.9 §7 risk item: "FTS5 trigger correctness with external content — the
@@ -1035,9 +1027,8 @@ mod tests {
     /// insert/update/delete directly against the trigger triple, not just presence.
     #[test]
     fn v0_9_fts_triggers_track_insert_update_delete() {
-        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let conn = open(&dir.join("test.db")).unwrap();
+        let v = TestVault::new();
+        let conn = &v.conn;
 
         let hit = |q: &str| -> i64 {
             conn.query_row(
@@ -1064,9 +1055,6 @@ mod tests {
 
         conn.execute("DELETE FROM objects WHERE id = 'o1'", []).unwrap();
         assert_eq!(hit("mclaren"), 0, "delete trigger must remove the row from the index");
-
-        drop(conn);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// v0.13: `content_format` defaults `'tiptap'` for pre-existing insert paths, and
@@ -1074,9 +1062,8 @@ mod tests {
     /// rows that existed under the old (narrower) CHECK.
     #[test]
     fn v0_13_content_format_default_and_insights_rebuild() {
-        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let conn = open(&dir.join("test.db")).unwrap();
+        let v = TestVault::new();
+        let conn = &v.conn;
 
         conn.execute(
             "INSERT INTO objects (id, type, source, created_at, modified_at) \
@@ -1102,9 +1089,6 @@ mod tests {
         .unwrap();
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM insights", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 2, "pre-existing kind still inserts and the new kind is accepted");
-
-        drop(conn);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// v0.20.6 (ADR-0031): migration 0014's one-time backfill, verified against real
@@ -1225,9 +1209,8 @@ mod tests {
     /// rejects anything outside `'user'|'import'|'ai'`.
     #[test]
     fn v0_14_object_tags_source_default_and_check() {
-        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let conn = open(&dir.join("test.db")).unwrap();
+        let v = TestVault::new();
+        let conn = &v.conn;
 
         conn.execute(
             "INSERT INTO objects (id, type, source, created_at, modified_at) \
@@ -1251,9 +1234,6 @@ mod tests {
             [],
         );
         assert!(bad.is_err(), "CHECK must reject a source outside user/import/ai");
-
-        drop(conn);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// v0.21 / ADR-0032: 0015 adds `devices` and touches nothing that already
@@ -1939,9 +1919,8 @@ mod tests {
     /// constraint is load-bearing, not decorative.
     #[test]
     fn v0_21_device_token_hash_is_unique() {
-        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let conn = open(&dir.join("test.db")).unwrap();
+        let v = TestVault::new();
+        let conn = &v.conn;
 
         let insert = |id: &str, hash: &str| {
             conn.execute(
@@ -1953,8 +1932,5 @@ mod tests {
         insert("d1", "hash-a").unwrap();
         assert!(insert("d2", "hash-a").is_err(), "a token hash must identify one device");
         insert("d3", "hash-b").unwrap();
-
-        drop(conn);
-        std::fs::remove_dir_all(&dir).ok();
     }
 }
