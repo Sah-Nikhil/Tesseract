@@ -1963,6 +1963,9 @@ mod tests {
             c.get(format!("{base}/objects/{note}/versions")).bearer_auth("tok").send().await.unwrap().json().await.unwrap();
         assert_eq!(listed["versions"][0]["source"], "restore", "the replaced body is history now");
         server.abort();
+        // The server's open connections still hold the state, and Windows keeps the test's folder
+        // for as long as its database is open.
+        *st.db.lock().unwrap() = Connection::open_in_memory().unwrap();
     }
 
     /// Final review F4: the markdown restore's reconcile (targets read by the editor's parser
