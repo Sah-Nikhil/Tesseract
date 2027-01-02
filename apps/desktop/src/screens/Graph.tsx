@@ -687,7 +687,9 @@ function LoadedGraph({
             onScroll={(e) => {
               scrollTop.current = e.currentTarget.scrollTop;
             }}
-            className="min-h-0 flex-1 overflow-y-auto px-5 pt-3 pb-8"
+            // relative: the screen-reader text in the rows is absolute, and would otherwise make
+            // the whole screen taller than the window instead of scrolling with the list.
+            className="relative min-h-0 flex-1 overflow-y-auto px-5 pt-3 pb-8"
           >
             <GraphDetails
               index={index}

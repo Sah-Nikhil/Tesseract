@@ -5234,3 +5234,11 @@ the browser mock only.
 - [ ] Pull the drive out during a backup: it says so, and Settings still lists only the earlier, complete backups.
 - [ ] Open a backup's folder: `tesseract.db`, `attachments`, `config.json` and `RESTORE.md` are there.
 - [ ] Trash → Delete permanently on an item, restore it on the phone and sync, then confirm: it is not deleted, and the app says why.
+
+## 2027-01-03 — The app no longer slides out of its window
+
+At the end of a list, a two-finger touchpad scroll moved the whole app up and left blank strips, until the fingers lifted
+(WebView2's bounce; a mouse wheel never does it). `overscroll-behavior: none` on `html` in `global.css` turns it off.
+
+- [ ] Graph: scroll Details to its end with the touchpad, lift, scroll on and hold: nothing moves.
+- [ ] The same at the end of Timeline, Settings, Notes' list and an open Inspector.

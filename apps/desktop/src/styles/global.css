@@ -85,6 +85,13 @@
     height: 100%;
   }
 
+  /* The page itself never scrolls, but WebView2 still bounces it: a touchpad scroll that starts at
+     the end of a list is handed on to the page, and the whole app slides out of the window until the
+     fingers lift. It has to be on html; on body alone it does nothing. */
+  html {
+    overscroll-behavior: none;
+  }
+
   /* Native controls and form widgets follow the theme, not the OS. */
   :root {
     color-scheme: light;
